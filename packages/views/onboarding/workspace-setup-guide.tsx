@@ -1,12 +1,13 @@
 "use client";
 
 import {
-  evaluateOnboardingProgress, paths, type GenerateAgentDraft, type OnboardingStepKey,
+  evaluateOnboardingProgress, paths, type AgentBuilderDraft, type OnboardingStepKey,
 } from "@baton/core";
 import {
   Avatar, Badge, Button, Callout, CheckIcon, Field, Select, StatusDot, useCopy,
 } from "@baton/ui";
 import { useId, useState } from "react";
+import { useAgentBuilderStorage } from "../agents/agent-builder-storage";
 import { CreateAgentWizard } from "../agents/create-agent-wizard";
 import { GenerateAgentDialog } from "../agents/generate-agent-dialog";
 import { t } from "../i18n";
@@ -26,7 +27,7 @@ import { runtimeOptionLabel, useRuntimes } from "../shared/runtime-display";
 
 type AgentDialogState =
   | { type: "generate" }
-  | { type: "create"; draft?: GenerateAgentDraft; runtimeId?: string };
+  | { type: "create"; draft?: AgentBuilderDraft; runtimeId?: string; skillIds?: string[] };
 
 const targets = [["this", "runtimeConnectThis"], ["other", "runtimeConnectOther"]] as const;
 const osOptions = [["unix", "runtimeConnectOsUnix"], ["windows", "runtimeConnectOsWindows"]] as const;
@@ -78,6 +79,7 @@ export function WorkspaceSetupGuide({
   const [copiedIndex, setCopiedIndex] = useState<number>();
   const [connectKnownOnline, setConnectKnownOnline] = useState<ReadonlySet<string>>();
   const [agentDialog, setAgentDialog] = useState<AgentDialogState>();
+  const builderStorage = useAgentBuilderStorage();
   const [chosenAgentId, setChosenAgentId] = useState("");
 
   function openConnectDialog() {
@@ -512,7 +514,8 @@ export function WorkspaceSetupGuide({
         <GenerateAgentDialog
           runtimes={onlineRuntimes}
           onClose={() => setAgentDialog(undefined)}
-          onDraft={(draft, runtimeId) => setAgentDialog({ type: "create", draft, runtimeId })}
+          onCreated={(agent) => { setAgentDialog(undefined); push(paths.agent(slug, agent.id)); }}
+          onMoreSettings={({ draft, runtimeId, skillIds }) => setAgentDialog({ type: "create", draft, runtimeId, skillIds })}
         />
       )}
       {canManage && agentDialog?.type === "create" && (
@@ -520,6 +523,8 @@ export function WorkspaceSetupGuide({
           runtimes={runtimes}
           draft={agentDialog.draft}
           draftRuntimeId={agentDialog.runtimeId}
+          initialSkillIds={agentDialog.skillIds}
+          onCreated={agentDialog.draft ? builderStorage.clear : undefined}
           onClose={() => setAgentDialog(undefined)}
           onOpen={(id) => push(paths.agent(slug, id))}
         />

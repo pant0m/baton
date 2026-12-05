@@ -138,15 +138,26 @@ function generateDraft(prompt) {
   for (const flag of ["--no-session", "--no-mcp", "--no-extensions"]) {
     if (!args.includes(flag)) throw new Error(`Missing draft flag ${flag}`);
   }
-  const { prompt: description, existing_skills: skills, current_draft: current } = draftRequest(prompt);
+  const {
+    prompt: description, existing_skills: skills, current_draft: current, history = [], available_models: models = [],
+  } = draftRequest(prompt);
   if (!description || !Array.isArray(skills)) throw new Error("Invalid draft prompt");
-  // A revision keeps the hand-edited name and instructions and only rewrites the description.
+  // A revision keeps the hand-edited name, instructions and starters and only rewrites the description.
+  // Asking for a model picks the runtime's first one, and asking for a private agent limits it to its creator.
   finish(JSON.stringify({
     name: current?.name || "Draft release reviewer",
     description,
     instructions: current?.instructions || "Review changes and leave a progress comment.",
     suggested_skill_ids: current?.suggested_skill_ids ??
       skills.filter(skill => skill.name === "release-check").map(skill => skill.id),
+    conversation_starters: current?.conversation_starters?.length
+      ? current.conversation_starters
+      : [{ label: "Release check", prompt: "Check the next release for blockers" }],
+    model: /\bmodel\b/u.test(description) ? models[0] ?? "" : current?.model ?? "",
+    visibility: /\bprivate\b/u.test(description) ? "private" : current?.visibility ?? "workspace",
+    reply: current
+      ? `Updated the draft after ${history.length} earlier messages.`
+      : "Drafted a release reviewer. Should it also check release notes?",
   }));
 }
 

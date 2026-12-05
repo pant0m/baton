@@ -1,4 +1,4 @@
-import type { Agent, CreateAgentInput, GenerateAgentDraft, Runtime } from "@baton/core";
+import type { Agent, AgentBuilderDraft, AgentConversationStarter, CreateAgentInput, Runtime } from "@baton/core";
 import { Badge, Button, Checkbox, Field, Input, Select, Textarea } from "@baton/ui";
 import { useRef, useState } from "react";
 import { formatCount, formatUsd, t } from "../i18n";
@@ -6,6 +6,7 @@ import { thinkingLabels, thinkingLevels } from "../shared/agent-display";
 import { AgentEnvFields, type EnvRow } from "../shared/agent-env-fields";
 import { AvatarPicker } from "../shared/avatar-picker";
 import { AgentModelField } from "./agent-model-field";
+import { splitConversationStarters } from "./agent-draft-fields";
 import { findById } from "../shared/actor-directory";
 
 const encoder = new TextEncoder();
@@ -26,6 +27,8 @@ export type AgentFieldValues = {
   doomLoopProtection: boolean;
   args: { id: number; value: string }[];
   envRows: EnvRow[];
+  /** Only the creation wizard edits starters; the edit form saves them on the detail page. */
+  conversationStarters: AgentConversationStarter[];
 };
 
 export type ChangeAgentFields = (patch: Partial<AgentFieldValues>) => void;
@@ -44,7 +47,7 @@ function parseOptionalNumericLimit(raw: string, integer: boolean): { value: numb
 /** Form state shared by the edit form and the creation wizard; `nextId` keys new argument and env rows. */
 export function useAgentFields({ agent, draft, draftRuntimeId, runtimes }: {
   agent?: Agent;
-  draft?: GenerateAgentDraft;
+  draft?: AgentBuilderDraft;
   draftRuntimeId?: string;
   runtimes: readonly Runtime[];
 }) {
@@ -52,14 +55,14 @@ export function useAgentFields({ agent, draft, draftRuntimeId, runtimes }: {
   // including "unbound", and a later choice by the user is never overwritten.
   const [values, setValues] = useState<AgentFieldValues>(() => ({
     name: agent?.name ?? draft?.name ?? "",
-    visibility: agent?.visibility,
+    visibility: agent?.visibility ?? draft?.visibility,
     avatar: agent?.avatar ?? "",
     description: agent?.description ?? draft?.description ?? "",
     instructions: agent?.instructions ?? draft?.instructions ?? "",
     runtimeId: agent
       ? agent.runtimeId ?? ""
       : draftRuntimeId ?? runtimes.find(runtime => runtime.online)?.id ?? "",
-    model: agent?.model ?? "",
+    model: agent?.model ?? draft?.model ?? "",
     thinking: agent?.thinkingLevel ?? "",
     concurrency: String(agent?.maxConcurrency ?? 6),
     maxRunTokens: agent?.maxRunTokens != null ? String(agent.maxRunTokens) : "",
@@ -67,6 +70,7 @@ export function useAgentFields({ agent, draft, draftRuntimeId, runtimes }: {
     doomLoopProtection: agent?.doomLoopProtection ?? true,
     args: (agent?.customArgs ?? []).map((value, id) => ({ id, value })),
     envRows: (agent?.envVarKeys ?? []).map(key => ({ id: `existing:${key}`, key, existing: true })),
+    conversationStarters: [...(agent?.conversationStarters ?? draft?.conversationStarters ?? [])],
   }));
   const counter = useRef(values.args.length);
   const change: ChangeAgentFields = patch => setValues(current => ({ ...current, ...patch }));
@@ -84,7 +88,9 @@ export function agentInput(values: AgentFieldValues): { input: CreateAgentInput 
   const keys = envRows.map(row => row.key.trim());
   const newKeys = envRows.filter(row => !row.existing).map(row => row.key.trim());
   const reservedKey = newKeys.find(key => /^(BATON_|PI_|LD_|DYLD_)/u.test(key));
+  const starters = splitConversationStarters(values.conversationStarters);
   if (!name) return { error: t("agentNameRequired") };
+  if (starters.invalid) return { error: t("agentConversationStarterInvalid") };
   if (!Number.isInteger(maxConcurrency) || maxConcurrency < 1 || maxConcurrency > 50) return { error: t("agentConcurrencyInvalid") };
   if (maxRunTokens.invalid) return { error: t("agentMaxRunTokensInvalid") };
   if (maxRunCostUsd.invalid) return { error: t("agentMaxRunCostUsdInvalid") };
@@ -113,6 +119,7 @@ export function agentInput(values: AgentFieldValues): { input: CreateAgentInput 
     ...(thinkingLevel !== undefined && { thinkingLevel }),
     customArgs,
     ...(Object.keys(envVars).length > 0 && { envVars }),
+    ...(starters.complete.length > 0 && { conversationStarters: starters.complete }),
   } };
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { agentsQueryOptions, paths, useEnableChiefOfStaffMutation, type GenerateAgentDraft } from "@baton/core";
+import { agentsQueryOptions, paths, useEnableChiefOfStaffMutation, type AgentBuilderDraft } from "@baton/core";
 import {
   Avatar, Badge, BotIcon, Button, Callout, DataTable, EmptyState, SegmentedControl, StatusDot, TableBody, TableCell,
   TableHead, TableHeaderCell, TableRow,
@@ -16,6 +16,7 @@ import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { canManageAgents } from "../shared/agent-display";
 import { useAgentWorkload } from "../shared/agent-workload";
+import { useAgentBuilderStorage } from "./agent-builder-storage";
 import { AgentGuardrailBadges } from "./agent-fields";
 import { formatAgentRelativeTime } from "./agent-relative-time";
 import { CreateAgentWizard } from "./create-agent-wizard";
@@ -23,7 +24,9 @@ import { GenerateAgentDialog } from "./generate-agent-dialog";
 import { WorkforceHeader } from "./workforce-header";
 import { TeamShell } from "../shared/team-shell";
 
-type DialogState = { type: "generate" } | { type: "create"; draft?: GenerateAgentDraft; runtimeId?: string };
+type DialogState =
+  | { type: "generate" }
+  | { type: "create"; draft?: AgentBuilderDraft; runtimeId?: string; skillIds?: string[] };
 
 export function AgentsPage() {
   useLanguage();
@@ -36,6 +39,7 @@ export function AgentsPage() {
   const workloadByAgentId = useAgentWorkload();
   const [archived, setArchived] = useState(false);
   const [dialog, setDialog] = useState<DialogState>();
+  const builderStorage = useAgentBuilderStorage();
   const [mountedAt] = useState(() => Date.now());
   const generationHint = useId();
   const close = () => setDialog(undefined);
@@ -201,9 +205,12 @@ export function AgentsPage() {
         </DataTable>
       )}
       {canManage && dialog?.type === "generate" && <GenerateAgentDialog runtimes={onlineRuntimes} onClose={close}
-        onDraft={(draft, runtimeId) => setDialog({ type: "create", draft, runtimeId })} />}
+        onCreated={agent => { close(); push(paths.agent(workspace.slug, agent.id)); }}
+        onMoreSettings={({ draft, runtimeId, skillIds }) => setDialog({ type: "create", draft, runtimeId, skillIds })} />}
       {canManage && dialog?.type === "create" && <CreateAgentWizard runtimes={runtimes ?? []} draft={dialog.draft}
-        draftRuntimeId={dialog.runtimeId} onClose={close} onOpen={id => push(paths.agent(workspace.slug, id))} />}
+        draftRuntimeId={dialog.runtimeId} initialSkillIds={dialog.skillIds}
+        onCreated={dialog.draft ? builderStorage.clear : undefined}
+        onClose={close} onOpen={id => push(paths.agent(workspace.slug, id))} />}
       </section>
     </TeamShell>
   );

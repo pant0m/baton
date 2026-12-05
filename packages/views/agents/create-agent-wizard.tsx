@@ -1,8 +1,6 @@
-import {
-  cacheSavedAgent, refreshAgentSkills, skillsQueryOptions, type Agent, type GenerateAgentDraft, type Runtime,
-} from "@baton/core";
-import { Badge, Button, Callout, Checkbox, Dialog, DialogBody, DialogFooter, DialogForm } from "@baton/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { cacheSavedAgent, skillsQueryOptions, type Agent, type AgentBuilderDraft, type Runtime } from "@baton/core";
+import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm } from "@baton/ui";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { NewChatDialog } from "../chats/new-chat-dialog";
 import { errorMessage } from "../shared/error-message";
@@ -10,13 +8,14 @@ import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { RuntimeCLIBadge, RuntimeStatus } from "../shared/runtime-display";
-import { LoadFeedback } from "../shared/load-feedback";
+import {
+  AgentConversationStarterFields, AgentSkillChecklist, maxAgentConversationStarters,
+} from "./agent-draft-fields";
 import { AgentExecutionFields, AgentIdentityFields, agentInput, useAgentFields } from "./agent-fields";
-import { useSaveScope, type SaveScope } from "./agent-save";
+import { useBindAgentSkills, useSaveScope, type SkillBindingFailure } from "./agent-save";
 import { AssignIssueDialog } from "./assign-issue-dialog";
 
 type Step = "runtime" | "details" | "done";
-type BindingFailure = { skillId: string; message: string };
 
 const steps = [
   { key: "runtime", label: "agentStepRuntime" },
@@ -26,13 +25,16 @@ const steps = [
 
 /**
  * Creates an agent in three steps: runtime, identity and execution settings, then follow-up actions.
- * A generated draft starts on the details step with its runtime already chosen.
+ * A generated draft starts on the details step with its runtime already chosen. A builder hand-off passes
+ * its skill selection, which is kept as chosen instead of adding the workspace's default skills again.
  */
-export function CreateAgentWizard({ runtimes, draft, draftRuntimeId, onOpen, onClose }: {
+export function CreateAgentWizard({ runtimes, draft, draftRuntimeId, initialSkillIds, onOpen, onCreated, onClose }: {
   runtimes: readonly Runtime[];
-  draft?: GenerateAgentDraft;
+  draft?: AgentBuilderDraft;
   draftRuntimeId?: string;
+  initialSkillIds?: readonly string[];
   onOpen: (id: string) => void;
+  onCreated?: (agent: Agent) => void;
   onClose: () => void;
 }) {
   const api = useApi();
@@ -41,14 +43,14 @@ export function CreateAgentWizard({ runtimes, draft, draftRuntimeId, onOpen, onC
   const { values, change, nextId } = useAgentFields({ draft, draftRuntimeId, runtimes });
   const [step, setStep] = useState<Step>(draft ? "details" : "runtime");
   const [suggestions] = useState(() => [...new Set(draft?.suggestedSkillIds)]);
-  const suggestionSet = new Set(suggestions);
   const skills = useQuery(skillsQueryOptions(api, workspaceId));
   const workspaceSkills = skills.data?.skills;
   const [selected, setSelected] = useState<string[]>(() => {
+    if (initialSkillIds) return [...new Set(initialSkillIds)];
     const defaults = skills.data?.skills.filter(skill => skill.autoBind).map(skill => skill.id) ?? [];
     return [...new Set([...suggestions, ...defaults])];
   });
-  const initializedDefaults = useRef(Boolean(skills.data));
+  const initializedDefaults = useRef(Boolean(skills.data) || initialSkillIds !== undefined);
   useEffect(() => {
     if (!skills.data || initializedDefaults.current) return;
     initializedDefaults.current = true;
@@ -57,45 +59,23 @@ export function CreateAgentWizard({ runtimes, draft, draftRuntimeId, onOpen, onC
     setSelected(current => [...new Set([...current, ...defaultIds])]);
   }, [skills.data]);
   const skillName = (id: string) => workspaceSkills?.find(skill => skill.id === id)?.name ?? id;
-  const extraSuggestedIds = suggestions.filter(id => !workspaceSkills?.some(skill => skill.id === id));
   const hasWorkspaceSkills = Boolean(workspaceSkills && workspaceSkills.length > 0);
   const showSkillChecklist = hasWorkspaceSkills || suggestions.length > 0;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const [created, setCreated] = useState<Agent>();
-  const [bindingFailures, setBindingFailures] = useState<BindingFailure[]>([]);
+  const [bindingFailures, setBindingFailures] = useState<SkillBindingFailure[]>([]);
   const [followUp, setFollowUp] = useState<"chat" | "assign">();
   const { current, isCurrent } = useSaveScope(workspaceId);
-
-  const bindSkill = useMutation({
-    networkMode: "always",
-    mutationFn: ({ scope, id, skillId }: { scope: SaveScope; id: string; skillId: string }) =>
-      isCurrent(scope) ? api.bindAgentSkill(id, skillId, true) : Promise.resolve(undefined),
-    onSuccess: async (saved, { scope, id }) => {
-      if (!saved) return;
-      await refreshAgentSkills(client, scope.workspaceId, id);
-    },
-  });
-
-  async function bindSelected(scope: SaveScope, id: string, skillIds: readonly string[]) {
-    const failures: BindingFailure[] = [];
-    for (const skillId of skillIds) {
-      if (!isCurrent(scope)) return;
-      try {
-        await bindSkill.mutateAsync({ scope, id, skillId });
-      } catch (cause) {
-        failures.push({ skillId, message: errorMessage(cause) });
-      }
-    }
-    if (isCurrent(scope)) setBindingFailures(failures);
-  }
+  const bindSkills = useBindAgentSkills(isCurrent);
 
   async function retryBindings(id: string) {
     const scope = current();
     if (pending || !isCurrent(scope)) return;
     setPending(true);
     try {
-      await bindSelected(scope, id, bindingFailures.map(failure => failure.skillId));
+      const failures = await bindSkills(scope, id, bindingFailures.map(failure => failure.skillId));
+      if (failures) setBindingFailures(failures);
     } finally {
       if (isCurrent(scope)) setPending(false);
     }
@@ -136,7 +116,11 @@ export function CreateAgentWizard({ runtimes, draft, draftRuntimeId, onOpen, onC
       change({ envRows: [] });
       setCreated(saved);
       setStep("done");
-      if (selected.length > 0) await bindSelected(scope, saved.id, selected);
+      onCreated?.(saved);
+      if (selected.length > 0) {
+        const failures = await bindSkills(scope, saved.id, selected);
+        if (failures) setBindingFailures(failures);
+      }
     } catch (cause) {
       if (isCurrent(scope)) setError(errorMessage(cause));
     } finally {
@@ -198,40 +182,12 @@ export function CreateAgentWizard({ runtimes, draft, draftRuntimeId, onOpen, onC
             ? <RuntimeStep runtimes={runtimes} value={values.runtimeId} onChange={runtimeId => change({ runtimeId })} />
             : <fieldset disabled={pending} className="grid min-w-0 gap-4">
               <AgentIdentityFields values={values} change={change} />
+              <AgentConversationStarterFields starters={values.conversationStarters} max={maxAgentConversationStarters}
+                onChange={conversationStarters => change({ conversationStarters })} />
               <AgentExecutionFields values={values} change={change} nextId={nextId} workspaceId={workspaceId} runtimes={runtimes} />
               {showSkillChecklist && (
-                <fieldset className="grid gap-2 border-t border-divider pt-3">
-                  <legend className="pr-2 font-medium">{t(suggestions.length > 0 ? "agentSuggestedSkills" : "agentWizardSkills")}</legend>
-                  <LoadFeedback queries={[skills]} />
-                  {workspaceSkills?.map(skill => (
-                    <label key={skill.id} className="flex cursor-pointer items-start gap-2.5 rounded-control border border-divider bg-canvas p-2.5">
-                      <span className="mt-0.5 flex">
-                        <Checkbox checked={selected.includes(skill.id)} onChange={event => setSelected(current =>
-                          event.target.checked ? [...new Set([...current, skill.id])] : current.filter(item => item !== skill.id))} />
-                      </span>
-                      <span className="grid min-w-0 gap-0.5 wrap-anywhere">
-                        <span className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-medium text-ink">{skill.name}</span>
-                          {skill.autoBind && <Badge tone="info">{t("skillAutoBindBadge")}</Badge>}
-                          {suggestionSet.has(skill.id) && <Badge tone="accent">{t("agentSkillSuggestedBadge")}</Badge>}
-                        </span>
-                        {skill.description && <span className="text-caption text-muted">{skill.description}</span>}
-                      </span>
-                    </label>
-                  ))}
-                  {extraSuggestedIds.map(id => (
-                    <label key={id} className="flex cursor-pointer items-start gap-2.5 rounded-control border border-divider bg-canvas p-2.5">
-                      <span className="mt-0.5 flex">
-                        <Checkbox checked={selected.includes(id)} onChange={event => setSelected(current =>
-                          event.target.checked ? [...new Set([...current, id])] : current.filter(item => item !== id))} />
-                      </span>
-                      <span className="flex flex-wrap items-center gap-1.5 wrap-anywhere">
-                        <span className="font-medium text-ink">{skillName(id)}</span>
-                        <Badge tone="accent">{t("agentSkillSuggestedBadge")}</Badge>
-                      </span>
-                    </label>
-                  ))}
-                </fieldset>
+                <AgentSkillChecklist legend={t(suggestions.length > 0 ? "agentSuggestedSkills" : "agentWizardSkills")}
+                  skills={workspaceSkills} query={skills} suggestedIds={suggestions} selectedIds={selected} onChange={setSelected} />
               )}
             </fieldset>}
         </DialogBody>

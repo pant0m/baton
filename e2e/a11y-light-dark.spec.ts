@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { t } from "../packages/views/i18n";
 import { auditPageA11y, expectDualThemeA11y, setThemeMode } from "./support/a11y";
+import { withDaemon } from "./support/daemon";
 import { webUrl } from "./support/ports";
 import { openSettings } from "./support/settings";
 import { workspace, write } from "./support/work";
@@ -159,4 +160,29 @@ test("core workspace surfaces and modal dialogs pass light and dark accessibilit
   await expect(settings).toBeHidden();
 
   await setThemeMode(page, "light");
+});
+
+test("the agent builder dialog passes light and dark accessibility, contrast and split-screen checks", async ({ page, context }) => {
+  await context.route((url) => url.origin !== webUrl, (route) => route.abort());
+  const owner = await workspace(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  await withDaemon(page, owner.id, async () => {
+    await page.goto(`/${owner.slug}/agents`);
+    await page.getByRole("button", { name: t("agentGenerate"), exact: true }).click();
+    const builder = page.getByRole("dialog", { name: t("agentGenerate"), exact: true });
+    await expect(builder.getByRole("button", { name: t("agentBuilderRoleReviewer"), exact: true })).toBeVisible();
+    await expectDualThemeA11y(page, "Agent builder before the first message");
+
+    const composer = builder.getByLabel(t("agentGeneratePrompt"), { exact: true });
+    await composer.fill("A release reviewer that keeps the changelog current");
+    await composer.press("Enter");
+    await expect(builder.getByLabel(t("agentName"), { exact: true })).toHaveValue("Draft release reviewer");
+    await expectDualThemeA11y(page, "Agent builder with a draft (1280x800)");
+
+    await page.setViewportSize({ width: 900, height: 760 });
+    await expectDualThemeA11y(page, "Agent builder with a draft (900x760 split-screen)");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await setThemeMode(page, "light");
+  });
 });

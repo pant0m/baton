@@ -58,10 +58,13 @@ async function generateAgent(page: Page, slug: string) {
   await button(generation, "agentGenerateRevise").click();
   await expect(field(generation, "agentDescription")).toHaveValue("Review releases and check the notes");
   await expect(field(generation, "agentName")).toHaveValue(agentName);
-  await expect(generation.getByRole("list", { name: t("agentGenerateRequests"), exact: true }).getByRole("listitem")).toHaveCount(2);
+  // Two requests and two replies; the second reply saw the first exchange.
+  const conversation = generation.getByRole("list", { name: t("agentBuilderConversation"), exact: true });
+  await expect(conversation.getByRole("listitem")).toHaveCount(4);
+  await expect(conversation.getByText("Updated the draft after 2 earlier messages.", { exact: true })).toBeVisible();
   await expectDialogReachableAcrossViewports(page, generation,
     [field(generation, "agentGeneratePrompt"), button(generation, "agentGenerateRevise"), field(generation, "agentInstructions")]);
-  await button(generation, "agentUseDraft").click();
+  await button(generation, "agentBuilderMoreSettings").click();
   const draft = dialog(page, "agentReviewDraft");
   await expect(field(draft, "agentName")).toHaveValue(agentName);
   await expectDialogReachableAcrossViewports(page, draft, [field(draft, "agentName"), field(draft, "agentInstructions")]);

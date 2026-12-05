@@ -2,7 +2,7 @@ import { onlineManager } from "@tanstack/react-query";
 import { cliKindLabel, paths, setCurrentWorkspace, workKeys, type Workspace } from "@baton/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { IssuePeerAsksSection } from "../issues/issue-peer-asks-section";
 import { issue, project } from "../issues/issue-test-support";
@@ -41,6 +41,10 @@ const skill = {
 };
 const otherSkill = { ...skill, id: "other-skill", name: "Release notes" };
 const thirdSkill = { ...skill, id: "third-skill", name: "Style guide" };
+const builderKey = `baton:agent-builder:alice:${workspace.id}`;
+
+// The builder saves unfinished drafts in local storage; each test starts without one.
+afterEach(() => localStorage.clear());
 
 function mountAgents(children: ReactNode,
   respond?: (path: string, method: string, search: URLSearchParams) => Response | Promise<Response> | undefined,
@@ -95,7 +99,7 @@ async function generateDraft(prompt: string) {
   fill(t("agentGeneratePrompt"), prompt);
   click(t("agentGenerateDraft"));
   await waitFor(() => expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", generated.name));
-  click(t("agentUseDraft"));
+  click(t("agentBuilderMoreSettings"));
   await screen.findByRole("dialog", { name: t("agentReviewDraft") });
 }
 
@@ -285,31 +289,38 @@ test("generation revises the current draft with manual edits and continues into 
   await screen.findByText(runtime.machine_name);
   click(t("agentGenerate"));
   expect(screen.getByText(t("agentDraftEmpty"))).toBeTruthy();
-  expect(screen.getByRole("button", { name: t("agentUseDraft") })).toHaveProperty("disabled", true);
+  expect(screen.getByRole("button", { name: t("agentBuilderMoreSettings") })).toHaveProperty("disabled", true);
+  expect(screen.getByRole("button", { name: t("agentCreateSubmit") })).toHaveProperty("disabled", true);
   fill(t("agentGeneratePrompt"), "Review changes before release");
   click(t("agentGenerateDraft"));
   await waitFor(() => expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", generated.name));
-  const requests = within(screen.getByRole("list", { name: t("agentGenerateRequests") }));
-  expect(requests.getAllByRole("listitem").map(item => item.textContent)).toEqual(["Review changes before release"]);
+  // A daemon without replies gets a summary line instead.
+  const fallback = t("agentBuilderReplyFallback", { name: generated.name });
+  const conversation = within(screen.getByRole("list", { name: t("agentBuilderConversation") }));
+  expect(conversation.getAllByRole("listitem").map(item => item.textContent)).toEqual([
+    t("agentBuilderSpeakerYou") + "Review changes before release", t("agentBuilderSpeakerAssistant") + fallback,
+  ]);
   expect(screen.getByLabelText(t("agentGeneratePrompt"))).toHaveProperty("value", "");
   expect(screen.getByLabelText(t("agentDescription"))).toHaveProperty("value", generated.description);
-  expect(await screen.findByText(skill.name)).toBeTruthy();
+  const third = await screen.findByRole("checkbox", { name: new RegExp(thirdSkill.name, "u") });
+  expect(third).toHaveProperty("checked", true);
 
   fill(t("agentName"), "Hand edited");
-  fireEvent.click(screen.getByRole("button", { name: t("agentDraftSkillRemove", { name: thirdSkill.name }) }));
+  fireEvent.click(third);
   fill(t("agentGeneratePrompt"), "Be stricter");
   click(t("agentGenerateRevise"));
   await waitFor(() => expect(screen.getByLabelText(t("agentInstructions"))).toHaveProperty("value", revised.instructions));
   expect(writes[1]).toEqual({ path: generatePath, method: "POST", body: {
     runtime_id: runtime.id, prompt: "Be stricter", current_draft: {
       name: "Hand edited", description: generated.description, instructions: generated.instructions,
-      suggested_skill_ids: ["one-skill", "other-skill"],
+      suggested_skill_ids: ["one-skill", "other-skill"], model: "", visibility: "workspace", conversation_starters: [],
     },
+    history: [{ role: "user", text: "Review changes before release" }],
   } });
-  expect(requests.getAllByRole("listitem").map(item => item.textContent)).toEqual(["Review changes before release", "Be stricter"]);
-  expect(screen.queryByText(otherSkill.name)).toBeNull();
+  expect(conversation.getAllByRole("listitem")).toHaveLength(4);
+  expect(screen.getByRole("checkbox", { name: new RegExp(otherSkill.name, "u") })).toHaveProperty("checked", false);
 
-  click(t("agentUseDraft"));
+  click(t("agentBuilderMoreSettings"));
   await screen.findByRole("dialog", { name: t("agentReviewDraft") });
   expect(stepState()).toEqual([t("agentStepRuntime"), `${t("agentStepDetails")}*`, t("agentStepDone")]);
   expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", "Hand edited");
@@ -695,7 +706,7 @@ test("reviews a generated draft before saving and retries only failed skill bind
   fill(t("agentGeneratePrompt"), "Review changes before release");
   click(t("agentGenerateDraft"));
   await waitFor(() => expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", generated.name));
-  click(t("agentUseDraft"));
+  click(t("agentBuilderMoreSettings"));
   await screen.findByRole("dialog", { name: t("agentReviewDraft") });
   expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", generated.name);
   expect(screen.getByLabelText(t("agentDescription"))).toHaveProperty("value", generated.description);
@@ -725,7 +736,7 @@ test("reviews a generated draft before saving and retries only failed skill bind
     { path: agentsPath, method: "POST", body: {
       name: "Reviewed draft", description: generated.description, instructions: generated.instructions,
       runtime_id: runtime.id, model: "", thinking_level: "", max_concurrency: 6, custom_args: [],
-      auto_bind_defaults: false,
+      visibility: "workspace", auto_bind_defaults: false,
     } },
     ...[skill.id, otherSkill.id, otherSkill.id].map(id => ({ path: bindPath(id), method: "PUT", body: { enabled: true } })),
   ]);
@@ -1938,4 +1949,211 @@ test("agent detail page edits conversation starters and allows archiving Chief o
   expect(savedPayload).toEqual({
     conversation_starters: [{ label: "项目体检", prompt: "检查当前项目阻塞项" }],
   });
+});
+
+const releaseStarter = { label: "Release check", prompt: "Check the next release" };
+const notesStarter = { label: "Notes", prompt: "Draft the release notes" };
+const binding = (skillId: string) => Response.json({
+  workspace_id: workspace.id, agent_id: agent.id, skill_id: skillId, enabled: true, created_at: timestamp, updated_at: timestamp,
+});
+const starterRow = (number: number) =>
+  within(screen.getByRole("group", { name: t("agentConversationStarterNumber", { number }) }));
+
+test("the builder converses, keeps manual edits and creates the agent in one click", async () => {
+  const drafted = {
+    ...generated, reply: "Drafted a release reviewer.", model: "anthropic/haiku", visibility: "private",
+    suggested_skill_ids: ["one-skill"], conversation_starters: [releaseStarter],
+  };
+  // The server keeps the draft's model, visibility and starters when an older daemon leaves them out.
+  const revised = {
+    name: "Release reviewer", description: "Checks releases", instructions: "Check the notes strictly.",
+    suggested_skill_ids: ["one-skill", "other-skill", "third-skill"], model: "anthropic/haiku", visibility: "private",
+    conversation_starters: [releaseStarter, notesStarter],
+  };
+  const { writes, navigation } = mountAgents(<AgentsPage />, (path, method) => {
+    if (path === generatePath && method === "POST") {
+      return Response.json(writes.filter(write => write.path === generatePath).length === 1 ? drafted : revised);
+    }
+    if (path === "/api/skills") return Response.json({ skills: [skill, { ...otherSkill, auto_bind: true }, thirdSkill] });
+    if (path === modelsPath) return Response.json(models);
+    if (path === agentsPath && method === "POST") return Response.json({ ...agent, name: revised.name });
+    if (method === "PUT" && path.startsWith(`${agentPath}/skills/`)) return binding(path.split("/").at(-1)!);
+  });
+  await screen.findByText(runtime.machine_name);
+  click(t("agentGenerate"));
+  click(t("agentBuilderRoleReviewer"));
+  const composer = screen.getByLabelText(t("agentGeneratePrompt"));
+  expect(composer).toHaveProperty("value", t("agentBuilderRoleReviewerPrompt"));
+  fireEvent.keyDown(composer, { key: "Enter", shiftKey: true });
+  fireEvent.compositionStart(composer);
+  fireEvent.keyDown(composer, { key: "Enter" });
+  fireEvent.compositionEnd(composer);
+  fireEvent.keyDown(composer, { key: "Enter", keyCode: 229 });
+  expect(writes).toEqual([]);
+  fireEvent.keyDown(composer, { key: "Enter" });
+  await waitFor(() => expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", generated.name));
+  expect(writes).toEqual([{ path: generatePath, method: "POST", body: {
+    runtime_id: runtime.id, prompt: t("agentBuilderRoleReviewerPrompt"),
+  } }]);
+  const conversation = within(screen.getByRole("list", { name: t("agentBuilderConversation") }));
+  expect(conversation.getByText("Drafted a release reviewer.")).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: t("agentModel") })).toHaveProperty("value", "anthropic/haiku");
+  expect(screen.getByLabelText(t("agentVisibility"))).toHaveProperty("value", "private");
+  expect(starterRow(1).getByLabelText(t("agentConversationStarterLabel"))).toHaveProperty("value", releaseStarter.label);
+  const checkbox = (name: string) => screen.getByRole("checkbox", { name: new RegExp(name, "u") });
+  await waitFor(() => expect(checkbox(otherSkill.name)).toHaveProperty("checked", true));
+  expect(checkbox(skill.name)).toHaveProperty("checked", true);
+  expect(checkbox(thirdSkill.name)).toHaveProperty("checked", false);
+  expect(JSON.parse(localStorage.getItem(builderKey)!)).toMatchObject({ version: 1, session: { runtimeId: runtime.id } });
+
+  // Manual edits, including a starter still being written, survive the next message.
+  click(t("agentConversationStarterAdd"));
+  fireEvent.change(starterRow(2).getByLabelText(t("agentConversationStarterLabel")), { target: { value: notesStarter.label } });
+  fireEvent.change(starterRow(2).getByLabelText(t("agentConversationStarterPrompt")), { target: { value: notesStarter.prompt } });
+  click(t("agentConversationStarterAdd"));
+  fireEvent.change(starterRow(3).getByLabelText(t("agentConversationStarterLabel")), { target: { value: "Half written" } });
+  expect(screen.getByRole("button", { name: t("agentConversationStarterAdd") })).toHaveProperty("disabled", true);
+  fireEvent.click(checkbox(thirdSkill.name));
+  fill(t("agentGeneratePrompt"), "Also check release notes");
+  fireEvent.keyDown(composer, { key: "Enter" });
+  await waitFor(() => expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", revised.name));
+  expect(writes[1]).toEqual({ path: generatePath, method: "POST", body: {
+    runtime_id: runtime.id, prompt: "Also check release notes",
+    current_draft: {
+      name: generated.name, description: generated.description, instructions: generated.instructions,
+      suggested_skill_ids: ["one-skill", "other-skill", "third-skill"], model: "anthropic/haiku", visibility: "private",
+      conversation_starters: [releaseStarter, notesStarter],
+    },
+    history: [
+      { role: "user", text: t("agentBuilderRoleReviewerPrompt") },
+      { role: "assistant", text: "Drafted a release reviewer." },
+    ],
+  } });
+  expect(conversation.getByText(t("agentBuilderReplyFallback", { name: revised.name }))).toBeTruthy();
+  expect(starterRow(3).getByLabelText(t("agentConversationStarterLabel"))).toHaveProperty("value", "Half written");
+  expect(document.activeElement).toBe(composer);
+
+  click(t("agentCreateSubmit"));
+  expect(screen.getByRole("alert").textContent).toBe(t("agentConversationStarterInvalid"));
+  expect(writes).toHaveLength(2);
+  click(t("agentConversationStarterRemoveNumber", { number: 3 }));
+  click(t("agentCreateSubmit"));
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/acme-inc/agents/agent-1"));
+  expect(writes.slice(2)).toEqual([
+    { path: agentsPath, method: "POST", body: {
+      name: revised.name, description: revised.description, instructions: revised.instructions, runtime_id: runtime.id,
+      model: "anthropic/haiku", visibility: "private", conversation_starters: [releaseStarter, notesStarter],
+      auto_bind_defaults: false,
+    } },
+    ...[skill.id, otherSkill.id, thirdSkill.id].map(id => ({ path: `${agentPath}/skills/${id}`, method: "PUT", body: { enabled: true } })),
+  ]);
+  expect(localStorage.getItem(builderKey)).toBeNull();
+  expect(screen.queryByRole("dialog", { name: t("agentGenerate") })).toBeNull();
+});
+
+test("the builder keeps an unfinished draft until it is resumed, replaced or discarded", async () => {
+  const { writes } = mountAgents(<AgentsPage />, (path, method) => {
+    if (path === generatePath && method === "POST") return Response.json({ ...generated, reply: "Drafted it." });
+  });
+  const offered = () => screen.queryByRole("button", { name: t("agentBuilderResume") });
+  await screen.findByText(runtime.machine_name);
+  click(t("agentGenerate"));
+  expect(offered()).toBeNull();
+  fill(t("agentGeneratePrompt"), "Review changes");
+  click(t("agentGenerateDraft"));
+  await waitFor(() => expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", generated.name));
+  fill(t("agentName"), "Kept name");
+  click(t("cancel"));
+
+  click(t("agentGenerate"));
+  expect(screen.getByText(t("agentDraftEmpty"))).toBeTruthy();
+  expect(screen.getByText(/Kept name/u)).toBeTruthy();
+  click(t("agentBuilderResume"));
+  expect(offered()).toBeNull();
+  expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", "Kept name");
+  fill(t("agentGeneratePrompt"), "Make it stricter");
+  click(t("agentGenerateRevise"));
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[1]?.body).toMatchObject({
+    prompt: "Make it stricter",
+    current_draft: { name: "Kept name" },
+    history: [{ role: "user", text: "Review changes" }, { role: "assistant", text: "Drafted it." }],
+  });
+  await waitFor(() => expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", generated.name));
+  click(t("cancel"));
+
+  // A new conversation replaces the saved one once its first draft arrives.
+  click(t("agentGenerate"));
+  expect(offered()).toBeTruthy();
+  fill(t("agentGeneratePrompt"), "Another agent");
+  click(t("agentGenerateDraft"));
+  await waitFor(() => expect(offered()).toBeNull());
+  expect(JSON.parse(localStorage.getItem(builderKey)!).session.turns[0]).toEqual({ role: "user", text: "Another agent" });
+  click(t("cancel"));
+
+  click(t("agentGenerate"));
+  click(t("agentBuilderDiscard"));
+  expect(offered()).toBeNull();
+  expect(localStorage.getItem(builderKey)).toBeNull();
+  click(t("cancel"));
+  click(t("agentGenerate"));
+  expect(offered()).toBeNull();
+});
+
+test("more settings hands the whole draft to the wizard, which clears the saved draft once created", async () => {
+  const drafted = {
+    ...generated, model: "anthropic/opus", visibility: "private", suggested_skill_ids: ["one-skill"],
+    conversation_starters: [releaseStarter],
+  };
+  const { writes } = mountAgents(<AgentsPage />, (path, method) => {
+    if (path === generatePath && method === "POST") return Response.json(drafted);
+    if (path === modelsPath) return Response.json(models);
+    if (path === agentsPath && method === "POST") return Response.json(agent);
+    if (method === "PUT" && path.startsWith(`${agentPath}/skills/`)) return binding(path.split("/").at(-1)!);
+  });
+  await generateDraft("Review releases");
+  expect(screen.getByRole("combobox", { name: t("agentModel") })).toHaveProperty("value", "anthropic/opus");
+  expect(screen.getByLabelText(t("agentVisibility"))).toHaveProperty("value", "private");
+  expect(starterRow(1).getByLabelText(t("agentConversationStarterPrompt"))).toHaveProperty("value", releaseStarter.prompt);
+  expect(await screen.findByRole("checkbox", { name: new RegExp(skill.name, "u") })).toHaveProperty("checked", true);
+  expect(screen.getByRole("checkbox", { name: new RegExp(otherSkill.name, "u") })).toHaveProperty("checked", false);
+  expect(localStorage.getItem(builderKey)).not.toBeNull();
+
+  click(t("agentCreateSubmit"));
+  await screen.findByRole("dialog", { name: t("agentCreated") });
+  expect(writes.slice(1)).toEqual([
+    { path: agentsPath, method: "POST", body: {
+      name: generated.name, description: generated.description, instructions: generated.instructions, runtime_id: runtime.id,
+      model: "anthropic/opus", visibility: "private", thinking_level: "", max_concurrency: 6, custom_args: [],
+      conversation_starters: [releaseStarter], auto_bind_defaults: false,
+    } },
+    { path: `${agentPath}/skills/${skill.id}`, method: "PUT", body: { enabled: true } },
+  ]);
+  expect(localStorage.getItem(builderKey)).toBeNull();
+});
+
+test("one-click creation shows failed skill bindings and retries them", async () => {
+  let attempts = 0;
+  const { writes, navigation } = mountAgents(<AgentsPage />, (path, method) => {
+    if (path === generatePath && method === "POST") return Response.json({ ...generated, suggested_skill_ids: ["one-skill", "other-skill"] });
+    if (path === agentsPath && method === "POST") return Response.json(agent);
+    if (method === "PUT" && path === `${agentPath}/skills/${otherSkill.id}` && attempts++ === 0) return failure("not_found", 404);
+    if (method === "PUT" && path.startsWith(`${agentPath}/skills/`)) return binding(path.split("/").at(-1)!);
+  });
+  await screen.findByText(runtime.machine_name);
+  click(t("agentGenerate"));
+  fill(t("agentGeneratePrompt"), "Review changes");
+  click(t("agentGenerateDraft"));
+  await waitFor(() => expect(screen.getByLabelText(t("agentName"))).toHaveProperty("value", generated.name));
+  click(t("agentCreateSubmit"));
+  const done = within(await screen.findByRole("dialog", { name: t("agentCreated") }));
+  expect(done.getByText(t("agentBindingFailure", { name: otherSkill.name, message: t("errorNotFound") }))).toBeTruthy();
+  expect(navigation.push).not.toHaveBeenCalled();
+  fireEvent.click(done.getByRole("button", { name: t("agentRetryBindings") }));
+  await waitFor(() => expect(screen.queryByText(t("agentBindingsFailed"))).toBeNull());
+  fireEvent.click(done.getByRole("button", { name: t("agentOpenCreated") }));
+  expect(navigation.push).toHaveBeenCalledWith("/acme-inc/agents/agent-1");
+  expect(writes.map(write => write.path)).toEqual([
+    generatePath, agentsPath, `${agentPath}/skills/${skill.id}`, `${agentPath}/skills/${otherSkill.id}`, `${agentPath}/skills/${otherSkill.id}`,
+  ]);
 });
