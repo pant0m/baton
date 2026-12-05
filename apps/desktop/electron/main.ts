@@ -619,8 +619,8 @@ if (!singleInstance) {
     activeRunCount: () => (config.daemonEnabled ? supervisor?.getActiveRunCount() ?? 0 : 0),
     confirmStopRuns: async (activeRuns) => {
       const options = activeRunsQuitDialog(resolveQuitDialogLocale(app.getPreferredSystemLanguages()), activeRuns);
-      // A sheet on a hidden window would be invisible, so a quit from the tray gets a standalone dialog.
-      const parent = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? mainWindow : null;
+      // A sheet on a hidden or minimized window would go unseen, so a quit from the tray gets a standalone dialog.
+      const parent = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized() ? mainWindow : null;
       const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
       return response === STOP_RUNS_RESPONSE;
     },
