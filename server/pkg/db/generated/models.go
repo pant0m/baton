@@ -32,29 +32,30 @@ type AccountDeletionCode struct {
 }
 
 type Agent struct {
-	ID                   uuid.UUID          `json:"id"`
-	WorkspaceID          uuid.UUID          `json:"workspace_id"`
-	RuntimeID            pgtype.UUID        `json:"runtime_id"`
-	Name                 string             `json:"name"`
-	Description          string             `json:"description"`
-	Instructions         string             `json:"instructions"`
-	Model                string             `json:"model"`
-	ThinkingLevel        string             `json:"thinking_level"`
-	EnvVars              []byte             `json:"env_vars"`
-	CustomArgs           []byte             `json:"custom_args"`
-	MaxConcurrency       int32              `json:"max_concurrency"`
-	ArchivedAt           pgtype.Timestamptz `json:"archived_at"`
-	CreatedBy            uuid.UUID          `json:"created_by"`
-	CreatedAt            time.Time          `json:"created_at"`
-	UpdatedAt            time.Time          `json:"updated_at"`
-	MaxRunTokens         pgtype.Int8        `json:"max_run_tokens"`
-	MaxRunCostUsd        pgtype.Float8      `json:"max_run_cost_usd"`
-	DoomLoopProtection   bool               `json:"doom_loop_protection"`
-	IsChiefOfStaff       bool               `json:"is_chief_of_staff"`
-	Avatar               string             `json:"avatar"`
-	FallbackRoutes       []byte             `json:"fallback_routes"`
-	Visibility           string             `json:"visibility"`
-	ConversationStarters []byte             `json:"conversation_starters"`
+	ID                    uuid.UUID          `json:"id"`
+	WorkspaceID           uuid.UUID          `json:"workspace_id"`
+	RuntimeID             pgtype.UUID        `json:"runtime_id"`
+	Name                  string             `json:"name"`
+	Description           string             `json:"description"`
+	Instructions          string             `json:"instructions"`
+	Model                 string             `json:"model"`
+	ThinkingLevel         string             `json:"thinking_level"`
+	EnvVars               []byte             `json:"env_vars"`
+	CustomArgs            []byte             `json:"custom_args"`
+	MaxConcurrency        int32              `json:"max_concurrency"`
+	ArchivedAt            pgtype.Timestamptz `json:"archived_at"`
+	CreatedBy             uuid.UUID          `json:"created_by"`
+	CreatedAt             time.Time          `json:"created_at"`
+	UpdatedAt             time.Time          `json:"updated_at"`
+	MaxRunTokens          pgtype.Int8        `json:"max_run_tokens"`
+	MaxRunCostUsd         pgtype.Float8      `json:"max_run_cost_usd"`
+	DoomLoopProtection    bool               `json:"doom_loop_protection"`
+	IsChiefOfStaff        bool               `json:"is_chief_of_staff"`
+	Avatar                string             `json:"avatar"`
+	FallbackRoutes        []byte             `json:"fallback_routes"`
+	Visibility            string             `json:"visibility"`
+	ConversationStarters  []byte             `json:"conversation_starters"`
+	ToolDetailsVisibility string             `json:"tool_details_visibility"`
 }
 
 type AgentChatSession struct {
@@ -1058,6 +1059,8 @@ type Run struct {
 	WakeupID                 pgtype.UUID        `json:"wakeup_id"`
 	SilentCheckinAt          pgtype.Timestamptz `json:"silent_checkin_at"`
 	SilentCheckinNote        string             `json:"silent_checkin_note"`
+	TranscriptPurgedAt       pgtype.Timestamptz `json:"transcript_purged_at"`
+	TranscriptPurgedBy       pgtype.UUID        `json:"transcript_purged_by"`
 }
 
 type RunDiff struct {

@@ -31,15 +31,17 @@ FOR UPDATE;
 INSERT INTO agents (
     workspace_id, runtime_id, name, description, avatar, instructions, model, thinking_level,
     env_vars, custom_args, max_concurrency, max_run_tokens, max_run_cost_usd,
-    doom_loop_protection, created_by, created_at, updated_at, visibility, conversation_starters
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16, $17, $18)
+    doom_loop_protection, created_by, created_at, updated_at, visibility, conversation_starters,
+    tool_details_visibility
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16, $17, $18, $19)
 RETURNING *;
 
 -- name: UpdateAgent :one
 UPDATE agents SET runtime_id = $3, name = $4, description = $5, avatar = $6, instructions = $7,
     model = $8, thinking_level = $9, env_vars = $10, custom_args = $11,
     max_concurrency = $12, max_run_tokens = $13, max_run_cost_usd = $14,
-    doom_loop_protection = $15, updated_at = $16, visibility = $17, conversation_starters = $18
+    doom_loop_protection = $15, updated_at = $16, visibility = $17, conversation_starters = $18,
+    tool_details_visibility = $19
 WHERE workspace_id = $1 AND id = $2
 RETURNING *;
 

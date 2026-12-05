@@ -65,6 +65,8 @@ type runResponse struct {
 	IssueTitle              string     `json:"issue_title,omitempty"`
 	SilentCheckinAt         *time.Time `json:"silent_checkin_at,omitempty"`
 	SilentCheckinNote       string     `json:"silent_checkin_note,omitempty"`
+	TranscriptPurgedAt      *time.Time `json:"transcript_purged_at"`
+	TranscriptPurgedBy      *uuid.UUID `json:"transcript_purged_by"`
 }
 
 func toRunSummaryResponse(row db.Run) runSummaryResponse {
@@ -96,6 +98,8 @@ func toRunResponse(row db.Run) runResponse {
 		EffectiveModel:          row.EffectiveModel,
 		SilentCheckinAt:         pgconv.PtrTimestamptz(row.SilentCheckinAt),
 		SilentCheckinNote:       row.SilentCheckinNote,
+		TranscriptPurgedAt:      pgconv.PtrTimestamptz(row.TranscriptPurgedAt),
+		TranscriptPurgedBy:      pgconv.PtrUUID(row.TranscriptPurgedBy),
 	}
 }
 
@@ -230,6 +234,7 @@ func (h *Handler) writeRunError(w http.ResponseWriter, action string, err error)
 		serviceError{service.ErrRunNotActive, http.StatusConflict, "run_not_active", service.ErrRunNotActive.Error()},
 		conflictError(service.ErrEventSequenceConflict, "event_sequence_conflict"),
 		serviceError{service.ErrRunAlreadyFinished, http.StatusConflict, "run_already_finished", service.ErrRunAlreadyFinished.Error()},
+		serviceError{service.ErrRunStillActive, http.StatusConflict, "run_active", service.ErrRunStillActive.Error()},
 		serviceError{service.ErrRunSkillNotFound, http.StatusNotFound, "skill_not_found", service.ErrRunSkillNotFound.Error()},
 		serviceError{service.ErrRunSkillHashMismatch, http.StatusConflict, "skill_hash_mismatch", service.ErrRunSkillHashMismatch.Error()},
 	)
@@ -367,6 +372,20 @@ func (h *Handler) exportRun(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(exported.Body)
+}
+
+func (h *Handler) purgeRunTranscript(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
+	if !ok {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	out, err := h.runs.PurgeTranscript(r.Context(), ws.ID, member.UserID, id)
+	if err != nil {
+		h.writeRunError(w, "purge run transcript", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) cancelRun(w http.ResponseWriter, r *http.Request) {

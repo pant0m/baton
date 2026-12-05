@@ -57,6 +57,8 @@ export interface NormalizedTool extends Normalized<"tool"> {
   isError: boolean;
   partial: boolean;
   truncated: boolean;
+  /** The server withheld the call's inputs and outputs from this reader under the agent's privacy setting. */
+  redacted: boolean;
   durationMs?: number;
 }
 
@@ -147,6 +149,7 @@ function tool(event: RunEvent, phase: ToolPhase, payload: RunEventPayloadObject 
     isError: payload?.isError === true,
     partial: payload?.partial === true,
     truncated: payload?.truncated === true,
+    redacted: payload?.redacted === true,
     ...(durationMs === undefined ? {} : { durationMs }),
   };
 }
@@ -198,6 +201,7 @@ interface ToolState {
   durationMs?: number;
   isError: boolean;
   truncated: boolean;
+  redacted: boolean;
 }
 
 /** Folds one tool event into its card. A late start or update fills gaps but never reopens a finished call. */
@@ -212,6 +216,7 @@ function applyTool(state: ToolState, update: NormalizedTool) {
     if (update.durationMs !== undefined) state.durationMs = update.durationMs;
   }
   state.truncated ||= update.truncated;
+  state.redacted ||= update.redacted;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -319,7 +324,7 @@ export function assembleRunLog(events: readonly RunEvent[]): LogStep[] {
     if (normalized.kind === "tool" && normalized.callId !== undefined) {
       let step = tools.get(normalized.callId);
       if (!step) {
-        step = { kind: "tool", seq: event.seq, observedAt: event.createdAt, isError: false, truncated: false };
+        step = { kind: "tool", seq: event.seq, observedAt: event.createdAt, isError: false, truncated: false, redacted: false };
         tools.set(normalized.callId, step);
         entries.push(step);
       }
@@ -431,7 +436,7 @@ export function reconstructChatStream(
         const id = normalized.callId ?? `tool-${event.seq}`;
         let card = toolMap.get(id);
         if (!card) {
-          card = { id, seq: event.seq, isError: false, truncated: false };
+          card = { id, seq: event.seq, isError: false, truncated: false, redacted: false };
           toolMap.set(id, card);
           tools.push(card);
         }

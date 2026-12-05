@@ -69,7 +69,9 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { RuntimeStatus, runtimeStatusLabel, useRuntimes } from "../shared/runtime-display";
 import { WeixinConnectDialog } from "../shared/weixin-connect-dialog";
 import { isLocalSkillMatchingCli, LocalSkillSourceBadge } from "../skills/local-skill-source";
-import { AgentVisibilityField, agentInput, useAgentFields, type AgentFieldValues, type ChangeAgentFields } from "./agent-fields";
+import {
+  AgentToolDetailsVisibilityField, AgentVisibilityField, agentInput, useAgentFields, type AgentFieldValues, type ChangeAgentFields,
+} from "./agent-fields";
 import { useAuth } from "../platform/auth-context";
 import { AgentModelField } from "./agent-model-field";
 import { useSaveScope } from "./agent-save";
@@ -317,6 +319,7 @@ export function AgentSettingsDialog({
 
   const dirtyGeneral = values.name !== savedBaseline.name
     || values.visibility !== savedBaseline.visibility
+    || values.toolDetailsVisibility !== savedBaseline.toolDetailsVisibility
     || values.avatar !== savedBaseline.avatar
     || values.description !== savedBaseline.description
     || values.instructions !== savedBaseline.instructions
@@ -392,6 +395,8 @@ export function AgentSettingsDialog({
       const saved = await api.updateAgent(agent.id, {
         name: input.name === agent.name ? undefined : input.name,
         visibility: input.visibility === agent.visibility ? undefined : input.visibility,
+        toolDetailsVisibility: values.toolDetailsVisibility === agent.toolDetailsVisibility || values.toolDetailsVisibility === "unknown"
+          ? undefined : values.toolDetailsVisibility,
         avatar: values.avatar === agent.avatar ? undefined : values.avatar,
         description: input.description === agent.description ? undefined : input.description,
         instructions: input.instructions === agent.instructions ? undefined : input.instructions,
@@ -411,6 +416,7 @@ export function AgentSettingsDialog({
       change({
         name: saved.name,
         visibility: saved.visibility,
+        toolDetailsVisibility: saved.toolDetailsVisibility,
         avatar: saved.avatar,
         description: saved.description,
         instructions: saved.instructions,
@@ -693,6 +699,7 @@ function GeneralSettingsSection({
         )}
       </Field>
       <AgentVisibilityField value={values.visibility} change={change} disabled={agent.isChiefOfStaff || agent.createdBy !== me.user.id} />
+      <AgentToolDetailsVisibilityField value={values.toolDetailsVisibility} change={change} />
       <Field label={t("agentDescription")}>
         {control => (
           <Textarea

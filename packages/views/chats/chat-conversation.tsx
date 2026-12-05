@@ -930,7 +930,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
         <RunLogModal
           runId={inspectedRun.runId}
           chatId={chat.id}
-          runSummary={inspectedRun.runSummary ?? runSummaryById.get(inspectedRun.runId)}
+          runSummary={runSummaryById.get(inspectedRun.runId) ?? inspectedRun.runSummary}
           initialRun={inspectedRun.initialRun}
           agentId={inspectedRun.agentId ?? chat.agentId}
           onClose={() => setInspectedRun(null)}

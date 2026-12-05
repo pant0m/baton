@@ -261,6 +261,8 @@ export const RunSchema = z.object({
   total_tokens: z.number().int().nonnegative().nullish(),
   issue_identifier: z.string().nullish(),
   issue_title: z.string().nullish(),
+  transcript_purged_at: timestamp.nullish(),
+  transcript_purged_by: z.string().nullish(),
   last_heartbeat_at: timestamp.nullable(),
   created_at: timestamp,
   updated_at: timestamp,
@@ -303,6 +305,8 @@ export const RunSchema = z.object({
   ...(row.total_tokens != null ? { totalTokens: row.total_tokens } : {}),
   ...(row.issue_identifier ? { issueIdentifier: row.issue_identifier } : {}),
   ...(row.issue_title ? { issueTitle: row.issue_title } : {}),
+  transcriptPurgedAt: row.transcript_purged_at ?? null,
+  transcriptPurgedBy: row.transcript_purged_by ?? null,
   lastHeartbeatAt: row.last_heartbeat_at,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
@@ -431,6 +435,16 @@ export const RunEventPageSchema = z.object({
   next_after_seq: sequence,
 }).transform(({ events, has_more, next_after_seq }) => ({
   events, hasMore: has_more, nextAfterSeq: next_after_seq,
+}));
+
+export const RunTranscriptPurgeSchema = z.object({
+  transcript_purged_at: timestamp,
+  transcript_purged_by: z.string(),
+  events_deleted: z.int().nonnegative(),
+}).transform(row => ({
+  transcriptPurgedAt: row.transcript_purged_at,
+  transcriptPurgedBy: row.transcript_purged_by,
+  eventsDeleted: row.events_deleted,
 }));
 
 export const RunUsageEntrySchema = z.object({
@@ -569,6 +583,7 @@ export type FallbackRunInputResult = z.infer<typeof FallbackRunInputResultSchema
 export type RunList = z.infer<typeof RunListSchema>;
 export type RunEvent = z.infer<typeof RunEventSchema>;
 export type RunEventPage = z.infer<typeof RunEventPageSchema>;
+export type RunTranscriptPurge = z.infer<typeof RunTranscriptPurgeSchema>;
 export type RunUsageEntry = z.infer<typeof RunUsageEntrySchema>;
 export type RunUsageList = z.infer<typeof RunUsageListSchema>;
 export type RunCompareToolDiffOp = z.infer<typeof RunCompareToolDiffOpSchema>;

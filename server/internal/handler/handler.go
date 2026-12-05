@@ -629,6 +629,8 @@ func (h *Handler) Routes() http.Handler {
 			h.issueEnvironmentRoutes(actor, scoped)
 			h.peerAskAndCheckpointRoutes(actor, scoped)
 			writes.Delete("/api/runtimes/{id}", h.deleteRuntime)
+			// Owners and admins only; run tokens get 403.
+			writes.Post("/api/runs/{id}/purge-transcript", h.purgeRunTranscript)
 			writes.Post("/api/workflows", h.createWorkflow)
 			writes.Put("/api/workflows/{id}", h.updateWorkflow)
 			writes.Post("/api/workflows/{id}/default", h.setDefaultWorkflow)

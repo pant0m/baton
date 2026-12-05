@@ -71,6 +71,10 @@ type ToolEventPayload struct {
 	Partial    bool            `json:"partial,omitempty"`
 	Truncated  bool            `json:"truncated,omitempty"`
 	DurationMs *int64          `json:"durationMs,omitempty"`
+	// Redacted is set only by the server, on a read of a run whose agent
+	// withholds tool inputs and outputs from this reader; Args and Result are
+	// then absent. Adapters never set it and it is never stored.
+	Redacted bool `json:"redacted,omitempty"`
 }
 
 // StatusPayload reports an engine lifecycle change.

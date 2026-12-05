@@ -25,6 +25,7 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 		FallbackRoutes          json.RawMessage `json:"fallback_routes"`
 		ConversationStartersRaw json.RawMessage `json:"conversation_starters"`
 		Visibility              json.RawMessage `json:"visibility"`
+		ToolDetailsVisibility   json.RawMessage `json:"tool_details_visibility"`
 		EnvVarsRaw         json.RawMessage `json:"env_vars"`
 		CustomArgsRaw      json.RawMessage `json:"custom_args"`
 	}
@@ -134,6 +135,14 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 			return service.AgentInput{}, false
 		}
 		in.AgentInput.Visibility = visibility
+	}
+	if in.ToolDetailsVisibility != nil {
+		var visibility *string
+		if err := json.Unmarshal(in.ToolDetailsVisibility, &visibility); err != nil || visibility == nil {
+			writeValidationError(w, "tool_details_visibility", "expected everyone or restricted")
+			return service.AgentInput{}, false
+		}
+		in.AgentInput.ToolDetailsVisibility = visibility
 	}
 	if _, run := middleware.RunPrincipalFrom(r.Context()); run && (in.EnvVarsRaw != nil || in.CustomArgsRaw != nil) {
 		writeError(w, http.StatusForbidden, "forbidden", "run tokens cannot set env_vars or custom_args")

@@ -15,6 +15,7 @@ const maxArgs = 32;
 export type AgentFieldValues = {
   name: string;
   visibility?: Agent["visibility"];
+  toolDetailsVisibility: Agent["toolDetailsVisibility"];
   avatar: string;
   description: string;
   instructions: string;
@@ -56,6 +57,7 @@ export function useAgentFields({ agent, draft, draftRuntimeId, runtimes }: {
   const [values, setValues] = useState<AgentFieldValues>(() => ({
     name: agent?.name ?? draft?.name ?? "",
     visibility: agent?.visibility ?? draft?.visibility,
+    toolDetailsVisibility: agent?.toolDetailsVisibility ?? "everyone",
     avatar: agent?.avatar ?? "",
     description: agent?.description ?? draft?.description ?? "",
     instructions: agent?.instructions ?? draft?.instructions ?? "",
@@ -107,6 +109,7 @@ export function agentInput(values: AgentFieldValues): { input: CreateAgentInput 
   return { input: {
     name,
     ...(values.visibility && values.visibility !== "unknown" && { visibility: values.visibility }),
+    ...(values.toolDetailsVisibility === "restricted" && { toolDetailsVisibility: values.toolDetailsVisibility }),
     ...(values.avatar !== "" && { avatar: values.avatar }),
     description: values.description,
     instructions: values.instructions,
@@ -178,6 +181,7 @@ export function AgentIdentityFields({
       {control => <Input {...control} autoFocus required value={values.name} onChange={event => change({ name: event.target.value })} />}
     </Field>
     <AgentVisibilityField value={values.visibility} change={change} disabled={isChiefOfStaff || visibilityLocked} />
+    <AgentToolDetailsVisibilityField value={values.toolDetailsVisibility} change={change} />
     <Field label={t("agentDescription")}>
       {control => <Textarea {...control} value={values.description} onChange={event => change({ description: event.target.value })} />}
     </Field>
@@ -199,6 +203,20 @@ export function AgentVisibilityField({ value, change, disabled }: {
       {value === "unknown" && <option value="unknown" disabled>{t("agentVisibilityUnknown")}</option>}
       <option value="workspace">{t("agentVisibilityWorkspace")}</option>
       <option value="private">{t("agentVisibilityPrivate")}</option>
+    </Select>}
+  </Field>;
+}
+
+export function AgentToolDetailsVisibilityField({ value, change }: {
+  value: AgentFieldValues["toolDetailsVisibility"];
+  change: ChangeAgentFields;
+}) {
+  return <Field label={t("agentToolDetailsVisibility")} hint={t("agentToolDetailsHint")}>
+    {control => <Select {...control} value={value}
+      onChange={event => change({ toolDetailsVisibility: event.target.value === "restricted" ? "restricted" : "everyone" })}>
+      {value === "unknown" && <option value="unknown" disabled>{t("agentVisibilityUnknown")}</option>}
+      <option value="everyone">{t("agentToolDetailsEveryone")}</option>
+      <option value="restricted">{t("agentToolDetailsRestricted")}</option>
     </Select>}
   </Field>;
 }

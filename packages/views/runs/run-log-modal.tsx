@@ -53,6 +53,7 @@ import {
   RunStatusBadge,
   runTriggerLabel,
 } from "./run-display";
+import { RunPurgeTranscriptButton, RunTranscriptPurgedNotice } from "./run-transcript-purge";
 
 type ModalFilter = "all" | "tool" | "thinking" | "text" | "status_error";
 type StepCategory = "tool" | "thinking" | "text" | "status" | "error" | "other";
@@ -510,6 +511,7 @@ function StepDetailPanel({ step }: { step: LogStep }) {
     const resultText = step.result !== undefined ? describeRunEventPayload(step.result) : undefined;
     return (
       <div className="grid gap-3 border-t border-divider bg-canvas/80 px-4 py-3">
+        {step.redacted && <p className="text-caption text-muted">{t("runToolDetailsHidden")}</p>}
         {step.truncated && <p className="text-caption text-muted">{t("runToolTruncated")}</p>}
         {argsText !== undefined && (
           <div className="grid gap-1.5">
@@ -549,7 +551,7 @@ function StepDetailPanel({ step }: { step: LogStep }) {
             </pre>
           </div>
         )}
-        {argsText === undefined && resultText === undefined && (
+        {argsText === undefined && resultText === undefined && !step.redacted && (
           <p className="text-caption text-muted">{t("runLogNoDetail")}</p>
         )}
       </div>
@@ -663,6 +665,7 @@ export function RunLogModal({
   const resolvedAgentName = effectiveAgentId ? agentName(effectiveAgentId, agentsQuery.data?.agents) : "";
   const timeWindow = formatRunTimeWindow(effectiveStartedAt, effectiveFinishedAt, effectiveCreatedAt);
   const failureText = run ? (runFailureMessage(run.failureMessage) || runFailureKind(run.failureKind)) : "";
+  const transcriptPurgedAt = run?.transcriptPurgedAt ?? runSummary?.transcriptPurgedAt ?? null;
 
   const usageSummary = useMemo(() => {
     const rows = usageQuery.data?.usage ?? [];
@@ -823,6 +826,7 @@ export function RunLogModal({
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
+              <RunPurgeTranscriptButton runId={runId} chatId={chatId} status={effectiveStatus} purgedAt={transcriptPurgedAt} />
               {!chatId && (
                 <NavigationLink
                   href={paths.run(slug, runId)}
@@ -868,6 +872,7 @@ export function RunLogModal({
 
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden px-5 py-4">
           <LoadFeedback queries={chatId ? [eventsQuery] : [detailQuery, eventsQuery]} />
+          <RunTranscriptPurgedNotice purgedAt={transcriptPurgedAt} />
 
           {failureText && (
             <Callout tone="warning" role="alert">

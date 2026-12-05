@@ -29,6 +29,14 @@ const baseAgent = {
   updated_at: now,
 };
 
+test("tool call details default to everyone, keep unknown settings visible, and send explicit changes", () => {
+  expect(AgentSchema.parse(baseAgent).toolDetailsVisibility).toBe("everyone");
+  expect(AgentSchema.parse({ ...baseAgent, tool_details_visibility: "restricted" }).toolDetailsVisibility).toBe("restricted");
+  expect(AgentSchema.parse({ ...baseAgent, tool_details_visibility: "creator_only" }).toolDetailsVisibility).toBe("unknown");
+  expect(agentBody({ toolDetailsVisibility: "restricted" }).tool_details_visibility).toBe("restricted");
+  expect(JSON.parse(JSON.stringify(agentBody({ name: "Renamed" })))).not.toHaveProperty("tool_details_visibility");
+});
+
 test("agent visibility defaults to workspace and sends explicit private settings", () => {
   expect(AgentSchema.parse(baseAgent).visibility).toBe("workspace");
   expect(AgentSchema.parse({ ...baseAgent, visibility: "private" }).visibility).toBe("private");

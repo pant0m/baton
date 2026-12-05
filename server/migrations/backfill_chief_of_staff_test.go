@@ -4,12 +4,19 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/migrations"
 	"baton/server/internal/service"
 	"baton/server/internal/testutil"
-	db "baton/server/pkg/db/generated"
 )
+
+type backfilledChief struct {
+	ID, CreatedBy                 uuid.UUID
+	Name, Description, Visibility string
+	RuntimeID                     pgtype.UUID
+	ArchivedAt                    pgtype.Timestamptz
+}
 
 func TestBackfillChiefOfStaff(t *testing.T) {
 	ctx := t.Context()
@@ -58,13 +65,20 @@ func TestBackfillChiefOfStaff(t *testing.T) {
 	agent(bothTaken, other, "接力官（默认）", false, false)
 
 	through := migrationsThrough(t, 78)
-	q := db.New(pool)
+	// Generated queries also select agent columns that later migrations add.
+	chiefOf := func(ws uuid.UUID) (backfilledChief, error) {
+		var row backfilledChief
+		err := pool.QueryRow(ctx, `SELECT id, created_by, name, description, visibility, runtime_id, archived_at FROM agents
+			WHERE workspace_id = $1 AND is_chief_of_staff LIMIT 1`, ws).
+			Scan(&row.ID, &row.CreatedBy, &row.Name, &row.Description, &row.Visibility, &row.RuntimeID, &row.ArchivedAt)
+		return row, err
+	}
 	var created uuid.UUID
 	for pass := range 2 {
 		if _, err := migrations.Up(ctx, pool, through); err != nil {
 			t.Fatal(err)
 		}
-		row, err := q.GetWorkspaceChiefOfStaffAny(ctx, legacy)
+		row, err := chiefOf(legacy)
 		if err != nil || row.Name != service.ChiefOfStaffDefaultName || row.Description != service.ChiefOfStaffDefaultDescription ||
 			row.Visibility != "workspace" || row.CreatedBy != owner || !row.RuntimeID.Valid || row.RuntimeID.Bytes != firstRuntime ||
 			row.ArchivedAt.Valid || (pass == 1 && row.ID != created) {
@@ -75,16 +89,16 @@ func TestBackfillChiefOfStaff(t *testing.T) {
 			ws, id   uuid.UUID
 			archived bool
 		}{{active, activeID, false}, {archived, archivedID, true}} {
-			row, err := q.GetWorkspaceChiefOfStaffAny(ctx, tc.ws)
+			row, err := chiefOf(tc.ws)
 			if err != nil || row.ID != tc.id || row.ArchivedAt.Valid != tc.archived {
 				t.Fatalf("existing chief = %+v, %v", row, err)
 			}
 		}
-		row, err = q.GetWorkspaceChiefOfStaffAny(ctx, collision)
+		row, err = chiefOf(collision)
 		if err != nil || row.Name != "接力官（默认）" || row.CreatedBy != firstMember || row.RuntimeID.Valid {
 			t.Fatalf("chief with name collision = %+v, %v", row, err)
 		}
-		if row, err := q.GetWorkspaceChiefOfStaffAny(ctx, bothTaken); err != nil || row.Name != "接力官（默认2）" {
+		if row, err := chiefOf(bothTaken); err != nil || row.Name != "接力官（默认2）" {
 			t.Fatalf("chief with both names taken = %+v, %v", row, err)
 		}
 		var count int

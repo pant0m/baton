@@ -60,6 +60,7 @@ type exportHTMLData struct {
 	BranchName      string
 	PRURL           string
 	FailureMessage  string
+	TranscriptPurgedAt string
 	CreatedAt       string
 	StartedAt       string
 	FinishedAt      string
@@ -110,17 +111,14 @@ func (s *RunService) ExportRun(ctx context.Context, wsID, runID uuid.UUID, forma
 		return RunExport{}, fmt.Errorf("load run export events: %w", err)
 	}
 
-	var redactionSecrets []string
-	redact := shouldRedactRunForViewer(ctx)
-	if redact {
-		redactionSecrets, err = loadRedactionSecretsForAgent(ctx, s.queries, wsID, run.AgentID, s.masterKey)
-		if err != nil {
-			return RunExport{}, err
-		}
-		for i := range rawEvents {
-			rawEvents[i].Payload = redactRunEventPayload(rawEvents[i].Kind, rawEvents[i].Payload, redactionSecrets)
-		}
+	view, err := loadRunEventView(ctx, s.queries, run, s.masterKey)
+	if err != nil {
+		return RunExport{}, err
 	}
+	for i := range rawEvents {
+		rawEvents[i].Payload = view.payload(rawEvents[i].Kind, rawEvents[i].Payload)
+	}
+	maskSecrets := view.maskSecrets && len(view.secrets) > 0
 
 	usageRows, err := s.ListUsage(ctx, wsID, runID)
 	if err != nil {
@@ -129,8 +127,8 @@ func (s *RunService) ExportRun(ctx context.Context, wsID, runID uuid.UUID, forma
 
 	shortID := runID.String()[:8]
 	mermaidText := buildRunMermaid(run, issueLabel, agentName, rawEvents)
-	if redact && len(redactionSecrets) > 0 {
-		mermaidText = replaceSecretsInText(mermaidText, redactionSecrets)
+	if maskSecrets {
+		mermaidText = replaceSecretsInText(mermaidText, view.secrets)
 	}
 	if format == "mermaid" {
 		return RunExport{
@@ -147,8 +145,8 @@ func (s *RunService) ExportRun(ctx context.Context, wsID, runID uuid.UUID, forma
 	if err != nil {
 		return RunExport{}, fmt.Errorf("render run export HTML: %w", err)
 	}
-	if redact && len(redactionSecrets) > 0 {
-		htmlBody = []byte(replaceSecretsInText(string(htmlBody), redactionSecrets))
+	if maskSecrets {
+		htmlBody = []byte(replaceSecretsInText(string(htmlBody), view.secrets))
 	}
 	return RunExport{
 		RunID:       runID,
@@ -285,6 +283,9 @@ func buildRunMermaid(run db.Run, issueLabel, agentName string, rawEvents []db.Li
 	if failure := PublicRunFailureMessage(run.Status, run.FailureKind, run.FailureMessage); failure != "" {
 		outcomeParts = append(outcomeParts, failure)
 	}
+	if run.TranscriptPurgedAt.Valid {
+		outcomeParts = append(outcomeParts, "Event log purged")
+	}
 	fmt.Fprintf(&b, "    outcome[\"%s\"]\n", sanitizeMermaidLabel(strings.Join(outcomeParts, " · "), 110))
 	fmt.Fprintf(&b, "    %s --> outcome\n", prevNode)
 	return b.String()
@@ -393,7 +394,7 @@ func buildExportTimeline(rawEvents []db.ListRunEventsInternalRow) []exportTimeli
 				Kind:      norm.Kind,
 				Badge:     "tool_start",
 				Title:     "Tool Call · " + name,
-				Body:      prettyExportJSON(norm.Tool.Args),
+				Body:      exportToolBody(norm.Tool, norm.Tool.Args),
 				Timestamp: ts,
 			})
 
@@ -412,7 +413,7 @@ func buildExportTimeline(rawEvents []db.ListRunEventsInternalRow) []exportTimeli
 				Kind:      norm.Kind,
 				Badge:     "tool_end",
 				Title:     title,
-				Body:      prettyExportJSON(norm.Tool.Result),
+				Body:      exportToolBody(norm.Tool, norm.Tool.Result),
 				Timestamp: ts,
 				IsError:   norm.Tool.IsError,
 			})
@@ -462,6 +463,15 @@ func buildExportTimeline(rawEvents []db.ListRunEventsInternalRow) []exportTimeli
 	}
 	flushStream()
 	return items
+}
+
+const exportToolDetailsHidden = "Input and output hidden by the agent's tool details setting."
+
+func exportToolBody(tool *protocol.ToolEventPayload, value json.RawMessage) string {
+	if tool.Redacted {
+		return exportToolDetailsHidden
+	}
+	return prettyExportJSON(value)
 }
 
 func prettyExportJSON(raw json.RawMessage) string {
@@ -641,7 +651,9 @@ footer { text-align: center; color: var(--muted); font-size: 0.8rem; margin-top:
 
   <section>
     <h2>Event Timeline ({{len .Timeline}})</h2>
-    {{if .Timeline}}
+    {{if .TranscriptPurgedAt}}
+      <p>A workspace administrator purged this run's event log at {{.TranscriptPurgedAt}}. Status, timing and usage are kept.</p>
+    {{else if .Timeline}}
       {{range .Timeline}}
       <article class="event{{if .IsError}} error{{end}}">
         <div class="event-head">
@@ -684,6 +696,9 @@ func renderRunExportHTML(run db.Run, shortID, issueLabel, agentName string, rawE
 	}
 	if run.FinishedAt.Valid {
 		data.FinishedAt = run.FinishedAt.Time.UTC().Format(time.RFC3339)
+	}
+	if run.TranscriptPurgedAt.Valid {
+		data.TranscriptPurgedAt = run.TranscriptPurgedAt.Time.UTC().Format(time.RFC3339)
 	}
 	for _, u := range usageRows {
 		cost := "-"

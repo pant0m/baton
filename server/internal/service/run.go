@@ -67,6 +67,8 @@ type RunChanged struct {
 	Steerable bool       `json:"steerable"`
 	RunMode   string     `json:"run_mode"`
 	Silent    bool       `json:"silent,omitempty"`
+	// TranscriptPurged tells clients to drop the run's cached events.
+	TranscriptPurged bool `json:"transcript_purged,omitempty"`
 }
 
 func runScope(row db.Run) string {
@@ -115,6 +117,7 @@ func (s *RunService) publishRun(actor Actor, row db.Run, audiences ...*uuid.UUID
 		ID: row.ID, Scope: runScope(row), IssueID: pgconv.PtrUUID(row.IssueID), ChatID: pgconv.PtrUUID(row.ChatID),
 		SquadID: pgconv.PtrUUID(row.SquadID), AgentID: row.AgentID, RuntimeID: pgconv.PtrUUID(row.RuntimeID),
 		Status: row.Status, Steerable: row.Steerable, RunMode: row.RunMode, Silent: row.SilentCheckinAt.Valid,
+		TranscriptPurged: row.TranscriptPurgedAt.Valid,
 	})
 }
 

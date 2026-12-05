@@ -94,6 +94,19 @@ test("run changes restart observed list reads and leave unobserved broad reads i
   }
 });
 
+test("a purged transcript drops the run's cached events, while other run changes keep them", () => {
+  const cached = { events: [{ seq: 1, kind: "message", payload: null, createdAt: "2026-12-01T00:00:00Z" }], hasMore: false, nextAfterSeq: 1 };
+  const chatLog = workKeys.chatRunEvents(ws, "chat", id);
+  const kept = [workKeys.runEvents(ws, "other"), workKeys.chatRunEvents(ws, "chat", "other"), workKeys.runEvents("other", id)];
+  for (const key of [events, chatLog, ...kept]) client.setQueryData(key, cached);
+  applyRealtimeEvents(client, ws, [changed]);
+  expect(client.getQueryData(events)).toEqual(cached);
+  applyRealtimeEvents(client, ws, [{ ...changed, payload: { ...changed.payload, status: "completed", transcript_purged: true } }]);
+  expect(client.getQueryData(events)).toBeUndefined();
+  expect(client.getQueryData(chatLog)).toBeUndefined();
+  for (const key of kept) expect(client.getQueryData(key)).toEqual(cached);
+});
+
 test("realtime events and reconnect append log pages from the cached sequence", async () => {
   const listRunEvents = vi.fn<ApiClient["listRunEvents"]>();
   const addEvent = (seq: number, hasMore = false) =>

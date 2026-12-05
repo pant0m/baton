@@ -6,6 +6,7 @@ import { patchInboxIssueTitle } from "../inbox/cache";
 import { cachedIssue, invalidateWithFreshRead, issueDetailFilter, removeUnobservedQueries } from "../issues/cache";
 import { deferIssueListInvalidation } from "../issues/move";
 import { ProjectSchema } from "../projects/schema";
+import { resetRunEventCaches } from "../runs/cache";
 import type { Run } from "../runs/schema";
 import { chatRunEventsKeyIds, issueListKeyFilters, workKeys, workPrefixes, workspaceKey } from "../workspace/work-keys";
 import type { RealtimeEvent } from "./socket";
@@ -21,6 +22,7 @@ const runChangeSchema = z.object({
   scope: z.string().optional(),
   issue_id: z.string().nullish(),
   chat_id: z.string().nullish(),
+  transcript_purged: z.boolean().optional(),
 });
 const runEventSchema = z.object({
   run_id: z.string(),
@@ -73,6 +75,7 @@ function refreshRunEvents(client: QueryClient, queryKey: QueryKey) {
 export function applyRealtimeEvents(client: QueryClient, wsId: string, events: readonly RealtimeEvent[]): void {
   const byKey = new Map<string, QueryFilters>();
   const logKeys = new Map<string, QueryKey>();
+  const purgedRuns = new Set<string>();
   const broadPrefixes = new Map<string, QueryFilters>();
   const detailRefs = new Map<string, string | undefined>();
   const deletedFilters: QueryFilters[] = [];
@@ -430,6 +433,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
           include(workPrefixes.issueSummons(wsId), false);
           break;
         }
+        if (change.transcript_purged) purgedRuns.add(change.id);
         const isChat = change.scope === "chat" || (change.chat_id != null && change.chat_id !== "");
         if (isChat) {
           include(workKeys.chatSummary(wsId));
@@ -678,6 +682,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
     }
   }
   for (const key of logKeys.values()) refreshRunEvents(client, key);
+  for (const runId of purgedRuns) void resetRunEventCaches(client, wsId, runId);
   // The workspace record lives in the account-wide me query, outside the workspace key space.
   if (workspaceChanged) void client.invalidateQueries({ queryKey: authKeys.me });
 

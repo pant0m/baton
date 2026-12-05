@@ -73,6 +73,23 @@ func (q *Queries) DeleteChatRunUsage(ctx context.Context, arg DeleteChatRunUsage
 	return err
 }
 
+const deleteRunEvents = `-- name: DeleteRunEvents :execrows
+DELETE FROM run_events WHERE workspace_id = $1 AND run_id = $2
+`
+
+type DeleteRunEventsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	RunID       uuid.UUID `json:"run_id"`
+}
+
+func (q *Queries) DeleteRunEvents(ctx context.Context, arg DeleteRunEventsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteRunEvents, arg.WorkspaceID, arg.RunID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertRunEvent = `-- name: InsertRunEvent :execrows
 INSERT INTO run_events (workspace_id, run_id, seq, kind, payload, created_at)
 VALUES ($1, $2, $3, $4, $5, $6)

@@ -79,6 +79,7 @@ function LogText({ value }: { value: string }) {
 function StepContent({ step }: { step: LogStep }) {
   if (step.kind === "tool") {
     return <div className="grid gap-3">
+      {step.redacted && <p className="text-caption text-muted">{t("runToolDetailsHidden")}</p>}
       {step.truncated && <p className="text-caption text-muted">{t("runToolTruncated")}</p>}
       {step.args !== undefined && <div className="grid gap-1">
         <h3 className="text-caption font-medium text-muted">{t("runToolArguments")}</h3>

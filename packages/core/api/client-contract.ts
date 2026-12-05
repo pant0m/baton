@@ -37,7 +37,7 @@ import type { DashboardSummary, DashboardSummaryInput } from "../dashboard/schem
 import type { EncryptionStatus } from "../security/schema";
 import type { SkillList, SkillDetail, SkillFile, SkillImportResult, AgentSkillList, AgentSkillBinding, CreateSkillInput, UpdateSkillInput, UpsertSkillFileInput, ImportSkillUploadInput, ImportSkillGitHubInput, ImportSkillRuntimeInput } from "../skills/schema";
 import type {
-  Run, RunCompare, RunList, RunEventPage, RunUsageList, RunInputList, FallbackRunInputResult, RunListFilters,
+  Run, RunCompare, RunList, RunEventPage, RunTranscriptPurge, RunUsageList, RunInputList, FallbackRunInputResult, RunListFilters,
   IssueRunListFilters, ListRunEventsInput,
 } from "../runs/schema";
 import type {
@@ -255,6 +255,7 @@ export interface ApiClient {
   getRun(id: string, scope?: RequestScope): Promise<Run>;
   cancelRun(id: string, scope?: WriteScope): Promise<Run>;
   retryRun(id: string, scope?: WriteScope): Promise<Run>;
+  purgeRunTranscript(id: string, scope?: WriteScope): Promise<RunTranscriptPurge>;
   listRunEvents(id: string, input?: ListRunEventsInput, scope?: RequestScope): Promise<RunEventPage>;
   listRunInputs(id: string, scope?: RequestScope): Promise<RunInputList>;
   fallbackRunInput(runId: string, inputId: string, scope?: WriteScope): Promise<FallbackRunInputResult>;
