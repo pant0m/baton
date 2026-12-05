@@ -199,6 +199,8 @@ export function AvatarPicker({
               type="file"
               accept="image/png,image/jpeg,image/webp"
               className="sr-only"
+              aria-label={t("avatarUpload")}
+              tabIndex={-1}
               disabled={disabled || encoding}
               onChange={event => { void handleFileChange(event); }}
             />
