@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"baton/server/pkg/agent"
 	"baton/server/pkg/agent/pi"
 	"baton/server/pkg/protocol"
@@ -130,6 +132,72 @@ printf '%s\n' '{"type":"agent_end","messages":[{"role":"assistant","stopReason":
 	out := rpcDecode[protocol.GenerateAgentResponse](t, rpc.handle(t.Context(),
 		protocol.RPCRequestPayload{Method: protocol.RPCGenerateAgent, Params: input}))
 	if out.Name != "Edited name" || out.Description != "Strict" {
+		t.Fatalf("unexpected draft: %+v", out)
+	}
+}
+
+// piDraftReply is a Pi JSON event stream whose final assistant text is draft encoded as JSON.
+func piDraftReply(t *testing.T, draft any) string {
+	t.Helper()
+	text, err := json.Marshal(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, err := json.Marshal(map[string]any{"type": "agent_end", "messages": []any{map[string]any{
+		"role": "assistant", "stopReason": "stop", "content": []any{map[string]any{"type": "text", "text": string(text)}},
+	}}})
+	if err != nil || strings.Contains(string(event), "'") {
+		t.Fatalf("cannot quote draft event: %v", err)
+	}
+	return fmt.Sprintf("printf '%%s\\n' '%s' '{\"type\":\"agent_settled\"}'\n", event)
+}
+
+func TestGenerateAgentRPCForwardsConversationAndModels(t *testing.T) {
+	listed := filepath.Join(t.TempDir(), "listed")
+	path := fakePi(t, fmt.Sprintf(`
+case " $* " in *" --mode rpc "*) : > %q; exit 1 ;; esac
+input=$(/bin/cat)
+printf '%%s' "$input" | /usr/bin/grep -Fq '"history":[{"role":"user","text":"Draft a reviewer"},{"role":"assistant","text":"Drafted a reviewer."}]'
+printf '%%s' "$input" | /usr/bin/grep -Fq '"available_models":["p/m"]'
+printf '%%s' "$input" | /usr/bin/grep -Fq '"conversation_starters":[{"label":"Review","prompt":"Review the open pull request"}]'
+`, listed)+piDraftReply(t, map[string]any{
+		"name": "Reviewer", "description": "Reviews releases", "instructions": "Check the release notes",
+		"suggested_skill_ids": []string{}, "model": "p/m", "visibility": "private", "reply": "Added a release check.",
+		"conversation_starters": []map[string]string{{"label": "Release", "prompt": "Check the next release"}},
+	}))
+	rpc := rpcHandler{adapter: pi.Adapter{BinaryPath: path, LocalUserConfigDir: t.TempDir()}}
+	input, _ := json.Marshal(protocol.GenerateAgentRequest{
+		Prompt: "Also check release notes",
+		CurrentDraft: &protocol.AgentDraft{Name: "Reviewer", SuggestedSkillIDs: []uuid.UUID{},
+			ConversationStarters: []protocol.AgentConversationStarter{{Label: "Review", Prompt: "Review the open pull request"}}},
+		History:         []protocol.AgentBuilderTurn{{Role: "user", Text: "Draft a reviewer"}, {Role: "assistant", Text: "Drafted a reviewer."}},
+		AvailableModels: []string{"p/m"},
+	})
+	out := rpcDecode[protocol.GenerateAgentResponse](t, rpc.handle(t.Context(),
+		protocol.RPCRequestPayload{Method: protocol.RPCGenerateAgent, Params: input}))
+	if out.Reply != "Added a release check." || out.Model != "p/m" || out.Visibility != "private" ||
+		len(out.ConversationStarters) != 1 || out.ConversationStarters[0].Label != "Release" {
+		t.Fatalf("unexpected draft: %+v", out)
+	}
+	if _, err := os.Stat(listed); !os.IsNotExist(err) {
+		t.Fatal("the daemon listed its models although the server sent them")
+	}
+}
+
+func TestGenerateAgentRPCListsLocalModelsWhenServerSentNone(t *testing.T) {
+	path := fakePi(t, `
+case " $* " in *" --mode rpc "*)
+  /bin/cat >/dev/null
+  echo '{"id":"1","type":"response","command":"get_available_models","success":true,"data":{"models":[{"provider":"p","id":"m","name":"Model"}]}}'
+  exit 0 ;;
+esac
+/bin/cat | /usr/bin/grep -Fq '"available_models":["p/m"]'
+`+piDraftReply(t, map[string]any{"name": "Triage", "description": "Helps triage", "instructions": "File issues", "suggested_skill_ids": []string{}}))
+	rpc := rpcHandler{adapter: pi.Adapter{BinaryPath: path, LocalUserConfigDir: t.TempDir()}}
+	input, _ := json.Marshal(protocol.GenerateAgentRequest{Prompt: "Triage issues"})
+	out := rpcDecode[protocol.GenerateAgentResponse](t, rpc.handle(t.Context(),
+		protocol.RPCRequestPayload{Method: protocol.RPCGenerateAgent, Params: input}))
+	if out.Name != "Triage" || out.Reply != "" || out.Model != "" || out.ConversationStarters != nil {
 		t.Fatalf("unexpected draft: %+v", out)
 	}
 }

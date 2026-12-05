@@ -125,11 +125,13 @@ func (h *Handler) importRuntimeSkill(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) generateAgent(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		RuntimeID    uuid.UUID            `json:"runtime_id"`
-		Prompt       string               `json:"prompt"`
-		CurrentDraft *protocol.AgentDraft `json:"current_draft"`
+		RuntimeID    uuid.UUID                   `json:"runtime_id"`
+		Prompt       string                      `json:"prompt"`
+		CurrentDraft *protocol.AgentDraft        `json:"current_draft"`
+		History      []protocol.AgentBuilderTurn `json:"history"`
 	}
-	if !h.readJSON(w, r, &in, func() { writeValidationError(w, "", "expected an agent generation request") }) {
+	// A revision carries the whole draft and up to 12 earlier messages, which outgrow the default body limit.
+	if !h.readJSONLimit(w, r, &in, 1<<20, func() { writeValidationError(w, "", "expected an agent generation request") }) {
 		return
 	}
 	if in.RuntimeID == uuid.Nil {
@@ -137,7 +139,9 @@ func (h *Handler) generateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	out, err := h.daemonRPC.GenerateAgent(r.Context(), ws.ID, in.RuntimeID, in.Prompt, in.CurrentDraft)
+	out, err := h.daemonRPC.GenerateAgent(r.Context(), ws.ID, in.RuntimeID, service.GenerateAgentInput{
+		Prompt: in.Prompt, CurrentDraft: in.CurrentDraft, History: in.History,
+	})
 	if err != nil {
 		h.writeDaemonRPCError(w, err)
 		return
