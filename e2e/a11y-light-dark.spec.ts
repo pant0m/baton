@@ -220,6 +220,57 @@ test("core workspace surfaces and modal dialogs pass light and dark accessibilit
   await setThemeMode(page, "light");
 });
 
+test("skill version history and agent prompt history dialogs pass light and dark accessibility, contrast and split-screen checks", async ({ page, context }) => {
+  await context.route((url) => url.origin !== webUrl, (route) => route.abort());
+  const owner = await workspace(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  const skillResp = await write(page, "POST", "/api/skills", owner.id, {
+    name: "contrast-review", description: "Check contrast", content: "# Contrast\nUse semantic tokens.",
+    files: [{ rel_path: "checks/tokens.md", content: "- surface\n- ink" }],
+  });
+  expect(skillResp.status()).toBe(201);
+  const skill = await skillResp.json() as { id: string };
+  expect((await write(page, "PATCH", `/api/skills/${skill.id}`, owner.id, {
+    description: "Check contrast in both themes", content: "# Contrast\nUse semantic tokens.\nAudit dark mode.",
+  })).status()).toBe(200);
+  const agentResp = await write(page, "POST", "/api/agents", owner.id, { name: "Contrast reviewer", instructions: "Review contrast." });
+  expect(agentResp.status()).toBe(201);
+  const agent = await agentResp.json() as { id: string };
+  expect((await write(page, "PATCH", `/api/agents/${agent.id}`, owner.id, { instructions: "Review contrast.\nCheck both themes." })).status()).toBe(200);
+
+  await page.goto(`/${owner.slug}/skills/${skill.id}`);
+  const historyButton = page.getByRole("button", { name: t("skillHistoryTitle"), exact: true });
+  await historyButton.click();
+  const skillHistory = page.getByRole("dialog", { name: t("skillHistoryTitle"), exact: true });
+  await expect(skillHistory.getByText("Audit dark mode.", { exact: true })).toBeVisible();
+  await expectDualThemeA11y(page, "Skill version history dialog (1280x800)");
+  await page.setViewportSize({ width: 900, height: 760 });
+  await expectDualThemeA11y(page, "Skill version history dialog (900x760 split-screen)");
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  await skillHistory.getByRole("button", { name: /#1/u }).click();
+  await skillHistory.getByRole("button", { name: t("revisionRestore"), exact: true }).click();
+  const confirm = page.getByRole("dialog", { name: t("revisionRestoreConfirmTitle", { revision: 1 }), exact: true });
+  await expect(confirm).toBeVisible();
+  await expectDualThemeA11y(page, "Skill version restore confirmation");
+  await page.keyboard.press("Escape");
+  await expect(confirm).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(skillHistory).toBeHidden();
+  await expect(historyButton).toBeFocused();
+
+  await page.goto(`/${owner.slug}/agents/${agent.id}`);
+  await page.getByRole("button", { name: t("agentPromptHistoryTitle"), exact: true }).click();
+  const promptHistory = page.getByRole("dialog", { name: t("agentPromptHistoryTitle"), exact: true });
+  await expect(promptHistory.getByText("Check both themes.", { exact: true })).toBeVisible();
+  await expectDualThemeA11y(page, "Agent prompt history dialog (1280x800)");
+  await page.setViewportSize({ width: 900, height: 760 });
+  await expectDualThemeA11y(page, "Agent prompt history dialog (900x760 split-screen)");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await setThemeMode(page, "light");
+});
+
 test("the agent builder dialog passes light and dark accessibility, contrast and split-screen checks", async ({ page, context }) => {
   await context.route((url) => url.origin !== webUrl, (route) => route.abort());
   const owner = await workspace(page);

@@ -567,6 +567,26 @@ SELECT count(*) FROM (
     SELECT deleted FROM removed_agent_secrets
 ) removed;
 
+-- name: PurgeWorkspaceRevisions :one
+WITH removed_skill_revisions AS (
+    DELETE FROM skill_revisions WHERE skill_revisions.workspace_id = @workspace_id AND ctid IN (
+        SELECT ctid FROM skill_revisions WHERE skill_revisions.workspace_id = @workspace_id
+        ORDER BY id LIMIT 100 FOR UPDATE
+    )
+    RETURNING 1 AS deleted
+), removed_agent_prompt_revisions AS (
+    DELETE FROM agent_prompt_revisions WHERE agent_prompt_revisions.workspace_id = @workspace_id AND ctid IN (
+        SELECT ctid FROM agent_prompt_revisions WHERE agent_prompt_revisions.workspace_id = @workspace_id
+        ORDER BY id LIMIT 100 FOR UPDATE
+    )
+    RETURNING 1 AS deleted
+)
+SELECT count(*) FROM (
+    SELECT deleted FROM removed_skill_revisions
+    UNION ALL
+    SELECT deleted FROM removed_agent_prompt_revisions
+) removed;
+
 -- name: PurgeWorkspaceRuntimeDetails :one
 WITH removed_runtime_profiles AS (
     DELETE FROM runtime_profiles WHERE runtime_profiles.workspace_id = @workspace_id AND ctid IN (

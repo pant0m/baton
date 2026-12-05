@@ -89,6 +89,50 @@ export const AgentSchema = z.object({
 
 export const AgentListSchema = z.object({ agents: z.array(AgentSchema) });
 
+export const agentPromptRevisionSources = ["baseline", "create", "update", "rollback"] as const;
+
+const agentPromptRevisionSummary = z.object({
+  id: z.string(),
+  revision: z.number().int().positive(),
+  source_kind: withUnknown(agentPromptRevisionSources),
+  description: z.string().default(""),
+  conversation_starter_count: z.number().int().nonnegative().default(0),
+  content_sha256: z.string(),
+  created_by_type: withUnknown(["member", "agent"]),
+  created_by_id: z.string(),
+  created_at: timestamp,
+});
+
+function agentPromptRevisionSummaryFields(row: z.infer<typeof agentPromptRevisionSummary>) {
+  return {
+    id: row.id,
+    revision: row.revision,
+    sourceKind: row.source_kind,
+    description: row.description,
+    conversationStarterCount: row.conversation_starter_count,
+    contentSha256: row.content_sha256,
+    createdByType: row.created_by_type,
+    createdById: row.created_by_id,
+    createdAt: row.created_at,
+  };
+}
+
+export const AgentPromptRevisionSummarySchema = agentPromptRevisionSummary.transform(agentPromptRevisionSummaryFields);
+
+export const AgentPromptRevisionListSchema = z.object({
+  current_sha256: z.string().default(""),
+  revisions: z.array(AgentPromptRevisionSummarySchema).nullish().transform(items => items ?? []),
+}).transform(({ current_sha256, revisions }) => ({ currentSha256: current_sha256, revisions }));
+
+export const AgentPromptRevisionSchema = agentPromptRevisionSummary.extend({
+  instructions: z.string().default(""),
+  conversation_starters: z.array(AgentConversationStarterSchema).nullish().transform(items => items ?? []),
+}).transform(row => ({
+  ...agentPromptRevisionSummaryFields(row),
+  instructions: row.instructions,
+  conversationStarters: row.conversation_starters,
+}));
+
 // Servers and daemons that predate the conversational builder send only the first four fields.
 export const GenerateAgentDraftSchema = z.object({
   name: z.string(),
@@ -111,6 +155,10 @@ export type AgentFallbackRoute = z.infer<typeof AgentFallbackRouteSchema>;
 export type AgentConversationStarter = z.infer<typeof AgentConversationStarterSchema>;
 export type Agent = z.infer<typeof AgentSchema>;
 export type AgentList = z.infer<typeof AgentListSchema>;
+export type AgentPromptRevisionSource = AgentPromptRevisionSummary["sourceKind"];
+export type AgentPromptRevisionSummary = z.infer<typeof AgentPromptRevisionSummarySchema>;
+export type AgentPromptRevisionList = z.infer<typeof AgentPromptRevisionListSchema>;
+export type AgentPromptRevision = z.infer<typeof AgentPromptRevisionSchema>;
 export type GenerateAgentDraft = z.infer<typeof GenerateAgentDraftSchema>;
 export type ThinkingLevel = z.infer<typeof thinkingLevels>;
 

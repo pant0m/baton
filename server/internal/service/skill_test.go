@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -471,6 +472,10 @@ func TestSkillGitHubPinnedRefreshAndRejectedTrees(t *testing.T) {
 	bindings, err := s.ListAgentSkills(t.Context(), f.ws, agent.ID)
 	if err != nil || len(bindings) != 1 || bindings[0].SkillID != id || !bindings[0].Enabled {
 		t.Fatalf("refresh changed bindings: %+v, %v", bindings, err)
+	}
+	if _, sources := skillRevisionSources(t, s, f.ws, id); !slices.Equal(sources,
+		[]string{service.RevisionSourceRefresh, service.RevisionSourceUpdate, service.RevisionSourceImport}) {
+		t.Fatalf("history after the stale and successful refreshes = %v", sources)
 	}
 
 	count := blobRequests.Load()

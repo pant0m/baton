@@ -13,3 +13,19 @@ export function skillQueryOptions(api: ApiClient, wsId: string, id: string) {
 export function agentSkillsQueryOptions(api: ApiClient, wsId: string, agentId: string) {
   return queryOptions({ queryKey: workKeys.agentSkills(wsId, agentId), queryFn: ({ signal }) => api.listAgentSkills(agentId, { workspaceId: wsId, signal }) });
 }
+
+export function skillRevisionsQueryOptions(api: ApiClient, wsId: string, skillId: string) {
+  return queryOptions({
+    queryKey: workKeys.skillRevisions(wsId, skillId),
+    queryFn: ({ signal }) => api.listSkillRevisions(skillId, { workspaceId: wsId, signal }),
+  });
+}
+
+/** A revision never changes once written, so its snapshot stays fresh. */
+export function skillRevisionQueryOptions(api: ApiClient, wsId: string, skillId: string, revision: number) {
+  return queryOptions({
+    queryKey: workKeys.skillRevision(wsId, skillId, revision),
+    queryFn: ({ signal }) => api.getSkillRevision(skillId, revision, { workspaceId: wsId, signal }),
+    staleTime: Infinity,
+  });
+}

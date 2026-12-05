@@ -113,6 +113,11 @@ UPDATE agents SET fallback_routes = $3, updated_at = $4
 WHERE workspace_id = $1 AND id = $2
 RETURNING *;
 
+-- name: UpdateAgentPrompt :one
+UPDATE agents SET description = $3, instructions = $4, conversation_starters = $5, updated_at = $6
+WHERE workspace_id = $1 AND id = $2
+RETURNING *;
+
 -- name: RestoreChiefOfStaff :one
 UPDATE agents SET archived_at = NULL, name = $3, updated_at = $4
 WHERE workspace_id = $1 AND id = $2 AND is_chief_of_staff

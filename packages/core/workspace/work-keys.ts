@@ -48,7 +48,9 @@ export const workPrefixes = {
   chatIssueReceipts: (wsId: string) => work(wsId, "chat-issue-receipt"),
   skills: (wsId: string) => work(wsId, "skills"),
   skill: (wsId: string) => work(wsId, "skill"),
+  skillRevisions: (wsId: string) => work(wsId, "skill-revisions"),
   agentSkills: (wsId: string) => work(wsId, "agent-skills"),
+  agentPromptRevisions: (wsId: string) => work(wsId, "agent-prompt-revisions"),
   mcpServers: (wsId: string) => work(wsId, "mcp-servers"),
   agentMCPServers: (wsId: string) => work(wsId, "agent-mcp-servers"),
   agentPrivateMCPServers: (wsId: string) => work(wsId, "agent-private-mcp-servers"),
@@ -143,7 +145,13 @@ export const workKeys = {
     [...workPrefixes.chatIssueReceipts(wsId), userId, chatId, messageId, issueId] as const,
   skills: workPrefixes.skills,
   skill: (wsId: string, id: string) => [...workPrefixes.skill(wsId), id] as const,
+  skillRevisions: (wsId: string, skillId: string) => [...workPrefixes.skillRevisions(wsId), skillId] as const,
+  skillRevision: (wsId: string, skillId: string, revision: number) =>
+    [...workPrefixes.skillRevisions(wsId), skillId, revision] as const,
   agentSkills: (wsId: string, agentId: string) => [...workPrefixes.agentSkills(wsId), agentId] as const,
+  agentPromptRevisions: (wsId: string, agentId: string) => [...workPrefixes.agentPromptRevisions(wsId), agentId] as const,
+  agentPromptRevision: (wsId: string, agentId: string, revision: number) =>
+    [...workPrefixes.agentPromptRevisions(wsId), agentId, revision] as const,
   mcpServers: workPrefixes.mcpServers,
   agentMCPServers: (wsId: string, agentId: string) => [...workPrefixes.agentMCPServers(wsId), agentId] as const,
   agentPrivateMCPServers: (wsId: string, agentId: string) => [...workPrefixes.agentPrivateMCPServers(wsId), agentId] as const,

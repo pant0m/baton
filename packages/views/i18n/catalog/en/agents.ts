@@ -466,4 +466,13 @@ export const agentMessagesEn = {
   imChannelsCompactTitle: "Messaging channels",
   imChannelAddButton: "Add messaging channel",
   imChannelsCompactEmpty: "No messaging channels connected.",
+  skillHistoryTitle: "Version history",
+  skillHistoryFileAdded: "New file",
+  skillHistoryFileDeleted: "Deleted",
+  skillHistoryFilesUnchanged: "{count} supporting [count|file|files] unchanged",
+  skillHistoryRestoreBody: "The description, SKILL.md and supporting files will be replaced with #{revision}. The replaced content stays in the history.",
+  skillHistoryRestoreName: "The name changes back to {name}, unless another skill uses it by then.",
+  agentPromptHistoryTitle: "Prompt history",
+  agentPromptHistoryRestoreBody: "The description, instructions and conversation starters will be replaced with #{revision}. The replaced content stays in the history.",
+  agentPromptHistoryRestoreUnsaved: "Unsaved description and instruction edits in this form are replaced too.",
 } satisfies Record<keyof typeof agentMessages, string>;

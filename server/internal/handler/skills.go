@@ -18,11 +18,14 @@ import (
 
 func (h *Handler) chiefSkillRoutes(actor chi.Router) {
 	actor.With(requireUserOrChiefOfStaff).Get("/api/skills/{id}", h.getSkill)
+	actor.With(requireUserOrChiefOfStaff).Get("/api/skills/{id}/revisions", h.listSkillRevisions)
+	actor.With(requireUserOrChiefOfStaff).Get("/api/skills/{id}/revisions/{revision}", h.getSkillRevision)
 	actor.With(requireUserOrChiefOfStaff, h.requireVisibleAgent).Get("/api/agents/{id}/skills", h.listAgentSkills)
 
 	admin := actor.With(requireAdminOrChiefOfStaffAdmin)
 	admin.Post("/api/skills", h.createSkill)
 	admin.Patch("/api/skills/{id}", h.updateSkill)
+	admin.Post("/api/skills/{id}/revisions/{revision}/rollback", h.rollbackSkill)
 	admin.With(h.requireVisibleAgent).Put("/api/agents/{id}/skills/{skill_id}", h.bindSkill)
 	admin.With(h.requireVisibleAgent).Delete("/api/agents/{id}/skills/{skill_id}", h.unbindSkill)
 }
@@ -51,6 +54,7 @@ func (h *Handler) writeSkillError(w http.ResponseWriter, action string, err erro
 			conflictError(service.ErrSkillStaleRevision, "stale_revision"),
 			conflictError(service.ErrSkillFileExists, "skill_file_exists"),
 			notFoundError(service.ErrSkillNotFound),
+			notFoundError(service.ErrSkillRevisionNotFound),
 			notFoundError(service.ErrAgentNotFound),
 			notFoundError(service.ErrSkillFileNotFound),
 		)
@@ -393,6 +397,56 @@ func (h *Handler) refreshSkill(w http.ResponseWriter, r *http.Request) {
 	skill, err := h.skills.RefreshFromGitHub(r.Context(), ws.ID, id)
 	if err != nil {
 		h.writeSkillError(w, "refresh skill", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, skill)
+}
+
+func (h *Handler) listSkillRevisions(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrSkillNotFound)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	list, err := h.skills.ListRevisions(r.Context(), ws.ID, id)
+	if err != nil {
+		h.writeSkillError(w, "list skill revisions", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (h *Handler) getSkillRevision(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrSkillNotFound)
+	if !ok {
+		return
+	}
+	revision, ok := readRevisionNumber(w, r)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	out, err := h.skills.Revision(r.Context(), ws.ID, id, revision)
+	if err != nil {
+		h.writeSkillError(w, "get skill revision", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) rollbackSkill(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrSkillNotFound)
+	if !ok {
+		return
+	}
+	revision, ok := readRevisionNumber(w, r)
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	skill, err := h.skills.Rollback(r.Context(), ws.ID, id, revision)
+	if err != nil {
+		h.writeSkillError(w, "roll back skill", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, skill)

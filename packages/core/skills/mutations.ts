@@ -20,12 +20,17 @@ function useSkillWrite<TInput, TData>(
       const id = changedId(result, input);
       if (id === undefined) return;
       const detail = { queryKey: workKeys.skill(wsId, id), exact: true };
+      const history = { queryKey: workKeys.skillRevisions(wsId, id) };
       if (deletes) {
-        removeUnobservedQueries(client, { ...detail, predicate: query => query.state.fetchStatus === "idle" });
+        for (const filters of [detail, history]) {
+          removeUnobservedQueries(client, { ...filters, predicate: query => query.state.fetchStatus === "idle" });
+        }
       }
       const invalidations = [
         invalidateWithFreshRead(client, { queryKey: workKeys.skills(wsId), exact: true }),
         invalidateWithFreshRead(client, detail, { evictUnobservedOnNotFound: deletes ? () => true : undefined }),
+        // Every content write may append a revision; the snapshots of existing revisions never change.
+        invalidateWithFreshRead(client, { ...history, exact: true }),
       ];
       if (affectsBindings) {
         invalidations.push(invalidateWithFreshRead(
@@ -78,6 +83,11 @@ export function useImportSkillRuntimeMutation(api: ApiClient, wsId: string) {
 
 export function useRefreshSkillMutation(api: ApiClient, wsId: string) {
   return useSkillWrite(wsId, (id: string) => api.refreshSkill(id), skill => skill.id, { affectsBindings: true });
+}
+
+export function useRollbackSkillMutation(api: ApiClient, wsId: string) {
+  return useSkillWrite(wsId, ({ id, revision }: { id: string; revision: number }) =>
+    api.rollbackSkill(id, revision, { workspaceId: wsId }), skill => skill.id, { affectsBindings: true });
 }
 
 function useAgentSkillWrite<TInput extends { agentId: string }, TData>(

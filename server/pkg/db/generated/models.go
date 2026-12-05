@@ -139,6 +139,21 @@ type AgentPrivateMcpServer struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
+type AgentPromptRevision struct {
+	ID                   uuid.UUID `json:"id"`
+	WorkspaceID          uuid.UUID `json:"workspace_id"`
+	AgentID              uuid.UUID `json:"agent_id"`
+	Revision             int32     `json:"revision"`
+	SourceKind           string    `json:"source_kind"`
+	Description          string    `json:"description"`
+	Instructions         string    `json:"instructions"`
+	ConversationStarters []byte    `json:"conversation_starters"`
+	ContentSha256        string    `json:"content_sha256"`
+	CreatedByType        string    `json:"created_by_type"`
+	CreatedByID          uuid.UUID `json:"created_by_id"`
+	CreatedAt            time.Time `json:"created_at"`
+}
+
 type AgentSecret struct {
 	ID          uuid.UUID `json:"id"`
 	WorkspaceID uuid.UUID `json:"workspace_id"`
@@ -1227,6 +1242,22 @@ type SkillFile struct {
 	SizeBytes   int32     `json:"size_bytes"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type SkillRevision struct {
+	ID            uuid.UUID `json:"id"`
+	WorkspaceID   uuid.UUID `json:"workspace_id"`
+	SkillID       uuid.UUID `json:"skill_id"`
+	Revision      int32     `json:"revision"`
+	SourceKind    string    `json:"source_kind"`
+	Name          string    `json:"name"`
+	Description   string    `json:"description"`
+	Content       string    `json:"content"`
+	Files         []byte    `json:"files"`
+	ContentSha256 string    `json:"content_sha256"`
+	CreatedByType string    `json:"created_by_type"`
+	CreatedByID   uuid.UUID `json:"created_by_id"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 type Squad struct {

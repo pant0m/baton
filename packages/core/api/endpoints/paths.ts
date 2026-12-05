@@ -53,6 +53,11 @@ export const mcpServerOAuthStartPath = (id: string) => `${mcpServerPath(id)}/oau
 export const mcpServerOAuthDisconnectPath = (id: string) => `${mcpServerPath(id)}/oauth/disconnect`;
 export const chatSuggestionsPath = (chatId: string) => `${chatPath(chatId)}/suggestions`;
 export const agentSkillsPath = (id: string) => `${agentPath(id)}/skills`;
+export const skillRevisionsPath = (id: string) => `${skillPath(id)}/revisions`;
+export const skillRevisionPath = (id: string, revision: number) => `${skillRevisionsPath(id)}/${encodeURIComponent(String(revision))}`;
+export const agentPromptRevisionsPath = (id: string) => `${agentPath(id)}/prompt-revisions`;
+export const agentPromptRevisionPath = (id: string, revision: number) =>
+  `${agentPromptRevisionsPath(id)}/${encodeURIComponent(String(revision))}`;
 export const agentMCPPath = (id: string) => `${agentPath(id)}/mcp-servers`;
 export const agentPrivateMCPPath = (id: string) => `${agentPath(id)}/private-mcp-servers`;
 export const agentPluginsPath = (id: string) => `${agentPath(id)}/plugins`;

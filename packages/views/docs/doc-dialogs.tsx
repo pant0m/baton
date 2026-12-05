@@ -24,6 +24,7 @@ import { formatDateTimeShort, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
+import { diffLines } from "../shared/line-diff";
 
 export function CreateDocDialog({
   docs,
@@ -162,36 +163,6 @@ export function CreateDocDialog({
   );
 }
 
-export type DiffLine = { kind: "same" | "added" | "removed"; text: string };
-
-export function buildSimpleLineDiff(olderText: string, currentText: string): DiffLine[] {
-  const older = olderText.split(/\r?\n/u);
-  const current = currentText.split(/\r?\n/u);
-  const lines: DiffLine[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < older.length || j < current.length) {
-    if (i < older.length && j < current.length && older[i] === current[j]) {
-      lines.push({ kind: "same", text: older[i]! });
-      i += 1;
-      j += 1;
-    } else if (j < current.length && (i >= older.length || older[i + 1] !== current[j])) {
-      if (i < older.length && older[i] !== current[j]) {
-        lines.push({ kind: "removed", text: older[i]! });
-        i += 1;
-      }
-      if (j < current.length) {
-        lines.push({ kind: "added", text: current[j]! });
-        j += 1;
-      }
-    } else if (i < older.length) {
-      lines.push({ kind: "removed", text: older[i]! });
-      i += 1;
-    }
-  }
-  return lines;
-}
-
 export type DocRevisionSummaryItem = Pick<DocRevision, "revision" | "summary"> &
   Partial<Pick<DocRevision, "title" | "content" | "group_revision" | "contributors">>;
 
@@ -240,8 +211,8 @@ export function DocRevisionPreviewDialog({
   onRollback: (targetRevision: number) => void;
   onClose: () => void;
 }) {
-  const diffLines = useMemo(
-    () => buildSimpleLineDiff(revision.content, currentDoc.content),
+  const diff = useMemo(
+    () => diffLines(revision.content, currentDoc.content),
     [currentDoc.content, revision.content],
   );
   const isCurrent = revision.revision === currentDoc.revision;
@@ -272,7 +243,7 @@ export function DocRevisionPreviewDialog({
                 {t("docHistoryDiffHeading", { current: currentDoc.revision })}
               </h3>
               <div className="max-h-56 overflow-auto rounded-control border border-divider bg-canvas p-2 font-mono text-dense">
-                {diffLines.map((line, index) => (
+                {diff.map((line, index) => (
                   <div
                     key={index}
                     className={`px-2 py-0.5 whitespace-pre-wrap wrap-anywhere ${

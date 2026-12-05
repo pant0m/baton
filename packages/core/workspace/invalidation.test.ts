@@ -84,12 +84,15 @@ test("refreshMCPServers refreshes agent bindings only after an edit", async () =
 
 test("cacheSavedAgent writes the detail and refetches only while the dialog is current", async () => {
   const saved = { id: "agent-1", name: "Saved" } as Agent;
-  seed(workKeys.agents(ws, false), workKeys.agents(ws, true));
+  seed(workKeys.agents(ws, false), workKeys.agents(ws, true), workKeys.agentPromptRevisions(ws, "agent-1"),
+    workKeys.agentPromptRevision(ws, "agent-1", 1));
   await cacheSavedAgent(client, ws, saved, () => false);
   expect(client.getQueryData(workKeys.agent(ws, "agent-1"))).toBe(saved);
   expect(stale(workKeys.agents(ws, false))).toBe(true);
   expect(stale(workKeys.agents(ws, true))).toBe(true);
   expect(stale(workKeys.agent(ws, "agent-1"))).toBe(true);
+  expect(stale(workKeys.agentPromptRevisions(ws, "agent-1"))).toBe(true);
+  expect(stale(workKeys.agentPromptRevision(ws, "agent-1", 1))).toBe(false);
 });
 
 test("primeIssueDetail seeds another reference without replacing a cached snapshot", () => {

@@ -80,11 +80,15 @@ func importSkill(ctx context.Context, q *db.Queries, wsID, actorID uuid.UUID, bu
 		SourceKind: bundle.SourceKind, SourceUrl: bundle.SourceURL, SourceRef: bundle.SourceRef,
 		AutoBind: bundle.AutoBind, CreatedBy: actorID, CreatedAt: now,
 	}
+	write := revisionWrite{source: RevisionSourceImport, author: revisionAuthor(ctx, actorID), at: now}
+	if bundle.SourceKind == "manual" {
+		write.source = RevisionSourceCreate
+	}
 	action := "created"
 	for next := 2; ; {
 		row, err := q.InsertSkill(ctx, input)
 		if err == nil {
-			return finishSkillImport(ctx, q, row, bundle.Files, now, action)
+			return finishSkillImport(ctx, q, row, bundle.Files, now, action, nil, write)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return ImportSkillResult{}, fmt.Errorf("insert skill: %w", err)
@@ -108,11 +112,16 @@ func importSkill(ctx context.Context, q *db.Queries, wsID, actorID uuid.UUID, bu
 			if err != nil {
 				return ImportSkillResult{}, err
 			}
+			before, err := readSkillSnapshot(ctx, q, row)
+			if err != nil {
+				return ImportSkillResult{}, err
+			}
 			row, err = replaceSkill(ctx, q, row, bundle, now)
 			if err != nil {
 				return ImportSkillResult{}, err
 			}
-			return finishSkillImport(ctx, q, row, bundle.Files, now, "overwritten")
+			write.source = RevisionSourceImport
+			return finishSkillImport(ctx, q, row, bundle.Files, now, "overwritten", &before, write)
 		default:
 			id, err := q.GetSkillIDByName(ctx, db.GetSkillIDByNameParams{WorkspaceID: wsID, Name: input.Name})
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -143,17 +152,32 @@ func replaceSkill(ctx context.Context, q *db.Queries, row db.Skill, bundle Skill
 	return updated, err
 }
 
-func finishSkillImport(ctx context.Context, q *db.Queries, row db.Skill, files []SkillFileInput, now time.Time, action string) (ImportSkillResult, error) {
-	for _, file := range files {
-		if _, err := putSkillFile(ctx, q, row.WorkspaceID, row.ID, file, now); err != nil {
-			return ImportSkillResult{}, fmt.Errorf("write imported skill file: %w", err)
-		}
-	}
-	detail, err := loadSkillDetail(ctx, q, row)
+func finishSkillImport(ctx context.Context, q *db.Queries, row db.Skill, files []SkillFileInput, now time.Time, action string,
+	before *skillSnapshot, write revisionWrite) (ImportSkillResult, error) {
+	detail, err := writeSkillFiles(ctx, q, row, files, now, before, write)
 	if err != nil {
 		return ImportSkillResult{}, err
 	}
 	return ImportSkillResult{Action: action, Skill: &detail}, nil
+}
+
+// writeSkillFiles stores the supporting files of a skill whose old files the
+// caller has removed, then records the resulting state as a revision.
+func writeSkillFiles(ctx context.Context, q *db.Queries, row db.Skill, files []SkillFileInput, now time.Time,
+	before *skillSnapshot, write revisionWrite) (SkillDetail, error) {
+	for _, file := range files {
+		if _, err := putSkillFile(ctx, q, row.WorkspaceID, row.ID, file, now); err != nil {
+			return SkillDetail{}, fmt.Errorf("write skill file: %w", err)
+		}
+	}
+	detail, err := loadSkillDetail(ctx, q, row)
+	if err != nil {
+		return SkillDetail{}, err
+	}
+	if err := recordSkillRevision(ctx, q, row, before, detailSkillSnapshot(row, detail), write); err != nil {
+		return SkillDetail{}, err
+	}
+	return detail, nil
 }
 
 func readSkillBytes(r io.Reader, limit int64, field string) ([]byte, error) {

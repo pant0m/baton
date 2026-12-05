@@ -20,12 +20,17 @@ const skillDetail = workKeys.skill(ws, id);
 const otherSkillDetail = workKeys.skill(ws, otherId);
 const agentSkills = workKeys.agentSkills(ws, id);
 const otherAgentSkills = workKeys.agentSkills(ws, otherId);
+const skillHistory = workKeys.skillRevisions(ws, id);
+const otherSkillHistory = workKeys.skillRevisions(ws, otherId);
+const promptHistory = workKeys.agentPromptRevisions(ws, id);
+const otherPromptHistory = workKeys.agentPromptRevisions(ws, otherId);
 const mcpList = workKeys.mcpServers(ws);
 const agentMCP = workKeys.agentMCPServers(ws, id);
 const privateMCP = workKeys.agentPrivateMCPServers(ws, otherId);
 const keys = [
   runtimeList, localSkills, otherLocalSkills, runtimeModels, otherRuntimeModels, agentList, archiveList, agentDetail, otherAgentDetail,
   skillList, skillDetail, otherSkillDetail, agentSkills, otherAgentSkills,
+  skillHistory, otherSkillHistory, promptHistory, otherPromptHistory,
   mcpList, agentMCP, privateMCP, workKeys.skills(otherWs), workKeys.agent(otherWs, id), workKeys.pins(ws),
 ];
 
@@ -42,9 +47,10 @@ afterEach(() => client.clear());
 
 test.each<[string, QueryKey[], QueryKey[]]>([
   ["runtime:changed", [runtimeList, localSkills, runtimeModels], [runtimeList, localSkills, otherLocalSkills, runtimeModels, otherRuntimeModels]],
-  ["agent:changed", [agentList, archiveList, agentDetail], [agentList, archiveList, agentDetail, otherAgentDetail]],
-  ["skill:changed", [skillList, skillDetail, agentSkills, otherAgentSkills],
-    [skillList, skillDetail, otherSkillDetail, agentSkills, otherAgentSkills]],
+  ["agent:changed", [agentList, archiveList, agentDetail, promptHistory],
+    [agentList, archiveList, agentDetail, otherAgentDetail, promptHistory, otherPromptHistory]],
+  ["skill:changed", [skillList, skillDetail, agentSkills, otherAgentSkills, skillHistory],
+    [skillList, skillDetail, otherSkillDetail, agentSkills, otherAgentSkills, skillHistory, otherSkillHistory]],
   ["mcp:changed", [mcpList, agentMCP, privateMCP], [mcpList, agentMCP, privateMCP]],
 ])("%s only invalidates the matching workspace and query families", (type, targeted, broad) => {
   for (const key of keys) client.setQueryData(key, "initial");

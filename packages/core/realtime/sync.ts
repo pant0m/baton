@@ -328,8 +328,13 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         waitReasonsChanged = true;
         include(workPrefixes.agents(wsId), false);
         const parsed = deleteSchema.safeParse(payload);
-        if (parsed.success) include(workKeys.agent(wsId, parsed.data.id));
-        else include(workPrefixes.agent(wsId), false);
+        if (parsed.success) {
+          include(workKeys.agent(wsId, parsed.data.id));
+          include(workKeys.agentPromptRevisions(wsId, parsed.data.id));
+        } else {
+          include(workPrefixes.agent(wsId), false);
+          include(workPrefixes.agentPromptRevisions(wsId), false);
+        }
         break;
       }
       case "squad:changed": {
@@ -409,8 +414,13 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
       case "skill:changed": {
         include(workKeys.skills(wsId));
         const parsed = deleteSchema.safeParse(payload);
-        if (parsed.success) include(workKeys.skill(wsId, parsed.data.id));
-        else include(workPrefixes.skill(wsId), false);
+        if (parsed.success) {
+          include(workKeys.skill(wsId, parsed.data.id));
+          include(workKeys.skillRevisions(wsId, parsed.data.id));
+        } else {
+          include(workPrefixes.skill(wsId), false);
+          include(workPrefixes.skillRevisions(wsId), false);
+        }
         // Bind, unbind, and catalogue edits only identify the skill on the wire.
         include(workPrefixes.agentSkills(wsId), false);
         break;

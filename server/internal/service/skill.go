@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -344,13 +345,22 @@ func (s *SkillService) Update(ctx context.Context, wsID, id uuid.UUID, patch Ski
 		if err != nil {
 			return name, err
 		}
+		before, err := readSkillSnapshot(ctx, q, row)
+		if err != nil {
+			return name, err
+		}
+		now := s.now()
 		row.Name, row.Description, row.Content, row.AutoBind = name, description, content, autoBind
-		row, err = updateSkillRow(ctx, q, row, s.now())
+		row, err = updateSkillRow(ctx, q, row, now)
 		if err != nil {
 			return name, err
 		}
 		detail, err = loadSkillDetail(ctx, q, row)
-		return name, err
+		if err != nil {
+			return name, err
+		}
+		return name, recordSkillRevision(ctx, q, row, &before, detailSkillSnapshot(row, detail),
+			revisionWrite{source: RevisionSourceUpdate, author: revisionAuthor(ctx, row.CreatedBy), at: now})
 	})
 	return detail, err
 }
@@ -370,6 +380,9 @@ func (s *SkillService) DeleteSkill(ctx context.Context, wsID, id uuid.UUID) erro
 		if err := q.DeleteSkillBindings(ctx, db.DeleteSkillBindingsParams{WorkspaceID: wsID, SkillID: id}); err != nil {
 			return err
 		}
+		if err := q.DeleteSkillRevisions(ctx, db.DeleteSkillRevisionsParams{WorkspaceID: wsID, SkillID: id}); err != nil {
+			return err
+		}
 		return q.DeleteSkill(ctx, db.DeleteSkillParams{WorkspaceID: wsID, ID: id})
 	})
 }
@@ -383,8 +396,8 @@ func putSkillFile(ctx context.Context, q *db.Queries, wsID, id uuid.UUID, file S
 
 func (s *SkillService) PutFile(ctx context.Context, wsID, id uuid.UUID, input UpsertSkillFileInput) (SkillFile, error) {
 	var saved db.SkillFile
-	err := s.writeLocked(ctx, wsID, id, func(q *db.Queries, _ db.Skill) error {
-		rows, err := q.ListSkillFiles(ctx, db.ListSkillFilesParams{WorkspaceID: wsID, SkillID: id})
+	err := s.writeLocked(ctx, wsID, id, func(q *db.Queries, skill db.Skill) error {
+		before, err := readSkillSnapshot(ctx, q, skill)
 		if err != nil {
 			return err
 		}
@@ -394,12 +407,12 @@ func (s *SkillService) PutFile(ctx context.Context, wsID, id uuid.UUID, input Up
 		}
 		key := skillPathKey(file.RelPath)
 		files := []SkillFileInput{file}
-		for _, row := range rows {
-			if input.CreateOnly && skillPathKey(row.RelPath) == key {
+		for _, existing := range before.files {
+			if input.CreateOnly && skillPathKey(existing.RelPath) == key {
 				return ErrSkillFileExists
 			}
-			if row.RelPath != file.RelPath {
-				files = append(files, SkillFileInput{RelPath: row.RelPath, Content: row.Content})
+			if existing.RelPath != file.RelPath {
+				files = append(files, existing)
 			}
 		}
 		if err := validateSkillFiles(files); err != nil {
@@ -410,7 +423,11 @@ func (s *SkillService) PutFile(ctx context.Context, wsID, id uuid.UUID, input Up
 		if err != nil {
 			return err
 		}
-		return q.TouchSkill(ctx, db.TouchSkillParams{WorkspaceID: wsID, ID: id, UpdatedAt: now})
+		if err := q.TouchSkill(ctx, db.TouchSkillParams{WorkspaceID: wsID, ID: id, UpdatedAt: now}); err != nil {
+			return err
+		}
+		return recordSkillRevision(ctx, q, skill, &before, newSkillSnapshot(skill, files),
+			revisionWrite{source: RevisionSourceUpdate, author: revisionAuthor(ctx, skill.CreatedBy), at: now})
 	})
 	return skillFile(saved), err
 }
@@ -419,7 +436,11 @@ func (s *SkillService) DeleteFile(ctx context.Context, wsID, id uuid.UUID, path 
 	if err := validateSkillPath(path); err != nil {
 		return err
 	}
-	return s.writeLocked(ctx, wsID, id, func(q *db.Queries, _ db.Skill) error {
+	return s.writeLocked(ctx, wsID, id, func(q *db.Queries, skill db.Skill) error {
+		before, err := readSkillSnapshot(ctx, q, skill)
+		if err != nil {
+			return err
+		}
 		count, err := q.DeleteSkillFile(ctx, db.DeleteSkillFileParams{WorkspaceID: wsID, SkillID: id, RelPath: path})
 		if err != nil {
 			return err
@@ -427,7 +448,13 @@ func (s *SkillService) DeleteFile(ctx context.Context, wsID, id uuid.UUID, path 
 		if count == 0 {
 			return ErrSkillFileNotFound
 		}
-		return q.TouchSkill(ctx, db.TouchSkillParams{WorkspaceID: wsID, ID: id, UpdatedAt: s.now()})
+		now := s.now()
+		if err := q.TouchSkill(ctx, db.TouchSkillParams{WorkspaceID: wsID, ID: id, UpdatedAt: now}); err != nil {
+			return err
+		}
+		remaining := slices.DeleteFunc(slices.Clone(before.files), func(file SkillFileInput) bool { return file.RelPath == path })
+		return recordSkillRevision(ctx, q, skill, &before, newSkillSnapshot(skill, remaining),
+			revisionWrite{source: RevisionSourceUpdate, author: revisionAuthor(ctx, skill.CreatedBy), at: now})
 	})
 }
 

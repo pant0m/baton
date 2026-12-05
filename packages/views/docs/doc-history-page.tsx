@@ -29,7 +29,8 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { useWorkspaceAgents } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
-import { buildSimpleLineDiff, docRevisionSummary } from "./doc-dialogs";
+import { diffLines } from "../shared/line-diff";
+import { docRevisionSummary } from "./doc-dialogs";
 import { DocNotFound } from "./doc-not-found";
 import { DocReadonlyContent } from "./doc-readonly-content";
 
@@ -144,9 +145,9 @@ export function DocHistoryPage({ docId }: { docId: string }) {
     revisions.find((rev) => rev.revision === selectedRevisionNum) ?? revisions[0];
   const isCurrent = Boolean(doc && selected && selected.revision === doc.revision);
 
-  const diffLines = useMemo(() => {
+  const diff = useMemo(() => {
     if (!doc || !selected || isCurrent) return [];
-    return buildSimpleLineDiff(selected.content, doc.content);
+    return diffLines(selected.content, doc.content);
   }, [doc, isCurrent, selected]);
 
   if (notFound) {
@@ -375,7 +376,7 @@ export function DocHistoryPage({ docId }: { docId: string }) {
                         {t("docHistoryDiffHeading", { current: doc.revision })}
                       </h2>
                       <div className="overflow-auto rounded-control border border-divider bg-canvas p-2 font-mono text-dense">
-                        {diffLines.map((line, index) => (
+                        {diff.map((line, index) => (
                           <div
                             key={index}
                             className={`px-2 py-0.5 whitespace-pre-wrap wrap-anywhere ${

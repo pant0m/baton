@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { t } from "../i18n";
 import { failure, mountSettings } from "../settings/settings-test-support";
-import { click, fill, workspace } from "../test-support";
+import { activeAgent, click, fill, workspace } from "../test-support";
 import { SkillDetailPage } from "./skill-detail-page";
 import { SkillsPage } from "./skills-page";
 
@@ -490,4 +490,90 @@ test("SkillsPage hides admin-only Chief-of-Staff empty-state shortcut from regul
   );
   expect(await screen.findByText(t("skillsEmptyTitle"))).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^让.+帮你创建$/u })).toBeNull();
+});
+
+test("shows the version history of a skill, compares revisions and restores an earlier one", async () => {
+  const hashes = { first: "a".repeat(64), second: "b".repeat(64) };
+  const revision = (number: number, source: string, hash: string, author: { type: string; id: string }) => ({
+    id: `rev-${number}`, revision: number, source_kind: source, name: skill.name, description: skill.description, file_count: 1,
+    content_sha256: hash, created_by_type: author.type, created_by_id: author.id, created_at: time,
+  });
+  const snapshots: Record<string, { content: string; files: { rel_path: string; content: string }[] }> = {
+    1: { content: "# Review\nStep one", files: [{ rel_path: file.rel_path, content: "Checklist" }] },
+    2: { content: "# Review\nStep two", files: [{ rel_path: file.rel_path, content: "Checklist" }, { rel_path: "notes.md", content: "Notes" }] },
+  };
+  let revisions = [revision(2, "update", hashes.second, { type: "member", id: "alice" }), revision(1, "create", hashes.first, { type: "agent", id: "chief" })];
+  let current = { ...skill, content: snapshots[2]!.content, files: [file, { ...file, id: "notes", rel_path: "notes.md", content: "Notes" }] };
+  let currentHash = hashes.second;
+  const { writes } = mountSettings(<SkillDetailPage id={skill.id} />, (path, method) => {
+    if (path === detail && method === "GET") return Response.json(current);
+    if (path === `${detail}/revisions`) return Response.json({ current_sha256: currentHash, revisions });
+    const match = /\/revisions\/(\d+)(\/rollback)?$/u.exec(path);
+    if (match && method === "GET") return Response.json({ ...revisions.find(item => item.revision === Number(match[1])), ...snapshots[match[1]!] });
+    if (match?.[2] && method === "POST") {
+      current = { ...current, content: snapshots[1]!.content, files: [file] };
+      currentHash = hashes.first;
+      revisions = [revision(3, "rollback", hashes.first, { type: "member", id: "alice" }), ...revisions];
+      return Response.json(current);
+    }
+    if (path === "/api/members") return Response.json({ members: [{ user_id: "alice", name: "Alice Chen", email: "alice@example.test", role: "owner" }] });
+    if (path === "/api/agents") return Response.json({ agents: [{ ...activeAgent, id: "chief", name: "Chief Bot" }] });
+    return failure("unexpected", 500);
+  });
+  await screen.findByText(/Step two/u);
+  click(t("skillHistoryTitle"));
+  const dialog = within(await screen.findByRole("dialog", { name: t("skillHistoryTitle") }));
+  const list = within(dialog.getByRole("complementary", { name: t("revisionListLabel") }));
+  const latest = await list.findByRole("button", { name: /#2/u });
+  expect(latest.getAttribute("aria-current")).toBe("true");
+  expect(within(latest).getByText(t("revisionCurrentBadge"))).toBeTruthy();
+  expect(within(latest).getByText(t("revisionSourceUpdate"))).toBeTruthy();
+  expect(await list.findByText("Chief Bot")).toBeTruthy();
+
+  const changes = within(dialog.getByRole("region", { name: t("revisionChangesLabel") }));
+  expect(await changes.findByText(t("revisionComparePreviousCaption", { previous: 1, revision: 2 }))).toBeTruthy();
+  const body = within(await changes.findByRole("region", { name: t("skillContent") }));
+  expect(body.getByText("Step one").parentElement?.className).toContain("bg-danger-surface");
+  expect(body.getByText("Step two").parentElement?.className).toContain("bg-success-surface");
+  expect(within(changes.getByRole("region", { name: "notes.md" })).getByText(t("skillHistoryFileAdded"))).toBeTruthy();
+  expect(changes.getByText(t("skillHistoryFilesUnchanged", { count: 1 }))).toBeTruthy();
+  expect(dialog.queryByRole("button", { name: t("revisionRestore") })).toBeNull();
+
+  fireEvent.click(list.getByRole("button", { name: /#1/u }));
+  expect(await changes.findByText(t("revisionCompareFirstCaption"))).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: t("revisionCompareWithCurrent") }));
+  expect(await changes.findByText(t("revisionCompareCurrentCaption", { revision: 1 }))).toBeTruthy();
+  expect(within(await changes.findByRole("region", { name: "notes.md" })).getByText(t("skillHistoryFileDeleted"))).toBeTruthy();
+
+  fireEvent.click(dialog.getByRole("button", { name: t("revisionRestore") }));
+  const confirm = within(await screen.findByRole("dialog", { name: t("revisionRestoreConfirmTitle", { revision: 1 }) }));
+  expect(confirm.getByText(t("skillHistoryRestoreBody", { revision: 1 }))).toBeTruthy();
+  fireEvent.click(confirm.getByRole("button", { name: t("revisionRestore") }));
+  await waitFor(() => expect(list.getByRole("button", { name: /#3/u }).getAttribute("aria-current")).toBe("true"));
+  expect(screen.queryByRole("dialog", { name: t("revisionRestoreConfirmTitle", { revision: 1 }) })).toBeNull();
+  expect(writes).toEqual([{ path: `${detail}/revisions/1/rollback`, method: "POST", body: undefined }]);
+});
+
+test("members can read version history but not restore", async () => {
+  mountSettings(<SkillDetailPage id={skill.id} />, path => {
+    if (path === detail) return Response.json({ ...skill, files: [] });
+    if (path === `${detail}/revisions`) return Response.json({ current_sha256: "b".repeat(64), revisions: [{
+      id: "rev-1", revision: 1, source_kind: "baseline", name: skill.name, description: skill.description, file_count: 0,
+      content_sha256: "a".repeat(64), created_by_type: "member", created_by_id: "alice", created_at: time,
+    }] });
+    if (path === `${detail}/revisions/1`) return Response.json({ id: "rev-1", revision: 1, source_kind: "baseline", name: skill.name,
+      description: skill.description, file_count: 0, content_sha256: "a".repeat(64), created_by_type: "member", created_by_id: "alice",
+      created_at: time, content: "# Old", files: [] });
+    if (path === "/api/members") return Response.json({ members: [] });
+    if (path === "/api/agents") return Response.json({ agents: [] });
+    return failure("unexpected", 500);
+  }, "member");
+  await screen.findByText(skill.content);
+  expect(screen.queryByRole("button", { name: t("skillEdit") })).toBeNull();
+  click(t("skillHistoryTitle"));
+  const dialog = within(await screen.findByRole("dialog", { name: t("skillHistoryTitle") }));
+  const list = within(dialog.getByRole("complementary", { name: t("revisionListLabel") }));
+  expect(await list.findByText(t("revisionSourceBaseline"))).toBeTruthy();
+  expect(await dialog.findByText("# Old")).toBeTruthy();
+  expect(dialog.queryByRole("button", { name: t("revisionRestore") })).toBeNull();
 });

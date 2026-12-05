@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { withUnknown } from "../api/work-fields";
 
 const timestamp = z.iso.datetime({ offset: true });
 const sourceKinds = z.enum(["manual", "upload", "github", "runtime"]);
@@ -100,6 +101,52 @@ export const AgentSkillSchema = agentSkillBinding.extend({
 
 export const AgentSkillListSchema = z.object({ skills: z.array(AgentSkillSchema) });
 
+export const skillRevisionSources = ["baseline", "create", "update", "import", "refresh", "rollback"] as const;
+
+const skillRevisionSummary = z.object({
+  id: z.string(),
+  revision: z.number().int().positive(),
+  source_kind: withUnknown(skillRevisionSources),
+  name: z.string(),
+  description: z.string().default(""),
+  file_count: z.number().int().nonnegative().default(0),
+  content_sha256: z.string(),
+  created_by_type: withUnknown(["member", "agent"]),
+  created_by_id: z.string(),
+  created_at: timestamp,
+});
+
+function skillRevisionSummaryFields(row: z.infer<typeof skillRevisionSummary>) {
+  return {
+    id: row.id,
+    revision: row.revision,
+    sourceKind: row.source_kind,
+    name: row.name,
+    description: row.description,
+    fileCount: row.file_count,
+    contentSha256: row.content_sha256,
+    createdByType: row.created_by_type,
+    createdById: row.created_by_id,
+    createdAt: row.created_at,
+  };
+}
+
+export const SkillRevisionSummarySchema = skillRevisionSummary.transform(skillRevisionSummaryFields);
+
+export const SkillRevisionListSchema = z.object({
+  current_sha256: z.string().default(""),
+  revisions: z.array(SkillRevisionSummarySchema).nullish().transform(items => items ?? []),
+}).transform(({ current_sha256, revisions }) => ({ currentSha256: current_sha256, revisions }));
+
+export const SkillRevisionSchema = skillRevisionSummary.extend({
+  content: z.string(),
+  files: z.array(z.object({ rel_path: z.string(), content: z.string() })).nullish().transform(items => items ?? []),
+}).transform(row => ({
+  ...skillRevisionSummaryFields(row),
+  content: row.content,
+  files: row.files.map(({ rel_path, content }) => ({ relPath: rel_path, content })),
+}));
+
 export type SkillSummary = z.infer<typeof SkillSummarySchema>;
 export type SkillFile = z.infer<typeof SkillFileSchema>;
 export type SkillDetail = z.infer<typeof SkillDetailSchema>;
@@ -108,6 +155,10 @@ export type SkillImportResult = z.infer<typeof SkillImportResultSchema>;
 export type AgentSkillBinding = z.infer<typeof AgentSkillBindingSchema>;
 export type AgentSkill = z.infer<typeof AgentSkillSchema>;
 export type AgentSkillList = z.infer<typeof AgentSkillListSchema>;
+export type SkillRevisionSource = SkillRevisionSummary["sourceKind"];
+export type SkillRevisionSummary = z.infer<typeof SkillRevisionSummarySchema>;
+export type SkillRevisionList = z.infer<typeof SkillRevisionListSchema>;
+export type SkillRevision = z.infer<typeof SkillRevisionSchema>;
 
 export interface UpdateSkillInput {
   name?: string;
