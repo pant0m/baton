@@ -4,7 +4,7 @@ import { auditPageA11y, expectDualThemeA11y, setThemeMode } from "./support/a11y
 import { withDaemon } from "./support/daemon";
 import { webUrl } from "./support/ports";
 import { openSettings, settingsContent } from "./support/settings";
-import { uploadAttachment, workspace, write } from "./support/work";
+import { createIssue, uploadAttachment, workspace, write } from "./support/work";
 
 test("auditPageA11y detects unlabeled controls, aria-hidden focus traps, positive tabindex, pointer-events-none disabled buttons, low contrast, and horizontal overflow", async ({ page }) => {
   await page.setContent(`
@@ -241,6 +241,55 @@ test("the agent builder dialog passes light and dark accessibility, contrast and
     await page.setViewportSize({ width: 900, height: 760 });
     await expectDualThemeA11y(page, "Agent builder with a draft (900x760 split-screen)");
     await page.setViewportSize({ width: 1280, height: 800 });
+    await setThemeMode(page, "light");
+  });
+});
+
+test("tool call privacy and transcript purge surfaces pass light and dark accessibility checks", async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await context.route((url) => url.origin !== webUrl, (route) => route.abort());
+  const owner = await workspace(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  await withDaemon(page, owner.id, async (daemon) => {
+    const response = await write(page, "POST", "/api/agents", owner.id, {
+      name: "Settings reader", runtime_id: daemon.runtimeId, model: "baton-e2e/fake-pi-1.6.1", tool_details_visibility: "restricted",
+    });
+    expect(response.status()).toBe(201);
+    const agent = await response.json() as { id: string };
+
+    await page.goto(`/${owner.slug}/agents/${agent.id}`);
+    await page.getByRole("button", { name: t("agentMoreActions"), exact: true }).click();
+    await page.getByRole("menuitem", { name: t("agentRuntimeSettings"), exact: true }).click();
+    const settings = page.getByRole("dialog", { name: t("agentSettingsDialogLabel"), exact: true });
+    await expect(settings.getByLabel(t("agentToolDetailsVisibility"), { exact: true })).toHaveValue("restricted");
+    await expectDualThemeA11y(page, "Agent settings with tool call details visibility");
+    await page.keyboard.press("Escape");
+    await expect(settings).toBeHidden();
+
+    await page.goto(`/${owner.slug}/issues`);
+    const issue = await createIssue(page, "[e2e:privacy] Read the deploy settings", {
+      status: "in_progress", assignee: `agent:${agent.id}`,
+    });
+    let runId = "";
+    await expect.poll(async () => {
+      const runs = await page.request.get(`/api/issues/${issue.id}/runs`, { headers: { "X-Workspace-ID": owner.id } });
+      const run = ((await runs.json()) as { runs: { id: string; status: string }[] }).runs[0];
+      runId = run?.id ?? "";
+      return run?.status;
+    }, { timeout: 30_000 }).toBe("completed");
+
+    await page.goto(`/${owner.slug}/runs/${runId}`);
+    const purge = page.getByRole("button", { name: t("runPurgeTranscript"), exact: true });
+    await expect(purge).toBeVisible();
+    await expectDualThemeA11y(page, "Run page with the transcript purge action");
+    await purge.click();
+    const confirm = page.getByRole("dialog", { name: t("runPurgeTranscript"), exact: true });
+    await expect(confirm).toBeVisible();
+    await expectDualThemeA11y(page, "Transcript purge confirmation dialog");
+    await confirm.getByRole("button", { name: t("runPurgeTranscript"), exact: true }).click();
+    await expect(page.getByText(t("runTranscriptPurgedNotice"), { exact: true })).toBeVisible();
+    await expectDualThemeA11y(page, "Run page after a transcript purge");
     await setThemeMode(page, "light");
   });
 });

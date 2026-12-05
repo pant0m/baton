@@ -79,13 +79,13 @@ function delta(text) {
   emit("message_update", { assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: text } });
 }
 
-function finish(text, errorMessage) {
+function finish(text, errorMessage, toolCalls = []) {
   if (mode === "rpc" && text && !streamedText) delta(text);
   const message = {
     ...assistant,
     stopReason: errorMessage ? "error" : "stop",
     errorMessage,
-    content: [{ type: "text", text }],
+    content: [...toolCalls, { type: "text", text }],
     usage: { input: 125, output: 25, cacheRead: 64, cacheWrite: 0, totalTokens: 214, cost: { total: 0.0012 } },
   };
   saveMessage(message);
@@ -210,7 +210,7 @@ async function run(prompt) {
     return;
   }
 
-  const [, issue, scenario] = /^Baton issue ([\w-]+): \[e2e:(collaborate|cancel|retry|quota|workflow|busy|squad|worktree|usage|receipt|chief-skill)\]/u.exec(prompt) ?? [];
+  const [, issue, scenario] = /^Baton issue ([\w-]+): \[e2e:(collaborate|cancel|retry|quota|workflow|busy|squad|worktree|usage|receipt|chief-skill|privacy)\]/u.exec(prompt) ?? [];
   if (!issue || !BATON_RUN_ID) throw new Error("Unknown test issue");
 
   if (scenario === "cancel") {
@@ -281,6 +281,13 @@ async function run(prompt) {
     }
     delta("Checked the delivered context.");
     finish(streamedText);
+  } else if (scenario === "privacy") {
+    // The input and output carry markers; Pi also repeats the call in the final message's content.
+    const call = { toolCallId: "privacy", toolName: "read_settings", args: { path: "deploy/e2e-privacy.env" } };
+    emit("tool_execution_start", call);
+    emit("tool_execution_end", { ...call, result: "DEPLOY_HOOK=e2e-tool-output-marker", isError: false, durationMs: 12 });
+    delta("Read the deploy settings.");
+    finish(streamedText, undefined, [{ type: "toolCall", id: call.toolCallId, name: call.toolName, arguments: call.args }]);
   } else if (scenario === "usage") {
     delta("Summarized the release usage.");
     finish(streamedText);
