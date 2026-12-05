@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -42,77 +43,122 @@ func (s *WorkspaceService) UpdateMemberRole(ctx context.Context, wsID, actorID, 
 }
 
 func (s *WorkspaceService) RemoveMember(ctx context.Context, wsID, actorID, userID uuid.UUID) error {
-	var issues, types []uuid.UUID
-	var cancelled []archivedRun
+	var departures []memberDeparture
 	err := s.changeMember(ctx, wsID, actorID, userID, "", func(q *db.Queries, _ db.Member) error {
-		if _, err := q.DeleteMember(ctx, db.DeleteMemberParams{WorkspaceID: wsID, UserID: userID}); err != nil {
-			return err
-		}
-		if err := q.DeleteProjectSubscribersByUser(ctx, db.DeleteProjectSubscribersByUserParams{WorkspaceID: wsID, UserID: userID}); err != nil {
-			return fmt.Errorf("delete removed member's project subscriptions: %w", err)
-		}
-		if err := q.DeleteChatPinnedAgentsByUser(ctx, db.DeleteChatPinnedAgentsByUserParams{WorkspaceID: wsID, UserID: userID}); err != nil {
-			return fmt.Errorf("delete removed member's pinned chat agents: %w", err)
-		}
-		// The workspace serializes owner and type-default writes with member cleanup.
-		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
-			return err
-		}
-		now := s.now()
 		var err error
-		issues, err = q.ClearIssueOwners(ctx, db.ClearIssueOwnersParams{
-			WorkspaceID: wsID, OwnerID: pgconv.UUID(userID), UpdatedAt: now,
-		})
-		if err != nil {
-			return fmt.Errorf("clear removed member's issue owners: %w", err)
-		}
-		reassigned, err := q.ReplaceDepartedReviewers(ctx, db.ReplaceDepartedReviewersParams{WorkspaceID: wsID, Departed: userID, UpdatedAt: now})
-		if err != nil {
-			return fmt.Errorf("reassign departed reviewer: %w", err)
-		}
-		issues = append(issues, reassigned...)
-		types, err = q.ClearIssueTypeAssignee(ctx, db.ClearIssueTypeAssigneeParams{
-			WorkspaceID: wsID, ActorType: pgconv.Text(ActorMember), ActorID: pgconv.UUID(userID), UpdatedAt: now,
-		})
-		if err != nil {
-			return err
-		}
-		rows, err := q.LockUnfinishedMemberRuns(ctx, db.LockUnfinishedMemberRunsParams{WorkspaceID: wsID, TriggeredByID: userID})
-		if err != nil {
-			return err
-		}
-		ids := make([]uuid.UUID, 0, len(rows))
-		for _, row := range rows {
-			audience, err := runAudience(ctx, q, row)
-			if err != nil {
-				return err
-			}
-			saved, err := terminateRunTx(ctx, q, row, "cancelled", "cancelled", "trigger_member_removed", row.SessionID, "", "", "", now)
-			if err != nil {
-				return err
-			}
-			cancelled = append(cancelled, archivedRun{run: saved, audience: audience})
-			ids = append(ids, row.ID)
-		}
-		if len(ids) > 0 {
-			_, err = q.TerminalizePendingRunInputs(ctx, db.TerminalizePendingRunInputsParams{WorkspaceID: wsID, RunIds: ids, Status: "failed", FailureReason: "trigger_member_removed", UpdatedAt: now})
-		}
+		departures, err = departWorkspacesTx(ctx, q, userID, []uuid.UUID{wsID}, s.now())
 		return err
 	})
 	if err != nil {
 		return err
 	}
 	actor := Actor{Type: ActorMember, ID: actorID}
-	for _, r := range cancelled {
-		s.Runs.publishCancelled(actor, r.run, r.audience)
-	}
-	for _, id := range types {
-		s.publish(wsID, actor, EventIssueTypeChanged, id)
-	}
-	for batch := range slices.Chunk(issues, maxIndividualIssueEvents) {
-		s.publishBulkIssues(wsID, actor, nil, s.readIssueEventSnapshots(ctx, s.pool, s.queries, wsID, batch))
+	for _, departure := range departures {
+		s.publishDeparture(ctx, actor, departure)
 	}
 	return nil
+}
+
+// memberDeparture is what one member leaving one workspace changed, for the
+// events that follow the commit.
+type memberDeparture struct {
+	workspaceID uuid.UUID
+	issues      []uuid.UUID
+	types       []uuid.UUID
+	cancelled   []archivedRun
+}
+
+// departWorkspacesTx removes userID from each workspace in wsIDs (ascending)
+// and settles what the member leaves behind. The caller holds the member's
+// members rows. Each step runs for every workspace before the next step
+// starts, so leaving several workspaces still locks tables in rank order.
+func departWorkspacesTx(ctx context.Context, q *db.Queries, userID uuid.UUID, wsIDs []uuid.UUID, now time.Time) ([]memberDeparture, error) {
+	departures := make([]memberDeparture, len(wsIDs))
+	for i, wsID := range wsIDs {
+		departures[i].workspaceID = wsID
+		if _, err := q.DeleteMember(ctx, db.DeleteMemberParams{WorkspaceID: wsID, UserID: userID}); err != nil {
+			return nil, err
+		}
+		if err := q.DeleteProjectSubscribersByUser(ctx, db.DeleteProjectSubscribersByUserParams{WorkspaceID: wsID, UserID: userID}); err != nil {
+			return nil, fmt.Errorf("delete removed member's project subscriptions: %w", err)
+		}
+		if err := q.DeleteChatPinnedAgentsByUser(ctx, db.DeleteChatPinnedAgentsByUserParams{WorkspaceID: wsID, UserID: userID}); err != nil {
+			return nil, fmt.Errorf("delete removed member's pinned chat agents: %w", err)
+		}
+	}
+	// The workspace serializes owner and type-default writes with member cleanup.
+	for _, wsID := range wsIDs {
+		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+			return nil, err
+		}
+	}
+	for i := range departures {
+		d := &departures[i]
+		issues, err := q.ClearIssueOwners(ctx, db.ClearIssueOwnersParams{
+			WorkspaceID: d.workspaceID, OwnerID: pgconv.UUID(userID), UpdatedAt: now,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("clear removed member's issue owners: %w", err)
+		}
+		reassigned, err := q.ReplaceDepartedReviewers(ctx, db.ReplaceDepartedReviewersParams{WorkspaceID: d.workspaceID, Departed: userID, UpdatedAt: now})
+		if err != nil {
+			return nil, fmt.Errorf("reassign departed reviewer: %w", err)
+		}
+		d.issues = append(issues, reassigned...)
+	}
+	for i := range departures {
+		d := &departures[i]
+		types, err := q.ClearIssueTypeAssignee(ctx, db.ClearIssueTypeAssigneeParams{
+			WorkspaceID: d.workspaceID, ActorType: pgconv.Text(ActorMember), ActorID: pgconv.UUID(userID), UpdatedAt: now,
+		})
+		if err != nil {
+			return nil, err
+		}
+		d.types = types
+	}
+	runIDs := make([][]uuid.UUID, len(departures))
+	for i := range departures {
+		d := &departures[i]
+		rows, err := q.LockUnfinishedMemberRuns(ctx, db.LockUnfinishedMemberRunsParams{WorkspaceID: d.workspaceID, TriggeredByID: userID})
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			audience, err := runAudience(ctx, q, row)
+			if err != nil {
+				return nil, err
+			}
+			saved, err := terminateRunTx(ctx, q, row, "cancelled", "cancelled", "trigger_member_removed", row.SessionID, "", "", "", now)
+			if err != nil {
+				return nil, err
+			}
+			d.cancelled = append(d.cancelled, archivedRun{run: saved, audience: audience})
+			runIDs[i] = append(runIDs[i], row.ID)
+		}
+	}
+	for i, ids := range runIDs {
+		if len(ids) == 0 {
+			continue
+		}
+		if _, err := q.TerminalizePendingRunInputs(ctx, db.TerminalizePendingRunInputsParams{
+			WorkspaceID: departures[i].workspaceID, RunIds: ids, Status: "failed", FailureReason: "trigger_member_removed", UpdatedAt: now,
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return departures, nil
+}
+
+func (s *WorkspaceService) publishDeparture(ctx context.Context, actor Actor, d memberDeparture) {
+	for _, r := range d.cancelled {
+		s.Runs.publishCancelled(actor, r.run, r.audience)
+	}
+	for _, id := range d.types {
+		s.publish(d.workspaceID, actor, EventIssueTypeChanged, id)
+	}
+	for batch := range slices.Chunk(d.issues, maxIndividualIssueEvents) {
+		s.publishBulkIssues(d.workspaceID, actor, nil, s.readIssueEventSnapshots(ctx, s.pool, s.queries, d.workspaceID, batch))
+	}
 }
 
 func (s *WorkspaceService) changeMember(ctx context.Context, wsID, actorID, userID uuid.UUID, role string, change func(*db.Queries, db.Member) error) error {

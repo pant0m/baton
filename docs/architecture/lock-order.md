@@ -13,6 +13,8 @@
 
 - `Account.UpdateProfile` 只更新当前成员的 `users` 行。首次记录界面语言时，在同一次更新中检查该字段是否为空。
 - `Account.SendCode` 在验证码签发的邮箱级咨询锁内无行锁读取收件人界面语言，然后更新验证码。邮件在事务提交后发送。收件箱通知无锁读取收件人界面语言，之后沿用现有写入流程。
+- `account_deletion_codes` 只在持有该账号 `users` 行锁（`FOR UPDATE`）时读写。`Account.SendAccountDeletionCode` 先无锁读取注销预检，再锁 `users` 行并写入验证码，邮件在提交后发送。
+- `Account.DeleteAccount` 按 `users → account_deletion_codes → members（本账号在活跃工作区的成员行，id asc）→ workspaces (id asc)` 加锁，并在锁内重新计算注销计划。验证码不对时只提交尝试次数；出现唯一所有者阻断，或要删除的工作区与请求确认的不一致时整体回滚，验证码仍可使用。之后在已持有的 `workspaces` 锁上软删除确认的工作区；对要退出的工作区，先删除本账号的置顶、保存视图和私有快捷操作并暂停其创建的自动驾驶，再执行移除成员的清理：每一步对所有要退出的工作区做完再进入下一步，因此按 `members → workspaces → issues → runs → run_inputs` 前进，不回头。最后把 `users` 行改为墓碑，并删除该账号的会话、访问令牌、单点登录绑定和注销验证码。提交后关闭被删除工作区的网页和执行端连接，以及该账号在退出工作区中的连接。
 
 - 工作区删除先锁定操作者的 `members` 行，在锁内确认是所有者，再按 `members → workspaces` 锁定活跃工作区并写入 `deleted_at`。提交后关闭该工作区的网页和执行端连接。执行端会按现有的权限撤销逻辑停止运行。
 - 工作区清理只处理已软删除的 ID。后台启动时恢复清理，之后每分钟重试；等待当前进程已经授权的工作区写请求结束后再开始。附件批次按 ID 锁定 `attachments` 并在同一事务写入 `attachment_file_deletions` 后移除附件。每个有序表和 `members` 各占独立事务，按 `id` 升序分批，`issue_statuses` 按 `key`，评论先锁根评论。其余表按业务范围分事务，并按主键升序分批。消息去重记录在对应渠道之前分批清理。最后单独删除 `workspaces` 的删除标记行。`attachment_file_deletions` 是持久出箱，文件清理器在提交后独立消费。
@@ -21,7 +23,7 @@
 
 - 创建项目按 `workspaces → workflows`（指定文件夹时再 `FOR SHARE` 锁定 `project_folders`）加锁。在工作区锁内确定项目要绑定的工作流 ID，使省略工作流的创建请求与切换默认工作流串行执行。
 - 项目文件夹（`project_folders`）的创建按 `workspaces` 加锁，更新按 `workspaces → project_folders` 加锁，删除按 `workspaces → project_folders → projects (id asc)` 加锁并在同一事务内把该文件夹下所有项目的 `folder_id` 清空为 `NULL` 后再删除文件夹。更改项目所属文件夹（`Project.Update` 携带 `folder_id`）按 `workspaces → project_folders (目标非空时 FOR SHARE) → projects` 加锁，使移动项目与删除文件夹串行化。
-- 归档或恢复项目按 `workspaces → projects` 加锁，与创建任务、移入项目串行化；归档在同一事务内暂停该项目的活跃 `autopilots`，写入 `project_activities` 与订阅者 `inbox_items`。删除项目在已持有的 `workspaces → projects` 锁内同步清理 `project_subscribers` 与 `project_activities`。移除工作区成员在 `members` 锁内清理其 `project_subscribers` 与 `chat_pinned_agents` 后再锁 `workspaces`。
+- 归档或恢复项目按 `workspaces → projects` 加锁，与创建任务、移入项目串行化；归档在同一事务内暂停该项目的活跃 `autopilots`，写入 `project_activities` 与订阅者 `inbox_items`。删除项目在已持有的 `workspaces → projects` 锁内同步清理 `project_subscribers` 与 `project_activities`。移除工作区成员在 `members` 锁内清理其 `project_subscribers` 与 `chat_pinned_agents` 后再锁 `workspaces`，这一清理与注销账号退出工作区共用同一实现。
 - 更改任务的状态、所属项目或父任务（`parent_id`）、更改项目选用的工作流、更改工作流的步骤，以及每次创建任务，都先锁 `workspaces` 行。进入或离开小队指派也先锁工作区。工作流绑定的队长重派子任务时也先锁工作区，以便校验父任务步骤。若先锁了任务才发现原负责人是小队，回滚后从工作区锁重新开始。只编辑任务普通字段时，先锁该任务行。描述附件的绑定、替换或删除先于小队和智能体锁，单独替换或删除附件时无需锁工作区。创建任务可以不锁它引用的父任务行或项目行，因为删除任务和删除项目都先锁工作区行。任何新增的任务删除、项目删除或重设父任务路径都必须先锁工作区行。
 - 创建或更新任务时，先取得任务锁（创建任务时是工作区锁及随后的状态、工作流、项目锁），再按 ID 升序用 `FOR SHARE` 锁定请求的标签（`labels`），然后才绑定附件、锁定小队和智能体，并在持有标签锁时写入 `issue_labels`。删除标签先删除 `labels` 行，再在同一事务中删除该标签的 `issue_labels` 行，全程不锁任务行。
 - 校验新增或变更的任务负责人和工作流交接人时，完成所有前序锁（含 `bindAttachments` 取得的附件锁）后，按顺序用 `FOR SHARE` 锁定小队和智能体。工作流创建和更新在 `prepareSteps (2)` 及项目与任务的映射变更（`4 → 5a`）之后才取得交接人锁。

@@ -417,7 +417,8 @@ func (s *AccountService) CompleteOAuthLogin(ctx context.Context, provider, subje
 		switch {
 		case err == nil:
 			user, err = q.GetUserByID(ctx, identity.UserID)
-			if err == nil {
+			// An identity left on a deleted account signs in by email instead.
+			if err == nil && !user.DeletedAt.Valid {
 				if identity.Email != email {
 					_, _ = q.UpsertOAuthIdentity(ctx, db.UpsertOAuthIdentityParams{
 						Provider:  provider,
@@ -429,7 +430,7 @@ func (s *AccountService) CompleteOAuthLogin(ctx context.Context, provider, subje
 				}
 				return nil
 			}
-			if !errors.Is(err, pgx.ErrNoRows) {
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("load OAuth user by ID: %w", err)
 			}
 		case !errors.Is(err, pgx.ErrNoRows):
@@ -455,6 +456,8 @@ func (s *AccountService) CompleteOAuthLogin(ctx context.Context, provider, subje
 			}
 		case err != nil:
 			return fmt.Errorf("look up user by email for OAuth: %w", err)
+		case user.DeletedAt.Valid:
+			return ErrSignupNotAllowed
 		}
 
 		if _, err := q.UpsertOAuthIdentity(ctx, db.UpsertOAuthIdentityParams{

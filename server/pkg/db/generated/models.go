@@ -23,6 +23,14 @@ type AccessToken struct {
 	CreatedAt   time.Time          `json:"created_at"`
 }
 
+type AccountDeletionCode struct {
+	UserID    uuid.UUID `json:"user_id"`
+	CodeHash  string    `json:"code_hash"`
+	Attempts  int32     `json:"attempts"`
+	SentAt    time.Time `json:"sent_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 type Agent struct {
 	ID                   uuid.UUID          `json:"id"`
 	WorkspaceID          uuid.UUID          `json:"workspace_id"`
@@ -1245,15 +1253,16 @@ type SquadMember struct {
 }
 
 type User struct {
-	ID                      uuid.UUID   `json:"id"`
-	Email                   string      `json:"email"`
-	Name                    string      `json:"name"`
-	CreatedAt               time.Time   `json:"created_at"`
-	AboutMe                 string      `json:"about_me"`
-	Avatar                  string      `json:"avatar"`
-	NotificationPreferences []byte      `json:"notification_preferences"`
-	InterfaceLanguage       string      `json:"interface_language"`
-	Timezone                pgtype.Text `json:"timezone"`
+	ID                      uuid.UUID          `json:"id"`
+	Email                   string             `json:"email"`
+	Name                    string             `json:"name"`
+	CreatedAt               time.Time          `json:"created_at"`
+	AboutMe                 string             `json:"about_me"`
+	Avatar                  string             `json:"avatar"`
+	NotificationPreferences []byte             `json:"notification_preferences"`
+	InterfaceLanguage       string             `json:"interface_language"`
+	Timezone                pgtype.Text        `json:"timezone"`
+	DeletedAt               pgtype.Timestamptz `json:"deleted_at"`
 }
 
 type UserSession struct {

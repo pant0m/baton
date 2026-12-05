@@ -102,7 +102,8 @@ import type {
   MoveDocInput, RollbackDocInput, UpdateDocCommentInput, UpdateDocFolderInput, UpdateDocInput,
 } from "../docs/schema";
 import type {
-  AccessToken, AuthProviders, AuthSession, CreatedAccessToken, InterfaceLanguage, Me, RevokeOtherSessionsResult, SendCodeResult, User,
+  AccessToken, AccountDeletionPreflight, AuthProviders, AuthSession, CreatedAccessToken, InterfaceLanguage, Me,
+  RevokeOtherSessionsResult, SendCodeResult, User,
   VerifyCodeResult, Workspace, WorkspaceRole,
 } from "./schema";
 import type { RequestScope, WriteScope } from "./request";
@@ -131,6 +132,13 @@ export interface UpdateMeInput {
   timezone?: string | null;
 }
 
+export interface DeleteAccountInput {
+  email: string;
+  code: string;
+  /** The workspaces the person confirmed will be deleted with the account. */
+  workspaceIdsToDelete: string[];
+}
+
 export type RunExportFormat = "html" | "mermaid";
 
 export interface ApiClient {
@@ -148,6 +156,9 @@ export interface ApiClient {
   listSessions(scope?: RequestScope): Promise<{ sessions: AuthSession[] }>;
   revokeSession(id: string): Promise<void>;
   revokeOtherSessions(): Promise<RevokeOtherSessionsResult>;
+  getAccountDeletionPreflight(scope?: RequestScope): Promise<AccountDeletionPreflight>;
+  sendAccountDeletionCode(email: string): Promise<SendCodeResult>;
+  deleteAccount(input: DeleteAccountInput): Promise<{ deleted: true }>;
   createWorkspace(input: CreateWorkspaceInput): Promise<Workspace>;
   updateWorkspace(input: UpdateWorkspaceInput): Promise<Workspace>;
   deleteWorkspace(confirmSlug: string, scope?: RequestScope): Promise<{ deleted: true }>;

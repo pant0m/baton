@@ -40,7 +40,7 @@ const upsertOAuthIdentity = `-- name: UpsertOAuthIdentity :one
 INSERT INTO oauth_identities (provider, subject, user_id, email, created_at)
 VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (provider, subject) DO UPDATE
-SET email = excluded.email
+SET email = excluded.email, user_id = excluded.user_id
 RETURNING provider, subject, user_id, email, created_at
 `
 

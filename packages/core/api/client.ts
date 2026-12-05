@@ -8,7 +8,9 @@ import { workItemEndpoints } from "./endpoints/work-items";
 import { createRequestContext, type ApiClientOptions } from "./request";
 import type { ApiClient } from "./client-contract";
 
-export type { ApiClient, CreateTokenInput, CreateWorkspaceInput, RunExportFormat, UpdateMeInput, UpdateWorkspaceInput } from "./client-contract";
+export type {
+  ApiClient, CreateTokenInput, CreateWorkspaceInput, DeleteAccountInput, RunExportFormat, UpdateMeInput, UpdateWorkspaceInput,
+} from "./client-contract";
 export type { ApiClientOptions, RequestScope, WriteScope } from "./request";
 
 /**

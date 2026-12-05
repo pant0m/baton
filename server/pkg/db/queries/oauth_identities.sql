@@ -7,5 +7,5 @@ WHERE provider = @provider
 INSERT INTO oauth_identities (provider, subject, user_id, email, created_at)
 VALUES (@provider, @subject, @user_id, @email, @created_at)
 ON CONFLICT (provider, subject) DO UPDATE
-SET email = excluded.email
+SET email = excluded.email, user_id = excluded.user_id
 RETURNING *;

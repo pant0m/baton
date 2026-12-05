@@ -19,8 +19,8 @@ import {
   CreatedWebhookSchema, createWebhookBody, updateWebhookBody, WebhookListSchema, WebhookSchema,
 } from "../../webhooks/schema";
 import {
-  AccessTokenListSchema, AuthProvidersSchema, AuthSessionListSchema, CreatedAccessTokenSchema, MeSchema,
-  RevokeOtherSessionsSchema, SendCodeSchema, VerifyCodeSchema, WorkspaceSchema,
+  AccessTokenListSchema, AccountDeletionPreflightSchema, AuthProvidersSchema, AuthSessionListSchema, CreatedAccessTokenSchema,
+  DeleteAccountResponseSchema, MeSchema, RevokeOtherSessionsSchema, SendCodeSchema, VerifyCodeSchema, WorkspaceSchema,
 } from "../schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, truncated, withQuery } from "../request";
@@ -113,6 +113,27 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
         "/api/sessions/revoke-others",
         { method: "POST" },
         (data) => RevokeOtherSessionsSchema.parse(data),
+      );
+    },
+    getAccountDeletionPreflight(scope = {}) {
+      return request(
+        "/api/me/deletion/preflight",
+        { workspaceId: null, ...scope },
+        (data) => AccountDeletionPreflightSchema.parse(data),
+      );
+    },
+    sendAccountDeletionCode(email) {
+      return request(
+        "/api/me/deletion/code",
+        { method: "POST", workspaceId: null, body: { email } },
+        (data) => SendCodeSchema.parse(data),
+      );
+    },
+    deleteAccount({ email, code, workspaceIdsToDelete }) {
+      return request(
+        "/api/me/deletion",
+        { method: "POST", workspaceId: null, body: { email, code, workspace_ids_to_delete: workspaceIdsToDelete } },
+        (data) => DeleteAccountResponseSchema.parse(data),
       );
     },
     createWorkspace(input) {

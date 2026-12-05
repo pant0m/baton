@@ -1,6 +1,6 @@
 "use client";
 
-import { ApiError, meQueryOptions, paths, useLogoutMutation } from "@baton/core";
+import { ApiError, meQueryOptions, paths, useDeleteAccountMutation, useLogoutMutation } from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, type ReactNode } from "react";
 import { t, useLanguage } from "../i18n";
@@ -19,21 +19,24 @@ export function AuthGuard({ children }: { children: ReactNode }) {
   const bridge = useDesktopBridge();
   const me = useQuery(meQueryOptions(api));
   const logout = useLogoutMutation(api);
+  const deleteAccount = useDeleteAccountMutation(api);
   const { pathname, search, replace } = useNavigation();
   const unauthorized = me.error instanceof ApiError && me.error.status === 401;
+  const signedOut = logout.isSuccess || deleteAccount.isSuccess;
+  const signingOut = logout.isPending || deleteAccount.isPending;
 
   useEffect(() => {
-    if (logout.isSuccess || unauthorized) purgeLive();
-  }, [logout.isSuccess, unauthorized]);
+    if (signedOut || unauthorized) purgeLive();
+  }, [signedOut, unauthorized]);
   useEffect(() => {
-    if (logout.isSuccess) {
+    if (signedOut) {
       replace(paths.login());
-    } else if (!logout.isPending && unauthorized) {
+    } else if (!signingOut && unauthorized) {
       replace(`${paths.login()}?next=${encodeURIComponent(pathname + search)}`);
     }
-  }, [logout.isSuccess, logout.isPending, unauthorized, pathname, search, replace]);
+  }, [signedOut, signingOut, unauthorized, pathname, search, replace]);
 
-  if (me.isPending || unauthorized || logout.isSuccess) {
+  if (me.isPending || unauthorized || signedOut) {
     return <main className="px-6 py-12 text-center text-muted" role="status">{t("loading")}</main>;
   }
   if (me.data === undefined) {
@@ -51,5 +54,5 @@ export function AuthGuard({ children }: { children: ReactNode }) {
       </main>
     );
   }
-  return <AuthContext.Provider value={{ me: me.data, logout }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ me: me.data, logout, deleteAccount }}>{children}</AuthContext.Provider>;
 }

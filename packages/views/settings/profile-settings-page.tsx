@@ -20,6 +20,7 @@ import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { AvatarPicker } from "../shared/avatar-picker";
 import { LoadFeedback } from "../shared/load-feedback";
+import { DeleteAccountCard } from "./account-deletion";
 import { RoleBadge, SavedStatus, SettingsCard, settingsError, type SettingsError } from "./settings-controls";
 
 export function ProfileSettingsPage() {
@@ -63,6 +64,7 @@ export function ProfileSettingsPage() {
         </ul>
       </SettingsCard>
       <ActiveSessionsCard />
+      <DeleteAccountCard />
     </section>
   );
 }

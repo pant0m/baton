@@ -5,6 +5,7 @@ import { createApiClient, type ApiClient } from "./client";
 import { ApiError } from "./errors";
 import {
   AccessTokenSchema,
+  AccountDeletionPreflightSchema,
   CreatedAccessTokenSchema,
   SendCodeSchema,
   VerifyCodeSchema,
@@ -285,4 +286,53 @@ test("a base URL with repeated trailing slashes produces a single separator", as
   const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ user, workspaces: [] }));
   await createApiClient({ baseUrl: `${baseUrl}//`, fetch: fetchMock }).getMe();
   expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`${baseUrl}/api/me`, expect.anything());
+});
+
+describe("account deletion preflight", () => {
+  const solo = { id: "solo", name: "Solo", slug: "solo", role: "owner", member_count: 1 };
+  const team = { id: "team", name: "Team", slug: "team", role: "admin", member_count: 3 };
+
+  test("parses the plan into camelCase fields", () => {
+    expect(AccountDeletionPreflightSchema.parse({
+      email: "ada@example.test", can_delete: true, blockers: [],
+      workspaces_to_delete: [solo], workspaces_to_leave: [team],
+    })).toEqual({
+      email: "ada@example.test", canDelete: true, blockers: [],
+      workspacesToDelete: [{ id: "solo", name: "Solo", slug: "solo", role: "owner", memberCount: 1 }],
+      workspacesToLeave: [{ id: "team", name: "Team", slug: "team", role: "admin", memberCount: 3 }],
+    });
+  });
+
+  test("tolerates missing lists and keeps unknown blockers blocking", () => {
+    expect(AccountDeletionPreflightSchema.parse({ email: "ada@example.test" })).toEqual({
+      email: "ada@example.test", canDelete: true, blockers: [], workspacesToDelete: [], workspacesToLeave: [],
+    });
+    const parsed = AccountDeletionPreflightSchema.parse({
+      email: "ada@example.test", can_delete: true, workspaces_to_delete: null,
+      blockers: [{ kind: "billing_hold", workspace: { id: "w", name: "W", slug: "w", role: "future-role" } }],
+    });
+    expect(parsed.canDelete).toBe(false);
+    expect(parsed.blockers).toEqual([{ kind: "unknown", workspace: { id: "w", name: "W", slug: "w", role: "member", memberCount: 0 } }]);
+    expect(AccountDeletionPreflightSchema.parse({ email: "ada@example.test", can_delete: false }).canDelete).toBe(false);
+  });
+
+  test("rejects a plan without an email", () => {
+    expect(AccountDeletionPreflightSchema.safeParse({ blockers: [] }).success).toBe(false);
+  });
+
+  test("client calls the account routes without a workspace header", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ email: "ada@example.test", can_delete: true, blockers: [], workspaces_to_delete: [], workspaces_to_leave: [] }))
+      .mockResolvedValueOnce(jsonResponse({ sent: true, expires_in: 600 }));
+    const api = createApiClient({ baseUrl, fetch: fetchMock, getWorkspaceId: () => "workspace-1" });
+
+    await expect(api.getAccountDeletionPreflight()).resolves.toMatchObject({ canDelete: true });
+    await expect(api.sendAccountDeletionCode("ada@example.test")).resolves.toEqual({ devCode: null, expiresIn: 600 });
+    const [previewUrl, previewInit] = fetchMock.mock.calls[0]!;
+    const [codeUrl, codeInit] = fetchMock.mock.calls[1]!;
+    expect(String(previewUrl)).toBe(`${baseUrl}/api/me/deletion/preflight`);
+    expect(String(codeUrl)).toBe(`${baseUrl}/api/me/deletion/code`);
+    expect(JSON.parse(String(codeInit?.body))).toEqual({ email: "ada@example.test" });
+    for (const init of [previewInit, codeInit]) expect(new Headers(init?.headers).has("X-Workspace-ID")).toBe(false);
+  });
 });
