@@ -167,6 +167,10 @@ Caddy routes `/api/*` (including `/api/realtime` and `/api/daemon/ws` WebSockets
 
 Baton supports Simplified Chinese and English in the web and desktop apps. On first use, Baton chooses English when your preferred browser or system language starts with `en`, and Simplified Chinese otherwise. Change it in **Settings → Profile → Interface language**. The choice is saved to your account and applies immediately.
 
+### Deleting your account
+
+Members can delete their own account in **Settings → Profile → Delete account**, only from a signed-in web or desktop session; personal access tokens and run tokens are refused. If you are the only owner of a workspace that has other members, make another member an owner or remove them first. The confirmation lists the workspaces deleted with your account (you are their only member) and the workspaces you leave. After you type your account email and enter the code emailed for this purpose (separate from sign-in codes, valid for 10 minutes, 5 attempts, resend after 60 seconds), the issues, comments, and documents you wrote stay, every session, access token, and SSO link is deleted, and the email address can sign up again. If the workspaces to delete change before you confirm, the server refuses and asks you to review them again.
+
 ### Member timezone
 
 Members can save an IANA timezone (for example `Asia/Shanghai`) in **Settings → Profile → Timezone** or via `baton me --timezone <iana>` (`--clear-timezone` to unset). When unset, the settings field prefills from the browser without auto-saving. Member-initiated runs (chats, issue runs, and member-owned wakeups) include the saved timezone in the run context, Chief of Staff daily digest starters prefer it over browser detection, and daily periodic wakeups created by member-originated Chief of Staff runs default to it when no explicit `time_zone` is supplied.

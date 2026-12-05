@@ -115,6 +115,7 @@ flowchart LR
   - 支持可插拔邮件验证码网关（`log` 本地日志、`smtp` 标准邮件中继、`resend` HTTP API）；
   - 原生内置 **GitHub OAuth** 与 **通用 OpenID Connect（OIDC）** 单点登录（适配 Okta、Google Workspace、Keycloak、Azure Entra ID 等身份源）及邮箱/域名白名单准入控制。
 - **服务端可撤销设备会话（`user_sessions`）**：浏览器登录会话在服务端持久化设备元数据（IP、User-Agent、创建时间与最近活跃时间），支持用户随时查看活跃设备并单点或全局撤销会话；撤销后立即拒绝后续请求并主动断开该会话对应的实时 WebSocket 连接。
+- **自助注销账号**：只能在已登录的网页端或桌面端会话中注销（`GET /api/me/deletion/preflight`、`POST /api/me/deletion/code`、`POST /api/me/deletion`），个人访问令牌与运行令牌一律拒绝。账号是仍有其他成员的工作区的唯一所有者时拒绝注销。只有该账号一名成员的工作区随账号软删除并交给后台清理；其余工作区按移除成员的语义退出，并清理置顶、保存视图和私有快捷操作，暂停该账号创建的自动驾驶。注销验证码单独存放在 `account_deletion_codes`，摘要以服务端密钥和账号 ID 计算，与登录验证码互不通用，10 分钟有效，最多尝试 5 次，60 秒内不能重发。`users` 行保留为墓碑（`deleted_at`、匿名邮箱和名称），历史任务、评论和文档的作者保持有效，原邮箱可以重新注册；会话、访问令牌和单点登录绑定在同一事务中删除，认证中间件和各登录方式都拒绝已注销账号。
 - **团队通知与双向 Webhook**：工作区支持配置 **Slack、飞书（Feishu）、Telegram** 及 **HMAC-SHA256 签名通用 Webhook**，推送运行终态与人工待审事件，并支持通过签名校验的入站 Webhook 动作直接批准或退回人工验收门禁。
 
 ### 3.2 项目、三级本地目录隔离与 Baton Ship
