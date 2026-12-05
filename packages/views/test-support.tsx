@@ -54,6 +54,7 @@ export function setup(children: ReactNode, options: {
     verifyCode: vi.fn<ApiClient["verifyCode"]>().mockResolvedValue({ user: me.user, isNew: false }),
     logout: vi.fn<ApiClient["logout"]>().mockResolvedValue(undefined),
     getMe: vi.fn<ApiClient["getMe"]>().mockResolvedValue(me),
+    listPersonalInvites: vi.fn<ApiClient["listPersonalInvites"]>().mockResolvedValue([]),
     updateName: vi.fn<ApiClient["updateName"]>().mockResolvedValue({ user: me.user }),
     updateMe: vi.fn<ApiClient["updateMe"]>().mockResolvedValue({ user: me.user }),
     listSessions: vi.fn<ApiClient["listSessions"]>().mockResolvedValue({ sessions: [] }),

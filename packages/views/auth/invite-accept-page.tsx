@@ -6,31 +6,31 @@ import {
   paths,
   publicInviteQueryOptions,
   useAcceptInviteMutation,
+  useDeclineInviteMutation,
   useLogoutMutation,
-  type WorkspaceRole,
 } from "@baton/core";
-import { Badge, Button, Callout, type BadgeTone } from "@baton/ui";
+import { Badge, Button, Callout } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { formatDateTimeShort, t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { errorDescriber } from "../shared/error-message";
 import { FormPage } from "../shared/form-page";
-
-const roleLabelKey = { owner: "roleOwner", admin: "roleAdmin", member: "roleMember", guest: "roleGuest" } as const;
-const roleTones: Record<WorkspaceRole, BadgeTone> = { owner: "info", admin: "success", member: "neutral", guest: "accent" };
+import { RoleBadge } from "../shared/workspace-role";
 
 const inviteErrorMessage = errorDescriber({
   invite_unavailable: "inviteUnavailable",
   forbidden: "inviteEmailMismatchGeneric",
 });
 
-interface Phase5PublicInviteFields {
-  maxUses?: number | null;
-  useCount?: number;
-  max_uses?: number | null;
-  use_count?: number;
-}
+const terminalCopy = {
+  expired: ["inviteExpiredTitle", "inviteExpiredDesc"],
+  revoked: ["inviteRevokedTitle", "inviteRevokedDesc"],
+  accepted: ["inviteAcceptedTitle", "inviteAcceptedDesc"],
+  exhausted: ["inviteAcceptedTitle", "inviteAcceptedDesc"],
+  declined: ["inviteDeclinedTitle"],
+  unknown: ["inviteUnavailable"],
+} as const;
 
 export function InviteAcceptPage({ token }: { token: string }) {
   useLanguage();
@@ -39,6 +39,7 @@ export function InviteAcceptPage({ token }: { token: string }) {
   const inviteQuery = useQuery(publicInviteQueryOptions(api, token));
   const meQuery = useQuery({ ...meQueryOptions(api), retry: false });
   const accept = useAcceptInviteMutation(api);
+  const decline = useDeclineInviteMutation(api);
   const logout = useLogoutMutation(api);
 
   const invite = inviteQuery.data;
@@ -65,7 +66,7 @@ export function InviteAcceptPage({ token }: { token: string }) {
     }
   }
 
-  if (inviteQuery.isPending) {
+  if (inviteQuery.isPending || (invite?.status === "pending" && meQuery.isPending)) {
     return (
       <FormPage title={t("invitePageTitle")}>
         <p role="status" className="text-muted">{t("loading")}</p>
@@ -90,33 +91,50 @@ export function InviteAcceptPage({ token }: { token: string }) {
     );
   }
 
+  const emailMismatch = Boolean(me && invite.email && invite.email.toLowerCase() !== me.user.email.toLowerCase());
+  const fullMembership = me?.workspaces.find(item => item.id === invite.workspaceId && item.role !== "guest");
+  const switchAccount = me && emailMismatch && (
+    <div className="grid gap-3">
+      <Callout tone="warning" role="alert">
+        {t("inviteEmailMismatch", { current: me.user.email, expected: invite.email })}
+      </Callout>
+      <Button variant="secondary" loading={logout.isPending} onClick={() => void handleSwitchAccount()}>
+        {t("inviteSwitchAccount")}
+      </Button>
+      {logout.isError && <Callout tone="warning" role="alert">{inviteErrorMessage(logout.error)}</Callout>}
+    </div>
+  );
+  const declineButton = me && invite.status === "pending" && invite.email && !emailMismatch && (
+    <Button variant="secondary" disabled={accept.isPending} loading={decline.isPending} onClick={() => decline.mutate(token)}>
+      {t("inviteDecline")}
+    </Button>
+  );
+  if (fullMembership && (invite.status === "pending" || (!invite.email && invite.status === "accepted"))) {
+    return (
+      <FormPage title={t("inviteAlreadyMember", { workspace: fullMembership.name })}>
+        <div className="flex flex-wrap gap-2">
+          <NavigationLink href={paths.issues(fullMembership.slug)} variant="button">{t("inviteOpenWorkspace")}</NavigationLink>
+          {declineButton}
+        </div>
+        {switchAccount}
+        {decline.isError && <Callout tone="warning" role="alert">{inviteErrorMessage(decline.error)}</Callout>}
+      </FormPage>
+    );
+  }
   if (invite.status !== "pending") {
-    const titleKey = invite.status === "expired"
-      ? "inviteExpiredTitle"
-      : invite.status === "revoked"
-        ? "inviteRevokedTitle"
-        : "inviteAcceptedTitle";
-    const descKey = invite.status === "expired"
-      ? "inviteExpiredDesc"
-      : invite.status === "revoked"
-        ? "inviteRevokedDesc"
-        : "inviteAcceptedDesc";
+    const [titleKey, descKey] = terminalCopy[invite.status];
     return (
       <FormPage title={t(titleKey)}>
-        <p className="-mt-2 text-muted">{t(descKey)}</p>
-        <NavigationLink href="/" variant="button">{t("backHome")}</NavigationLink>
+        {descKey && <p className="-mt-2 text-muted">{t(descKey)}</p>}
+        {fullMembership ? (
+          <NavigationLink href={paths.issues(fullMembership.slug)} variant="button">{t("inviteOpenWorkspace")}</NavigationLink>
+        ) : <NavigationLink href="/" variant="button">{t("backHome")}</NavigationLink>}
       </FormPage>
     );
   }
 
-  const emailMismatch = Boolean(
-    me && invite.email && invite.email.toLowerCase() !== me.user.email.toLowerCase(),
-  );
-  const extInvite = invite as typeof invite & Phase5PublicInviteFields;
-  const rawMaxUses = extInvite.maxUses !== undefined ? extInvite.maxUses : extInvite.max_uses;
-  const maxUses = rawMaxUses == null || rawMaxUses <= 0 ? null : rawMaxUses;
-  const useCount = extInvite.useCount ?? extInvite.use_count;
-  const showUsageBadge = (maxUses !== null && maxUses > 1) || (typeof useCount === "number" && useCount > 0);
+  const { maxUses, useCount } = invite;
+  const showUsageBadge = (maxUses !== null && maxUses > 1) || useCount > 0;
 
   return (
     <FormPage title={t("inviteAcceptHeading", { workspace: invite.workspaceName })}>
@@ -129,7 +147,7 @@ export function InviteAcceptPage({ token }: { token: string }) {
       <dl className="grid gap-2 rounded-control border border-divider bg-surface-subtle/50 p-3.5 text-caption">
         <div className="flex items-center justify-between gap-2">
           <dt className="text-muted">{t("inviteAssignedRole")}</dt>
-          <dd><Badge tone={roleTones[invite.role]}>{t(roleLabelKey[invite.role])}</Badge></dd>
+          <dd><RoleBadge role={invite.role} /></dd>
         </div>
         {showUsageBadge && (
           <div className="flex items-center justify-between gap-2">
@@ -137,7 +155,7 @@ export function InviteAcceptPage({ token }: { token: string }) {
             <dd>
               <Badge tone="neutral">
                 {t("inviteUsesBadge", {
-                  used: useCount ?? 0,
+                  used: useCount,
                   max: maxUses ?? "∞",
                 })}
               </Badge>
@@ -155,26 +173,15 @@ export function InviteAcceptPage({ token }: { token: string }) {
       {accept.isError && (
         <Callout tone="warning" role="alert">{inviteErrorMessage(accept.error)}</Callout>
       )}
-      {logout.isError && (
-        <Callout tone="warning" role="alert">{inviteErrorMessage(logout.error)}</Callout>
-      )}
-
-      {meQuery.isPending ? (
-        <Button disabled loading>{t("loading")}</Button>
-      ) : me ? (
-        emailMismatch ? (
-          <div className="grid gap-3">
-            <Callout tone="warning" role="alert">
-              {t("inviteEmailMismatch", { current: me.user.email, expected: invite.email })}
-            </Callout>
-            <Button variant="secondary" loading={logout.isPending} onClick={() => void handleSwitchAccount()}>
-              {t("inviteSwitchAccount")}
+      {decline.isError && <Callout tone="warning" role="alert">{inviteErrorMessage(decline.error)}</Callout>}
+      {me ? (
+        switchAccount || (
+          <div className="flex flex-wrap gap-2">
+            <Button loading={accept.isPending} disabled={decline.isPending} onClick={() => void handleAccept()}>
+              {t("inviteJoinWorkspace")}
             </Button>
+            {declineButton}
           </div>
-        ) : (
-          <Button loading={accept.isPending} onClick={() => void handleAccept()}>
-            {t("inviteJoinWorkspace")}
-          </Button>
         )
       ) : (
         <Button onClick={() => push(loginHref)}>

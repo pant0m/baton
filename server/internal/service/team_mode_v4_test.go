@@ -62,7 +62,8 @@ func TestTeamModeInviteAcceptanceAndSignup(t *testing.T) {
 		t.Fatalf("accepted invite replay = %v", err)
 	}
 	events := publisher.Drain()
-	if len(events) != 3 || events[0].Type != service.EventInviteChanged || events[1].Type != service.EventMemberChanged || events[2].Type != service.EventInviteChanged {
+	if len(events) != 4 || events[0].Type != service.EventInviteChanged || events[1].Type != service.EventMemberChanged || events[2].Type != service.EventInviteChanged ||
+		events[3].Type != service.EventPersonalInvitesChanged || events[3].UserID == nil || *events[3].UserID != invitee.ID {
 		t.Fatalf("invite events = %+v", events)
 	}
 

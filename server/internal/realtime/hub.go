@@ -99,6 +99,17 @@ func (h *Hub) Publish(workspaceID uuid.UUID, userID *uuid.UUID, frame []byte) {
 	}
 }
 
+// PublishUser delivers account events even when the user is viewing a different workspace.
+func (h *Hub) PublishUser(userID uuid.UUID, frame []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, users := range h.workspaces {
+		for c := range users[userID] {
+			c.enqueue(frame)
+		}
+	}
+}
+
 // RestrictedUserIDs returns the users with a restricted connection to workspaceID.
 func (h *Hub) RestrictedUserIDs(workspaceID uuid.UUID) []uuid.UUID {
 	h.mu.Lock()

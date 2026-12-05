@@ -4,7 +4,15 @@ import { workKeys } from "../workspace/work-keys";
 
 export const inviteKeys = {
   public: (token: string) => ["invite", token] as const,
+  personal: ["personal-invites"] as const,
 };
+
+export function personalInvitesQueryOptions(api: ApiClient, userId: string) {
+  return queryOptions({
+    queryKey: [...inviteKeys.personal, userId],
+    queryFn: ({ signal }) => api.listPersonalInvites({ signal }),
+  });
+}
 
 export function membersQueryOptions(api: ApiClient, wsId: string) {
   return queryOptions({

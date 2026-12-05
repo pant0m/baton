@@ -2,6 +2,7 @@ import { hashKey, matchQuery, type Query, type QueryClient, type QueryFilters, t
 import { z } from "zod";
 import { authKeys } from "../auth/queries";
 import { CommentSchema } from "../comments/schema";
+import { inviteKeys } from "../members/queries";
 import { patchInboxIssueTitle } from "../inbox/cache";
 import { cachedIssue, invalidateWithFreshRead, issueDetailFilter, removeUnobservedQueries } from "../issues/cache";
 import { deferIssueListInvalidation } from "../issues/move";
@@ -72,7 +73,16 @@ function refreshRunEvents(client: QueryClient, queryKey: QueryKey) {
   });
 }
 
-export function applyRealtimeEvents(client: QueryClient, wsId: string, events: readonly RealtimeEvent[]): void {
+export function refreshPersonalInvites(client: QueryClient): Promise<void> {
+  return invalidateWithFreshRead(client, { queryKey: inviteKeys.personal });
+}
+
+export function applyRealtimeEvents(client: QueryClient, wsId: string | null, events: readonly RealtimeEvent[]): void {
+  if (events.some(event => event.type === "personal_invites:changed")) {
+    void refreshPersonalInvites(client);
+    void invalidateWithFreshRead(client, { queryKey: authKeys.me, exact: true });
+  }
+  if (wsId === null) return;
   const byKey = new Map<string, QueryFilters>();
   const logKeys = new Map<string, QueryKey>();
   const purgedRuns = new Set<string>();
@@ -727,7 +737,14 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
   }
 }
 
-export function resyncAfterReconnect(client: QueryClient, wsId: string): Promise<void> {
+export async function resyncAfterReconnect(client: QueryClient, wsId: string | null, { sessionChecked = false } = {}): Promise<void> {
+  const reads = [refreshPersonalInvites(client)];
+  if (!sessionChecked) reads.push(invalidateWithFreshRead(client, { queryKey: authKeys.me, exact: true }));
+  if (wsId !== null) reads.push(resyncWorkspace(client, wsId));
+  await Promise.all(reads);
+}
+
+function resyncWorkspace(client: QueryClient, wsId: string): Promise<void> {
   const lists = { queryKey: workPrefixes.issues(wsId) };
   const deferred = deferIssueListInvalidation(client, wsId, lists);
   return invalidateWithFreshRead(client, {

@@ -550,7 +550,12 @@ func (h *Handler) Routes() http.Handler {
 		deletion.Post("/api/me/deletion/code", h.sendAccountDeletionCode)
 		deletion.Post("/api/me/deletion", h.deleteAccount)
 		protected.Post("/api/workspaces", h.createWorkspace)
-		protected.Post("/api/invites/{token}/accept", h.acceptWorkspaceInvite)
+		invites := protected.With(rejectRun)
+		invites.Post("/api/invites/{token}/accept", h.acceptWorkspaceInvite)
+		invites.Post("/api/invites/{token}/decline", h.declineWorkspaceInvite)
+		invites.Get("/api/me/invites", h.listPersonalInvites)
+		invites.Post("/api/me/invites/{id}/accept", h.acceptPersonalInvite)
+		invites.Post("/api/me/invites/{id}/decline", h.declinePersonalInvite)
 		protected.Get("/api/mcp/oauth/callback", h.callbackMCPOAuth)
 		protected.Group(func(scoped chi.Router) {
 			scoped.Use(workspace)

@@ -43,16 +43,15 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { RoleBadge, roleLabel, SettingsCard } from "../settings/settings-controls";
 import { errorDescriber, validationField } from "../shared/error-message";
 import { GuestInviteProjectsField, GuestProjectsCell } from "../shared/guest-access";
+import { PendingInvitesTable } from "../shared/pending-invites-table";
 import { LoadFeedback } from "../shared/load-feedback";
 import { TeamShell } from "../shared/team-shell";
 
 const memberErrorMessage = errorDescriber({
   last_owner: "errorLastOwner",
+  already_member: "inviteAlreadyMemberError",
+  invite_already_pending: "inviteAlreadyPendingError",
 });
-
-function isPendingInvite(invite: WorkspaceInvite): boolean {
-  return invite.acceptedAt === null && invite.revokedAt === null && Date.parse(invite.expiresAt) > Date.now();
-}
 
 export function TeamMembersPage() {
   useLanguage();
@@ -81,7 +80,6 @@ export function TeamMembersPage() {
 
   const members = membersQuery.data?.members ?? [];
   const ownerCount = members.filter(member => member.role === "owner").length;
-  const pendingInvites = (invitesQuery.data?.invites ?? []).filter(isPendingInvite);
 
   const memberAvatarItems = members.map(member => ({
     key: member.userId,
@@ -241,65 +239,8 @@ export function TeamMembersPage() {
 
         {canManage && (
           <SettingsCard title={t("membersPendingInvitesTitle")} description={t("membersPendingInvitesIntro")}>
-            {pendingInvites.length === 0 ? (
-              <p className="text-caption text-muted">{t("membersPendingInvitesEmpty")}</p>
-            ) : (
-              <DataTable variant="flush">
-                <TableHead>
-                  <TableHeaderCell>{t("inviteTargetLabel")}</TableHeaderCell>
-                  <TableHeaderCell>{t("memberColumnRole")}</TableHeaderCell>
-                  <TableHeaderCell>{t("invitePrefix")}</TableHeaderCell>
-                  <TableHeaderCell>{t("inviteExpiresAt")}</TableHeaderCell>
-                  <TableHeaderCell align="end">{t("memberColumnActions")}</TableHeaderCell>
-                </TableHead>
-                <TableBody>
-                  {pendingInvites.map(invite => {
-                    const targetLabel = invite.email || t("inviteGenericLink");
-                    const fullUrl = createdUrls[invite.id];
-                    return (
-                      <TableRow key={invite.id}>
-                        <TableHeaderCell scope="row" className="wrap-anywhere">
-                          <span className="font-medium text-ink">{targetLabel}</span>
-                        </TableHeaderCell>
-                        <TableCell><RoleBadge role={invite.role} /></TableCell>
-                        <TableCell>
-                          <code className="text-caption text-muted">{invite.tokenPrefix}</code>
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap text-caption tabular-nums text-muted">
-                          <time dateTime={invite.expiresAt}>{formatDateTimeShort(invite.expiresAt)}</time>
-                        </TableCell>
-                        <TableCell align="end" className="whitespace-nowrap">
-                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                            {fullUrl && (
-                              <CopyButton
-                                variant="secondary"
-                                size="sm"
-                                value={fullUrl}
-                                copyLabel={t("inviteCopyLink")}
-                                copiedLabel={t("inviteLinkCopied")}
-                                failedLabel={t("inviteLinkCopyFailed")}
-                              />
-                            )}
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              aria-label={t("inviteRevokeNamed", { target: targetLabel })}
-                              className="text-danger-ink! hover:bg-danger-surface!"
-                              onClick={() => {
-                                revokeInvite.reset();
-                                setRevoking(invite);
-                              }}
-                            >
-                              {t("inviteRevoke")}
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </DataTable>
-            )}
+            <PendingInvitesTable invites={invitesQuery.data?.invites ?? []} createdUrls={createdUrls}
+              onRevoke={invite => { revokeInvite.reset(); setRevoking(invite); }} />
           </SettingsCard>
         )}
 

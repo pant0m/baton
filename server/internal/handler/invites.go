@@ -30,7 +30,8 @@ func (h *Handler) createWorkspaceInvite(w http.ResponseWriter, r *http.Request) 
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
 	invite, token, err := h.workspaces.CreateInvite(r.Context(), ws.ID, member.UserID, input)
 	if err != nil {
-		h.writeServiceError(w, "create workspace invite", err, forbiddenError(service.ErrMemberForbidden))
+		h.writeServiceError(w, "create workspace invite", err, forbiddenError(service.ErrMemberForbidden), notFoundError(service.ErrInviteNotFound),
+			conflictError(service.ErrInviteAlreadyMember, "already_member"), conflictError(service.ErrInviteAlreadyPending, "invite_already_pending"))
 		return
 	}
 	inviteURL := h.inviteBaseURL(r) + "/invite/" + token
@@ -88,14 +89,79 @@ func (h *Handler) getWorkspaceInvite(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) acceptWorkspaceInvite(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength != 0 && !h.readCollaborationJSON(w, r, &struct{}{}, 8<<10) {
+		return
+	}
 	user, _ := middleware.UserFrom(r.Context())
 	ws, member, err := h.workspaces.AcceptInvite(r.Context(), chi.URLParam(r, "token"), user)
+	h.writeInviteAcceptance(w, ws, member, err)
+}
+
+func (h *Handler) listPersonalInvites(w http.ResponseWriter, r *http.Request) {
+	user, _ := middleware.UserFrom(r.Context())
+	invites, err := h.workspaces.ListPersonalInvites(r.Context(), user)
 	if err != nil {
-		h.writeServiceError(w, "accept workspace invite", err, notFoundError(service.ErrInviteNotFound),
-			conflictError(service.ErrInviteUnavailable, "invite_unavailable"), forbiddenError(service.ErrInviteEmailMismatch))
+		h.internalError(w, "list personal invites", err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, struct {
+		Invites []db.ListPersonalInvitesRow `json:"invites"`
+	}{invites})
+}
+
+func (h *Handler) acceptPersonalInvite(w http.ResponseWriter, r *http.Request) {
+	id, ok := readValidatedID(w, r, "id", "invite ID must be a UUID")
+	if !ok {
+		return
+	}
+	if r.ContentLength != 0 && !h.readCollaborationJSON(w, r, &struct{}{}, 8<<10) {
+		return
+	}
+	user, _ := middleware.UserFrom(r.Context())
+	ws, member, err := h.workspaces.AcceptPersonalInvite(r.Context(), id, user)
+	h.writeInviteAcceptance(w, ws, member, err)
+}
+
+func (h *Handler) writeInviteResponseError(w http.ResponseWriter, operation string, err error) {
+	h.writeServiceError(w, operation, err, notFoundError(service.ErrInviteNotFound),
+		conflictError(service.ErrInviteUnavailable, "invite_unavailable"), forbiddenError(service.ErrInviteEmailMismatch))
+}
+
+func (h *Handler) writeInviteAcceptance(w http.ResponseWriter, ws db.Workspace, member db.Member, err error) {
+	if err != nil {
+		h.writeInviteResponseError(w, "accept workspace invite", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Workspace workspaceResponse `json:"workspace"`
 	}{workspaceResponse{ID: ws.ID, Name: ws.Name, Slug: ws.Slug, IssuePrefix: ws.IssuePrefix, Role: member.Role}})
+}
+
+func (h *Handler) declineWorkspaceInvite(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength != 0 && !h.readCollaborationJSON(w, r, &struct{}{}, 8<<10) {
+		return
+	}
+	user, _ := middleware.UserFrom(r.Context())
+	if err := h.workspaces.DeclineInvite(r.Context(), chi.URLParam(r, "token"), user); err != nil {
+		h.writeInviteResponseError(w, "decline workspace invite", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) declinePersonalInvite(w http.ResponseWriter, r *http.Request) {
+	id, ok := readValidatedID(w, r, "id", "invite ID must be a UUID")
+	if !ok {
+		return
+	}
+	if r.ContentLength != 0 && !h.readCollaborationJSON(w, r, &struct{}{}, 8<<10) {
+		return
+	}
+	user, _ := middleware.UserFrom(r.Context())
+	if err := h.workspaces.DeclinePersonalInvite(r.Context(), id, user); err != nil {
+		h.writeInviteResponseError(w, "decline personal invite", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

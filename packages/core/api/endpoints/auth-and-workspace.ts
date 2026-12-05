@@ -4,7 +4,7 @@ import {
 } from "../../code-settings/schema";
 import {
   AcceptInviteResponseSchema, CreateWorkspaceInviteResponseSchema, GuestProjectsSchema, MemberEnvelopeSchema,
-  MemberListSchema, PublicInviteEnvelopeSchema, WorkspaceInviteListSchema,
+  MemberListSchema, PersonalInviteListSchema, PublicInviteEnvelopeSchema, WorkspaceInviteListSchema,
 } from "../../members/schema";
 import {
   MessagingChannelListSchema, parseMessagingChannelResponse, parseWeixinQRSessionResponse,
@@ -353,6 +353,19 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
         { method: "POST", workspaceId: null },
         (data) => AcceptInviteResponseSchema.parse(data),
       );
+    },
+    declineInvite(token) {
+      return request(() => `/api/invites/${encodeURIComponent(token)}/decline`, { method: "POST", workspaceId: null });
+    },
+    listPersonalInvites(scope = {}) {
+      return request("/api/me/invites", { ...scope, workspaceId: null }, data => PersonalInviteListSchema.parse(data));
+    },
+    acceptPersonalInvite(id) {
+      return request(() => `/api/me/invites/${encodeURIComponent(id)}/accept`, { method: "POST", workspaceId: null },
+        data => AcceptInviteResponseSchema.parse(data));
+    },
+    declinePersonalInvite(id) {
+      return request(() => `/api/me/invites/${encodeURIComponent(id)}/decline`, { method: "POST", workspaceId: null });
     },
   } satisfies Partial<ApiClient>;
 }

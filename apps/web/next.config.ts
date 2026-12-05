@@ -18,6 +18,9 @@ const config: NextConfig = {
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${apiUrl}/api/:path*` }];
   },
+  async redirects() {
+    return [{ source: "/invites/:token(bati_[^/]+)", destination: "/invite/:token", permanent: false }];
+  },
 };
 
 export default config;

@@ -50,6 +50,7 @@ const (
 	EventWorkspaceChanged        = "workspace:changed"
 	EventMemberChanged           = "member:changed"
 	EventInviteChanged           = "invite:changed"
+	EventPersonalInvitesChanged  = "personal_invites:changed"
 	EventIssueViewChanged        = "issue_view:changed"
 	EventInboxChanged            = "inbox:changed"
 	EventIssuePRChanged          = "issue_pr:changed"

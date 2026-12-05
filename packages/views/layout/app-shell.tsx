@@ -5,7 +5,7 @@ import {
   projectsQueryOptions,
 } from "@baton/core";
 import {
-  Avatar, BarChartIcon, Button, Callout, ChecklistIcon, ChevronsUpDownIcon, CollapseSidebarIcon,
+  Avatar, Badge, BarChartIcon, Button, Callout, ChecklistIcon, ChevronsUpDownIcon, CollapseSidebarIcon,
   CopyIcon, Drawer, ExpandSidebarIcon, FlowchartIcon, Icon, IconButton, LogoutIcon, Menu, MenuIcon, PlusIcon,
   ProjectBoardIcon, SearchIcon, SettingsGearIcon, SpeechIcon, StatusDot, TeamIcon, useCopy,
 } from "@baton/ui";
@@ -15,6 +15,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type MouseEventHandler, type ReactNode,
 } from "react";
 import { errorMessage } from "../shared/error-message";
+import { personalInviteRole, usePersonalInvites } from "../shared/personal-invites";
 import { purgeLive } from "../shared/live-tickets";
 import { OverlayLoading } from "../shared/load-feedback";
 import { t, useLanguage } from "../i18n";
@@ -473,6 +474,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 function AppShellFrame({ children }: { children: ReactNode }) {
   useLanguage();
   const { me } = useAuth();
+  const invitations = usePersonalInvites(me.user.id);
+  const inviteCount = invitations.invites.length;
   useRecordWorkPageVisit(me.user.id);
   const workspace = useWorkspace();
   const guest = useIsGuest();
@@ -720,9 +723,10 @@ function AppShellFrame({ children }: { children: ReactNode }) {
           <p className={`min-w-0 flex-1 truncate text-body font-semibold tracking-tight text-ink ${collapsed ? "md:sr-only" : ""}`}>{workspace.name}</p>
           <Menu
             label={t("workspaceSwitchMenu")}
-            icon={<ChevronsUpDownIcon />}
-            className={collapsed ? "md:hidden" : "shrink-0"}
-            triggerClassName="size-7! px-0! text-muted hover:text-ink"
+            icon={<>{inviteCount > 0 && <Badge className="tabular-nums">{inviteCount}</Badge>}<ChevronsUpDownIcon /></>}
+            description={inviteCount > 0 ? t("personalInvitesCount", { count: inviteCount }) : undefined}
+            className={collapsed && !inviteCount ? "md:hidden" : "shrink-0"}
+            triggerClassName={`${inviteCount ? "min-h-7! gap-1! px-1!" : "size-7! px-0!"} text-muted hover:text-ink`}
             panelClassName="w-64"
             items={[
               ...me.workspaces.map(item => ({
@@ -735,6 +739,21 @@ function AppShellFrame({ children }: { children: ReactNode }) {
                   if (item.slug !== workspace.slug) push(paths.workspace(item.slug));
                 },
               })),
+              ...invitations.invites.map(invite => ({
+                id: `invite-${invite.id}`,
+                group: t("personalInvitesTitle"),
+                label: invite.workspaceName,
+                description: personalInviteRole(invite),
+                disabled: invitations.busy,
+                submenu: [
+                  { id: `accept-${invite.id}`, label: t("inviteAccept"), onSelect: () => void invitations.accept(invite.id) },
+                  { id: `decline-${invite.id}`, label: t("inviteDecline"), onSelect: () => invitations.decline(invite.id) },
+                ],
+              })),
+              ...(invitations.query.isError ? [{
+                id: "retry-invitations", group: t("personalInvitesTitle"), label: t("retry"),
+                description: errorMessage(invitations.query.error), onSelect: () => void invitations.query.refetch(),
+              }] : []),
               ...(guest ? [] : [
                 {
                   id: "manage-general",
@@ -778,6 +797,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
             {collapsed ? <ExpandSidebarIcon /> : <CollapseSidebarIcon />}
           </IconButton>
         </div>
+        {invitations.error && <Callout tone="warning" role="alert">{invitations.error}</Callout>}
         {drawerOpen ? (
           <Drawer id={drawerId} label={t("navMenu")} closeLabel={t("closeNavMenu")} onClose={closeDrawer}>
             <ShellNav id={navId} collapsed={false} unreadChatCount={chatSummary?.unreadCount ?? 0} onClick={closeOnNavigation} onCloseDrawer={closeDrawer}

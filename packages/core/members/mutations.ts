@@ -32,10 +32,39 @@ export function useAcceptInviteMutation(api: ApiClient) {
     mutationFn: (token: string) => api.acceptInvite(token),
     onSuccess: async (_workspace, token) => {
       await Promise.all([
-        client.invalidateQueries({ queryKey: authKeys.me }),
+        invalidateWithFreshRead(client, { queryKey: authKeys.me }),
+        invalidateWithFreshRead(client, { queryKey: inviteKeys.personal }),
         client.invalidateQueries({ queryKey: inviteKeys.public(token), exact: true }),
       ]);
     },
+  });
+}
+
+export function useDeclineInviteMutation(api: ApiClient) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (token: string) => api.declineInvite(token),
+    onSettled: (_data, _error, token) => Promise.all([
+      invalidateWithFreshRead(client, { queryKey: inviteKeys.public(token), exact: true }),
+      invalidateWithFreshRead(client, { queryKey: inviteKeys.personal }),
+    ]),
+  });
+}
+
+export function useAcceptPersonalInviteMutation(api: ApiClient) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.acceptPersonalInvite(id),
+    onSuccess: () => invalidateWithFreshRead(client, { queryKey: authKeys.me }),
+    onSettled: () => invalidateWithFreshRead(client, { queryKey: inviteKeys.personal }),
+  });
+}
+
+export function useDeclinePersonalInviteMutation(api: ApiClient) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.declinePersonalInvite(id),
+    onSettled: () => invalidateWithFreshRead(client, { queryKey: inviteKeys.personal }),
   });
 }
 

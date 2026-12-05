@@ -4,6 +4,11 @@ import { realtimeUrl } from "./realtime-url.ts";
 
 const workspaceId = "b0804dbc-8487-4c2c-9819-239c07ea6fb0";
 
+test("onboarding subscribes to account events through the configured realtime endpoint", () => {
+  assert.equal(realtimeUrl(new URL("https://baton.test"), null, "wss://socket.test/custom?route=baton&workspace_id=old"),
+    "wss://socket.test/custom?route=baton&scope=personal");
+});
+
 test("uses ws on HTTP and keeps the page host and port", () => {
   assert.equal(realtimeUrl(new URL("http://baton.test:3000/work/issues"), workspaceId),
     `ws://baton.test:3000/api/realtime?workspace_id=${workspaceId}`);

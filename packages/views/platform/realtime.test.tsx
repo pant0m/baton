@@ -1,4 +1,4 @@
-import { ApiError, createApiClient, createMemoryStorage, workKeys, type RealtimeSocketOptions, type RealtimeWebSocket } from "@baton/core";
+import { ApiError, createApiClient, createMemoryStorage, paths, workKeys, type RealtimeSocketOptions, type RealtimeWebSocket } from "@baton/core";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { StrictMode, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -13,7 +13,8 @@ import { WorkspaceGuard } from "./workspace-guard";
 import { click, me, setup, workspace } from "../test-support";
 import { ProjectPage } from "../projects/project-page";
 import { project, projectPath, resourcesPath } from "../projects/project-test-support";
-import { RealtimeProvider } from "./realtime";
+import { PersonalRealtimeProvider, RealtimeProvider } from "./realtime";
+import { OnboardingPage } from "../onboarding/onboarding-page";
 
 const providerCallbacks: RealtimeSocketOptions["onEvent"][] = [];
 vi.mock("@baton/core", async importOriginal => {
@@ -67,6 +68,48 @@ function LiveShell({ children }: { children: ReactNode }) {
 }
 
 const cachedMe = { ...me, workspaces: [first, second] };
+
+test.each(["onboarding", "switcher"] as const)("a recipient can respond to a live invitation in the %s", async surface => {
+  const session = { ...me, workspaces: surface === "onboarding" ? [] : [first] };
+  const invite = {
+    id: "invitation", workspaceId: second.id, workspaceSlug: "invited-team", workspaceName: "Invited Team",
+    role: "admin", inviterName: "Alex", email: me.user.email, projectCount: 0,
+    expiresAt: "2099-12-10T00:00:00Z", createdAt: "2026-12-01T00:00:00Z",
+  };
+  const listPersonalInvites = vi.fn().mockResolvedValue([]);
+  const declinePersonalInvite = vi.fn().mockImplementation(async () => { listPersonalInvites.mockResolvedValue([]); });
+  const acceptPersonalInvite = vi.fn().mockResolvedValue({ ...second, slug: invite.workspaceSlug, role: "admin" });
+  const { navigation } = setup(<AuthGuard>{surface === "onboarding" ? (
+    <PersonalRealtimeProvider getUrl={() => "wss://baton.test/api/realtime?scope=personal"} WebSocketImpl={FakeSocket}>
+      <OnboardingPage />
+    </PersonalRealtimeProvider>
+  ) : (
+    <WorkspaceGuard slug={first.slug}><LiveShell>Content</LiveShell></WorkspaceGuard>
+  )}</AuthGuard>, {
+    cachedMe: session,
+    api: { getMe: vi.fn().mockResolvedValue(session), listPersonalInvites, acceptPersonalInvite, declinePersonalInvite },
+  });
+  await waitFor(() => expect(listPersonalInvites).toHaveBeenCalled());
+  await act(async () => socket().open());
+  expect(screen.queryByText(invite.workspaceName)).toBeNull();
+  listPersonalInvites.mockResolvedValue([invite]);
+  act(() => socket().onmessage?.(frame(second.id, "personal_invites:changed", {})));
+  if (surface === "onboarding") {
+    await screen.findByText(invite.workspaceName);
+    fireEvent.click(screen.getByRole("button", { name: t("inviteAccept") }));
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith(paths.issues(invite.workspaceSlug)));
+    expect(acceptPersonalInvite).toHaveBeenCalledWith(invite.id);
+  } else {
+    const trigger = screen.getByRole("button", { name: t("workspaceSwitchMenu") });
+    await waitFor(() => expect(trigger.textContent).toContain("1"));
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByText(invite.workspaceName));
+    fireEvent.click(screen.getByRole("menuitem", { name: t("inviteDecline") }));
+    await waitFor(() => expect(declinePersonalInvite).toHaveBeenCalledWith(invite.id));
+    await waitFor(() => expect(trigger.textContent).not.toContain("1"));
+    expect(navigation.replace).not.toHaveBeenCalledWith(paths.issues(invite.workspaceSlug));
+  }
+});
 
 function mountRealtime(children: ReactNode = "Content", getMe = vi.fn().mockResolvedValue(cachedMe)) {
   function SwitchableWorkspace() {

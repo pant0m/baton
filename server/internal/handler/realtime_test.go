@@ -25,6 +25,11 @@ const realtimeOrigin = "http://127.0.0.1:3000"
 
 func dialRealtime(t *testing.T, f projectFixture, workspace, origin, bearer string) (*websocket.Conn, *http.Response, error) {
 	t.Helper()
+	return dialRealtimeQuery(t, f, "workspace_id="+workspace, origin, bearer)
+}
+
+func dialRealtimeQuery(t *testing.T, f projectFixture, query, origin, bearer string) (*websocket.Conn, *http.Response, error) {
+	t.Helper()
 	headers := make(http.Header)
 	if origin != "" {
 		headers.Set("Origin", origin)
@@ -40,7 +45,7 @@ func dialRealtime(t *testing.T, f projectFixture, workspace, origin, bearer stri
 			headers.Add("Cookie", cookie.String())
 		}
 	}
-	conn, resp, err := websocket.DefaultDialer.DialContext(t.Context(), "ws"+strings.TrimPrefix(f.server.URL, "http")+"/api/realtime?workspace_id="+workspace, headers)
+	conn, resp, err := websocket.DefaultDialer.DialContext(t.Context(), "ws"+strings.TrimPrefix(f.server.URL, "http")+"/api/realtime?"+query, headers)
 	if conn != nil {
 		t.Cleanup(func() { conn.Close() })
 	}

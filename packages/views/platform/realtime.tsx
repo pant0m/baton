@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  ApiError, applyRealtimeEvents, createRealtimeBatcher, createRealtimeSocket, meQueryOptions, resyncAfterReconnect,
+  ApiError, applyRealtimeEvents, createRealtimeBatcher, createRealtimeSocket, meQueryOptions, refreshPersonalInvites, resyncAfterReconnect,
   type RealtimeSocketOptions, type RealtimeTimers,
 } from "@baton/core";
 import { isCancelledError, useQueryClient } from "@tanstack/react-query";
@@ -26,13 +26,19 @@ export function useRealtimeDisconnected() {
   return useContext(DisconnectedContext);
 }
 
-export function RealtimeProvider(props: RealtimeProviderProps) {
+export function RealtimeProvider({ getUrl, ...props }: RealtimeProviderProps) {
   const { id } = useWorkspace();
-  return <WorkspaceConnection key={id} workspaceId={id} {...props} />;
+  return <RealtimeConnection key={id} workspaceId={id} getUrl={() => getUrl(id)} {...props} />;
 }
 
-function WorkspaceConnection({ workspaceId, getUrl, WebSocketImpl, timers = globalThis, children }: RealtimeProviderProps & {
-  workspaceId: string;
+type ConnectionProps = Omit<RealtimeProviderProps, "getUrl"> & { getUrl: () => string };
+
+export function PersonalRealtimeProvider(props: ConnectionProps) {
+  return <RealtimeConnection workspaceId={null} {...props} />;
+}
+
+function RealtimeConnection({ workspaceId, getUrl, WebSocketImpl, timers = globalThis, children }: ConnectionProps & {
+  workspaceId: string | null;
 }) {
   const client = useQueryClient();
   const api = useApi();
@@ -73,23 +79,23 @@ function WorkspaceConnection({ workspaceId, getUrl, WebSocketImpl, timers = glob
 
       const replaceSocket = () => {
         lastReplacement = Date.now();
-        connect();
+        connect(true);
       };
       const remaining = lastReplacement + sessionReconnectDelay - Date.now();
       if (remaining > 0) retry = timers.setTimeout(replaceSocket, remaining);
       else replaceSocket();
     }
 
-    function connect() {
+    function connect(sessionChecked = false) {
       let batcher = newBatcher();
       disposeBatcher = () => batcher.dispose();
       const { getUrl, WebSocketImpl } = transport.current;
       socket = createRealtimeSocket({
-        url: getUrl(workspaceId),
+        url: getUrl(),
         WebSocketImpl,
         timers,
         onEvent: event => {
-          if (active && event.workspace_id === workspaceId) batcher.push(event);
+          if (active && (event.workspace_id === workspaceId || event.type === "personal_invites:changed")) batcher.push(event);
         },
         onStatus: status => {
           if (!active) return;
@@ -102,8 +108,12 @@ function WorkspaceConnection({ workspaceId, getUrl, WebSocketImpl, timers = glob
             if (needsResync || status === "reconnected") {
               batcher.dispose();
               batcher = newBatcher();
-              void resyncAfterReconnect(client, workspaceId);
+              void resyncAfterReconnect(client, workspaceId, { sessionChecked });
+            } else {
+              // A first invitation can arrive between the page's initial read and subscription.
+              void refreshPersonalInvites(client);
             }
+            sessionChecked = false;
             needsResync = false;
           } else if (status === "closed" || status === "unauthorized") {
             needsResync = true;

@@ -133,5 +133,5 @@ function DesktopLanguage({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.title = t("appName");
   }, [language]);
-  return <LanguageProvider publicPage={pathname === "/login" || pathname.startsWith("/invite/")}>{children}</LanguageProvider>;
+  return <LanguageProvider publicPage={pathname === "/login" || pathname.startsWith("/invite/") || pathname.startsWith("/invites/bati_")}>{children}</LanguageProvider>;
 }

@@ -43,7 +43,7 @@ test("authenticated user joins the workspace in one click and navigates to its i
   const { navigation } = setup(<InviteAcceptPage token="bati_tok123" />, {
     api: {
       getPublicInvite: vi.fn().mockResolvedValue(pendingInvite),
-      getMe: vi.fn().mockResolvedValue(me),
+      getMe: vi.fn().mockResolvedValue({ ...me, workspaces: [] }),
       acceptInvite,
     },
   });
@@ -51,6 +51,33 @@ test("authenticated user joins the workspace in one click and navigates to its i
   fireEvent.click(await screen.findByRole("button", { name: t("inviteJoinWorkspace") }));
   await waitFor(() => expect(acceptInvite).toHaveBeenCalledWith("bati_tok123"));
   await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith(paths.issues(workspace.slug)));
+});
+
+test("a current member opens the workspace without accepting the link", async () => {
+  const acceptInvite = vi.fn();
+  setup(<InviteAcceptPage token="bati_member" />, {
+    api: { getPublicInvite: vi.fn().mockResolvedValue(pendingInvite), getMe: vi.fn().mockResolvedValue(me), acceptInvite },
+  });
+  const link = await screen.findByRole("link", { name: t("inviteOpenWorkspace") });
+  expect(link.getAttribute("href")).toBe(paths.issues(workspace.slug));
+  expect(screen.getByRole("heading", { name: t("inviteAlreadyMember", { workspace: workspace.name }) })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("inviteJoinWorkspace") })).toBeNull();
+  fireEvent.click(link);
+  expect(acceptInvite).not.toHaveBeenCalled();
+});
+
+test("the invited guest can decline an email invitation and sees its terminal state", async () => {
+  const invite = { ...pendingInvite, email: me.user.email.toUpperCase() };
+  const getPublicInvite = vi.fn().mockResolvedValue(invite);
+  const declineInvite = vi.fn().mockImplementation(async () => {
+    getPublicInvite.mockResolvedValue({ ...invite, status: "declined" });
+  });
+  setup(<InviteAcceptPage token="bati_email" />, {
+    api: { getPublicInvite, declineInvite, getMe: vi.fn().mockResolvedValue({ ...me, workspaces: [{ ...workspace, role: "guest" }] }) },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: t("inviteDecline") }));
+  expect(await screen.findByRole("heading", { name: t("inviteDeclinedTitle") })).toBeTruthy();
+  expect(declineInvite).toHaveBeenCalledWith("bati_email");
 });
 
 test("email mismatch blocks acceptance and offers account switching", async () => {
@@ -66,6 +93,9 @@ test("email mismatch blocks acceptance and offers account switching", async () =
   expect(await screen.findByText(t("inviteEmailMismatch", {
     current: me.user.email, expected: "other@example.test",
   }))).toBeTruthy();
+  expect(screen.getByRole("heading", { name: t("inviteAlreadyMember", { workspace: workspace.name }) })).toBeTruthy();
+  expect(screen.getByRole("link", { name: t("inviteOpenWorkspace") }).getAttribute("href")).toBe(paths.issues(workspace.slug));
+  expect(screen.queryByRole("button", { name: t("inviteDecline") })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: t("inviteSwitchAccount") }));
   await waitFor(() => expect(logout).toHaveBeenCalledOnce());
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(

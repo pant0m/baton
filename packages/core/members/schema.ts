@@ -24,7 +24,7 @@ export const MemberEnvelopeSchema = z.object({
 
 export const MemberListSchema = z.object({ members: z.array(MemberSchema) });
 
-export const WorkspaceInviteStatusSchema = withUnknown(["pending", "accepted", "revoked", "expired", "exhausted"]);
+export const WorkspaceInviteStatusSchema = withUnknown(["pending", "accepted", "revoked", "declined", "expired", "exhausted"]);
 
 export const WorkspaceInviteSchema = z.object({
   id: z.string(),
@@ -40,6 +40,7 @@ export const WorkspaceInviteSchema = z.object({
   accepted_by: z.string().nullish(),
   accepted_at: timestamp.nullish(),
   revoked_at: timestamp.nullish(),
+  declined_at: timestamp.nullish(),
   created_at: timestamp,
   project_ids: z.array(z.string()).nullish().catch(null),
 }).transform(row => ({
@@ -56,6 +57,7 @@ export const WorkspaceInviteSchema = z.object({
   acceptedBy: row.accepted_by ?? null,
   acceptedAt: row.accepted_at ?? null,
   revokedAt: row.revoked_at ?? null,
+  declinedAt: row.declined_at ?? null,
   createdAt: row.created_at,
   projectIds: row.project_ids ?? [],
 }));
@@ -74,7 +76,7 @@ export const CreateWorkspaceInviteResponseSchema = z.object({
   emailSent: row.email_sent,
 }));
 
-export const PublicInviteSchema = z.object({
+const inviteDetails = z.object({
   id: z.string(),
   workspace_id: z.string(),
   workspace_name: z.string(),
@@ -82,22 +84,35 @@ export const PublicInviteSchema = z.object({
   email: z.string().nullish().transform(value => value ?? ""),
   role: WorkspaceRoleSchema,
   inviter_name: z.string().nullish().transform(value => value ?? ""),
+  expires_at: timestamp,
+});
+
+function inviteSummary(row: z.output<typeof inviteDetails>) {
+  return {
+    id: row.id, workspaceId: row.workspace_id, workspaceName: row.workspace_name, workspaceSlug: row.workspace_slug,
+    email: row.email, role: row.role, inviterName: row.inviter_name, expiresAt: row.expires_at,
+  };
+}
+
+export const PersonalInviteListSchema = z.object({
+  invites: z.array(inviteDetails.extend({
+    email: z.string().min(1),
+    project_count: z.number().int().nonnegative().nullish().catch(null),
+    created_at: timestamp,
+  }).transform(row => ({ ...inviteSummary(row), projectCount: row.project_count ?? 0, createdAt: row.created_at }))),
+}).transform(({ invites }) => invites);
+
+export type PersonalInvite = z.output<typeof PersonalInviteListSchema>[number];
+
+export const PublicInviteSchema = inviteDetails.extend({
   status: WorkspaceInviteStatusSchema,
   max_uses: z.number().int().positive().nullish().transform(value => value ?? null),
   use_count: z.number().int().nonnegative().nullish().transform(value => value ?? 0),
-  expires_at: timestamp,
 }).transform(row => ({
-  id: row.id,
-  workspaceId: row.workspace_id,
-  workspaceName: row.workspace_name,
-  workspaceSlug: row.workspace_slug,
-  email: row.email,
-  role: row.role,
-  inviterName: row.inviter_name,
+  ...inviteSummary(row),
   status: row.status,
   maxUses: row.max_uses,
   useCount: row.use_count,
-  expiresAt: row.expires_at,
 }));
 
 export const PublicWorkspaceInviteSchema = PublicInviteSchema;

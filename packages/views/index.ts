@@ -25,7 +25,7 @@ export * from "./platform/last-workspace";
 export * from "./platform/navigation";
 export * from "./platform/onboarding-guide";
 export * from "./platform/theme-provider";
-export { RealtimeProvider, type RealtimeProviderProps } from "./platform/realtime";
+export { PersonalRealtimeProvider, RealtimeProvider, type RealtimeProviderProps } from "./platform/realtime";
 export * from "./projects/project-page";
 export * from "./projects/projects-page";
 export { DocHistoryPage } from "./docs/doc-history-route";
