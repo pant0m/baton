@@ -51,6 +51,7 @@ export const paths = {
   settingsMembers: (slug: string) => `/${slug}/settings/members`,
   settingsLabels: (slug: string) => `/${slug}/settings/labels`,
   settingsIssueTypes: (slug: string) => `/${slug}/settings/issue-types`,
+  settingsIssueProperties: (slug: string) => `/${slug}/settings/issue-properties`,
   settingsProfile: (slug: string) => `/${slug}/settings/profile`,
   settingsTokens: (slug: string) => `/${slug}/settings/tokens`,
   settingsAppearance: (slug: string) => `/${slug}/settings/appearance`,

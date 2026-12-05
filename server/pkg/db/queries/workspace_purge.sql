@@ -22,6 +22,14 @@ WITH locked AS MATERIALIZED (
 DELETE FROM projects
 WHERE projects.workspace_id = @workspace_id AND projects.id IN (SELECT id FROM locked);
 
+-- name: PurgeWorkspaceIssueProperties :execrows
+WITH locked AS MATERIALIZED (
+    SELECT id FROM issue_properties WHERE issue_properties.workspace_id = @workspace_id
+    ORDER BY id LIMIT 500 FOR UPDATE
+)
+DELETE FROM issue_properties
+WHERE issue_properties.workspace_id = @workspace_id AND issue_properties.id IN (SELECT id FROM locked);
+
 -- name: PurgeWorkspaceIssues :execrows
 WITH locked AS MATERIALIZED (
     SELECT id FROM issues WHERE issues.workspace_id = @workspace_id

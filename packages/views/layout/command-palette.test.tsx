@@ -81,7 +81,7 @@ test("arrow keys wrap across groups and Enter opens the active page", async () =
   const input = search("settings");
   expect(optionNames(dialog)).toEqual([
     t("settingsGeneral"), t("settingsProfile"), t("appearance"), t("settingsNotifications"),
-    t("statuses"), t("labels"), t("issueTypeCfgNav"), t("workflows"),
+    t("statuses"), t("labels"), t("issueTypeCfgNav"), t("issuePropertiesNav"), t("workflows"),
     t("settingsPlugins"), t("mcpSettings"), t("settingsQuickActions"), t("settingsAutopilots"),
     t("settingsCode"), t("settingsWebhooks"), t("tokens"),
     t("settingsNavMembers"), t("settingsSecurity"), t("usage"),

@@ -35,6 +35,7 @@ const issueFields = z.object({
   labels: z.array(LabelSummarySchema).default([]),
   issue_type_key: z.string().nullish(),
   custom_fields: z.record(z.string(), z.string()).nullish(),
+  property_values: z.record(z.string(), z.unknown()).nullish(),
   owner_id: z.string().nullish(),
   duplicate_of_id: z.string().nullish(),
   duplicate_of_identifier: z.string().nullish(),
@@ -52,7 +53,7 @@ const issueFields = z.object({
 function mapIssue<T extends z.infer<typeof issueFields>>({
   status_key, project_id, parent_id, start_date, due_date, created_at, updated_at,
   sub_issue_count, sub_issue_done_count, waiting_count, has_cancelled_blocker, has_pending_wakeup, start_deferred,
-  issue_type_key, custom_fields, owner_id,
+  issue_type_key, custom_fields, property_values, owner_id,
   duplicate_of_id, duplicate_of_identifier, unread, subscribed, subscriber_ids, on_behalf_of_user_id, subscribed_by_agent,
   active_run_status, active_agent_name, pr_count, pr_state, title_revision, description_revision,
   ...issue
@@ -63,6 +64,8 @@ function mapIssue<T extends z.infer<typeof issueFields>>({
     descriptionRevision: description_revision ?? issue.revision,
     ...(issue_type_key ? { issueTypeKey: issue_type_key } : {}),
     ...(custom_fields && Object.keys(custom_fields).length > 0 ? { customFields: custom_fields } : {}),
+    // Values keyed by issue property ID; read them with readIssuePropertyValue.
+    propertyValues: property_values ?? {},
     ...(owner_id ? { ownerId: owner_id } : {}),
     duplicateOfId: duplicate_of_id ?? null,
     duplicateOfIdentifier: duplicate_of_identifier ?? null,

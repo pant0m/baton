@@ -26,6 +26,20 @@ test("issue section choices persist separately by member, workspace and section"
   expect(createIssueViewStore(storage, "two", "owner").getState().expandedIssueSections).toEqual([]);
 });
 
+test("table property columns toggle in order, persist per member and ignore malformed storage", () => {
+  const storage = createMemoryStorage();
+  const store = createIssueViewStore(storage, "one", "owner");
+  expect(store.getState().propertyColumns).toEqual([]);
+  store.getState().togglePropertyColumn("severity");
+  store.getState().togglePropertyColumn("estimate");
+  store.getState().togglePropertyColumn("severity");
+  store.getState().togglePropertyColumn("team");
+  expect(createIssueViewStore(storage, "one", "owner").getState().propertyColumns).toEqual(["estimate", "team"]);
+  expect(createIssueViewStore(storage, "one", "other").getState().propertyColumns).toEqual([]);
+  storage.setItem("baton.issue-view.two.owner", JSON.stringify({ state: { propertyColumns: [1, "x"] }, version: 1 }));
+  expect(createIssueViewStore(storage, "two", "owner").getState().propertyColumns).toEqual([]);
+});
+
 test("restores board filters only within the same workspace, member and project", () => {
   const storage = createMemoryStorage();
   const store = createIssueViewStore(storage, "one", "owner");

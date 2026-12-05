@@ -83,6 +83,7 @@ type Handler struct {
 	mcp                *service.MCPService
 	usage              *service.UsageService
 	labels             *service.LabelService
+	issueProperties    *service.IssuePropertyService
 	issueViews         *service.IssueViewService
 	webhooks           *service.WebhookService
 	weixin             *service.WeixinService
@@ -178,6 +179,7 @@ func New(deps Deps) *Handler {
 		issueDeliverables: issueDeliverables,
 		usage:             service.NewUsageService(deps.Pool, deps.Queries, deps.Now),
 		labels:            service.NewLabelService(deps.Pool, deps.Queries, deps.Now),
+		issueProperties:   service.NewIssuePropertyService(deps.Pool, deps.Queries, deps.Now),
 		issueViews:        issueViews,
 	}
 	if deps.Realtime == nil {
@@ -286,6 +288,7 @@ func New(deps Deps) *Handler {
 	h.pins.SetPublisher(publisher)
 	h.issueViews.SetPublisher(publisher)
 	h.labels.SetPublisher(publisher)
+	h.issueProperties.SetPublisher(publisher)
 	h.workspaces.SetPublisher(accessPublisher)
 	h.inbox.SetPublisher(publisher)
 	h.inbox.SetEventLogger(deps.Logger)
@@ -435,6 +438,7 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/labels", h.listLabels)
 	actor.With(requireAdminOrChiefOfStaffAdmin).Post("/api/labels", h.createLabel)
 	actor.With(requireAdminOrChiefOfStaffAdmin).Patch("/api/labels/{id}", h.updateLabel)
+	actor.Get("/api/issue-properties", h.listIssueProperties)
 	actor.With(requireUserOrChiefOfStaff).Get("/api/issue-views", h.listIssueViews)
 	actor.With(requireUserOrChiefOfStaff).Post("/api/issue-views", h.createIssueView)
 	actor.With(requireUserOrChiefOfStaff).Get("/api/issue-views/{id}", h.getIssueView)
@@ -477,6 +481,7 @@ func (h *Handler) Routes() http.Handler {
 	actor.With(denyChatRunWrites).Post("/api/issues/{issue}/reactions", h.toggleIssueReaction)
 	actor.With(denyChatRunWrites).Delete("/api/issues/{issue}/reactions/{emoji}", h.deleteIssueReaction)
 	actor.With(denyChatRunWrites).Delete("/api/issues/{issue}/reactions", h.deleteIssueReaction)
+	actor.With(denyChatRunWrites).Put("/api/issues/{issue}/properties/{property_id}", h.setIssuePropertyValue)
 	actor.With(requireUserOrChiefOfStaff).Put("/api/issues/{issue}/subscribers/{user_id}", h.addIssueSubscriber)
 	actor.With(requireUserOrChiefOfStaff).Delete("/api/issues/{issue}/subscribers/{user_id}", h.removeIssueSubscriber)
 	actor.With(requireUserOrChiefOfStaff).Post("/api/issues/{issue}/duplicate", h.markIssueDuplicate)
@@ -599,6 +604,12 @@ func (h *Handler) Routes() http.Handler {
 			writes.Patch("/api/issue-types/{id}", h.updateIssueType)
 			writes.Delete("/api/issue-types/{id}", h.deleteIssueType)
 			writes.Delete("/api/labels/{id}", h.deleteLabel)
+			// Definitions shape every issue, so only signed-in owners and admins change them; run tokens get 403.
+			writes.Post("/api/issue-properties", h.createIssueProperty)
+			writes.Patch("/api/issue-properties/{id}", h.updateIssueProperty)
+			writes.Post("/api/issue-properties/reorder", h.reorderIssueProperties)
+			writes.Post("/api/issue-properties/{id}/archive", h.archiveIssueProperty)
+			writes.Post("/api/issue-properties/{id}/restore", h.restoreIssueProperty)
 			h.skillRoutes(scoped, writes)
 			h.pluginRoutes(scoped, writes)
 			h.autopilotRoutes(scoped, writes)

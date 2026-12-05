@@ -57,7 +57,7 @@ test("the sidebar discloses advanced settings on demand", async () => {
     t("statuses"), t("workflows"), t("mcpSettings"), t("settingsCode"), t("settingsNavMembers"), t("usage"),
   ];
   const advanced = [
-    t("labels"), t("issueTypeCfgNav"), t("settingsPlugins"), t("settingsQuickActions"),
+    t("labels"), t("issueTypeCfgNav"), t("issuePropertiesNav"), t("settingsPlugins"), t("settingsQuickActions"),
     t("settingsAutopilots"), t("settingsWebhooks"), t("tokens"), t("settingsSecurity"),
   ];
   expect(advancedToggle().getAttribute("aria-expanded")).toBe("false");
@@ -178,7 +178,7 @@ test("narrow viewports scroll the active mobile settings tab into view and focus
     const region = await within(dialog()).findByRole("region", { name: t("appearance") });
     expect(document.activeElement).toBe(region);
     const mobileTabs = within(dialog()).getAllByRole("navigation", { name: t("settingsNav") })[1]!;
-    expect(within(mobileTabs).getAllByRole("link")).toHaveLength(18);
+    expect(within(mobileTabs).getAllByRole("link")).toHaveLength(19);
     expect(within(mobileTabs).getByRole("link", { name: t("tokens") }).getAttribute("href")).toBe(paths.settingsTokens(slug));
     const activeTab = within(mobileTabs).getByRole("link", { name: t("appearance") });
     expect(scrolled).toContainEqual({ element: activeTab, arg: { block: "nearest", inline: "nearest" } });

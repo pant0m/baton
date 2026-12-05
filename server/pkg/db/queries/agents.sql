@@ -17,6 +17,12 @@ WHERE workspace_id = $1 AND id = ANY(sqlc.arg(ids)::uuid[]) AND archived_at IS N
 ORDER BY id
 FOR SHARE;
 
+-- name: LockIssuePropertyAgents :many
+SELECT id, visibility, created_by FROM agents
+WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[]) AND archived_at IS NULL
+ORDER BY id
+FOR SHARE;
+
 -- name: LockAgentForWrite :one
 SELECT * FROM agents WHERE workspace_id = $1 AND id = $2
 FOR UPDATE;

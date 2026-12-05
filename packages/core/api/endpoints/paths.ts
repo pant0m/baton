@@ -3,6 +3,8 @@ export const statusPath = (key: string) => `/api/statuses/${encodeURIComponent(k
 export const labelPath = (id: string) => `/api/labels/${encodeURIComponent(id)}`;
 export const issueTypesPath = "/api/issue-types";
 export const issueTypePath = (id: string) => `${issueTypesPath}/${encodeURIComponent(id)}`;
+export const issuePropertiesPath = "/api/issue-properties";
+export const issuePropertyPath = (id: string) => `${issuePropertiesPath}/${encodeURIComponent(id)}`;
 export const issueViewPath = (id: string) => `/api/issue-views/${encodeURIComponent(id)}`;
 export const workflowPath = (id: string) => `/api/workflows/${encodeURIComponent(id)}`;
 export const projectPath = (id: string) => `/api/projects/${encodeURIComponent(id)}`;
@@ -98,6 +100,8 @@ export const autopilotCronPreviewPath = `${autopilotsPath}/cron-preview`;
 export const issuesBatchPath = "/api/issues/batch";
 export const issueDuplicatePath = (id: string) => `${issuePath(id)}/duplicate`;
 export const issueReactionsPath = (id: string) => `${issuePath(id)}/reactions`;
+export const issuePropertyValuePath = (issueId: string, propertyId: string) =>
+  `${issuePath(issueId)}/properties/${encodeURIComponent(propertyId)}`;
 export const issueSubscribePath = (id: string) => `${issuePath(id)}/subscribe`;
 export const issueSubscriberPath = (id: string, userId: string) =>
   `${issuePath(id)}/subscribers/${encodeURIComponent(userId)}`;

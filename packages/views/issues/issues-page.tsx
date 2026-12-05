@@ -38,6 +38,7 @@ import { issuePriorityLabel, priorities } from "./issue-priority";
 import { useIssueViewMenu } from "./issue-view-menu";
 import { IssueList } from "./issue-list";
 import { useIssueView, useWorkspaceAssigneePicks } from "../shared/issue-view-provider";
+import { useWorkspaceIssueProperties } from "../shared/issue-properties";
 import { IssueKeyboardFocusContext, useIssueKeyboardTriage } from "./use-issue-keyboard-triage";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
 
@@ -379,9 +380,9 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const client = useQueryClient();
   const {
     view, hiddenColumns, collapsedColumns, filters: scopedFilters,
-    groupBy, swimlaneBy, sortBy, sortDir, includeSubtasks, cardProperties,
+    groupBy, swimlaneBy, sortBy, sortDir, includeSubtasks, cardProperties, propertyColumns,
     setView, setFilters, setGroupBy, setSwimlaneBy, setSort, setIncludeSubtasks, toggleCardProperty,
-    toggleColumn, toggleCollapsedColumn,
+    toggleColumn, toggleCollapsedColumn, togglePropertyColumn,
   } = useIssueView(wsId);
   const savedViews = useIssueViewMenu(projectId, toolbarTrigger);
   const preset = projectId === undefined ? parsePreset(navigation.search) : null;
@@ -404,6 +405,8 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const swimlane = view === "swimlane";
   const table = view === "table";
   const gantt = view === "gantt";
+  const tableProperties = (useWorkspaceIssueProperties(table).data?.issueProperties ?? [])
+    .filter(property => !property.archivedAt).sort((a, b) => a.position - b.position);
   const statusesQuery = useQuery(statusesQueryOptions(api, wsId));
   const projectsQuery = useQuery(projectsQueryOptions(api, wsId));
   const fixedQuery = useQuery({ ...projectQueryOptions(api, wsId, projectId ?? ""), enabled: !!projectId });
@@ -956,6 +959,8 @@ function IssueSurface({ projectId }: { projectId?: string }) {
                   statusKeys={keys}
                   hiddenColumns={hiddenColumns}
                   cardProperties={cardProperties}
+                  issueProperties={tableProperties}
+                  propertyColumns={propertyColumns}
                   statusName={statusName}
                   onSetView={setView}
                   onSetGroupBy={setGroupBy}
@@ -964,6 +969,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
                   onSetIncludeSubtasks={setIncludeSubtasks}
                   onToggleColumn={toggleColumn}
                   onToggleCardProperty={toggleCardProperty}
+                  onTogglePropertyColumn={togglePropertyColumn}
                   onClose={() => setDisplayOpen(false)}
                 />
               </Suspense>
@@ -1029,6 +1035,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
                   <Suspense fallback={<LoadFeedback queries={[]} pending />}>
                     <IssueTableView
                       statusKeys={[...visibleWorkflow, ...visibleOther]}
+                      propertyColumns={tableProperties.filter(property => propertyColumns.includes(property.id))}
                       filters={apiFilters}
                       statuses={statuses}
                       statusName={statusName}

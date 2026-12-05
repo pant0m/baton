@@ -86,6 +86,7 @@ function mount(options: {
     if (path === "/api/issue-types") return Response.json({ issue_types: [
       { id: "type-task", key: "task", name: "通用任务", color: "#64748b", icon: "task", description: "", default_assignee: null, workflow_id: null, acceptance_template: "", fields: [], is_builtin: true, position: 0, created_at: date, updated_at: date },
     ] });
+    if (path === "/api/issue-properties") return Response.json({ issue_properties: [] });
     if (path === "/api/members") return Response.json({ members: [
       { user_id: aliceId, name: aliceName, email: "a@example.test", role: "member" },
       { user_id: "bob", name: "Bob", email: "b@example.test", role: "member" },

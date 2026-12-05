@@ -6,6 +6,7 @@ import {
   type Agent,
   type BoardColumnFilters,
   type Issue,
+  type IssueProperty,
   type Member,
   type ProjectListItem,
   type Status,
@@ -28,6 +29,7 @@ import { useIssueMenuTrigger } from "./issue-context-menu-trigger";
 import { useIssueBatchSelection } from "./issue-list";
 import { useOptionalIssuePeek } from "./issue-peek-context";
 import { issuePriorityLabel } from "./issue-priority";
+import { issuePropertyDisplay } from "./issue-property-values";
 
 type TableColumnKey = "identifier" | "title" | "status" | "priority" | "assignee" | "project" | "dueDate" | "updatedAt";
 type SortColumn = "number" | "title" | "status" | "priority" | "dueDate" | "updatedAt";
@@ -62,6 +64,7 @@ function IssueTableRow({
   isCollapsed,
   onToggleCollapse,
   activeColumns,
+  propertyColumns,
   slug,
   statusColor,
   statusName,
@@ -78,6 +81,7 @@ function IssueTableRow({
   isCollapsed: boolean;
   onToggleCollapse: () => void;
   activeColumns: readonly { key: TableColumnKey; label: MessageKey; sortable?: SortColumn }[];
+  propertyColumns: readonly IssueProperty[];
   slug: string;
   statusColor: ReadonlyMap<string, string>;
   statusName: (key: string) => string;
@@ -236,6 +240,16 @@ function IssueTableRow({
             );
         }
       })}
+      {propertyColumns.map(property => {
+        const display = issuePropertyDisplay(property, issue.propertyValues[property.id], { members, membersTruncated, agents });
+        return (
+          <TableCell key={property.id} data-property-id={property.id}
+            className={`max-w-48 truncate text-caption ${property.kind === "number" ? "tabular-nums" : ""} ${display === undefined ? "text-muted/60" : "text-muted"}`}
+            title={display}>
+            {display ?? "—"}
+          </TableCell>
+        );
+      })}
       <TableCell className="w-16">
         <div className="flex items-center justify-end gap-0.5">
           {peek && (
@@ -258,6 +272,7 @@ function IssueTableRow({
 
 export function IssueTableView({
   statusKeys,
+  propertyColumns = [],
   filters,
   statuses,
   statusName,
@@ -267,6 +282,8 @@ export function IssueTableView({
   projects,
 }: {
   statusKeys: readonly string[];
+  /** Workspace issue properties to show after the built-in columns. */
+  propertyColumns?: readonly IssueProperty[];
   filters: BoardColumnFilters;
   statuses: readonly Status[];
   statusName: (key: string) => string;
@@ -460,6 +477,9 @@ export function IssueTableView({
                 )}
               </TableHeaderCell>
             ))}
+            {propertyColumns.map(property => (
+              <TableHeaderCell key={property.id} className="max-w-48 truncate" title={property.name}>{property.name}</TableHeaderCell>
+            ))}
             <TableHeaderCell className="w-16" />
           </TableHead>
           <TableBody>
@@ -478,6 +498,7 @@ export function IssueTableView({
                   return next;
                 })}
                 activeColumns={activeColumns}
+                propertyColumns={propertyColumns}
                 slug={slug}
                 statusColor={statusColor}
                 statusName={statusName}

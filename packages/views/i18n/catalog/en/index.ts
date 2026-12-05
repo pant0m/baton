@@ -6,6 +6,7 @@ import { commonMessagesEn } from "./common";
 import { docMessagesEn } from "./docs";
 import { wakeupEditorCopyEn } from "./issue-wakeup-editor";
 import { issueMessagesEn } from "./issues";
+import { issuePropertyMessagesEn } from "./issue-properties";
 import { projectMessagesEn } from "./projects";
 import { richMediaMessagesEn } from "./rich-media";
 import { runMessagesEn } from "./runs";
@@ -31,10 +32,11 @@ export const englishCatalogSlices = {
   views: viewMessagesEn,
   voiceAndSuggestions: voiceAndSuggestionMessagesEn,
   issueWakeupEditor: wakeupEditorCopyEn,
+  issueProperties: issuePropertyMessagesEn,
 } satisfies { [Slice in keyof typeof catalogSlices]: Record<keyof (typeof catalogSlices)[Slice], string> };
 
 export const english: Record<MessageKey, string> = {
   ...commonMessagesEn, ...docMessagesEn, ...issueMessagesEn, ...projectMessagesEn, ...richMediaMessagesEn, ...agentMessagesEn,
   ...runMessagesEn, ...settingsMessagesEn, ...collabMessagesEn, ...chatMessagesEn, ...squadMessagesEn, ...usageMessagesEn,
-  ...viewMessagesEn, ...voiceAndSuggestionMessagesEn, ...wakeupEditorCopyEn,
+  ...viewMessagesEn, ...voiceAndSuggestionMessagesEn, ...wakeupEditorCopyEn, ...issuePropertyMessagesEn,
 };

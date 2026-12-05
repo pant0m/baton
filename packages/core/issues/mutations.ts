@@ -4,6 +4,7 @@ import { workKeyEntityId, workKeys, workPrefixes } from "../workspace/work-keys"
 import { cachedIssue, invalidateWithFreshRead, issueLists, issueRefs, refreshIssueChange, removeUnobservedQueries, writeIssue } from "./cache";
 import type { BatchIssuesInput, CreateIssueInput, DelegateIssueCreationInput, Issue, IssueDetail, UpdateIssueInput } from "./schema";
 import type { CreateIssueSummonInput } from "./summons-schema";
+import type { IssuePropertyWriteValue } from "../issue-properties/schema";
 
 export { useMoveIssueMutation } from "./move";
 
@@ -58,6 +59,23 @@ export function useUpdateIssueMutation(api: ApiClient, wsId: string) {
           queryKey: workKeys.issueAttachments(wsId, issue.id), exact: true,
         }),
       ]);
+    },
+  });
+}
+
+/** Writes one issue property value; null clears it. Other properties of the issue are left as they are. */
+export function useSetIssuePropertyValueMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ issueId, propertyId, value }: { issueId: string; propertyId: string; value: IssuePropertyWriteValue }) =>
+      api.setIssuePropertyValue(issueId, propertyId, value, { workspaceId: wsId }),
+    onMutate: ({ issueId }) => cachedIssue(client, wsId, issueId),
+    onSuccess: async (issue, { issueId }, before) => {
+      for (const ref of new Set([issueId, ...issueRefs(issue)])) {
+        await client.cancelQueries({ queryKey: workKeys.issue(wsId, ref), exact: true });
+      }
+      writeIssue(client, wsId, issue, issueId);
+      await refreshIssueChange(client, wsId, { before, after: issue, refreshRelations: false });
     },
   });
 }

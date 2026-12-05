@@ -560,6 +560,44 @@ func (q *Queries) LockAgentForWrite(ctx context.Context, arg LockAgentForWritePa
 	return i, err
 }
 
+const lockIssuePropertyAgents = `-- name: LockIssuePropertyAgents :many
+SELECT id, visibility, created_by FROM agents
+WHERE workspace_id = $1 AND id = ANY($2::uuid[]) AND archived_at IS NULL
+ORDER BY id
+FOR SHARE
+`
+
+type LockIssuePropertyAgentsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	Ids         []uuid.UUID `json:"ids"`
+}
+
+type LockIssuePropertyAgentsRow struct {
+	ID         uuid.UUID `json:"id"`
+	Visibility string    `json:"visibility"`
+	CreatedBy  uuid.UUID `json:"created_by"`
+}
+
+func (q *Queries) LockIssuePropertyAgents(ctx context.Context, arg LockIssuePropertyAgentsParams) ([]LockIssuePropertyAgentsRow, error) {
+	rows, err := q.db.Query(ctx, lockIssuePropertyAgents, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockIssuePropertyAgentsRow{}
+	for rows.Next() {
+		var i LockIssuePropertyAgentsRow
+		if err := rows.Scan(&i.ID, &i.Visibility, &i.CreatedBy); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const restoreChiefOfStaff = `-- name: RestoreChiefOfStaff :one
 UPDATE agents SET archived_at = NULL, name = $3, updated_at = $4
 WHERE workspace_id = $1 AND id = $2 AND is_chief_of_staff

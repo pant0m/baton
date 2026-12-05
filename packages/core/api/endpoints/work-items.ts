@@ -12,6 +12,9 @@ import { PinSchema, PinListSchema } from "../../pins/schema";
 import { StatusSchema, StatusListSchema } from "../../statuses/schema";
 import { LabelSchema, LabelListSchema, labelBody } from "../../labels/schema";
 import { IssueTypeListSchema, issueTypeBody, parseIssueTypeResponse } from "../../issue-types/schema";
+import {
+  createIssuePropertyBody, IssuePropertyListSchema, IssuePropertySchema, updateIssuePropertyBody,
+} from "../../issue-properties/schema";
 import { SavedIssueViewSchema, SavedIssueViewListSchema, savedIssueViewBody } from "../../issue-views/schema";
 import { WorkflowSchema, WorkflowListSchema, parseWorkflowResponse, workflowBody } from "../../workflows/schema";
 import {
@@ -45,7 +48,8 @@ import {
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, truncated } from "../request";
 import {
-  statusPath, labelPath, issueTypesPath, issueTypePath, issueViewPath, workflowPath, projectPath, projectProgressPath,
+  statusPath, labelPath, issueTypesPath, issueTypePath, issuePropertiesPath, issuePropertyPath, issuePropertyValuePath,
+  issueViewPath, workflowPath, projectPath, projectProgressPath,
   projectFoldersPath, projectFolderPath, resourcesPath,
   projectMembers, projectMember, projectSubscription,
   issuePath, pinsPath, reviewDiffPath, reviewLineCommentPath, reviewLineCommentsPath,
@@ -96,6 +100,31 @@ export function workItemEndpoints({ request }: RequestContext) {
     },
     deleteIssueType(id, scope = {}) {
       return request(() => issueTypePath(id), { ...scope, method: "DELETE" });
+    },
+    listIssueProperties(scope = {}) {
+      return request(issuePropertiesPath, scope, (data) => IssuePropertyListSchema.parse(data));
+    },
+    createIssueProperty(input, scope = {}) {
+      return request(issuePropertiesPath, { ...scope, method: "POST", body: createIssuePropertyBody(input) },
+        (data) => IssuePropertySchema.parse(data));
+    },
+    updateIssueProperty(id, input, scope = {}) {
+      return request(() => issuePropertyPath(id), { ...scope, method: "PATCH", body: updateIssuePropertyBody(input) },
+        (data) => IssuePropertySchema.parse(data));
+    },
+    reorderIssueProperties(ids, scope = {}) {
+      return request(`${issuePropertiesPath}/reorder`, { ...scope, method: "POST", body: { ids } },
+        (data) => IssuePropertyListSchema.parse(data));
+    },
+    archiveIssueProperty(id, scope = {}) {
+      return request(() => `${issuePropertyPath(id)}/archive`, { ...scope, method: "POST" }, (data) => IssuePropertySchema.parse(data));
+    },
+    restoreIssueProperty(id, scope = {}) {
+      return request(() => `${issuePropertyPath(id)}/restore`, { ...scope, method: "POST" }, (data) => IssuePropertySchema.parse(data));
+    },
+    setIssuePropertyValue(issueId, propertyId, value, scope = {}) {
+      return request(() => issuePropertyValuePath(issueId, propertyId), { ...scope, method: "PUT", body: { value } },
+        (data) => IssueDetailSchema.parse(data));
     },
     listWorkflows(scope = {}) {
       return request("/api/workflows", scope, (data) => WorkflowListSchema.parse(data));

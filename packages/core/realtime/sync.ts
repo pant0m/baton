@@ -266,6 +266,10 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         allLists = true;
         includeIssueFamilies();
         break;
+      case "issue_property:changed":
+        // Issues key their values by property ID, so only the definitions change.
+        include(workKeys.issueProperties(wsId));
+        break;
       case "issue_type:changed":
         include(workKeys.issueTypes(wsId));
         include(workPrefixes.issueViews(wsId), false);

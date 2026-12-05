@@ -10,7 +10,7 @@ import {
   type IssueView,
 } from "@baton/core";
 import { Button, Checkbox, Select } from "@baton/ui";
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { t, type MessageKey } from "../i18n";
 
 const LAYOUT_OPTIONS: readonly { value: IssueView; label: MessageKey }[] = [
@@ -68,6 +68,8 @@ export function IssueDisplayPopover({
   statusKeys,
   hiddenColumns,
   cardProperties,
+  issueProperties = [],
+  propertyColumns = [],
   statusName,
   onSetView,
   onSetGroupBy,
@@ -76,6 +78,7 @@ export function IssueDisplayPopover({
   onSetIncludeSubtasks,
   onToggleColumn,
   onToggleCardProperty,
+  onTogglePropertyColumn,
   onClose,
 }: {
   triggerRef: React.RefObject<HTMLButtonElement | null>;
@@ -88,6 +91,9 @@ export function IssueDisplayPopover({
   statusKeys: readonly string[];
   hiddenColumns: readonly string[];
   cardProperties: readonly CardPropertyKey[];
+  /** Active workspace issue properties the table can show as columns. */
+  issueProperties?: readonly { id: string; name: string }[];
+  propertyColumns?: readonly string[];
   statusName: (key: string) => string;
   onSetView: (view: IssueView) => void;
   onSetGroupBy: (groupBy: IssueGroupBy) => void;
@@ -96,9 +102,11 @@ export function IssueDisplayPopover({
   onSetIncludeSubtasks: (include: boolean) => void;
   onToggleColumn: (statusKey: string) => void;
   onToggleCardProperty: (prop: CardPropertyKey) => void;
+  onTogglePropertyColumn?: (propertyId: string) => void;
   onClose: () => void;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const propertyColumnsLabel = useId();
 
   useEffect(() => {
     function onPointerDown(event: MouseEvent) {
@@ -239,6 +247,32 @@ export function IssueDisplayPopover({
                   }`}
                 >
                   {statusName(key)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {view === "table" && issueProperties.length > 0 && onTogglePropertyColumn && (
+        <div role="group" aria-labelledby={propertyColumnsLabel} className="grid gap-1.5 border-t border-divider/80 pt-3">
+          <span id={propertyColumnsLabel} className="text-caption font-semibold text-muted">{t("issueDisplayPropertyColumns")}</span>
+          <div className="flex flex-wrap gap-1.5">
+            {issueProperties.map(property => {
+              const shown = propertyColumns.includes(property.id);
+              return (
+                <button
+                  key={property.id}
+                  type="button"
+                  aria-pressed={shown}
+                  onClick={() => onTogglePropertyColumn(property.id)}
+                  className={`max-w-full cursor-pointer truncate rounded-full border px-2.5 py-0.5 text-dense font-medium transition-colors ${
+                    shown
+                      ? "border-action/50 bg-info-surface text-info-ink"
+                      : "border-divider bg-surface text-muted hover:border-border-strong"
+                  }`}
+                >
+                  {property.name}
                 </button>
               );
             })}

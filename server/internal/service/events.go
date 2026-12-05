@@ -70,6 +70,7 @@ const (
 	EventPeerAskChanged          = "peer_ask:changed"
 	EventQuickActionChanged      = "quick_action:changed"
 	EventProjectFolderChanged    = "project_folder:changed"
+	EventIssuePropertyChanged    = "issue_property:changed"
 )
 
 type PeerAskChanged struct {

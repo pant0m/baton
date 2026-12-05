@@ -8,6 +8,7 @@ export * from "./members/index";
 export * from "./statuses/index";
 export * from "./labels/index";
 export * from "./issue-types/index";
+export * from "./issue-properties/index";
 export * from "./workflows/index";
 export * from "./projects/index";
 export * from "./docs/index";

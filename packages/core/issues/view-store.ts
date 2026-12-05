@@ -83,6 +83,8 @@ function parseProjectListDisplay(raw: unknown): ProjectListDisplay {
 export type IssueViewState = IssueDisplayOptions & {
   view: IssueView;
   hiddenColumns: readonly string[];
+  /** Issue property IDs the table shows as columns; the table orders them like the workspace does. */
+  propertyColumns: readonly string[];
   collapsedColumns: readonly string[];
   collapsedColumnsConfigured: boolean;
   expandedIssueSections: readonly IssueSection[];
@@ -105,6 +107,7 @@ export type IssueViewState = IssueDisplayOptions & {
   toggleCardProperty(prop: CardPropertyKey): void;
   setCardProperties(props: readonly CardPropertyKey[]): void;
   toggleColumn(statusKey: string): void;
+  togglePropertyColumn(propertyId: string): void;
   toggleCollapsedColumn(statusKey: string): void;
   setCollapsedColumns(keys: readonly string[], options?: { configured?: boolean }): void;
   setIssueSectionOpen(section: IssueSection, open: boolean): void;
@@ -193,6 +196,7 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
   return createStore<IssueViewState>()(persist((set) => ({
     view: "board",
     hiddenColumns: ["cancelled"],
+    propertyColumns: [],
     collapsedColumns: [],
     collapsedColumnsConfigured: false,
     expandedIssueSections: [],
@@ -218,6 +222,10 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
     toggleColumn: statusKey => set(({ hiddenColumns }) => ({
       hiddenColumns: hiddenColumns.includes(statusKey)
         ? hiddenColumns.filter(key => key !== statusKey) : [...hiddenColumns, statusKey],
+    })),
+    togglePropertyColumn: propertyId => set(({ propertyColumns }) => ({
+      propertyColumns: propertyColumns.includes(propertyId)
+        ? propertyColumns.filter(id => id !== propertyId) : [...propertyColumns, propertyId],
     })),
     toggleCollapsedColumn: statusKey => set(({ collapsedColumns }) => ({
       collapsedColumns: collapsedColumns.includes(statusKey)
@@ -270,18 +278,18 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
         ? { ...stored, cardProperties: undefined } : stored;
     },
     partialize: ({
-      view, hiddenColumns, collapsedColumns, collapsedColumnsConfigured, filters, activeViews,
+      view, hiddenColumns, propertyColumns, collapsedColumns, collapsedColumnsConfigured, filters, activeViews,
       groupBy, swimlaneBy, sortBy, sortDir, includeSubtasks, cardProperties, expandedIssueSections,
       issueDetailSidebarOpen, projectList,
     }) => ({
-      view, hiddenColumns, collapsedColumns, collapsedColumnsConfigured, filters, activeViews,
+      view, hiddenColumns, propertyColumns, collapsedColumns, collapsedColumnsConfigured, filters, activeViews,
       groupBy, swimlaneBy, sortBy, sortDir, includeSubtasks, cardProperties, expandedIssueSections,
       issueDetailSidebarOpen, projectList,
     }),
     merge: (stored, current) => {
       if (!stored || typeof stored !== "object") return current;
       const raw = stored as Partial<Record<
-        | "view" | "hiddenColumns" | "collapsedColumns" | "collapsedColumnsConfigured" | "filters" | "activeViews"
+        | "view" | "hiddenColumns" | "propertyColumns" | "collapsedColumns" | "collapsedColumnsConfigured" | "filters" | "activeViews"
         | "groupBy" | "swimlaneBy" | "sortBy" | "sortDir" | "includeSubtasks" | "cardProperties" | "expandedIssueSections"
         | "issueDetailSidebarOpen" | "projectList",
         unknown
@@ -313,6 +321,8 @@ export function createIssueViewStore(storage: StorageAdapter, workspaceId: strin
         projectList: parseProjectListDisplay(raw.projectList),
         hiddenColumns: Array.isArray(raw.hiddenColumns) && raw.hiddenColumns.every(k => typeof k === "string")
           ? [...new Set(raw.hiddenColumns)] : current.hiddenColumns,
+        propertyColumns: Array.isArray(raw.propertyColumns) && raw.propertyColumns.every(k => typeof k === "string")
+          ? [...new Set(raw.propertyColumns)] : current.propertyColumns,
         collapsedColumns: Array.isArray(raw.collapsedColumns) && raw.collapsedColumns.every(k => typeof k === "string")
           ? [...new Set(raw.collapsedColumns)] : current.collapsedColumns,
         collapsedColumnsConfigured: typeof raw.collapsedColumnsConfigured === "boolean"

@@ -50,6 +50,7 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   statuses: [],
   labels: [],
   issueTypes: [],
+  issueProperties: [],
   webhooks: [],
   codeSettings: [],
   workspaceRepositories: [],

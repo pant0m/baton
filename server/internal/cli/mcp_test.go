@@ -436,6 +436,8 @@ func TestMCPServeNewlineFramingAllTools(t *testing.T) {
 		"baton_peer_ask",
 		"baton_peer_reply",
 		"baton_issue_checkpoint",
+		"baton_issue_property_list",
+		"baton_issue_property_set",
 		"baton_update_issue",
 		"baton_create_agent",
 		"baton_list_runtimes",
@@ -1442,7 +1444,7 @@ func TestMCPServeChatScopeEnforcement(t *testing.T) {
 		"baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_download_attachment", "baton_issue_dependencies", "baton_list_roster",
 		"baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
 		"baton_doc_get", "baton_doc_update",
-		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel",
+		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel", "baton_issue_property_list",
 		"baton_doc_list", "baton_doc_create", "baton_doc_move", "baton_doc_restore",
 		"baton_doc_folder_list", "baton_doc_folder_create", "baton_doc_folder_update", "baton_doc_folder_move",
 	}
@@ -1459,7 +1461,7 @@ func TestMCPServeChatScopeEnforcement(t *testing.T) {
 	for i, writeTool := range []string{
 		"baton_create_issue", "baton_move_issue", "baton_assign_issue", "baton_add_comment",
 		"baton_add_issue_dependency", "baton_remove_issue_dependency",
-		"baton_update_issue", "baton_create_agent", "baton_list_runtimes", "baton_list_runtime_models",
+		"baton_update_issue", "baton_create_agent", "baton_list_runtimes", "baton_list_runtime_models", "baton_issue_property_set",
 	} {
 		h.sendLineJSON(t, map[string]any{
 			"jsonrpc": "2.0",
