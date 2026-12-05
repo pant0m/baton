@@ -287,7 +287,6 @@ func TestGuestForbiddenSurfaces(t *testing.T) {
 		{"GET", "/api/webhooks", ""},
 		{"PATCH", "/api/workspace", `{"name":"Nope"}`},
 		{"GET", "/api/workspace/code-settings", ""},
-		{"GET", "/api/project-folders", ""},
 		{"POST", "/api/projects", `{"name":"Nope"}`},
 		{"PATCH", "/api/projects/" + f.shared, `{"name":"Nope"}`},
 		{"POST", "/api/projects/" + f.shared + "/archive", ""},
@@ -423,4 +422,23 @@ func TestRemovedGuestLosesProjectAccess(t *testing.T) {
 	if ids := listIDs(t, projects["projects"]); !slices.Equal(ids, []string{f.hidden}) {
 		t.Fatalf("re-invited guest projects = %v", ids)
 	}
+}
+
+func TestGuestSeesOnlyFoldersOfTheirProjects(t *testing.T) {
+	f := newGuestFixture(t)
+	folder := func(name, project string) string {
+		t.Helper()
+		created := collaborationFields(t, f.projectFixture, "POST", "/api/project-folders", fmt.Sprintf(`{"name":%q}`, name), 201)
+		id := fieldID(t, created["id"])
+		collaborationFields(t, f.projectFixture, "PATCH", "/api/projects/"+project, fmt.Sprintf(`{"folder_id":%q}`, id), 200)
+		return id
+	}
+	client := folder("Client work", f.shared)
+	folder("Internal", f.hidden)
+	listed := collaborationFields(t, f.guest, "GET", "/api/project-folders", "", 200)
+	if ids := listIDs(t, listed["folders"]); !slices.Equal(ids, []string{client}) {
+		t.Fatalf("guest folders = %v, want only %s", ids, client)
+	}
+	resp, body := collaborationRequest(t, f.guest, "POST", "/api/project-folders", `{"name":"Mine"}`)
+	assertStatusError(t, resp, body, 403, "forbidden", "")
 }

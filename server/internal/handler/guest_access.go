@@ -44,6 +44,7 @@ var guestRoutes = map[string]bool{
 	"DELETE /api/pins/{item_type}/{item_id}": true,
 	"PUT /api/pins/order":                    true,
 
+	"GET /api/project-folders":               true,
 	"GET /api/projects":                      true,
 	"GET /api/projects/{id}":                 true,
 	"GET /api/projects/{id}/progress":        true,
