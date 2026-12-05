@@ -160,24 +160,42 @@ func readableAttachment(ctx context.Context, q *db.Queries, userID, id uuid.UUID
 }
 
 func (s *AttachmentService) OpenDownload(ctx context.Context, userID, id uuid.UUID) (db.Attachment, io.ReadSeekCloser, error) {
+	row, err := s.downloadable(ctx, userID, id)
+	if err != nil {
+		return db.Attachment{}, nil, err
+	}
+	file, err := s.openFile(ctx, row)
+	if err != nil {
+		return db.Attachment{}, nil, err
+	}
+	return row, file, nil
+}
+
+// downloadable loads an issue, comment or chat attachment that userID, or the
+// run of the request, may download.
+func (s *AttachmentService) downloadable(ctx context.Context, userID, id uuid.UUID) (db.Attachment, error) {
 	row, err := readableAttachment(ctx, s.queries, userID, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		row, err = readableChatAttachment(ctx, s.queries, userID, id)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		return db.Attachment{}, nil, ErrAttachmentNotFound
+		return db.Attachment{}, ErrAttachmentNotFound
 	}
 	if err != nil {
-		return db.Attachment{}, nil, fmt.Errorf("load attachment for download: %w", err)
+		return db.Attachment{}, fmt.Errorf("load attachment for download: %w", err)
 	}
+	return row, nil
+}
+
+func (s *AttachmentService) openFile(ctx context.Context, row db.Attachment) (io.ReadSeekCloser, error) {
 	file, err := s.store.Open(ctx, row.StorageKey)
 	if errors.Is(err, os.ErrNotExist) {
-		return db.Attachment{}, nil, ErrAttachmentNotFound
+		return nil, ErrAttachmentNotFound
 	}
 	if err != nil {
-		return db.Attachment{}, nil, fmt.Errorf("open attachment file: %w", err)
+		return nil, fmt.Errorf("open attachment file: %w", err)
 	}
-	return row, file, nil
+	return file, nil
 }
 
 // Delete permits the uploader or a workspace owner/admin to remove unbound and
