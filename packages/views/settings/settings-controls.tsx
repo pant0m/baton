@@ -30,14 +30,17 @@ export function RoleBadge({ role }: { role: WorkspaceRole }) {
   return <Badge tone={roleTones[role]}>{t(roleCopy[role])}</Badge>;
 }
 
-export function SettingsCard({ title, description, children, footer }: {
+export function SettingsCard({ title, description, children, footer, tone = "default" }: {
   title: string;
   description?: string;
   children: ReactNode;
   footer?: ReactNode;
+  /** `danger` marks a card whose action cannot be undone. */
+  tone?: "default" | "danger";
 }) {
+  const border = tone === "danger" ? "border-danger-ink/30" : "border-divider";
   return (
-    <section className="overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-card)">
+    <section className={`overflow-hidden rounded-panel border ${border} bg-surface shadow-(--shadow-card)`}>
       <div className="grid gap-4 px-5 py-4">
         <header className="grid gap-0.5">
           <h2 className="text-heading font-semibold tracking-tight">{title}</h2>

@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import type { ApiClient, UpdateMeInput } from "../api/client";
+import type { ApiClient, DeleteAccountInput, UpdateMeInput } from "../api/client";
 import { authKeys } from "./queries";
 
 export function useSendCodeMutation(api: ApiClient) {
@@ -41,6 +41,19 @@ export function useLogoutMutation(api: ApiClient) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => api.logout(),
+    onSuccess: () => resetIdentity(queryClient),
+  });
+}
+
+export function useSendAccountDeletionCodeMutation(api: ApiClient) {
+  return useMutation({ mutationFn: (email: string) => api.sendAccountDeletionCode(email) });
+}
+
+/** Deletes the signed-in account; on success every cached query of the old identity is reset. */
+export function useDeleteAccountMutation(api: ApiClient) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: DeleteAccountInput) => api.deleteAccount(input),
     onSuccess: () => resetIdentity(queryClient),
   });
 }

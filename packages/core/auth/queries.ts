@@ -7,6 +7,7 @@ export const authKeys = {
   me: ["me"] as const,
   providers: ["auth-providers"] as const,
   sessions: ["sessions"] as const,
+  accountDeletion: ["account-deletion"] as const,
 };
 
 export const defaultAuthProviders: AuthProviders = {
@@ -42,6 +43,16 @@ export function authProvidersQueryOptions(api: ApiClient) {
       }
     },
     retry: false,
+  });
+}
+
+/** What deleting the account would do now; always refetched so the confirmation matches the server. */
+export function accountDeletionPreflightQueryOptions(api: ApiClient) {
+  return queryOptions({
+    queryKey: authKeys.accountDeletion,
+    queryFn: ({ signal }) => api.getAccountDeletionPreflight({ signal }),
+    staleTime: 0,
+    retry: shouldRetryRequest,
   });
 }
 

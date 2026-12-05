@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { ApiError, createApiClient, type Me } from "../api/index";
 import { tokenKeys } from "../workspace/tokens";
 import { useCreateWorkspaceMutation } from "../workspace/mutations";
-import { useLogoutMutation, useVerifyCodeMutation } from "./mutations";
+import { useDeleteAccountMutation, useLogoutMutation, useVerifyCodeMutation } from "./mutations";
 import { authKeys, meQueryOptions } from "./queries";
 
 let queryClient: QueryClient;
@@ -194,4 +194,34 @@ test("create workspace updates the cached me before a failing refetch", async ()
   } finally {
     unsubscribe();
   }
+});
+
+test("deleting the account sends the confirmed workspaces and clears the previous identity", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ deleted: true }));
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => "current-workspace" });
+
+  await expect(useDeleteAccountMutation(api).mutateAsync({
+    email: "old@example.test", code: "123456", workspaceIdsToDelete: ["solo"],
+  })).resolves.toEqual({ deleted: true });
+
+  const [url, init] = fetch.mock.calls[0]!;
+  expect(String(url)).toBe("https://baton.test/api/me/deletion");
+  expect(init?.method).toBe("POST");
+  expect(new Headers(init?.headers).has("X-Workspace-ID")).toBe(false);
+  expect(JSON.parse(String(init?.body))).toEqual({
+    email: "old@example.test", code: "123456", workspace_ids_to_delete: ["solo"],
+  });
+  expect(queryClient.getQueryCache().getAll()).toEqual([]);
+});
+
+test("a refused account deletion keeps the cached identity", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(
+    { error: { code: "account_deletion_changed", message: "changed" } }, { status: 409 },
+  ));
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch });
+
+  await expect(useDeleteAccountMutation(api).mutateAsync({
+    email: "old@example.test", code: "123456", workspaceIdsToDelete: [],
+  })).rejects.toMatchObject({ status: 409, code: "account_deletion_changed" });
+  expect(queryClient.getQueryData(authKeys.me)).toEqual(previousMe);
 });

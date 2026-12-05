@@ -120,6 +120,38 @@ export const RevokeOtherSessionsSchema = z.object({
   revoked: z.number().int().nonnegative().optional().default(0),
 });
 
+export const AccountDeletionWorkspaceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  slug: z.string(),
+  role: WorkspaceRoleSchema,
+  member_count: z.number().int().nonnegative().optional().default(0),
+}).transform(({ member_count, ...workspace }) => ({ ...workspace, memberCount: member_count }));
+
+export const AccountDeletionBlockerSchema = z.object({
+  kind: withUnknown(["sole_owner"]),
+  workspace: AccountDeletionWorkspaceSchema,
+});
+
+const accountDeletionWorkspaces = z.array(AccountDeletionWorkspaceSchema).nullish().transform((list) => list ?? []);
+
+export const AccountDeletionPreflightSchema = z.object({
+  email: z.string(),
+  can_delete: z.boolean().optional(),
+  blockers: z.array(AccountDeletionBlockerSchema).nullish().transform((list) => list ?? []),
+  workspaces_to_delete: accountDeletionWorkspaces,
+  workspaces_to_leave: accountDeletionWorkspaces,
+}).transform(({ email, can_delete, blockers, workspaces_to_delete, workspaces_to_leave }) => ({
+  email,
+  // Any blocker, including a kind this client does not know, keeps the deletion refused.
+  canDelete: can_delete !== false && blockers.length === 0,
+  blockers,
+  workspacesToDelete: workspaces_to_delete,
+  workspacesToLeave: workspaces_to_leave,
+}));
+
+export const DeleteAccountResponseSchema = z.object({ deleted: z.literal(true) });
+
 export const ErrorResponseSchema = z.object({
   error: z.object({
     code: z.string(),
@@ -141,3 +173,6 @@ export type AuthProviders = z.infer<typeof AuthProvidersSchema>;
 export type SessionAuthMethod = z.infer<typeof SessionAuthMethodSchema>;
 export type AuthSession = z.infer<typeof AuthSessionSchema>;
 export type RevokeOtherSessionsResult = z.infer<typeof RevokeOtherSessionsSchema>;
+export type AccountDeletionWorkspace = z.infer<typeof AccountDeletionWorkspaceSchema>;
+export type AccountDeletionBlocker = z.infer<typeof AccountDeletionBlockerSchema>;
+export type AccountDeletionPreflight = z.infer<typeof AccountDeletionPreflightSchema>;
