@@ -251,8 +251,8 @@ func (q *Queries) CreateChiefOfStaffAgent(ctx context.Context, arg CreateChiefOf
 }
 
 const firstRuntimeForChiefOfStaff = `-- name: FirstRuntimeForChiefOfStaff :one
-SELECT id FROM runtimes WHERE workspace_id = $1
-ORDER BY lower(machine_name), cli_kind, id LIMIT 1 FOR SHARE
+SELECT id FROM runtimes WHERE workspace_id = $1 AND sharing_mode = 'workspace'
+ORDER BY lower(COALESCE(NULLIF(custom_machine_name, ''), machine_name)), cli_kind, id LIMIT 1 FOR SHARE
 `
 
 func (q *Queries) FirstRuntimeForChiefOfStaff(ctx context.Context, workspaceID uuid.UUID) (uuid.UUID, error) {

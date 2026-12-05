@@ -38,24 +38,26 @@ const createRuntime = `-- name: CreateRuntime :one
 INSERT INTO runtimes (
     workspace_id, owner_user_id, machine_id, machine_name, cli_kind,
     cli_version, max_concurrency, capabilities, daemon_secret_hash, boot_id, generation, last_heartbeat_at,
-    created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $12)
-RETURNING id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities
+    created_at, updated_at, sharing_mode, custom_machine_name
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $12, $13, $14)
+RETURNING id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities, sharing_mode, custom_machine_name
 `
 
 type CreateRuntimeParams struct {
-	WorkspaceID      uuid.UUID `json:"workspace_id"`
-	OwnerUserID      uuid.UUID `json:"owner_user_id"`
-	MachineID        string    `json:"machine_id"`
-	MachineName      string    `json:"machine_name"`
-	CliKind          string    `json:"cli_kind"`
-	CliVersion       string    `json:"cli_version"`
-	MaxConcurrency   int32     `json:"max_concurrency"`
-	Capabilities     []byte    `json:"capabilities"`
-	DaemonSecretHash string    `json:"daemon_secret_hash"`
-	BootID           uuid.UUID `json:"boot_id"`
-	Generation       int64     `json:"generation"`
-	LastHeartbeatAt  time.Time `json:"last_heartbeat_at"`
+	WorkspaceID       uuid.UUID `json:"workspace_id"`
+	OwnerUserID       uuid.UUID `json:"owner_user_id"`
+	MachineID         string    `json:"machine_id"`
+	MachineName       string    `json:"machine_name"`
+	CliKind           string    `json:"cli_kind"`
+	CliVersion        string    `json:"cli_version"`
+	MaxConcurrency    int32     `json:"max_concurrency"`
+	Capabilities      []byte    `json:"capabilities"`
+	DaemonSecretHash  string    `json:"daemon_secret_hash"`
+	BootID            uuid.UUID `json:"boot_id"`
+	Generation        int64     `json:"generation"`
+	LastHeartbeatAt   time.Time `json:"last_heartbeat_at"`
+	SharingMode       string    `json:"sharing_mode"`
+	CustomMachineName string    `json:"custom_machine_name"`
 }
 
 func (q *Queries) CreateRuntime(ctx context.Context, arg CreateRuntimeParams) (Runtime, error) {
@@ -72,6 +74,8 @@ func (q *Queries) CreateRuntime(ctx context.Context, arg CreateRuntimeParams) (R
 		arg.BootID,
 		arg.Generation,
 		arg.LastHeartbeatAt,
+		arg.SharingMode,
+		arg.CustomMachineName,
 	)
 	var i Runtime
 	err := row.Scan(
@@ -90,6 +94,8 @@ func (q *Queries) CreateRuntime(ctx context.Context, arg CreateRuntimeParams) (R
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Capabilities,
+		&i.SharingMode,
+		&i.CustomMachineName,
 	)
 	return i, err
 }
@@ -111,8 +117,54 @@ func (q *Queries) DeleteRuntime(ctx context.Context, arg DeleteRuntimeParams) (i
 	return result.RowsAffected(), nil
 }
 
+const deleteRuntimeSharedMembers = `-- name: DeleteRuntimeSharedMembers :exec
+DELETE FROM runtime_shared_members
+WHERE workspace_id = $1 AND runtime_id = ANY($2::uuid[])
+`
+
+type DeleteRuntimeSharedMembersParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	RuntimeIds  []uuid.UUID `json:"runtime_ids"`
+}
+
+func (q *Queries) DeleteRuntimeSharedMembers(ctx context.Context, arg DeleteRuntimeSharedMembersParams) error {
+	_, err := q.db.Exec(ctx, deleteRuntimeSharedMembers, arg.WorkspaceID, arg.RuntimeIds)
+	return err
+}
+
+const deleteRuntimeSharedMembersByUser = `-- name: DeleteRuntimeSharedMembersByUser :many
+DELETE FROM runtime_shared_members
+WHERE workspace_id = $1 AND user_id = $2
+RETURNING runtime_id
+`
+
+type DeleteRuntimeSharedMembersByUserParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) DeleteRuntimeSharedMembersByUser(ctx context.Context, arg DeleteRuntimeSharedMembersByUserParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, deleteRuntimeSharedMembersByUser, arg.WorkspaceID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var runtime_id uuid.UUID
+		if err := rows.Scan(&runtime_id); err != nil {
+			return nil, err
+		}
+		items = append(items, runtime_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getRuntime = `-- name: GetRuntime :one
-SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities FROM runtimes WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities, sharing_mode, custom_machine_name FROM runtimes WHERE workspace_id = $1 AND id = $2
 `
 
 type GetRuntimeParams struct {
@@ -139,6 +191,8 @@ func (q *Queries) GetRuntime(ctx context.Context, arg GetRuntimeParams) (Runtime
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Capabilities,
+		&i.SharingMode,
+		&i.CustomMachineName,
 	)
 	return i, err
 }
@@ -162,8 +216,53 @@ func (q *Queries) HasActiveRuntimeRun(ctx context.Context, arg HasActiveRuntimeR
 	return exists, err
 }
 
+const insertRuntimeSharedMembers = `-- name: InsertRuntimeSharedMembers :exec
+INSERT INTO runtime_shared_members (workspace_id, runtime_id, user_id, created_at)
+SELECT $1, runtime_id, user_id, $2
+FROM unnest($3::uuid[]) AS runtime_id
+CROSS JOIN unnest($4::uuid[]) AS user_id
+ON CONFLICT DO NOTHING
+`
+
+type InsertRuntimeSharedMembersParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	CreatedAt   time.Time   `json:"created_at"`
+	RuntimeIds  []uuid.UUID `json:"runtime_ids"`
+	UserIds     []uuid.UUID `json:"user_ids"`
+}
+
+func (q *Queries) InsertRuntimeSharedMembers(ctx context.Context, arg InsertRuntimeSharedMembersParams) error {
+	_, err := q.db.Exec(ctx, insertRuntimeSharedMembers,
+		arg.WorkspaceID,
+		arg.CreatedAt,
+		arg.RuntimeIds,
+		arg.UserIds,
+	)
+	return err
+}
+
+const isRuntimeSharedWith = `-- name: IsRuntimeSharedWith :one
+SELECT EXISTS (
+    SELECT 1 FROM runtime_shared_members
+    WHERE workspace_id = $1 AND runtime_id = $2 AND user_id = $3
+)
+`
+
+type IsRuntimeSharedWithParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	RuntimeID   uuid.UUID `json:"runtime_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) IsRuntimeSharedWith(ctx context.Context, arg IsRuntimeSharedWithParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isRuntimeSharedWith, arg.WorkspaceID, arg.RuntimeID, arg.UserID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listMachineRuntimes = `-- name: ListMachineRuntimes :many
-SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities FROM runtimes
+SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities, sharing_mode, custom_machine_name FROM runtimes
 WHERE workspace_id = $1 AND machine_id = $2
 ORDER BY generation DESC, updated_at DESC, id DESC
 `
@@ -198,6 +297,8 @@ func (q *Queries) ListMachineRuntimes(ctx context.Context, arg ListMachineRuntim
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Capabilities,
+			&i.SharingMode,
+			&i.CustomMachineName,
 		); err != nil {
 			return nil, err
 		}
@@ -247,10 +348,72 @@ func (q *Queries) ListRuntimeHeartbeatExpirations(ctx context.Context, arg ListR
 	return items, nil
 }
 
-const listRuntimes = `-- name: ListRuntimes :many
-SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities FROM runtimes
+const listRuntimeSharedMembers = `-- name: ListRuntimeSharedMembers :many
+SELECT runtime_id, user_id FROM runtime_shared_members
 WHERE workspace_id = $1
-ORDER BY lower(machine_name), cli_kind, id
+ORDER BY runtime_id, user_id
+`
+
+type ListRuntimeSharedMembersRow struct {
+	RuntimeID uuid.UUID `json:"runtime_id"`
+	UserID    uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) ListRuntimeSharedMembers(ctx context.Context, workspaceID uuid.UUID) ([]ListRuntimeSharedMembersRow, error) {
+	rows, err := q.db.Query(ctx, listRuntimeSharedMembers, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRuntimeSharedMembersRow{}
+	for rows.Next() {
+		var i ListRuntimeSharedMembersRow
+		if err := rows.Scan(&i.RuntimeID, &i.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRuntimeSharedUserIDs = `-- name: ListRuntimeSharedUserIDs :many
+SELECT user_id FROM runtime_shared_members
+WHERE workspace_id = $1 AND runtime_id = $2
+ORDER BY user_id
+`
+
+type ListRuntimeSharedUserIDsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	RuntimeID   uuid.UUID `json:"runtime_id"`
+}
+
+func (q *Queries) ListRuntimeSharedUserIDs(ctx context.Context, arg ListRuntimeSharedUserIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listRuntimeSharedUserIDs, arg.WorkspaceID, arg.RuntimeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRuntimes = `-- name: ListRuntimes :many
+SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities, sharing_mode, custom_machine_name FROM runtimes
+WHERE workspace_id = $1
+ORDER BY lower(COALESCE(NULLIF(custom_machine_name, ''), machine_name)), cli_kind, id
 `
 
 func (q *Queries) ListRuntimes(ctx context.Context, workspaceID uuid.UUID) ([]Runtime, error) {
@@ -278,6 +441,8 @@ func (q *Queries) ListRuntimes(ctx context.Context, workspaceID uuid.UUID) ([]Ru
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Capabilities,
+			&i.SharingMode,
+			&i.CustomMachineName,
 		); err != nil {
 			return nil, err
 		}
@@ -290,7 +455,7 @@ func (q *Queries) ListRuntimes(ctx context.Context, workspaceID uuid.UUID) ([]Ru
 }
 
 const lockMachineRuntimes = `-- name: LockMachineRuntimes :many
-SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities FROM runtimes
+SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities, sharing_mode, custom_machine_name FROM runtimes
 WHERE workspace_id = $1 AND machine_id = $2
 ORDER BY id
 FOR UPDATE
@@ -326,6 +491,8 @@ func (q *Queries) LockMachineRuntimes(ctx context.Context, arg LockMachineRuntim
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Capabilities,
+			&i.SharingMode,
+			&i.CustomMachineName,
 		); err != nil {
 			return nil, err
 		}
@@ -370,7 +537,7 @@ func (q *Queries) LockRuntimeAgents(ctx context.Context, arg LockRuntimeAgentsPa
 }
 
 const lockRuntimeForClaim = `-- name: LockRuntimeForClaim :one
-SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities FROM runtimes WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities, sharing_mode, custom_machine_name FROM runtimes WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockRuntimeForClaimParams struct {
@@ -397,12 +564,14 @@ func (q *Queries) LockRuntimeForClaim(ctx context.Context, arg LockRuntimeForCla
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Capabilities,
+		&i.SharingMode,
+		&i.CustomMachineName,
 	)
 	return i, err
 }
 
 const lockRuntimeForRun = `-- name: LockRuntimeForRun :one
-SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities FROM runtimes WHERE workspace_id = $1 AND id = $2 FOR SHARE
+SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities, sharing_mode, custom_machine_name FROM runtimes WHERE workspace_id = $1 AND id = $2 FOR SHARE
 `
 
 type LockRuntimeForRunParams struct {
@@ -429,12 +598,14 @@ func (q *Queries) LockRuntimeForRun(ctx context.Context, arg LockRuntimeForRunPa
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Capabilities,
+		&i.SharingMode,
+		&i.CustomMachineName,
 	)
 	return i, err
 }
 
 const lockRuntimeForUse = `-- name: LockRuntimeForUse :one
-SELECT id FROM runtimes
+SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities, sharing_mode, custom_machine_name FROM runtimes
 WHERE workspace_id = $1 AND id = $2
 FOR SHARE
 `
@@ -444,15 +615,33 @@ type LockRuntimeForUseParams struct {
 	ID          uuid.UUID `json:"id"`
 }
 
-func (q *Queries) LockRuntimeForUse(ctx context.Context, arg LockRuntimeForUseParams) (uuid.UUID, error) {
+func (q *Queries) LockRuntimeForUse(ctx context.Context, arg LockRuntimeForUseParams) (Runtime, error) {
 	row := q.db.QueryRow(ctx, lockRuntimeForUse, arg.WorkspaceID, arg.ID)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
+	var i Runtime
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.OwnerUserID,
+		&i.MachineID,
+		&i.MachineName,
+		&i.CliKind,
+		&i.CliVersion,
+		&i.MaxConcurrency,
+		&i.DaemonSecretHash,
+		&i.BootID,
+		&i.Generation,
+		&i.LastHeartbeatAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Capabilities,
+		&i.SharingMode,
+		&i.CustomMachineName,
+	)
+	return i, err
 }
 
 const lockRuntimesByCLIKind = `-- name: LockRuntimesByCLIKind :many
-SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities FROM runtimes
+SELECT id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities, sharing_mode, custom_machine_name FROM runtimes
 WHERE workspace_id = $1 AND cli_kind = $2
 ORDER BY id
 FOR UPDATE
@@ -488,6 +677,8 @@ func (q *Queries) LockRuntimesByCLIKind(ctx context.Context, arg LockRuntimesByC
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Capabilities,
+			&i.SharingMode,
+			&i.CustomMachineName,
 		); err != nil {
 			return nil, err
 		}
@@ -543,7 +734,7 @@ const updateRuntimeRegistration = `-- name: UpdateRuntimeRegistration :one
 UPDATE runtimes SET machine_name = $3, cli_version = $4, max_concurrency = $5, capabilities = $6,
     boot_id = $7, generation = $8, last_heartbeat_at = $9, updated_at = $10
 WHERE workspace_id = $1 AND id = $2
-RETURNING id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities
+RETURNING id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities, sharing_mode, custom_machine_name
 `
 
 type UpdateRuntimeRegistrationParams struct {
@@ -589,6 +780,120 @@ func (q *Queries) UpdateRuntimeRegistration(ctx context.Context, arg UpdateRunti
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Capabilities,
+		&i.SharingMode,
+		&i.CustomMachineName,
 	)
 	return i, err
+}
+
+const updateRuntimesCustomMachineName = `-- name: UpdateRuntimesCustomMachineName :many
+UPDATE runtimes SET custom_machine_name = $1, updated_at = $2
+WHERE workspace_id = $3 AND id = ANY($4::uuid[])
+RETURNING id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities, sharing_mode, custom_machine_name
+`
+
+type UpdateRuntimesCustomMachineNameParams struct {
+	CustomMachineName string      `json:"custom_machine_name"`
+	UpdatedAt         time.Time   `json:"updated_at"`
+	WorkspaceID       uuid.UUID   `json:"workspace_id"`
+	Ids               []uuid.UUID `json:"ids"`
+}
+
+func (q *Queries) UpdateRuntimesCustomMachineName(ctx context.Context, arg UpdateRuntimesCustomMachineNameParams) ([]Runtime, error) {
+	rows, err := q.db.Query(ctx, updateRuntimesCustomMachineName,
+		arg.CustomMachineName,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.Ids,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Runtime{}
+	for rows.Next() {
+		var i Runtime
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.OwnerUserID,
+			&i.MachineID,
+			&i.MachineName,
+			&i.CliKind,
+			&i.CliVersion,
+			&i.MaxConcurrency,
+			&i.DaemonSecretHash,
+			&i.BootID,
+			&i.Generation,
+			&i.LastHeartbeatAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Capabilities,
+			&i.SharingMode,
+			&i.CustomMachineName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateRuntimesSharingMode = `-- name: UpdateRuntimesSharingMode :many
+UPDATE runtimes SET sharing_mode = $1, updated_at = $2
+WHERE workspace_id = $3 AND id = ANY($4::uuid[])
+RETURNING id, workspace_id, owner_user_id, machine_id, machine_name, cli_kind, cli_version, max_concurrency, daemon_secret_hash, boot_id, generation, last_heartbeat_at, created_at, updated_at, capabilities, sharing_mode, custom_machine_name
+`
+
+type UpdateRuntimesSharingModeParams struct {
+	SharingMode string      `json:"sharing_mode"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	Ids         []uuid.UUID `json:"ids"`
+}
+
+func (q *Queries) UpdateRuntimesSharingMode(ctx context.Context, arg UpdateRuntimesSharingModeParams) ([]Runtime, error) {
+	rows, err := q.db.Query(ctx, updateRuntimesSharingMode,
+		arg.SharingMode,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.Ids,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Runtime{}
+	for rows.Next() {
+		var i Runtime
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.OwnerUserID,
+			&i.MachineID,
+			&i.MachineName,
+			&i.CliKind,
+			&i.CliVersion,
+			&i.MaxConcurrency,
+			&i.DaemonSecretHash,
+			&i.BootID,
+			&i.Generation,
+			&i.LastHeartbeatAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Capabilities,
+			&i.SharingMode,
+			&i.CustomMachineName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

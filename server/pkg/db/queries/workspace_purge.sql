@@ -586,6 +586,12 @@ WITH removed_runtime_profiles AS (
         ORDER BY id LIMIT 100 FOR UPDATE
     )
     RETURNING 1 AS deleted
+), removed_runtime_shared_members AS (
+    DELETE FROM runtime_shared_members WHERE runtime_shared_members.workspace_id = @workspace_id AND ctid IN (
+        SELECT ctid FROM runtime_shared_members WHERE runtime_shared_members.workspace_id = @workspace_id
+        ORDER BY runtime_id, user_id LIMIT 100 FOR UPDATE
+    )
+    RETURNING 1 AS deleted
 )
 SELECT count(*) FROM (
     SELECT deleted FROM removed_runtime_profiles
@@ -593,6 +599,8 @@ SELECT count(*) FROM (
     SELECT deleted FROM removed_runtime_model_pricing
     UNION ALL
     SELECT deleted FROM removed_runtime_rate_limits
+    UNION ALL
+    SELECT deleted FROM removed_runtime_shared_members
 ) removed;
 
 -- name: PurgeWorkspaceRunDetails :one

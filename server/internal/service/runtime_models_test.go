@@ -69,7 +69,10 @@ type modelCacheTest struct {
 func newModelCacheTest(t *testing.T) *modelCacheTest {
 	key := db.GetRuntimeParams{WorkspaceID: uuid.New(), ID: uuid.New()}
 	runtime := &modelTestRuntime{
-		row:       db.Runtime{ID: key.ID, WorkspaceID: key.WorkspaceID, OwnerUserID: uuid.New(), Generation: 1, LastHeartbeatAt: time.Now()},
+		row: db.Runtime{
+			ID: key.ID, WorkspaceID: key.WorkspaceID, OwnerUserID: uuid.New(), Generation: 1, LastHeartbeatAt: time.Now(),
+			SharingMode: RuntimeSharingWorkspace,
+		},
 		connected: true,
 		calls:     make(chan modelTestCall, 8),
 	}

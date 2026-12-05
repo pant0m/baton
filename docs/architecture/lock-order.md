@@ -23,7 +23,7 @@
 
 - 创建项目按 `workspaces → workflows`（指定文件夹时再 `FOR SHARE` 锁定 `project_folders`）加锁。在工作区锁内确定项目要绑定的工作流 ID，使省略工作流的创建请求与切换默认工作流串行执行。
 - 项目文件夹（`project_folders`）的创建按 `workspaces` 加锁，更新按 `workspaces → project_folders` 加锁，删除按 `workspaces → project_folders → projects (id asc)` 加锁并在同一事务内把该文件夹下所有项目的 `folder_id` 清空为 `NULL` 后再删除文件夹。更改项目所属文件夹（`Project.Update` 携带 `folder_id`）按 `workspaces → project_folders (目标非空时 FOR SHARE) → projects` 加锁，使移动项目与删除文件夹串行化。
-- 归档或恢复项目按 `workspaces → projects` 加锁，与创建任务、移入项目串行化；归档在同一事务内暂停该项目的活跃 `autopilots`，写入 `project_activities` 与订阅者 `inbox_items`。删除项目在已持有的 `workspaces → projects` 锁内同步清理 `project_subscribers` 与 `project_activities`。移除工作区成员在 `members` 锁内清理其 `project_subscribers` 与 `chat_pinned_agents` 后再锁 `workspaces`，这一清理与注销账号退出工作区共用同一实现。
+- 归档或恢复项目按 `workspaces → projects` 加锁，与创建任务、移入项目串行化；归档在同一事务内暂停该项目的活跃 `autopilots`，写入 `project_activities` 与订阅者 `inbox_items`。删除项目在已持有的 `workspaces → projects` 锁内同步清理 `project_subscribers` 与 `project_activities`。移除工作区成员在 `members` 锁内清理其 `project_subscribers`、`chat_pinned_agents` 与 `runtime_shared_members` 后再锁 `workspaces`，这一清理与注销账号退出工作区共用同一实现。
 - 更改任务的状态、所属项目或父任务（`parent_id`）、更改项目选用的工作流、更改工作流的步骤，以及每次创建任务，都先锁 `workspaces` 行。进入或离开小队指派也先锁工作区。工作流绑定的队长重派子任务时也先锁工作区，以便校验父任务步骤。若先锁了任务才发现原负责人是小队，回滚后从工作区锁重新开始。只编辑任务普通字段时，先锁该任务行。描述附件的绑定、替换或删除先于小队和智能体锁，单独替换或删除附件时无需锁工作区。创建任务可以不锁它引用的父任务行或项目行，因为删除任务和删除项目都先锁工作区行。任何新增的任务删除、项目删除或重设父任务路径都必须先锁工作区行。
 - 创建或更新任务时，先取得任务锁（创建任务时是工作区锁及随后的状态、工作流、项目锁），再按 ID 升序用 `FOR SHARE` 锁定请求的标签（`labels`），然后才绑定附件、锁定小队和智能体，并在持有标签锁时写入 `issue_labels`。删除标签先删除 `labels` 行，再在同一事务中删除该标签的 `issue_labels` 行，全程不锁任务行。
 - 校验新增或变更的任务负责人和工作流交接人时，完成所有前序锁（含 `bindAttachments` 取得的附件锁）后，按顺序用 `FOR SHARE` 锁定小队和智能体。工作流创建和更新在 `prepareSteps (2)` 及项目与任务的映射变更（`4 → 5a`）之后才取得交接人锁。
@@ -43,10 +43,12 @@
 - `Squad.Archive` 按 `workspaces → workflows → issues → squads → agents → runs` 加锁，在同一事务中转移任务和工作流步骤并处理排队运行。`Squad.Update` 也在持有小队和智能体锁时处理受影响的排队运行。
 - `Agent.EnsureChiefOfStaff` 与智能体页面的管理员启用接口（`POST /api/agents/chief-of-staff`）均先锁 `workspaces`。新建时用 `FOR SHARE` 锁定所选运行时后插入智能体。恢复时锁定原智能体并在锁内复核归档状态。活跃名称冲突会回滚事务，从工作区锁重新选择名称。
 - `Agent.Archive` 按 `agents → runs → run_inputs → wakeups` 加锁，在同一事务内清理该智能体的 `chat_pinned_agents`，取消未完成的任务和聊天运行，撤销令牌，将待处理输入标为 `failed`（`failure_reason = 'agent_archived'`），并按 ID 升序取消待触发的唤醒。归档过程中不回锁任务、聊天或小队，也不触发聊天补发或小队失败升级。
+- `Agent.Create` 与 `Agent.Update` 用 `FOR SHARE` 锁定引用的运行时（主运行时与备用路由，id asc）后，无锁读取 `runtime_shared_members` 校验请求者可以使用新绑定的运行时；`Agent.Update` 在锁定智能体后比较，原本已绑定的运行时不再校验。共享设置的修改用 `FOR UPDATE` 锁运行时，与这一校验串行。
 - `Agent.Update` 在智能体写锁内校验访问权限，设为私有前无行锁读取共享绑定及未结束运行，并在同一事务内移除除创建者外其他成员对该智能体的 `chat_pinned_agents`。对话创建在插入新对话前校验智能体访问权限。把现有对话设为工作区共享时，按 `chats → agents` 加锁并校验智能体可见性。
 - `Run.Claim` 按 `workspaces (FOR SHARE) → runtimes → agents → runs` 加锁，不锁任务、聊天或小队。小队更新和归档负责处理受影响的排队运行，执行包在 `RepeatableRead` 下重新校验小队及成员资格。`Run.StartRun`、`HeartbeatRun`、`AppendEvents`、`ReportUsage` 和 `PutSession` 按 `runtimes → runs` 加锁。
-- 执行端上报工作目录等待时按 `runtimes → runs` 加锁，并在锁内校验连接代次。执行端更换代次时，注册事务按 `workspaces → runtimes → runs (id asc)` 清除旧代次的等待标记。
-- `Runtime.Delete`（`DELETE /api/runtimes/{id}`）按 `runtimes → agents → runs` 加锁：先用 `FOR UPDATE` 锁定运行时行并在锁内重新判断在线状态，再按 ID 升序锁定绑定它的所有智能体（含已归档），最后检查并清理运行的 `runtime_id`。仍在线或存在已认领、运行中的运行时拒绝删除。不锁任务、聊天或小队。
+- 执行端上报工作目录等待时按 `runtimes → runs` 加锁，并在锁内校验连接代次。执行端更换代次时，注册事务按 `workspaces → runtimes → runs (id asc)` 清除旧代次的等待标记。注册时机器上新出现的 CLI 运行时，在已持有的同机器运行时锁内沿用 id 最小的那条运行时的显示名称、共享方式与 `runtime_shared_members`。
+- 重命名机器（`PATCH /api/runtimes/{id}`）和修改共享设置（`PUT /api/runtimes/{id}/sharing`）按 `workspaces (FOR SHARE) → runtimes (FOR UPDATE，同一机器的全部运行时，id asc)` 加锁。工作区共享锁让注册事务不能在此期间给这台机器新增运行时。共享设置在运行时锁之后无锁查询 `members` 校验成员（有序表之后不得再锁 `members`），再替换这些运行时的 `runtime_shared_members`。
+- `Runtime.Delete`（`DELETE /api/runtimes/{id}`）按 `runtimes → agents → runs` 加锁：先用 `FOR UPDATE` 锁定运行时行并在锁内重新判断在线状态，再按 ID 升序锁定绑定它的所有智能体（含已归档），最后检查并清理运行的 `runtime_id`，并在同一事务删除该运行时的 `runtime_shared_members`。仍在线或存在已认领、运行中的运行时拒绝删除。不锁任务、聊天或小队。
 - `Run.AckRunInput` 先无锁读取运行的不可变范围。聊天输入确认为 `failed` 时，按 `chats → runtimes → agents → runs → run_inputs` 加锁并重新校验。其他确认按 `runtimes → runs → run_inputs` 加锁。
 - `Run.FinishRun` 与 `RunSweeper` 共用按范围处理的终结逻辑。任务运行按 `workspaces → issue_statuses (todo) → issues → runtimes → squads → agents → runs → run_inputs` 加锁。若可能重排 `todo` 列，按 ID 将该列任务纳入任务锁集合。存在小队时锁定小队，并将失败智能体和小队队长纳入智能体锁集合。聊天运行按 `chats → runtimes → agents → runs → run_inputs` 加锁。
 - 聊天发送、停止和删除在 `chats` 之后按 ID 锁定附件，再按 `agents (发送时) → runs → run_inputs` 加锁。停止接口在取得运行锁后检查排队状态，编辑或删除都在同一事务撤回该消息，只有编辑写入草稿恢复。撤回消息时在同一事务恢复附件为草稿或释放文件。归档和恢复按 `chats → runs` 加锁。聊天归档与删除在相关运行之后按 ID 升序锁定关联的 `wakeups` 行。归档在事务内取消待触发的唤醒。删除在同一事务中释放该对话的消息和草稿附件、清理从属数据并记录取消目标和所有者，提交后通知执行端和所有者。

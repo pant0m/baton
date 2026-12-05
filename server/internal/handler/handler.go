@@ -555,6 +555,9 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Get("/api/usage/model-pricing", h.listModelPricing)
 			scoped.Get("/api/runtimes/{id}/metrics", h.getRuntimeMetrics)
 			scoped.Put("/api/runtimes/{id}/rate-limits", h.updateRuntimeRateLimits)
+			// The runtime's owner or a workspace admin renames or shares the runtime's whole machine.
+			scoped.Patch("/api/runtimes/{id}", h.renameRuntimeMachine)
+			scoped.Put("/api/runtimes/{id}/sharing", h.updateRuntimeSharing)
 			scoped.Get("/api/security/encryption", h.getEncryptionStatus)
 			scoped.With(middleware.RequirePAT, allowUnknownJSONFields).Post("/api/daemon/register", h.registerRuntimes)
 			scoped.Get("/api/pins", h.listPins)

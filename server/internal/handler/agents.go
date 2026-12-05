@@ -383,6 +383,7 @@ func (h *Handler) setAgentArchived(w http.ResponseWriter, r *http.Request, archi
 
 func (h *Handler) writeAgentError(w http.ResponseWriter, action string, err error) {
 	h.writeServiceError(w, action, err,
+		runtimeNotSharedError,
 		forbiddenError(service.ErrRunForbidden),
 		notFoundError(service.ErrAgentNotFound),
 		conflictError(service.ErrAgentNameConflict, "agent_name_conflict"),

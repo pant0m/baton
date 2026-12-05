@@ -65,6 +65,7 @@ type memberDeparture struct {
 	workspaceID uuid.UUID
 	issues      []uuid.UUID
 	types       []uuid.UUID
+	runtimes    []uuid.UUID
 	cancelled   []archivedRun
 }
 
@@ -85,6 +86,11 @@ func departWorkspacesTx(ctx context.Context, q *db.Queries, userID uuid.UUID, ws
 		if err := q.DeleteChatPinnedAgentsByUser(ctx, db.DeleteChatPinnedAgentsByUserParams{WorkspaceID: wsID, UserID: userID}); err != nil {
 			return nil, fmt.Errorf("delete removed member's pinned chat agents: %w", err)
 		}
+		runtimes, err := q.DeleteRuntimeSharedMembersByUser(ctx, db.DeleteRuntimeSharedMembersByUserParams{WorkspaceID: wsID, UserID: userID})
+		if err != nil {
+			return nil, fmt.Errorf("delete removed member's runtime shares: %w", err)
+		}
+		departures[i].runtimes = runtimes
 	}
 	// The workspace serializes owner and type-default writes with member cleanup.
 	for _, wsID := range wsIDs {
@@ -155,6 +161,9 @@ func (s *WorkspaceService) publishDeparture(ctx context.Context, actor Actor, d 
 	}
 	for _, id := range d.types {
 		s.publish(d.workspaceID, actor, EventIssueTypeChanged, id)
+	}
+	for _, id := range d.runtimes {
+		s.publish(d.workspaceID, actor, EventRuntimeChanged, id)
 	}
 	for batch := range slices.Chunk(d.issues, maxIndividualIssueEvents) {
 		s.publishBulkIssues(d.workspaceID, actor, nil, s.readIssueEventSnapshots(ctx, s.pool, s.queries, d.workspaceID, batch))

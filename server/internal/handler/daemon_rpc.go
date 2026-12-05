@@ -167,6 +167,7 @@ func (h *Handler) writeDaemonRPCError(w http.ResponseWriter, err error) {
 		return
 	}
 	for _, m := range []serviceError{
+		runtimeNotSharedError,
 		conflictError(service.ErrRuntimeOffline, "runtime_offline"),
 		{service.ErrRPCTimeout, http.StatusGatewayTimeout, "rpc_timeout", ""},
 		notFoundError(service.ErrRuntimeNotFound),
