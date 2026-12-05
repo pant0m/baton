@@ -1,10 +1,11 @@
-import { issueAttachmentsQueryOptions, type Attachment } from "@baton/core";
+import { attachmentPreviewKind, issueAttachmentsQueryOptions, type Attachment } from "@baton/core";
 import { CopyButton } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { formatByteSize, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { attachmentUrl, isAttachmentImage } from "../shared/attachment-link";
+import { AttachmentPreviewButton } from "../shared/attachment-preview-dialog";
 import { LoadFeedback } from "../shared/load-feedback";
 import { SidebarSection } from "./issue-section";
 
@@ -73,6 +74,7 @@ export function AttachmentLinks({
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <span className="shrink-0 text-caption tabular-nums text-muted">{formatByteSize(file.size)}</span>
+          {!image && attachmentPreviewKind(file.filename) && <AttachmentPreviewButton file={file} apiBase={apiBase} className="size-6! text-muted" />}
           {showCopyLink && <AttachmentCopyButton href={href} />}
         </div>
       </li>;

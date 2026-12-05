@@ -1,20 +1,24 @@
 import {
-  workKeys, type IssueDetail, type Project, createDocHeadingSlugger, useDocReference, paths, type Agent, type Member, type ProjectListItem, type Squad, type Workflow,
+  workKeys, type IssueDetail, type Project, attachmentPreviewKind, createDocHeadingSlugger, useDocReference, paths, type Agent, type Member,
+  type ProjectListItem, type Squad, type Workflow,
 } from "@baton/core";
-import { CheckIcon, CopyIcon, Icon, useCopy } from "@baton/ui";
-import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
+import { CheckIcon, CopyIcon, EyeIcon, Icon, IconButton, useCopy } from "@baton/ui";
+import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import remarkGfm from "remark-gfm";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi, useOptionalApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { indexBy } from "./actor-directory";
+import { AttachmentPreviewDialog, type PreviewFile } from "./attachment-preview-dialog";
 import { HtmlSandboxBlock } from "./html-sandbox-block";
 import { IssueHoverCard } from "./issue-hover-card";
+import { MarkdownTable } from "./markdown-table";
+import { plainText, type MarkdownElement } from "./markdown-text";
 import { MermaidDiagram } from "./mermaid-diagram";
 
 // Mention links may carry upper-case ids, so lookups compare ids case-insensitively.
@@ -38,15 +42,6 @@ function ExternalLink({ href, children, download }: { href?: string; children: R
   return href && (download || external.test(href))
     ? <a href={href} rel="noopener noreferrer" target="_blank">{children}</a>
     : <>{children}</>;
-}
-
-type MarkdownElement = NonNullable<ExtraProps["node"]>;
-
-function plainText(node: MarkdownElement["children"][number]): string {
-  if (node.type === "text") return node.value;
-  if (node.type !== "element") return "";
-  if (node.tagName === "img") return typeof node.properties.alt === "string" ? node.properties.alt : "";
-  return node.children.map(plainText).join("");
 }
 
 function containsImage(node: MarkdownElement["children"][number]): boolean {
@@ -262,6 +257,9 @@ export function Markdown({
   };
 }) {
   const normalized = source.replace(/^\uFEFF/, "");
+  const api = useOptionalApi();
+  // Held here, outside the rendered tree, so re-rendering the Markdown does not close the dialog.
+  const [previewing, setPreviewing] = useState<PreviewFile>();
   const nextHeadingSlug = createDocHeadingSlugger();
   const headingId = (node: MarkdownElement | undefined) =>
     headingIdPrefix && node ? `${headingIdPrefix}${nextHeadingSlug(plainText(node))}` : undefined;
@@ -296,8 +294,18 @@ export function Markdown({
         const issueId = href && issueLinks?.resolveHref(href);
         if (issueId && issueLinks) return issueLinks.render(issueId, children, href);
         const path = href?.match(attachment)?.[1];
-        return <ExternalLink href={path ? apiBase.replace(/\/+$/, "") + path + "?download=1" : href}
-          download={!!path}>{children}</ExternalLink>;
+        if (!path) return <ExternalLink href={href}>{children}</ExternalLink>;
+        const filename = node ? plainText(node).trim() : "";
+        const file = { id: path.slice("/api/attachments/".length).toLowerCase(), filename };
+        return <>
+          <ExternalLink href={apiBase.replace(/\/+$/, "") + path + "?download=1"} download>{children}</ExternalLink>
+          {api && attachmentPreviewKind(filename) && (
+            <IconButton size="sm" aria-label={t("attachmentPreviewOpen", { name: filename })} title={t("attachmentPreviewOpen", { name: filename })}
+              onClick={() => setPreviewing(file)} className="ms-0.5 size-5! align-text-bottom">
+              <EyeIcon />
+            </IconButton>
+          )}
+        </>;
       }
       const id = identifier.toLowerCase();
       const label = node ? plainText(node) : "";
@@ -368,7 +376,7 @@ export function Markdown({
         ? <img src={apiBase.replace(/\/+$/, "") + path} alt={alt ?? ""} loading="lazy" className="max-h-96 max-w-full rounded-control object-contain" />
         : <ExternalLink href={url}>{alt || (url && <span className="inline-block max-w-full truncate align-bottom">{url}</span>)}</ExternalLink>;
     },
-    table: ({ children }) => <div className="overflow-x-auto"><table>{children}</table></div>,
+    table: MarkdownTable,
     pre: ({ children, node }) => {
       const raw = node ? plainText(node) : "";
       const language = codeBlockLanguage(node);
@@ -396,5 +404,6 @@ export function Markdown({
         external.test(url) || attachment.test(url)
           || (key === "href" && (url === allMention || mention.test(url) || issueShorthand.test(url) || issueLinks?.resolveHref(url)))
           ? url : undefined} components={components}>{normalized}</ReactMarkdown>
+    {previewing && <AttachmentPreviewDialog file={previewing} apiBase={apiBase} onClose={() => setPreviewing(undefined)} />}
   </div>;
 }

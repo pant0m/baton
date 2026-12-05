@@ -16,6 +16,7 @@ import {
 } from "electron";
 import { BridgeServer, normalizeServerUrl } from "./bridge-server.ts";
 import { DaemonSupervisor, type SecretStore } from "./daemon-supervisor.ts";
+import { activeRunsQuitDialog, createQuitGuard, resolveQuitDialogLocale, STOP_RUNS_RESPONSE } from "./quit-guard.ts";
 import type {
   DesktopConfig,
   DesktopConfigPatch,
@@ -240,7 +241,6 @@ if (!singleInstance) {
   let updater: DesktopUpdater | null = null;
   let bridgeOrigin = "";
   let isQuitting = false;
-  let cleanupStarted = false;
   let config: PersistedDesktopConfig = defaultDesktopConfig();
   let configFilePath = "";
   const activeNotifications = new Set<Notification>();
@@ -615,6 +615,22 @@ if (!singleInstance) {
     await bridgeServer?.stop();
   };
 
+  const quitGuard = createQuitGuard({
+    activeRunCount: () => (config.daemonEnabled ? supervisor?.getActiveRunCount() ?? 0 : 0),
+    confirmStopRuns: async (activeRuns) => {
+      const options = activeRunsQuitDialog(resolveQuitDialogLocale(app.getPreferredSystemLanguages()), activeRuns);
+      // A sheet on a hidden or minimized window would go unseen, so a quit from the tray gets a standalone dialog.
+      const parent = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized() ? mainWindow : null;
+      const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+      return response === STOP_RUNS_RESPONSE;
+    },
+    shutdown: shutdownAllServices,
+    exit: () => app.exit(0),
+    onCancel: () => {
+      isQuitting = false;
+    },
+  });
+
   app.on("second-instance", () => {
     showAndFocusMainWindow();
   });
@@ -631,12 +647,7 @@ if (!singleInstance) {
 
   app.on("before-quit", (event) => {
     isQuitting = true;
-    if (cleanupStarted) return;
-    cleanupStarted = true;
-    event.preventDefault();
-    void shutdownAllServices().finally(() => {
-      app.exit(0);
-    });
+    quitGuard.handleBeforeQuit(event);
   });
 
   app.on("will-quit", () => {
@@ -706,7 +717,7 @@ if (!singleInstance) {
       },
       onBeforeInstall: async () => {
         isQuitting = true;
-        cleanupStarted = true;
+        quitGuard.allowQuit();
         await shutdownAllServices();
       },
     });

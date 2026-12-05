@@ -135,6 +135,13 @@ func TestChatAttachmentDownloadAndCarry(t *testing.T) {
 		} else if resp.StatusCode != 200 || body != want {
 			t.Fatalf("download = %d %q, want %q", resp.StatusCode, body, want)
 		}
+		resp, body = download(t, reader, id+"/preview", "")
+		var preview struct{ Content string }
+		if want == "" {
+			assertStatusError(t, resp, body, 404, "not_found", "")
+		} else if resp.StatusCode != 200 || json.Unmarshal([]byte(body), &preview) != nil || preview.Content != want {
+			t.Fatalf("preview = %d %q, want content %q", resp.StatusCode, body, want)
+		}
 	}
 	assertDownload(f.projectFixture, original, "file contents")
 	assertDownload(member, original, "")
@@ -143,8 +150,10 @@ func TestChatAttachmentDownloadAndCarry(t *testing.T) {
 	for _, tc := range []struct{ token, id string }{
 		{f.bundle.RunToken, original}, {bundle.RunToken, sharedFile},
 	} {
-		resp, body := f.bearer(t, tc.token, "GET", "/api/attachments/"+tc.id, "")
-		assertStatusError(t, resp, body, 404, "not_found", "")
+		for _, path := range []string{"/api/attachments/" + tc.id, "/api/attachments/" + tc.id + "/preview"} {
+			resp, body := f.bearer(t, tc.token, "GET", path, "")
+			assertStatusError(t, resp, body, 404, "not_found", "")
+		}
 	}
 
 	t.Setenv("BATON_RUN_TOKEN", bundle.RunToken)

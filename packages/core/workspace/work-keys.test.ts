@@ -67,6 +67,7 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   commentRoutingPreview: ["issue-1", "Please continue", "root"],
   activities: ["issue-1"],
   issueAttachments: ["issue-1"],
+  attachmentPreview: ["attachment-1"],
   pins: [],
   issueViews: ["project-1"],
   issueView: ["view-1"],

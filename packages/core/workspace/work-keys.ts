@@ -169,6 +169,7 @@ export const workKeys = {
     [...workPrefixes.commentRoutingPreviews(wsId, issueId), body, replyToId] as const,
   activities: (wsId: string, issueId: string) => [...workPrefixes.activities(wsId), issueId] as const,
   issueAttachments: (wsId: string, issueId: string) => [...workPrefixes.issueAttachments(wsId), issueId] as const,
+  attachmentPreview: (wsId: string, id: string) => [...work(wsId, "attachment-preview"), id] as const,
   pins: (wsId: string) => work(wsId, "pins"),
   issueViews: (wsId: string, projectId?: string, includeCounts = false) =>
     includeCounts

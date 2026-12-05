@@ -4,7 +4,7 @@ import { auditPageA11y, expectDualThemeA11y, setThemeMode } from "./support/a11y
 import { withDaemon } from "./support/daemon";
 import { webUrl } from "./support/ports";
 import { openSettings, settingsContent } from "./support/settings";
-import { workspace, write } from "./support/work";
+import { uploadAttachment, workspace, write } from "./support/work";
 
 test("auditPageA11y detects unlabeled controls, aria-hidden focus traps, positive tabindex, pointer-events-none disabled buttons, low contrast, and horizontal overflow", async ({ page }) => {
   await page.setContent(`
@@ -81,6 +81,15 @@ test("core workspace surfaces and modal dialogs pass light and dark accessibilit
   });
   expect(commentResp.status()).toBe(201);
 
+  const scores = await uploadAttachment(page, owner.id, {
+    name: "scores.csv", mimeType: "text/csv", buffer: Buffer.from("check,score\ncontrast,10\nfocus,9\n"),
+  });
+  const issueCommentResp = await write(page, "POST", `/api/issues/${issue.id}/comments`, owner.id, {
+    body: "| Check | Result |\n| --- | --- |\n| Contrast | `pass` |\n| Focus | pass |",
+    attachment_ids: [scores.id],
+  });
+  expect(issueCommentResp.status()).toBe(201);
+
   // 1. Issues board/list + Create Issue modal + focus ring & Escape focus restoration
   await page.goto(`/${owner.slug}/issues`);
   await expect(page.getByText(issue.identifier).first()).toBeVisible();
@@ -115,6 +124,28 @@ test("core workspace surfaces and modal dialogs pass light and dark accessibilit
   await expectDualThemeA11y(page, "Issue quick status dialog");
   await page.keyboard.press("Escape");
   await expect(statusDialog).toBeHidden();
+
+  // 2b. Expanded Markdown table and CSV attachment preview dialogs
+  const expandTable = page.getByRole("button", { name: t("richMediaTableExpand"), exact: true });
+  await expandTable.focus();
+  await page.keyboard.press("Enter");
+  const tableDialog = page.getByRole("dialog", { name: t("richMediaTableTitle"), exact: true });
+  await expect(tableDialog.getByRole("table", { name: t("richMediaTableTitle"), exact: true })).toBeVisible();
+  await expectDualThemeA11y(page, "Markdown table dialog");
+  await page.keyboard.press("Escape");
+  await expect(tableDialog).toBeHidden();
+  await expect(expandTable).toBeFocused();
+
+  await page.getByRole("region", { name: t("issueAttachments"), exact: true })
+    .getByRole("button", { name: t("attachmentPreviewOpen", { name: "scores.csv" }), exact: true }).click();
+  const previewDialog = page.getByRole("dialog", { name: "scores.csv", exact: true });
+  await expect(previewDialog.getByRole("table", { name: "scores.csv", exact: true })).toBeVisible();
+  await expectDualThemeA11y(page, "CSV attachment preview dialog");
+  await previewDialog.getByRole("button", { name: t("attachmentPreviewRawView"), exact: true }).click();
+  await expect(previewDialog.getByRole("region", { name: "scores.csv", exact: true })).toBeVisible();
+  await expectDualThemeA11y(page, "Raw attachment preview dialog");
+  await page.keyboard.press("Escape");
+  await expect(previewDialog).toBeHidden();
 
   // 3. Projects list & Project overview (with progress trend & recent activity truncation) + 13-inch split-screen check
   await page.goto(`/${owner.slug}/projects`);

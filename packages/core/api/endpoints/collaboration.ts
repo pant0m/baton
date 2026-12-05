@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ActivityListSchema } from "../../activities/schema";
-import { IssueAttachmentListSchema } from "../../attachments/schema";
+import { AttachmentPreviewSchema, IssueAttachmentListSchema } from "../../attachments/schema";
 import { upload } from "../../attachments/upload";
 import { CommentSchema, CommentListSchema, CommentRoutingPreviewSchema, CommentReactionsResponseSchema, CreateCommentResponseSchema } from "../../comments/schema";
 import { createChatWakeupBody, parseWakeupResponse, WakeupListSchema } from "../../issues/wakeups-schema";
@@ -266,6 +266,9 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
     },
     deleteAttachment(id) {
       return request(() => `${attachmentsPath}/${encodeURIComponent(id)}`, { method: "DELETE" });
+    },
+    previewAttachment(id, scope = {}) {
+      return request(() => `${attachmentsPath}/${encodeURIComponent(id)}/preview`, scope, data => AttachmentPreviewSchema.parse(data));
     },
     listIssueAttachments(issueId, scope = {}) {
       return request(() => `${issuePath(issueId)}/attachments`, scope, (data, headers) => ({ ...IssueAttachmentListSchema.parse(data), truncated: truncated(headers) }));

@@ -1,4 +1,5 @@
-import { createContext, useContext, type ComponentProps } from "react";
+import { createContext, useContext, type ComponentProps, type ReactNode } from "react";
+import { ArrowDownIcon, ChevronsUpDownIcon } from "./icons";
 
 export type TableDensity = "comfortable" | "compact";
 export type TableVariant = "card" | "flush";
@@ -30,10 +31,18 @@ export function DataTable({ variant = "card", density = "comfortable", className
   );
 }
 
-/** The header row group; children are the column header cells. */
-export function TableHead({ children }: { children: ComponentProps<"tr">["children"] }) {
+// Sticky cells need an opaque background, and draw the divider themselves because a collapsed table border
+// scrolls away with the body.
+const stickyHead = "text-caption text-muted [&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-surface-subtle "
+  + "[&_th]:shadow-[inset_0_-1px_0_var(--color-divider)]";
+
+/**
+ * The header row group; children are the column header cells. A `sticky` header stays in view while the table
+ * scrolls, which needs a DataTable whose wrapper scrolls vertically.
+ */
+export function TableHead({ children, sticky = false }: { children: ComponentProps<"tr">["children"]; sticky?: boolean }) {
   return (
-    <thead className="border-b border-divider bg-surface-subtle/60 text-caption text-muted">
+    <thead className={sticky ? stickyHead : "border-b border-divider bg-surface-subtle/60 text-caption text-muted"}>
       <tr>{children}</tr>
     </thead>
   );
@@ -45,6 +54,29 @@ export function TableHeaderCell({ scope = "col", align = "start", className = ""
   const density = useContext(DensityContext);
   const role = scope === "col" ? "font-medium whitespace-nowrap" : "text-left font-medium text-ink";
   return <th {...props} scope={scope} className={`${cellPadding[density]} ${role} ${alignments[align]} ${className}`} />;
+}
+
+export type TableSortDirection = "ascending" | "descending";
+
+/** A column header whose button changes the sort; `direction` is set while the table is sorted by this column. */
+export function SortableTableHeaderCell({ direction, onSort, align = "start", className = "", children }: {
+  direction?: TableSortDirection;
+  onSort: () => void;
+  align?: CellAlign;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <TableHeaderCell aria-sort={direction} align={align} className={className}>
+      <button type="button" onClick={onSort} className={`-mx-1 inline-flex cursor-pointer items-center gap-1 rounded-control px-1 font-medium
+        hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action ${direction ? "text-ink" : ""}`}>
+        {children}
+        {direction
+          ? <span aria-hidden="true" className={`inline-flex ${direction === "ascending" ? "rotate-180" : ""}`}><ArrowDownIcon /></span>
+          : <span aria-hidden="true" className="inline-flex opacity-60"><ChevronsUpDownIcon /></span>}
+      </button>
+    </TableHeaderCell>
+  );
 }
 
 export function TableBody({ className = "", ...props }: ComponentProps<"tbody">) {

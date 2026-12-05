@@ -517,6 +517,7 @@ func (h *Handler) Routes() http.Handler {
 	router.With(middleware.RequireUser(authDeps)).Get("/api/realtime", h.upgradeRealtime)
 	router.With(middleware.RequireUser(authDeps), middleware.RequirePAT, workspace).Get("/api/daemon/ws", h.upgradeDaemon)
 	router.With(attachmentDownloadHeaders, requireActor).Get("/api/attachments/{id}", h.downloadAttachment)
+	router.With(attachmentPreviewHeaders, requireActor).Get("/api/attachments/{id}/preview", h.previewAttachment)
 	router.With(attachmentDownloadHeaders, requireActor).Get("/api/deliverables/{id}/download", h.downloadDeliverable)
 	router.Group(func(protected chi.Router) {
 		protected.Use(requireUser, middleware.RequireCSRF)

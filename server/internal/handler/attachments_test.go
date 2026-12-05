@@ -774,8 +774,8 @@ func TestPendingAttachmentIsInvisible(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, method := range []string{"GET", "DELETE"} {
-		resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, method, "/api/attachments/"+id.String(), "")
+	for _, request := range []struct{ method, suffix string }{{"GET", ""}, {"GET", "/preview"}, {"DELETE", ""}} {
+		resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, request.method, "/api/attachments/"+id.String()+request.suffix, "")
 		assertStatusError(t, resp, body, 404, "not_found", "")
 	}
 	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "POST", "/api/issues"+path+"/comments",

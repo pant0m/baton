@@ -260,6 +260,41 @@ func (h *Handler) downloadAttachment(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(attachmentContentWriter{w}, r, row.Filename, row.CreatedAt, file)
 }
 
+func attachmentPreviewHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		w.Header().Set("Cache-Control", "private, no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+type attachmentPreviewResponse struct {
+	attachmentResponse
+	Kind      string `json:"kind"`
+	Content   string `json:"content"`
+	Truncated bool   `json:"truncated"`
+}
+
+// previewAttachment returns the start of a text attachment as JSON string data,
+// so markup in the file is never served as a document.
+func (h *Handler) previewAttachment(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrAttachmentNotFound)
+	if !ok {
+		return
+	}
+	user, _ := middleware.UserFrom(r.Context())
+	preview, err := h.attachments.Preview(r.Context(), user.ID, id)
+	if err != nil {
+		h.writeAttachmentError(w, "preview attachment", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, attachmentPreviewResponse{
+		attachmentResponse: toAttachmentResponse(preview.Attachment),
+		Kind:               preview.Kind, Content: preview.Content, Truncated: preview.Truncated,
+	})
+}
+
 func attachmentDisposition(filename string, inline bool) string {
 	disposition := "attachment"
 	if inline {
@@ -319,5 +354,6 @@ func (h *Handler) writeAttachmentError(w http.ResponseWriter, action string, err
 		serviceError{service.ErrFileTooLarge, http.StatusRequestEntityTooLarge, "file_too_large", service.ErrFileTooLarge.Error()},
 		serviceError{service.ErrAttachmentNotFound, http.StatusNotFound, "not_found", "not found"},
 		serviceError{service.ErrAttachmentForbidden, http.StatusForbidden, "forbidden", "forbidden"},
+		serviceError{service.ErrAttachmentNotPreviewable, http.StatusUnsupportedMediaType, "unsupported_media_type", service.ErrAttachmentNotPreviewable.Error()},
 	)
 }

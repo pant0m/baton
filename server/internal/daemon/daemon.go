@@ -212,6 +212,8 @@ type daemon struct {
 	warmPool *warmpool.Pool
 	wakeup   chan struct{}
 	draining *atomic.Bool
+	// activity is shared by every runtime worker of the daemon process.
+	activity              *runActivity
 	mu                    sync.Mutex
 	active                map[uuid.UUID]*activeRun
 	logMu                 sync.Mutex
@@ -419,7 +421,7 @@ func runWorkspace(ctx context.Context, cfg Config, locks *DirLocks) error {
 		return err
 	}
 	var draining atomic.Bool
-	return runWorkspaceWithEnv(ctx, cfg, id, available, probes, locks, SkillManager{DataDir: cfg.DataDir}, &draining, nil)
+	return runWorkspaceWithEnv(ctx, cfg, id, available, probes, locks, SkillManager{DataDir: cfg.DataDir}, &draining, nil, nil)
 }
 
 func runWorkspaceWithEnv(
@@ -431,6 +433,7 @@ func runWorkspaceWithEnv(
 	locks *DirLocks,
 	skills SkillManager,
 	draining *atomic.Bool,
+	activity *runActivity,
 	onDaemons func([]*daemon),
 ) error {
 	client, err := newClient(cfg, id.DaemonSecret)
@@ -472,7 +475,7 @@ func runWorkspaceWithEnv(
 	errs := make(chan error, len(allAdapters))
 	for i, adapter := range allAdapters {
 		d := &daemon{cfg: cfg, client: client, runtime: runtimes[i], adapter: adapter, skills: skills, locks: locks,
-			wakeup: make(chan struct{}, 1), draining: draining, rpcSlots: make(chan struct{}, 4),
+			wakeup: make(chan struct{}, 1), draining: draining, rpcSlots: make(chan struct{}, 4), activity: activity,
 			active: make(map[uuid.UUID]*activeRun),
 			rpc:    &rpcHandler{cfg: cfg, adapter: adapter, runtime: runtimes[i], envs: envMgr}}
 		d.rpc.log = d.log
@@ -519,6 +522,11 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	defer lock.Close()
+	activity, err := startRunActivity(cfg.DataDir, os.Getpid(), time.Now, cfg.Log)
+	if err != nil {
+		return err
+	}
+	defer activity.close()
 	skills := SkillManager{DataDir: cfg.DataDir}
 	if err := skills.sweepStagedSkills(); err != nil {
 		return fmt.Errorf("recover staged daemon skills: %w", err)
@@ -576,7 +584,7 @@ func Run(ctx context.Context, cfg Config) error {
 	errs := make(chan error, len(available))
 	for i, adapter := range available {
 		d := &daemon{cfg: cfg, client: client, runtime: runtimes[i], adapter: adapter, skills: skills, locks: locks,
-			wakeup: make(chan struct{}, 1), draining: &draining, rpcSlots: make(chan struct{}, 4),
+			wakeup: make(chan struct{}, 1), draining: &draining, rpcSlots: make(chan struct{}, 4), activity: activity,
 			active: make(map[uuid.UUID]*activeRun),
 			rpc:    &rpcHandler{cfg: cfg, adapter: adapter, runtime: runtimes[i], envs: envMgr}}
 		d.rpc.log = d.log
@@ -1164,12 +1172,14 @@ func (d *daemon) loop(parent context.Context) error {
 			}
 			d.active[runID] = newActiveRun(runCancel)
 			d.mu.Unlock()
+			d.activity.add(1)
 			workers.Go(func() {
 				defer func() {
 					runCancel()
 					d.mu.Lock()
 					delete(d.active, runID)
 					d.mu.Unlock()
+					d.activity.add(-1)
 					d.wake()
 				}()
 				d.execute(ctx, runCtx, bundle, claimTime.Add(runLease), fail)
