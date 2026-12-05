@@ -29,12 +29,15 @@ const (
 
 type Sender interface {
 	SendVerificationCode(ctx context.Context, toEmail, code, language string) error
+	SendAccountDeletionCode(ctx context.Context, toEmail, code, language string) error
 	SendWorkspaceInvite(ctx context.Context, toEmail, workspaceName, inviterName, role, inviteURL string) error
 }
 
 type noopSender struct{}
 
 func (noopSender) SendVerificationCode(context.Context, string, string, string) error { return nil }
+
+func (noopSender) SendAccountDeletionCode(context.Context, string, string, string) error { return nil }
 
 func (noopSender) SendWorkspaceInvite(ctx context.Context, toEmail, workspaceName, inviterName, role, _ string) error {
 	slog.InfoContext(ctx, "workspace invite email delivery unavailable", "recipient", toEmail, "workspace", workspaceName, "inviter", inviterName, "role", role)
@@ -97,6 +100,11 @@ func (s *ResendSender) SendVerificationCode(ctx context.Context, toEmail, code, 
 	return s.send(ctx, toEmail, subject, body)
 }
 
+func (s *ResendSender) SendAccountDeletionCode(ctx context.Context, toEmail, code, language string) error {
+	subject, body := accountDeletionCodeMessage(code, language)
+	return s.send(ctx, toEmail, subject, body)
+}
+
 func (s *ResendSender) SendWorkspaceInvite(ctx context.Context, toEmail, workspaceName, inviterName, role, inviteURL string) error {
 	subject, body := workspaceInviteMessage(workspaceName, inviterName, role, inviteURL)
 	return s.send(ctx, toEmail, subject, body)
@@ -156,6 +164,11 @@ type SMTPSender struct {
 
 func (s *SMTPSender) SendVerificationCode(ctx context.Context, toEmail, code, language string) error {
 	subject, body := verificationCodeMessage(code, language)
+	return s.send(ctx, toEmail, subject, body)
+}
+
+func (s *SMTPSender) SendAccountDeletionCode(ctx context.Context, toEmail, code, language string) error {
+	subject, body := accountDeletionCodeMessage(code, language)
 	return s.send(ctx, toEmail, subject, body)
 }
 
@@ -261,6 +274,14 @@ func verificationCodeMessage(code, language string) (string, string) {
 	return fmt.Sprintf(locale.Text(language, "接力登录验证码：%s", "Your Baton sign-in code is %s"), code),
 		fmt.Sprintf(locale.Text(language, "你的接力登录验证码为 %s。\n\n验证码在 10 分钟后失效。",
 			"Your Baton verification code is %s.\n\nThis code expires in 10 minutes."), code)
+}
+
+func accountDeletionCodeMessage(code, language string) (string, string) {
+	code = sanitizeHeaderLine(code)
+	return fmt.Sprintf(locale.Text(language, "接力账号注销验证码：%s", "Your Baton account deletion code is %s"), code),
+		fmt.Sprintf(locale.Text(language,
+			"有人请求注销你的接力账号。验证码为 %s，10 分钟内有效。\n\n账号注销后无法恢复。如果不是你本人操作，请忽略这封邮件，账号不会有任何变化。",
+			"A request was made to delete your Baton account. Your verification code is %s and it expires in 10 minutes.\n\nA deleted account cannot be restored. If you did not ask for this, ignore this email and your account stays as it is."), code)
 }
 
 func workspaceInviteMessage(workspaceName, inviterName, role, inviteURL string) (string, string) {

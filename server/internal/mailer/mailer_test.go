@@ -180,3 +180,34 @@ func TestSMTPSenderDeliversWithAuthAndMessageBody(t *testing.T) {
 		t.Fatal("expected NoopSender when neither Resend nor SMTP is configured")
 	}
 }
+
+func TestAccountDeletionCodeEmailIsLocalizedAndDistinctFromSignIn(t *testing.T) {
+	var subjects, texts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct{ Subject, Text string }
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &payload)
+		subjects = append(subjects, payload.Subject)
+		texts = append(texts, payload.Text)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	sender := mailer.NewFromConfig(config.Config{ResendAPIKey: "re_test_key", ResendAPIURL: srv.URL}, srv.Client())
+
+	for _, language := range []string{"en", "zh-CN"} {
+		if err := sender.SendAccountDeletionCode(t.Context(), "alice@example.com", "246810", language); err != nil {
+			t.Fatalf("SendAccountDeletionCode(%s): %v", language, err)
+		}
+	}
+	if err := sender.SendVerificationCode(t.Context(), "alice@example.com", "246810", "en"); err != nil {
+		t.Fatal(err)
+	}
+	if len(subjects) != 3 || subjects[0] != "Your Baton account deletion code is 246810" ||
+		subjects[1] != "接力账号注销验证码：246810" || subjects[2] == subjects[0] {
+		t.Fatalf("subjects = %q", subjects)
+	}
+	if !strings.Contains(texts[0], "delete your Baton account") || !strings.Contains(texts[1], "注销你的接力账号") ||
+		!strings.Contains(texts[0], "246810") || !strings.Contains(texts[1], "246810") {
+		t.Fatalf("bodies = %q", texts)
+	}
+}

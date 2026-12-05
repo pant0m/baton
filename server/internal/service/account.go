@@ -60,6 +60,9 @@ type AccountService struct {
 	logger          *slog.Logger
 	mailer          mailer.Sender
 	OAuthHTTPClient *http.Client
+	// Workspaces settles the workspaces an account leaves or deletes when the
+	// account is deleted.
+	Workspaces *WorkspaceService
 }
 
 func NewAccountService(pool *pgxpool.Pool, queries *db.Queries, cfg config.Config, now func() time.Time, logger *slog.Logger) *AccountService {
@@ -111,6 +114,8 @@ func (s *AccountService) SendCode(ctx context.Context, email, recipientLanguage 
 			}
 		case err != nil:
 			return fmt.Errorf("look up user by email: %w", err)
+		case user.DeletedAt.Valid:
+			return ErrSignupNotAllowed
 		case user.InterfaceLanguage != "":
 			recipientLanguage = user.InterfaceLanguage
 		}
@@ -225,6 +230,8 @@ func (s *AccountService) VerifyCode(ctx context.Context, email, code string) (db
 			isNew = true
 		case err != nil:
 			return fmt.Errorf("look up user by email: %w", err)
+		case user.DeletedAt.Valid:
+			return nil
 		}
 		if err := q.ConsumeVerificationCode(ctx, record.ID); err != nil {
 			return fmt.Errorf("consume verification code: %w", err)
@@ -381,9 +388,10 @@ func (s *AccountService) UpdateProfile(ctx context.Context, userID uuid.UUID, in
 	return user, nil
 }
 
+// GetUserByID returns a live account; a deleted account is not found.
 func (s *AccountService) GetUserByID(ctx context.Context, id uuid.UUID) (db.User, error) {
 	user, err := s.queries.GetUserByID(ctx, id)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && user.DeletedAt.Valid) {
 		return db.User{}, ErrUserNotFound
 	}
 	if err != nil {

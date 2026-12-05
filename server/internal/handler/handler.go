@@ -190,6 +190,7 @@ func New(deps Deps) *Handler {
 		h.deps.Mailer = mailer.NewFromConfig(deps.Config, nil)
 	}
 	h.account.SetMailer(h.deps.Mailer)
+	h.account.Workspaces = h.workspaces
 	h.workspaces.SetGitHubOAuthConfigured(deps.Config.GitHubClientID != "")
 	h.workspaces.SetJWTSecret(deps.Config.JWTSecret)
 	h.agents.SetMasterKey(deps.Config.JWTSecret)
@@ -528,6 +529,10 @@ func (h *Handler) Routes() http.Handler {
 		sessions.Get("/api/sessions", h.listSessions)
 		sessions.Delete("/api/sessions/{id}", h.revokeSession)
 		sessions.Post("/api/sessions/revoke-others", h.revokeOtherSessions)
+		deletion := protected.With(requireSignedInSession)
+		deletion.Get("/api/me/deletion/preflight", h.getAccountDeletionPreflight)
+		deletion.Post("/api/me/deletion/code", h.sendAccountDeletionCode)
+		deletion.Post("/api/me/deletion", h.deleteAccount)
 		protected.Post("/api/workspaces", h.createWorkspace)
 		protected.Post("/api/invites/{token}/accept", h.acceptWorkspaceInvite)
 		protected.Get("/api/mcp/oauth/callback", h.callbackMCPOAuth)
