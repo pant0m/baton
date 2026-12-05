@@ -9,7 +9,6 @@ const placeholderAccounts = new Set(["alice", "bob", "user", "dev", "daemon", "m
 const homePath = /(?:\/Users\/|\/home\/|[A-Za-z]:\\\\?Users\\\\?)([A-Za-z0-9._-]+)[\\/]/g;
 const coAuthoredByLine = /^[ \t]*co-authored-by:/im;
 const aiIdentity = /(?:\bclaude\b|\banthropic\b|noreply@anthropic\.com|\bcodex\b|noreply@openai\.com|\bgemini\b|\bantigravity\b)/i;
-const coAuthorGuardBase = "c439ee9a9c71ec2a6b48ce6c4c12a872cbf163eb";
 
 function findCommitAttributionViolations(commits) {
   const offenders = [];
@@ -20,22 +19,11 @@ function findCommitAttributionViolations(commits) {
   return offenders;
 }
 
-function commitsSinceGuardBase() {
-  let range = `${coAuthorGuardBase}..HEAD`;
-  try {
-    execFileSync("git", ["merge-base", "--is-ancestor", coAuthorGuardBase, "HEAD"], { cwd: root, stdio: "ignore" });
-  } catch {
-    try {
-      execFileSync("git", ["cat-file", "-e", `${coAuthorGuardBase}^{commit}`], { cwd: root, stdio: "ignore" });
-      return [];
-    } catch {
-      range = "-n1";
-    }
-  }
+function allCommitsInHead() {
   const raw = execFileSync(
     "git",
-    ["log", range, "--format=%h%x1f%an <%ae>%x1f%cn <%ce>%x1f%B%x1e"],
-    { cwd: root, encoding: "utf8" },
+    ["log", "HEAD", "--format=%h%x1f%an <%ae>%x1f%cn <%ce>%x1f%B%x1e"],
+    { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
   return raw
     .split("\x1e")
@@ -44,8 +32,7 @@ function commitsSinceGuardBase() {
     .map(entry => {
       const [sha, author, committer, body = ""] = entry.split("\x1f");
       return { sha, author, committer, body };
-    })
-    .filter(({ sha }) => !coAuthorGuardBase.startsWith(sha));
+    });
 }
 
 function trackedTextFiles() {
@@ -76,9 +63,9 @@ test("the home-path check flags real accounts and allows placeholders", () => {
   assert.deepEqual(found("/home/alice/.baton and /Users/dev/repo"), []);
 });
 
-test("new commits do not contain Co-Authored-By trailers or AI git authors", () => {
+test("commits do not contain Co-Authored-By trailers or AI git authors", () => {
   assert.deepEqual(
-    findCommitAttributionViolations(commitsSinceGuardBase()),
+    findCommitAttributionViolations(allCommitsInHead()),
     [],
     "Remove Co-Authored-By trailers and keep only the user's git author/committer identity",
   );
