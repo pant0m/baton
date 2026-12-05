@@ -558,3 +558,17 @@ func TestDeletedAccountCannotSignIn(t *testing.T) {
 		t.Fatalf("identity = %+v, %v; want it bound to %s", identity, err, user.ID)
 	}
 }
+
+func TestDeleteAccountWithoutWorkspaces(t *testing.T) {
+	f := newAccountDeletionFixture(t)
+	plan, err := f.account.AccountDeletionPreflight(t.Context(), f.alice.ID)
+	if err != nil || !plan.CanDelete || len(plan.WorkspacesToDelete)+len(plan.WorkspacesToLeave)+len(plan.Blockers) != 0 {
+		t.Fatalf("preflight = %+v, %v", plan, err)
+	}
+	if err := f.deleteAccount(f.sendCode(t)); err != nil {
+		t.Fatalf("DeleteAccount() = %v", err)
+	}
+	if _, err := f.account.GetUserByID(t.Context(), f.alice.ID); !errors.Is(err, service.ErrUserNotFound) {
+		t.Fatalf("GetUserByID(deleted) = %v", err)
+	}
+}
