@@ -1,5 +1,6 @@
 import { hashKey, matchQuery, type Query, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 import { z } from "zod";
+import type { Me } from "../api/schema";
 import { authKeys } from "../auth/queries";
 import { CommentSchema } from "../comments/schema";
 import { patchInboxIssueTitle } from "../inbox/cache";
@@ -45,6 +46,12 @@ const wakeupChangeSchema = z.object({
   chat_id: z.string().nullish(),
 });
 
+const guestIdentityEvents = new Set([
+  "project:created", "project:updated", "project:deleted", "issue:created", "issue:updated", "issue:deleted",
+  "run:changed", "comment:created", "comment:updated", "comment:deleted",
+  "doc:access_changed", "doc:changed", "doc:deleted", "doc_comment:changed",
+]);
+
 const pendingLogRefresh = new WeakSet<Query>();
 
 function refreshRunEvents(client: QueryClient, queryKey: QueryKey) {
@@ -73,6 +80,7 @@ function refreshRunEvents(client: QueryClient, queryKey: QueryKey) {
 }
 
 export function applyRealtimeEvents(client: QueryClient, wsId: string, events: readonly RealtimeEvent[]): void {
+  const guest = client.getQueryData<Me>(authKeys.me)?.workspaces?.some(ws => ws.id === wsId && ws.role === "guest");
   const byKey = new Map<string, QueryFilters>();
   const logKeys = new Map<string, QueryKey>();
   const purgedRuns = new Set<string>();
@@ -127,6 +135,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
 
   for (const { type, payload, workspace_id } of events) {
     if (workspace_id !== wsId) continue;
+    if (guest && guestIdentityEvents.has(type)) include(workPrefixes.agents(wsId), false);
     switch (type) {
       case "issue:created":
       case "issue:updated":
@@ -285,6 +294,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         break;
       case "member:changed":
         include(workKeys.members(wsId));
+        include(workPrefixes.agents(wsId), false);
         include(workPrefixes.guestProjects(wsId), false);
         // A role change or a guest's new project list changes what this reader may open.
         includeProjects();

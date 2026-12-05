@@ -3,9 +3,7 @@
 import {
   canAdministerWorkspace,
   membersQueryOptions,
-  paths,
   useCreateWorkspaceInviteMutation,
-  useRemoveMemberMutation,
   useRevokeWorkspaceInviteMutation,
   useUpdateMemberRoleMutation,
   workspaceInvitesQueryOptions,
@@ -38,7 +36,7 @@ import { useState, type FormEvent } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
-import { useNavigation } from "../platform/navigation";
+import { MemberDepartureDialog } from "../shared/member-departure-dialog";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorDescriber, validationField } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
@@ -89,7 +87,6 @@ function isPendingInvite(invite: WorkspaceInvite): boolean {
 export function MembersSettingsPage() {
   const api = useApi();
   const { me } = useAuth();
-  const { replace } = useNavigation();
   const workspace = useWorkspace();
   const canManage = canAdministerWorkspace(workspace.role);
   const isOwner = workspace.role === "owner";
@@ -101,7 +98,6 @@ export function MembersSettingsPage() {
   });
 
   const updateRole = useUpdateMemberRoleMutation(api, workspace.id);
-  const removeMember = useRemoveMemberMutation(api, workspace.id);
   const revokeInvite = useRevokeWorkspaceInviteMutation(api, workspace.id);
 
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -237,10 +233,7 @@ export function MembersSettingsPage() {
                             size="sm"
                             aria-label={isSelf ? t("memberLeaveWorkspace") : t("memberRemoveNamed", { name: member.name })}
                             className="text-danger-ink! hover:bg-danger-surface!"
-                            onClick={() => {
-                              removeMember.reset();
-                              setRemoving(member);
-                            }}
+                            onClick={() => setRemoving(member)}
                           >
                             {t(isSelf ? "memberLeaveWorkspace" : "memberRemove")}
                           </Button>
@@ -335,36 +328,7 @@ export function MembersSettingsPage() {
         />
       )}
 
-      {removing && (() => {
-        const leavingSelf = removing.userId === me.user.id;
-        return (
-          <ConfirmDialog
-            title={t(leavingSelf ? "memberConfirmLeaveWorkspace" : "memberConfirmRemove")}
-            cancelLabel={t("cancel")}
-            pending={removeMember.isPending}
-            error={removeMember.isError ? memberErrorMessage(removeMember.error) : undefined}
-            onClose={() => {
-              removeMember.reset();
-              setRemoving(undefined);
-            }}
-            onConfirm={() => {
-              void removeMember.mutateAsync(removing.userId).then(() => {
-                setRemoving(undefined);
-                if (leavingSelf) {
-                  const nextWorkspace = me.workspaces.find(item => item.id !== workspace.id);
-                  replace(nextWorkspace ? paths.workspace(nextWorkspace.slug) : paths.onboarding());
-                }
-              }).catch(() => undefined);
-            }}
-          >
-            <p className="text-muted">
-              {leavingSelf
-                ? t("memberLeaveWorkspaceWarning", { workspace: workspace.name })
-                : t("memberRemoveWarning", { name: removing.name })}
-            </p>
-          </ConfirmDialog>
-        );
-      })()}
+      {removing && <MemberDepartureDialog member={removing} onClose={() => setRemoving(undefined)} />}
 
       {revoking && (
         <ConfirmDialog

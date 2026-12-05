@@ -496,6 +496,9 @@ func (s *IssueService) SetSubscribed(ctx context.Context, wsID uuid.UUID, ref st
 	var issueID uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if err := lockActiveMember(ctx, q, wsID, userID); err != nil {
+			return err
+		}
 		workspace, err := issueWorkspace(ctx, q, wsID)
 		if err != nil {
 			return err
@@ -505,13 +508,6 @@ func (s *IssueService) SetSubscribed(ctx context.Context, wsID uuid.UUID, ref st
 			return err
 		}
 		issueID = issue.ID
-		ok, err := isIssueMember(ctx, q, wsID, userID)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return ErrNotMember
-		}
 		if subscribed {
 			if err := q.UpsertIssueSubscribers(ctx, db.UpsertIssueSubscribersParams{
 				WorkspaceID: wsID,
@@ -578,6 +574,9 @@ func (s *IssueService) ManageSubscriber(ctx context.Context, wsID uuid.UUID, ref
 	var issueID uuid.UUID
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if _, err := q.LockActiveWorkspaceForShare(ctx, wsID); err != nil {
+			return fmt.Errorf("lock workspace for subscription: %w", err)
+		}
 		workspace, err := issueWorkspace(ctx, q, wsID)
 		if err != nil {
 			return err

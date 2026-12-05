@@ -39,12 +39,12 @@ var (
 
 type autopilotExecutionKey struct{}
 
-func withAutopilotExecution(ctx context.Context) context.Context {
-	return context.WithValue(ctx, autopilotExecutionKey{}, true)
+func withAutopilotExecution(ctx context.Context, creator uuid.UUID) context.Context {
+	return context.WithValue(ctx, autopilotExecutionKey{}, creator)
 }
 
 func isAutopilotExecution(ctx context.Context) bool {
-	active, _ := ctx.Value(autopilotExecutionKey{}).(bool)
+	_, active := ctx.Value(autopilotExecutionKey{}).(uuid.UUID)
 	return active
 }
 
@@ -824,6 +824,9 @@ func (s *AutopilotService) Create(ctx context.Context, wsID, actorID uuid.UUID, 
 		CreatedBy:                actorID,
 		CreatedAt:                s.now(),
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AutopilotView{}, ErrNotMember
+	}
 	if err != nil {
 		return AutopilotView{}, fmt.Errorf("create autopilot: %w", err)
 	}
@@ -1525,7 +1528,7 @@ func (s *AutopilotService) executeAutopilotWithProvenance(
 		in.Assignee = &Actor{Type: ap.AssigneeType, ID: ap.AssigneeID.Bytes}
 	}
 
-	actorCtx := withAutopilotExecution(WithMemberActor(ctx, ap.CreatedBy))
+	actorCtx := withAutopilotExecution(WithMemberActor(ctx, ap.CreatedBy), ap.CreatedBy)
 	creator := Actor{Type: ActorMember, ID: ap.CreatedBy}
 	if triggerSource == "schedule" {
 		creator = Actor{Type: "system", ID: ap.ID}

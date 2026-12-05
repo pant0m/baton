@@ -27,12 +27,12 @@ INSERT INTO autopilots (
     webhook_token, payload_filter_path, payload_filter_value, conditions, project_id,
     assignee_type, assignee_id, issue_title_template, issue_description_template,
     next_run_at, created_by, created_at, updated_at
-) VALUES (
+) SELECT
     @workspace_id, @name, @description, @execution_mode, @trigger_kind, @enabled, @cron_expression, @timezone,
     @webhook_token, @payload_filter_path, @payload_filter_value, @conditions, @project_id,
     @assignee_type, @assignee_id, @issue_title_template, @issue_description_template,
     @next_run_at, @created_by, @created_at, @created_at
-)
+FROM members m WHERE m.workspace_id = @workspace_id AND m.user_id = @created_by FOR SHARE OF m
 RETURNING *;
 
 -- name: UpdateAutopilot :one

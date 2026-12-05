@@ -28,6 +28,14 @@ export function publicInviteQueryOptions(api: ApiClient, token: string) {
   });
 }
 
+export function departureImpactQueryOptions(api: ApiClient, wsId: string, userId: string) {
+  return queryOptions({
+    queryKey: workKeys.departureImpact(wsId, userId),
+    queryFn: ({ signal }) => api.getDepartureImpact(userId, { workspaceId: wsId, signal }),
+    staleTime: 0,
+  });
+}
+
 export function guestProjectsQueryOptions(api: ApiClient, wsId: string, userId: string) {
   return queryOptions({
     queryKey: workKeys.guestProjects(wsId, userId),

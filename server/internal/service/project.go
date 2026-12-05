@@ -30,6 +30,7 @@ const (
 var (
 	ErrProjectNotFound        = errors.New("project not found")
 	ErrProjectMemberNotFound  = errors.New("project member not found")
+	ErrProjectLeadActive      = errors.New("transfer or clear the project lead before removing them from project members")
 	ErrProjectForbidden       = errors.New("only an owner, admin, creator, or current project lead may manage project access")
 	ErrProjectLeadForbidden   = errors.New("only an owner, admin, creator, or current member lead may change the project lead")
 	ErrProjectDeleteForbidden = errors.New("only the creator or a workspace admin can delete a project")
@@ -695,6 +696,9 @@ func (s *ProjectService) RemoveMember(ctx context.Context, wsID, projectID, targ
 		}
 		if !canManage {
 			return ErrProjectForbidden
+		}
+		if row.LeadType.String == ActorMember && row.LeadID.Valid && row.LeadID.Bytes == targetUserID {
+			return ErrProjectLeadActive
 		}
 		target, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: targetUserID})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {

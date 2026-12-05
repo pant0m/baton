@@ -3,7 +3,7 @@ import {
   parseWorkspaceCodeSettingsResponse, updateWorkspaceCodeSettingsBody, WorkspaceRepositoryListSchema,
 } from "../../code-settings/schema";
 import {
-  AcceptInviteResponseSchema, CreateWorkspaceInviteResponseSchema, GuestProjectsSchema, MemberEnvelopeSchema,
+  AcceptInviteResponseSchema, CreateWorkspaceInviteResponseSchema, DepartureImpactSchema, GuestProjectsSchema, MemberEnvelopeSchema,
   MemberListSchema, PublicInviteEnvelopeSchema, WorkspaceInviteListSchema,
 } from "../../members/schema";
 import {
@@ -299,6 +299,9 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
     },
     removeMember(userId, scope = {}) {
       return request(() => `/api/members/${encodeURIComponent(userId)}`, { ...scope, method: "DELETE" });
+    },
+    getDepartureImpact(userId, scope = {}) {
+      return request(() => `/api/members/${encodeURIComponent(userId)}/departure-impact`, scope, data => DepartureImpactSchema.parse(data));
     },
     getGuestProjects(userId, scope = {}) {
       return request(

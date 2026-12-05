@@ -111,16 +111,16 @@ func (q *Queries) DeleteIssueViewsByProject(ctx context.Context, arg DeleteIssue
 const getVisibleIssueView = `-- name: GetVisibleIssueView :one
 SELECT v.id, v.workspace_id, v.owner_id, v.name, v.project_id, v.layout, v.filters, v.shared, v.created_at, v.updated_at, u.name AS owner_name
 FROM issue_views v
-JOIN members m ON m.workspace_id = v.workspace_id AND m.user_id = v.owner_id
+JOIN members m ON m.workspace_id = v.workspace_id AND m.user_id = $1
 JOIN users u ON u.id = v.owner_id
-WHERE v.workspace_id = $1 AND v.id = $2
-  AND (v.owner_id = $3 OR v.shared)
+WHERE v.workspace_id = $2 AND v.id = $3
+  AND (v.owner_id = $1 OR v.shared)
 `
 
 type GetVisibleIssueViewParams struct {
+	ViewerID    uuid.UUID `json:"viewer_id"`
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	ID          uuid.UUID `json:"id"`
-	ViewerID    uuid.UUID `json:"viewer_id"`
 }
 
 type GetVisibleIssueViewRow struct {
@@ -129,7 +129,7 @@ type GetVisibleIssueViewRow struct {
 }
 
 func (q *Queries) GetVisibleIssueView(ctx context.Context, arg GetVisibleIssueViewParams) (GetVisibleIssueViewRow, error) {
-	row := q.db.QueryRow(ctx, getVisibleIssueView, arg.WorkspaceID, arg.ID, arg.ViewerID)
+	row := q.db.QueryRow(ctx, getVisibleIssueView, arg.ViewerID, arg.WorkspaceID, arg.ID)
 	var i GetVisibleIssueViewRow
 	err := row.Scan(
 		&i.IssueView.ID,
@@ -219,19 +219,19 @@ func (q *Queries) ListExistingIssueViewReferences(ctx context.Context, arg ListE
 const listVisibleIssueViews = `-- name: ListVisibleIssueViews :many
 SELECT v.id, v.workspace_id, v.owner_id, v.name, v.project_id, v.layout, v.filters, v.shared, v.created_at, v.updated_at, u.name AS owner_name
 FROM issue_views v
-JOIN members m ON m.workspace_id = v.workspace_id AND m.user_id = v.owner_id
+JOIN members m ON m.workspace_id = v.workspace_id AND m.user_id = $1
 JOIN users u ON u.id = v.owner_id
-WHERE v.workspace_id = $1
-  AND v.project_id IS NOT DISTINCT FROM $2::uuid
-  AND (v.owner_id = $3 OR v.shared)
-ORDER BY (v.owner_id <> $3), lower(v.name), v.id
+WHERE v.workspace_id = $2
+  AND v.project_id IS NOT DISTINCT FROM $3::uuid
+  AND (v.owner_id = $1 OR v.shared)
+ORDER BY (v.owner_id <> $1), lower(v.name), v.id
 LIMIT $4
 `
 
 type ListVisibleIssueViewsParams struct {
+	ViewerID    uuid.UUID   `json:"viewer_id"`
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
 	ProjectID   pgtype.UUID `json:"project_id"`
-	ViewerID    uuid.UUID   `json:"viewer_id"`
 	PageSize    int32       `json:"page_size"`
 }
 
@@ -240,12 +240,12 @@ type ListVisibleIssueViewsRow struct {
 	OwnerName string    `json:"owner_name"`
 }
 
-// The join on members hides the views of people who have left the workspace.
+// Shared views outlive the author's membership. Access follows the reader's membership.
 func (q *Queries) ListVisibleIssueViews(ctx context.Context, arg ListVisibleIssueViewsParams) ([]ListVisibleIssueViewsRow, error) {
 	rows, err := q.db.Query(ctx, listVisibleIssueViews,
+		arg.ViewerID,
 		arg.WorkspaceID,
 		arg.ProjectID,
-		arg.ViewerID,
 		arg.PageSize,
 	)
 	if err != nil {

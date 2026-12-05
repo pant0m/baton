@@ -13,42 +13,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const clearIssueOwners = `-- name: ClearIssueOwners :many
-WITH locked AS MATERIALIZED (
-    SELECT i.id FROM issues i WHERE i.workspace_id = $2 AND i.owner_id = $3
-    ORDER BY i.id FOR UPDATE
-)
-UPDATE issues i SET owner_id = NULL, updated_at = $1
-WHERE i.workspace_id = $2 AND i.id IN (SELECT locked.id FROM locked)
-RETURNING i.id
-`
-
-type ClearIssueOwnersParams struct {
-	UpdatedAt   time.Time   `json:"updated_at"`
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	OwnerID     pgtype.UUID `json:"owner_id"`
-}
-
-func (q *Queries) ClearIssueOwners(ctx context.Context, arg ClearIssueOwnersParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, clearIssueOwners, arg.UpdatedAt, arg.WorkspaceID, arg.OwnerID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []uuid.UUID{}
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const clearIssueParents = `-- name: ClearIssueParents :many
 UPDATE issues SET parent_id = NULL, updated_at = $1
 WHERE workspace_id = $2 AND parent_id = $3

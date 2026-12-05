@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const createMember = `-- name: CreateMember :one
@@ -186,17 +187,23 @@ const listWorkspaceMembers = `-- name: ListWorkspaceMembers :many
 SELECT m.user_id, u.name, u.email, u.avatar, m.role, m.created_at,
     (CASE WHEN m.role = 'guest' THEN (
         SELECT count(*) FROM project_members pm WHERE pm.workspace_id = m.workspace_id AND pm.user_id = m.user_id
+            AND ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM project_members mine
+                WHERE mine.workspace_id = pm.workspace_id AND mine.project_id = pm.project_id AND mine.user_id = $1))
     ) ELSE 0 END)::bigint AS project_count
 FROM members m
 JOIN users u ON u.id = m.user_id
-WHERE m.workspace_id = $1
+WHERE m.workspace_id = $2 AND ($1::uuid IS NULL OR m.role <> 'guest' OR m.user_id = $1 OR EXISTS (
+    SELECT 1 FROM project_members mine JOIN project_members other ON other.workspace_id = mine.workspace_id AND other.project_id = mine.project_id
+    WHERE mine.workspace_id = m.workspace_id AND mine.user_id = $1 AND other.user_id = m.user_id
+))
 ORDER BY lower(u.name), m.user_id
-LIMIT $2
+LIMIT $3
 `
 
 type ListWorkspaceMembersParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	LimitRows   int32     `json:"limit_rows"`
+	GuestID     pgtype.UUID `json:"guest_id"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	LimitRows   int32       `json:"limit_rows"`
 }
 
 type ListWorkspaceMembersRow struct {
@@ -210,7 +217,7 @@ type ListWorkspaceMembersRow struct {
 }
 
 func (q *Queries) ListWorkspaceMembers(ctx context.Context, arg ListWorkspaceMembersParams) ([]ListWorkspaceMembersRow, error) {
-	rows, err := q.db.Query(ctx, listWorkspaceMembers, arg.WorkspaceID, arg.LimitRows)
+	rows, err := q.db.Query(ctx, listWorkspaceMembers, arg.GuestID, arg.WorkspaceID, arg.LimitRows)
 	if err != nil {
 		return nil, err
 	}
@@ -235,6 +242,22 @@ func (q *Queries) ListWorkspaceMembers(ctx context.Context, arg ListWorkspaceMem
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockActiveMemberForShare = `-- name: LockActiveMemberForShare :one
+SELECT user_id FROM members WHERE workspace_id = $1 AND user_id = $2 FOR SHARE
+`
+
+type LockActiveMemberForShareParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) LockActiveMemberForShare(ctx context.Context, arg LockActiveMemberForShareParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockActiveMemberForShare, arg.WorkspaceID, arg.UserID)
+	var user_id uuid.UUID
+	err := row.Scan(&user_id)
+	return user_id, err
 }
 
 const lockPinMember = `-- name: LockPinMember :one

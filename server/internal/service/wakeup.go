@@ -526,6 +526,11 @@ func (s *WakeupService) CreateForIssue(ctx context.Context, wsID uuid.UUID, ref 
 	var out Wakeup
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if actor.Type == ActorMember {
+			if err := lockActiveMember(ctx, q, wsID, actor.ID); err != nil {
+				return err
+			}
+		}
 		workspace, err := issueWorkspace(ctx, q, wsID)
 		if err != nil {
 			return err
@@ -650,6 +655,11 @@ func (s *WakeupService) CreateForChat(ctx context.Context, wsID, chatID uuid.UUI
 	var audience *uuid.UUID
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if actor.Type == ActorMember {
+			if err := lockActiveMember(ctx, q, wsID, actor.ID); err != nil {
+				return err
+			}
+		}
 		chat, err := loadAccessibleWakeupChat(ctx, q, wsID, chatID, true)
 		if err != nil {
 			return err

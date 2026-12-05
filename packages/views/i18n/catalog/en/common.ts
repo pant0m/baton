@@ -526,6 +526,7 @@ export const commonMessagesEn = {
   projectMemberAddAction: "Add member",
   projectMembersListHeading: "Project members",
   projectMembersEmpty: "No explicit project members yet. Workspace owners always retain access.",
+  projectLeadRemovalHint: "Transfer or clear the project lead before removing this member.",
   projectMemberRemoveNamed: "Remove {name} from project",
   inviteModeLabel: "Invite mode",
   inviteModeEmail: "Email invite",

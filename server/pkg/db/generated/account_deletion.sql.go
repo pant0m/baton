@@ -33,12 +33,14 @@ func (q *Queries) DeleteAccountDeletionCode(ctx context.Context, userID uuid.UUI
 
 const deleteIssueViewsForDepartingUser = `-- name: DeleteIssueViewsForDepartingUser :many
 DELETE FROM issue_views WHERE workspace_id = ANY($1::uuid[]) AND owner_id = $2
+    AND (NOT shared OR $3::boolean)
 RETURNING workspace_id, id, shared
 `
 
 type DeleteIssueViewsForDepartingUserParams struct {
-	WorkspaceIds []uuid.UUID `json:"workspace_ids"`
-	OwnerID      uuid.UUID   `json:"owner_id"`
+	WorkspaceIds  []uuid.UUID `json:"workspace_ids"`
+	OwnerID       uuid.UUID   `json:"owner_id"`
+	IncludeShared bool        `json:"include_shared"`
 }
 
 type DeleteIssueViewsForDepartingUserRow struct {
@@ -48,7 +50,7 @@ type DeleteIssueViewsForDepartingUserRow struct {
 }
 
 func (q *Queries) DeleteIssueViewsForDepartingUser(ctx context.Context, arg DeleteIssueViewsForDepartingUserParams) ([]DeleteIssueViewsForDepartingUserRow, error) {
-	rows, err := q.db.Query(ctx, deleteIssueViewsForDepartingUser, arg.WorkspaceIds, arg.OwnerID)
+	rows, err := q.db.Query(ctx, deleteIssueViewsForDepartingUser, arg.WorkspaceIds, arg.OwnerID, arg.IncludeShared)
 	if err != nil {
 		return nil, err
 	}

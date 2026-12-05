@@ -507,11 +507,6 @@ FROM run_usage
 WHERE workspace_id = @workspace_id AND run_id = ANY(@run_ids::uuid[]) AND cost_usd IS NOT NULL
 GROUP BY run_id;
 
--- name: LockUnfinishedMemberRuns :many
-SELECT * FROM runs WHERE workspace_id = @workspace_id AND triggered_by_type='member'
- AND triggered_by_id = @triggered_by_id AND status IN ('queued','claimed','running')
-ORDER BY id FOR UPDATE;
-
 -- name: CheckChatClaimDelivery :one
 SELECT (r.status = 'claimed' AND r.runtime_id = @runtime_id AND r.generation = @generation
     AND r.claimed_at = @claimed_at AND rt.generation = r.generation)::boolean AS same_attempt,

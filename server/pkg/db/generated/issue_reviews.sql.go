@@ -757,49 +757,6 @@ func (q *Queries) ReassignIssueReview(ctx context.Context, arg ReassignIssueRevi
 	return result.RowsAffected(), nil
 }
 
-const replaceDepartedReviewers = `-- name: ReplaceDepartedReviewers :many
-WITH replacements AS (
-    SELECT r.id, r.issue_id,
-           COALESCE(o.user_id, c.user_id, (SELECT m.user_id FROM members m
-               WHERE m.workspace_id = $2 AND m.role = 'owner' ORDER BY m.created_at, m.user_id LIMIT 1)) AS replacement
-    FROM issue_reviews r JOIN issues i ON i.workspace_id = r.workspace_id AND i.id = r.issue_id
-    LEFT JOIN member_visible_issues o ON o.workspace_id = i.workspace_id AND o.issue_id = i.id AND o.user_id = i.owner_id
-    LEFT JOIN member_visible_issues c ON c.workspace_id = i.workspace_id AND c.issue_id = i.id AND i.creator_type = 'member' AND c.user_id = i.creator_id
-    WHERE r.workspace_id = $2 AND r.automatic AND r.state = 'pending' AND r.reviewer_id = $3
-), reassigned AS (
-    UPDATE issue_reviews r SET reviewer_id = x.replacement, processing_id = NULL, processing_until = NULL
-    FROM replacements x WHERE r.workspace_id = $2 AND r.id = x.id RETURNING r.issue_id, r.reviewer_id
-)
-UPDATE issues i SET assignee_type = 'member', assignee_id = r.reviewer_id, updated_at = $1
-FROM reassigned r WHERE i.workspace_id = $2 AND i.id = r.issue_id RETURNING i.id
-`
-
-type ReplaceDepartedReviewersParams struct {
-	UpdatedAt   time.Time `json:"updated_at"`
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	Departed    uuid.UUID `json:"departed"`
-}
-
-func (q *Queries) ReplaceDepartedReviewers(ctx context.Context, arg ReplaceDepartedReviewersParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, replaceDepartedReviewers, arg.UpdatedAt, arg.WorkspaceID, arg.Departed)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []uuid.UUID{}
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const setReviewProcessing = `-- name: SetReviewProcessing :exec
 UPDATE issue_reviews SET processing_id = $1, processing_until = $2,
     waiting_for_merge = $3

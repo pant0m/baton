@@ -197,6 +197,20 @@ func (h *Handler) updateWorkspaceMember(w http.ResponseWriter, r *http.Request) 
 	}{toMemberResponse(result)})
 }
 
+func (h *Handler) memberDepartureImpact(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "user_id")
+	if !ok {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	impact, err := h.workspaces.DepartureImpact(r.Context(), ws.ID, id, service.Viewer{UserID: member.UserID, Role: member.Role})
+	if err != nil {
+		h.writeMemberChangeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, impact)
+}
+
 func (h *Handler) removeWorkspaceMember(w http.ResponseWriter, r *http.Request) {
 	id, ok := readResourceID(w, r, "user_id")
 	if !ok {

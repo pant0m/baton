@@ -293,6 +293,24 @@ func agentResponse(row db.Agent) (AgentResponse, error) {
 
 func (s *AgentService) List(ctx context.Context, wsID uuid.UUID, includeArchived bool) ([]AgentResponse, error) {
 	actor, _ := ActorFromContext(ctx)
+	if viewer, ok := ViewerFromContext(ctx); ok && viewer.Role == RoleGuest {
+		rows, err := s.queries.ListGuestProjectAgents(ctx, db.ListGuestProjectAgentsParams{
+			WorkspaceID: wsID, UserID: viewer.UserID, IncludeArchived: includeArchived,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("list project agent identities: %w", err)
+		}
+		agents := make([]AgentResponse, 0, len(rows))
+		for _, row := range rows {
+			agents = append(agents, AgentResponse{
+				ID: row.ID, WorkspaceID: row.WorkspaceID, Name: row.Name, Avatar: row.Avatar, Visibility: AgentVisibilityWorkspace,
+				ArchivedAt: pgconv.PtrTimestamptz(row.ArchivedAt), CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+				EnvVarKeys: []string{}, CustomArgs: []string{}, FallbackRoutes: []FallbackRoute{}, ConversationStarters: []ConversationStarter{},
+				ToolDetailsVisibility: ToolDetailsEveryone,
+			})
+		}
+		return agents, nil
+	}
 	rows, err := s.queries.ListAgents(ctx, db.ListAgentsParams{
 		WorkspaceID: wsID, IncludeArchived: includeArchived, ViewerID: agentRequester(ctx, actor),
 	})
@@ -419,6 +437,11 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 		return AgentResponse{}, err
 	}
 	return s.write(ctx, wsID, func(_ pgx.Tx, q *db.Queries) (db.Agent, error) {
+		if in.Visibility != nil && *in.Visibility == AgentVisibilityPrivate {
+			if err := lockActiveMember(ctx, q, wsID, actor); err != nil {
+				return db.Agent{}, err
+			}
+		}
 		if len(in.EnvVars) > 0 {
 			if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
 				return db.Agent{}, fmt.Errorf("lock workspace for agent secrets: %w", err)
@@ -517,6 +540,12 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 	var becamePrivate bool
 	var removedPinUsers []uuid.UUID
 	view, err := s.write(ctx, wsID, func(_ pgx.Tx, q *db.Queries) (db.Agent, error) {
+		if in.Visibility != nil && *in.Visibility == AgentVisibilityPrivate {
+			actor, _ := ActorFromContext(ctx)
+			if err := lockActiveMember(ctx, q, wsID, agentRequester(ctx, actor)); err != nil {
+				return db.Agent{}, err
+			}
+		}
 		if len(in.EnvVars) > 0 {
 			if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
 				return db.Agent{}, fmt.Errorf("lock workspace for agent secrets: %w", err)
@@ -639,11 +668,16 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 	var removedPinUsers []uuid.UUID
 	var failedPeerAsks []db.PeerAsk
 	view, err := s.write(ctx, wsID, func(tx pgx.Tx, q *db.Queries) (db.Agent, error) {
+		actor, _ := ActorFromContext(ctx)
+		if requester := agentRequester(ctx, actor); !archive && requester != uuid.Nil {
+			if err := lockActiveMember(ctx, q, wsID, requester); err != nil {
+				return db.Agent{}, err
+			}
+		}
 		row, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: wsID, ID: id})
 		if err != nil {
 			return db.Agent{}, agentWriteError("lock agent for archive or restore", err)
 		}
-		actor, _ := ActorFromContext(ctx)
 		if !canAccessAgent(row, agentRequester(ctx, actor)) {
 			return db.Agent{}, ErrAgentNotFound
 		}
@@ -835,6 +869,13 @@ func requireRuntimesUsable(ctx context.Context, q *db.Queries, runtimes []db.Run
 	for _, runtime := range runtimes {
 		if kept[runtime.ID] {
 			continue
+		}
+		present, err := isIssueMember(ctx, q, runtime.WorkspaceID, runtime.OwnerUserID)
+		if err != nil {
+			return err
+		}
+		if !present {
+			return ErrRuntimeNotShared
 		}
 		usable, err := runtimeUsable(ctx, q, runtime, viewer)
 		if err != nil {

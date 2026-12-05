@@ -525,6 +525,7 @@ export const commonMessages = {
   projectMemberAddAction: "添加成员",
   projectMembersListHeading: "显式授权成员",
   projectMembersEmpty: "暂未添加显式项目成员。工作区所有者默认拥有访问权限。",
+  projectLeadRemovalHint: "请先移交或清除项目负责人，再移除该成员。",
   projectMemberRemoveNamed: "从项目移除 {name}",
   inviteModeLabel: "邀请方式",
   inviteModeEmail: "指定邮箱邀请",

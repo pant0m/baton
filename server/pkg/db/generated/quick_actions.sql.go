@@ -17,10 +17,10 @@ const createQuickAction = `-- name: CreateQuickAction :one
 INSERT INTO quick_actions (
     workspace_id, name, description, prompt, target_agent_id, target_squad_id, target_status_key,
     visibility, created_by, created_at, updated_at
-) VALUES (
+) SELECT
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10, $10
-)
+FROM members m WHERE m.workspace_id = $1 AND m.user_id = $9 FOR SHARE OF m
 RETURNING id, workspace_id, name, description, prompt, target_agent_id, target_squad_id, target_status_key, use_count, created_by, created_at, updated_at, visibility
 `
 

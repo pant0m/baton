@@ -411,7 +411,7 @@ export function IssueReviewPanel({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const squads = useQuery({
     ...squadsQueryOptions(api, ws.id, { includeArchived: true }),
-    enabled: rounds.some((round) => round.squadId),
+    enabled: ws.role !== "guest" && rounds.some((round) => round.squadId),
   });
   const issueRuns = useInfiniteQuery({
     ...issueRunsInfiniteQueryOptions(api, ws.id, issue.id),

@@ -4,6 +4,32 @@ WHERE workspace_id = $1 AND (archived_at IS NULL OR sqlc.arg(include_archived)::
     AND (visibility = 'workspace' OR created_by = sqlc.arg(viewer_id)::uuid)
 ORDER BY lower(name), id;
 
+-- name: ListGuestProjectAgents :many
+WITH granted AS MATERIALIZED (
+    SELECT pm.project_id FROM project_members pm WHERE pm.workspace_id = @workspace_id AND pm.user_id = @user_id
+), visible_issues AS MATERIALIZED (
+    SELECT i.id, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id FROM issues i
+    WHERE i.workspace_id = @workspace_id AND i.project_id IN (SELECT project_id FROM granted)
+), visible_docs AS MATERIALIZED (
+    SELECT d.id, d.created_by_type, d.created_by_id, d.updated_by_type, d.updated_by_id FROM docs d
+    WHERE d.workspace_id = @workspace_id AND d.project_id IN (SELECT project_id FROM granted)
+), referenced AS (
+    SELECT assignee_id AS agent_id FROM visible_issues WHERE assignee_type = 'agent'
+    UNION ALL SELECT creator_id FROM visible_issues WHERE creator_type = 'agent'
+    UNION ALL SELECT r.agent_id FROM runs r WHERE r.workspace_id = @workspace_id AND r.issue_id IN (SELECT id FROM visible_issues)
+    UNION ALL SELECT c.author_id FROM comments c WHERE c.workspace_id = @workspace_id AND c.author_type = 'agent' AND c.deleted_at IS NULL
+        AND c.issue_id IN (SELECT id FROM visible_issues)
+    UNION ALL SELECT p.lead_id FROM projects p WHERE p.workspace_id = @workspace_id AND p.lead_type = 'agent' AND p.id IN (SELECT project_id FROM granted)
+    UNION ALL SELECT created_by_id FROM visible_docs WHERE created_by_type = 'agent'
+    UNION ALL SELECT updated_by_id FROM visible_docs WHERE updated_by_type = 'agent'
+    UNION ALL SELECT dc.author_id FROM doc_comments dc WHERE dc.workspace_id = @workspace_id AND dc.author_type = 'agent' AND dc.doc_id IN (SELECT id FROM visible_docs)
+    UNION ALL SELECT c.agent_id FROM chats c WHERE c.workspace_id = @workspace_id AND c.doc_thread_id IS NOT NULL AND c.doc_id IN (SELECT id FROM visible_docs)
+)
+SELECT a.id, a.workspace_id, a.name, a.avatar, a.archived_at, a.created_at, a.updated_at FROM agents a
+WHERE a.workspace_id = @workspace_id AND a.visibility = 'workspace' AND (a.archived_at IS NULL OR @include_archived::boolean)
+    AND a.id IN (SELECT agent_id FROM referenced)
+ORDER BY lower(a.name), a.id;
+
 -- name: GetAgent :one
 SELECT * FROM agents WHERE workspace_id = $1 AND id = $2;
 

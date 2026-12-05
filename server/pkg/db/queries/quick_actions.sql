@@ -15,10 +15,10 @@ WHERE workspace_id = $1 AND id = $2;
 INSERT INTO quick_actions (
     workspace_id, name, description, prompt, target_agent_id, target_squad_id, target_status_key,
     visibility, created_by, created_at, updated_at
-) VALUES (
+) SELECT
     @workspace_id, @name, @description, @prompt, @target_agent_id, @target_squad_id, @target_status_key,
     @visibility, @created_by, @created_at, @created_at
-)
+FROM members m WHERE m.workspace_id = @workspace_id AND m.user_id = @created_by FOR SHARE OF m
 RETURNING *;
 
 -- name: UpdateQuickAction :one

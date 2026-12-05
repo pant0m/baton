@@ -897,6 +897,13 @@ export const settingsMessages = {
   // Members self-leave
   memberLeaveWorkspace: "退出工作区",
   memberConfirmLeaveWorkspace: "确认退出工作区",
+  departurePauseAutopilots: "暂停 {count} 个自动驾驶",
+  departureTransferWorkflows: "{count} 个工作流的成员步骤交给工作区所有者",
+  departureTransferReviews: "{count} 个待验收轮次交给工作区所有者",
+  departureLeaveSquads: "退出 {count} 个小队",
+  departureArchiveAgents: "归档 {count} 个私有智能体",
+  departureDisconnectRuntimes: "断开 {count} 个运行时",
+  departureDetachAgents: "{count} 个工作区智能体将移除相关运行时绑定或备用路由",
   memberLeaveWorkspaceWarning: "退出后，你将立即失去工作区「{workspace}」的访问权限，并断开你的在线执行端连接。",
   // Onboarding & Desktop runtime notices
   onboardingBackToWorkspace: "返回工作区",

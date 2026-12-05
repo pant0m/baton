@@ -1,6 +1,6 @@
 "use client";
 
-import type { Member, Project } from "@baton/core";
+import { projectMembersQueryOptions, type Member, type Project } from "@baton/core";
 import { Avatar, Badge, Button, Callout, Dialog, Field, SegmentedControl, Select } from "@baton/ui";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
@@ -8,71 +8,17 @@ import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
-import { errorMessage } from "../shared/error-message";
+import { errorDescriber, errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 
 export type ProjectVisibility = "workspace" | "private";
 export type ProjectMemberRole = "lead" | "member";
 
-export interface ProjectMemberItem {
-  projectId: string;
-  userId: string;
-  role: ProjectMemberRole;
-  name: string;
-  email: string;
-  avatar: string;
-  addedBy: string;
-  createdAt: string;
-}
-
-interface RawProjectMember {
-  projectId?: string;
-  project_id?: string;
-  userId?: string;
-  user_id?: string;
-  role: ProjectMemberRole;
-  name: string;
-  email: string;
-  avatar?: string | null;
-  addedBy?: string;
-  added_by?: string;
-  createdAt?: string;
-  created_at?: string;
-}
-
-interface Phase5ProjectMembersApi {
-  listProjectMembers(
-    projectId: string,
-    scope?: { workspaceId?: string; signal?: AbortSignal },
-  ): Promise<{ members: readonly RawProjectMember[] }>;
-  addProjectMember(
-    projectId: string,
-    input: { userId: string; role: ProjectMemberRole },
-    scope?: { workspaceId?: string },
-  ): Promise<{ member?: RawProjectMember } | RawProjectMember>;
-  removeProjectMember(
-    projectId: string,
-    userId: string,
-    scope?: { workspaceId?: string },
-  ): Promise<void>;
-}
-
-function normalizeProjectMember(raw: RawProjectMember): ProjectMemberItem {
-  return {
-    projectId: raw.projectId ?? raw.project_id ?? "",
-    userId: raw.userId ?? raw.user_id ?? "",
-    role: raw.role === "lead" ? "lead" : "member",
-    name: raw.name,
-    email: raw.email,
-    avatar: raw.avatar ?? "",
-    addedBy: raw.addedBy ?? raw.added_by ?? "",
-    createdAt: raw.createdAt ?? raw.created_at ?? "",
-  };
-}
-
 export function getProjectVisibility(project: { visibility?: string } | undefined): ProjectVisibility {
   return project?.visibility === "private" ? "private" : "workspace";
 }
+
+const describeRemovalError = errorDescriber({ project_lead_active: "projectLeadRemovalHint" });
 
 export function ProjectMembersDialog({
   project,
@@ -90,7 +36,6 @@ export function ProjectMembersDialog({
   onClose: () => void;
 }) {
   const api = useApi();
-  const projectMembersApi = api as unknown as Phase5ProjectMembersApi;
   const workspace = useWorkspace();
   const { me } = useAuth();
 
@@ -98,25 +43,18 @@ export function ProjectMembersDialog({
   const [selectedRole, setSelectedRole] = useState<ProjectMemberRole>("member");
   const [actionError, setActionError] = useState<string>();
 
-  const projectMembersQuery = useQuery({
-    queryKey: ["workspace", workspace.id, "projects", project.id, "members"],
-    queryFn: async ({ signal }) => {
-      const response = await projectMembersApi.listProjectMembers(project.id, { workspaceId: workspace.id, signal });
-      return (response.members ?? []).map(normalizeProjectMember);
-    },
-  });
-
-  const projectMembers = projectMembersQuery.data ?? [];
+  const projectMembersQuery = useQuery(projectMembersQueryOptions(api, workspace.id, project.id));
+  const projectMembers = projectMembersQuery.data?.members ?? [];
   const isExplicitLead = projectMembers.some(member => member.userId === me.user.id && member.role === "lead");
   const allowManage = canManage || isExplicitLead;
-  const visibility = getProjectVisibility(project as Project & { visibility?: string });
+  const visibility = getProjectVisibility(project);
 
   const existingIds = new Set(projectMembers.map(member => member.userId));
   const candidateMembers = workspaceMembers.filter(member => !existingIds.has(member.userId));
 
   const addMember = useMutation({
     mutationFn: (input: { userId: string; role: ProjectMemberRole }) =>
-      projectMembersApi.addProjectMember(project.id, input, { workspaceId: workspace.id }),
+      api.addProjectMember(project.id, input, { workspaceId: workspace.id }),
     onSuccess: async () => {
       setSelectedUserId("");
       setActionError(undefined);
@@ -127,12 +65,12 @@ export function ProjectMembersDialog({
 
   const removeMember = useMutation({
     mutationFn: (userId: string) =>
-      projectMembersApi.removeProjectMember(project.id, userId, { workspaceId: workspace.id }),
+      api.removeProjectMember(project.id, userId, { workspaceId: workspace.id }),
     onSuccess: async () => {
       setActionError(undefined);
       await projectMembersQuery.refetch();
     },
-    onError: cause => setActionError(errorMessage(cause)),
+    onError: cause => setActionError(describeRemovalError(cause)),
   });
 
   async function handleVisibilityChange(next: ProjectVisibility) {
@@ -152,6 +90,7 @@ export function ProjectMembersDialog({
     addMember.mutate({ userId: targetId, role: selectedRole });
   }
 
+  const leadId = project.lead?.type === "member" ? project.lead.id : null;
   const busy = addMember.isPending || removeMember.isPending || updatingProject;
 
   return (
@@ -258,7 +197,8 @@ export function ProjectMembersDialog({
                         <Button
                           variant="ghost"
                           size="sm"
-                          disabled={removeMember.isPending}
+                          disabled={removeMember.isPending || member.userId === leadId}
+                          aria-describedby={member.userId === leadId ? "project-lead-removal-hint" : undefined}
                           aria-label={t("projectMemberRemoveNamed", { name: member.name })}
                           className="text-danger-ink! hover:bg-danger-surface!"
                           onClick={() => removeMember.mutate(member.userId)}
@@ -267,6 +207,7 @@ export function ProjectMembersDialog({
                         </Button>
                       )}
                     </div>
+                    {allowManage && member.userId === leadId && <p id="project-lead-removal-hint" className="w-full text-caption text-muted">{t("projectLeadRemovalHint")}</p>}
                   </li>
                 ))}
               </ul>

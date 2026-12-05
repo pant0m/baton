@@ -272,11 +272,6 @@ func (h *Handler) listAgents(w http.ResponseWriter, r *http.Request) {
 		}{Agents: display})
 		return
 	}
-	if requestIsGuest(r) {
-		for i := range rows {
-			rows[i] = guestAgent(rows[i])
-		}
-	}
 	writeJSON(w, http.StatusOK, struct {
 		Agents []service.AgentResponse `json:"agents"`
 	}{Agents: rows})
@@ -306,9 +301,6 @@ func (h *Handler) getAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, displayAgent(agent, false, online))
 		return
-	}
-	if requestIsGuest(r) {
-		agent = guestAgent(agent)
 	}
 	writeJSON(w, http.StatusOK, agent)
 }

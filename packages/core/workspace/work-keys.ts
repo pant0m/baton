@@ -156,6 +156,7 @@ export const workKeys = {
   agentMCPServers: (wsId: string, agentId: string) => [...workPrefixes.agentMCPServers(wsId), agentId] as const,
   agentPrivateMCPServers: (wsId: string, agentId: string) => [...workPrefixes.agentPrivateMCPServers(wsId), agentId] as const,
   members: (wsId: string) => work(wsId, "members"),
+  departureImpact: (wsId: string, userId: string) => [...work(wsId, "departure-impact"), userId] as const,
   guestProjects: (wsId: string, userId: string) => [...workPrefixes.guestProjects(wsId), userId] as const,
   invites: (wsId: string) => work(wsId, "invites"),
   statuses: (wsId: string) => work(wsId, "statuses"),

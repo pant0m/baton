@@ -50,6 +50,7 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   agentMCPServers: ["agent-1"],
   agentPrivateMCPServers: ["agent-1"],
   members: [],
+  departureImpact: ["member"],
   guestProjects: ["user-1"],
   invites: [],
   statuses: [],

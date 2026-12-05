@@ -255,6 +255,9 @@ func (s *QuickActionService) Create(ctx context.Context, wsID, actorID uuid.UUID
 		CreatedBy:       actorID,
 		CreatedAt:       s.now(),
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return QuickActionView{}, ErrNotMember
+	}
 	if err != nil {
 		return QuickActionView{}, fmt.Errorf("create quick action: %w", err)
 	}

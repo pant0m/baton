@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
+import type { Me } from "../api/schema";
 import { authKeys } from "../auth/queries";
 import { invalidateWithFreshRead } from "../issues/cache";
+import { forgetWorkspaceMembership } from "../workspace/invalidation";
 import { workKeys } from "../workspace/work-keys";
 import { inviteKeys } from "./queries";
 import type { CreateWorkspaceInviteInput, SetGuestProjectsInput, UpdateMemberRoleInput } from "./schema";
@@ -56,7 +58,10 @@ export function useRemoveMemberMutation(api: ApiClient, wsId: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (userId: string) => api.removeMember(userId, { workspaceId: wsId }),
-    onSuccess: async () => {
+    onSuccess: async (_, userId) => {
+      if (client.getQueryData<Me>(authKeys.me)?.user.id === userId) {
+        return forgetWorkspaceMembership(client, wsId);
+      }
       await Promise.all([
         invalidateWithFreshRead(client, { queryKey: workKeys.members(wsId), exact: true }),
         client.invalidateQueries({ queryKey: authKeys.me }),

@@ -22,6 +22,21 @@ export const MemberEnvelopeSchema = z.object({
   member: MemberSchema,
 }).transform(({ member }) => member);
 
+const impactCount = z.number().int().nonnegative();
+
+export const DepartureImpactSchema = z.object({
+  autopilots: impactCount,
+  workflows: impactCount,
+  pending_reviews: impactCount,
+  squads: impactCount,
+  private_agents: impactCount,
+  runtimes: impactCount,
+  workspace_agents: impactCount,
+}).transform(({ pending_reviews, private_agents, workspace_agents, ...counts }) => ({
+  ...counts, pendingReviews: pending_reviews, privateAgents: private_agents, workspaceAgents: workspace_agents,
+}));
+export type DepartureImpact = z.infer<typeof DepartureImpactSchema>;
+
 export const MemberListSchema = z.object({ members: z.array(MemberSchema) });
 
 export const WorkspaceInviteStatusSchema = withUnknown(["pending", "accepted", "revoked", "expired", "exhausted"]);

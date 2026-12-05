@@ -300,6 +300,16 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if err != nil {
 			return err
 		}
+		// A scheduler can already have claimed the trigger when its creator leaves.
+		if creator, ok := ctx.Value(autopilotExecutionKey{}).(uuid.UUID); ok {
+			present, err := isIssueMember(ctx, q, wsID, creator)
+			if err != nil {
+				return err
+			}
+			if !present {
+				return ErrNotMember
+			}
+		}
 		if principal.IssueCreation && row.ProjectID.Valid {
 			if err := validateDelegatedProject(ctx, q, wsID, row.ProjectID.Bytes); err != nil {
 				return err

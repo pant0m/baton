@@ -16,6 +16,7 @@ import {
 } from "react";
 import { errorMessage } from "../shared/error-message";
 import { purgeLive } from "../shared/live-tickets";
+import { MemberDepartureDialog } from "../shared/member-departure-dialog";
 import { OverlayLoading } from "../shared/load-feedback";
 import { t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
@@ -498,6 +499,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const drawerId = useId();
   const navId = useId();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [leaveOpen, setLeaveOpen] = useState(false);
   const [lastPathname, setLastPathname] = useState(pathname);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -735,7 +737,12 @@ function AppShellFrame({ children }: { children: ReactNode }) {
                   if (item.slug !== workspace.slug) push(paths.workspace(item.slug));
                 },
               })),
-              ...(guest ? [] : [
+              ...(guest ? [{
+                id: "leave-workspace",
+                group: t("workspaceManageGroup"),
+                label: t("memberLeaveWorkspace"),
+                onSelect: () => setLeaveOpen(true),
+              }] : [
                 {
                   id: "manage-general",
                   group: t("workspaceManageGroup"),
@@ -805,6 +812,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
         </div>
         {children}
       </main>
+      {leaveOpen && <MemberDepartureDialog member={{ userId: me.user.id, name: me.user.name }} onClose={() => setLeaveOpen(false)} />}
       {workspaceContextMenu && (
         <WorkspaceContextMenu
           key={`${workspaceContextMenu.workspace.slug}:${workspaceContextMenu.x}:${workspaceContextMenu.y}`}

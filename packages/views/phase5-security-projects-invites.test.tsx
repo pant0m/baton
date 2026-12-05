@@ -258,6 +258,9 @@ test("ProjectsPage, ProjectForm, ProjectPage, and ProjectMembersDialog manage pr
 
   const membersDialog = await screen.findByRole("dialog", { name: t("projectManageAccess") });
   expect(await within(membersDialog).findByText("alice@example.test")).toBeTruthy();
+  const leadRemove = within(membersDialog).getByRole("button", { name: t("projectMemberRemoveNamed", { name: "Alice" }) });
+  expect(leadRemove).toHaveProperty("disabled", true);
+  expect(within(membersDialog).getByText(t("projectLeadRemovalHint"))).toBeTruthy();
   expect(listProjectMembers).toHaveBeenCalledWith(currentProject.id, expect.objectContaining({ workspaceId: workspace.id }));
 
   // Add Bob as project lead.

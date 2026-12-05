@@ -24,6 +24,12 @@ function toDatetimeLocalValue(iso: string): string {
   return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
 }
 
+export function wakeupFailureMessage(reason: string) {
+  if (reason === "trigger_member_removed") return t("wakeupCreatorRemoved");
+  if (reason === "agent archived") return t("recipientAgentArchived");
+  return reason;
+}
+
 export function plusThirtyMinutesIso(fireAtIso: string): string {
   const currentMs = Date.parse(fireAtIso);
   const baseMs = Number.isFinite(currentMs) ? Math.max(Date.now(), currentMs) : Date.now();
@@ -92,7 +98,7 @@ export function WakeupItemCard({
       )}
 
       {wakeup.failureReason && (
-        <p className="text-danger-ink wrap-anywhere">{wakeup.failureReason}</p>
+        <p className="text-danger-ink wrap-anywhere">{wakeupFailureMessage(wakeup.failureReason)}</p>
       )}
 
       {wakeup.firedRunId && (

@@ -497,6 +497,77 @@ func (q *Queries) ListAgentsByIDs(ctx context.Context, arg ListAgentsByIDsParams
 	return items, nil
 }
 
+const listGuestProjectAgents = `-- name: ListGuestProjectAgents :many
+WITH granted AS MATERIALIZED (
+    SELECT pm.project_id FROM project_members pm WHERE pm.workspace_id = $1 AND pm.user_id = $3
+), visible_issues AS MATERIALIZED (
+    SELECT i.id, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id FROM issues i
+    WHERE i.workspace_id = $1 AND i.project_id IN (SELECT project_id FROM granted)
+), visible_docs AS MATERIALIZED (
+    SELECT d.id, d.created_by_type, d.created_by_id, d.updated_by_type, d.updated_by_id FROM docs d
+    WHERE d.workspace_id = $1 AND d.project_id IN (SELECT project_id FROM granted)
+), referenced AS (
+    SELECT assignee_id AS agent_id FROM visible_issues WHERE assignee_type = 'agent'
+    UNION ALL SELECT creator_id FROM visible_issues WHERE creator_type = 'agent'
+    UNION ALL SELECT r.agent_id FROM runs r WHERE r.workspace_id = $1 AND r.issue_id IN (SELECT id FROM visible_issues)
+    UNION ALL SELECT c.author_id FROM comments c WHERE c.workspace_id = $1 AND c.author_type = 'agent' AND c.deleted_at IS NULL
+        AND c.issue_id IN (SELECT id FROM visible_issues)
+    UNION ALL SELECT p.lead_id FROM projects p WHERE p.workspace_id = $1 AND p.lead_type = 'agent' AND p.id IN (SELECT project_id FROM granted)
+    UNION ALL SELECT created_by_id FROM visible_docs WHERE created_by_type = 'agent'
+    UNION ALL SELECT updated_by_id FROM visible_docs WHERE updated_by_type = 'agent'
+    UNION ALL SELECT dc.author_id FROM doc_comments dc WHERE dc.workspace_id = $1 AND dc.author_type = 'agent' AND dc.doc_id IN (SELECT id FROM visible_docs)
+    UNION ALL SELECT c.agent_id FROM chats c WHERE c.workspace_id = $1 AND c.doc_thread_id IS NOT NULL AND c.doc_id IN (SELECT id FROM visible_docs)
+)
+SELECT a.id, a.workspace_id, a.name, a.avatar, a.archived_at, a.created_at, a.updated_at FROM agents a
+WHERE a.workspace_id = $1 AND a.visibility = 'workspace' AND (a.archived_at IS NULL OR $2::boolean)
+    AND a.id IN (SELECT agent_id FROM referenced)
+ORDER BY lower(a.name), a.id
+`
+
+type ListGuestProjectAgentsParams struct {
+	WorkspaceID     uuid.UUID `json:"workspace_id"`
+	IncludeArchived bool      `json:"include_archived"`
+	UserID          uuid.UUID `json:"user_id"`
+}
+
+type ListGuestProjectAgentsRow struct {
+	ID          uuid.UUID          `json:"id"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	Name        string             `json:"name"`
+	Avatar      string             `json:"avatar"`
+	ArchivedAt  pgtype.Timestamptz `json:"archived_at"`
+	CreatedAt   time.Time          `json:"created_at"`
+	UpdatedAt   time.Time          `json:"updated_at"`
+}
+
+func (q *Queries) ListGuestProjectAgents(ctx context.Context, arg ListGuestProjectAgentsParams) ([]ListGuestProjectAgentsRow, error) {
+	rows, err := q.db.Query(ctx, listGuestProjectAgents, arg.WorkspaceID, arg.IncludeArchived, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGuestProjectAgentsRow{}
+	for rows.Next() {
+		var i ListGuestProjectAgentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Name,
+			&i.Avatar,
+			&i.ArchivedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockActiveWorkspaceAgents = `-- name: LockActiveWorkspaceAgents :many
 SELECT id FROM agents
 WHERE workspace_id = $1 AND id = ANY($2::uuid[]) AND archived_at IS NULL

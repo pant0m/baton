@@ -8,7 +8,7 @@ import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
-import { plusThirtyMinutesIso } from "../shared/wakeup-item-card";
+import { plusThirtyMinutesIso, wakeupFailureMessage } from "../shared/wakeup-item-card";
 
 export function IssueWakeupDetails({ wakeup, issueId, creator, agent, onDelete }: {
   wakeup: Wakeup;
@@ -103,7 +103,7 @@ export function IssueWakeupDetails({ wakeup, issueId, creator, agent, onDelete }
       </div>
     </form>}
 
-    {wakeup.failureReason && <Callout tone="warning">{wakeup.failureReason}</Callout>}
+    {wakeup.failureReason && <Callout tone="warning">{wakeupFailureMessage(wakeup.failureReason)}</Callout>}
     {(update.isError || remove.isError) && <Callout tone="warning" role="alert">{errorMessage(update.error ?? remove.error)}</Callout>}
     {wakeup.firedRunId && <NavigationLink href={paths.run(slug, wakeup.firedRunId)}>{t("wakeupOpenFiredRun")}</NavigationLink>}
     <div className="flex flex-wrap gap-1.5">

@@ -44,6 +44,7 @@ DELETE FROM pins WHERE workspace_id = ANY(@workspace_ids::uuid[]) AND user_id = 
 
 -- name: DeleteIssueViewsForDepartingUser :many
 DELETE FROM issue_views WHERE workspace_id = ANY(@workspace_ids::uuid[]) AND owner_id = @owner_id
+    AND (NOT shared OR @include_shared::boolean)
 RETURNING workspace_id, id, shared;
 
 -- name: DeletePrivateQuickActionsForDepartingUser :exec

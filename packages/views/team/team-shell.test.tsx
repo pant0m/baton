@@ -1,5 +1,5 @@
 import { createApiClient, paths } from "@baton/core";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import { AgentDetailPage } from "../agents/agent-detail-page";
 import { t } from "../i18n";
@@ -218,6 +218,10 @@ describe("TeamShell", () => {
 
   test("TeamMembersPage lets non-sole-owner members leave the workspace with confirmation", async () => {
     const { writes, navigation } = mountSettings(<TeamMembersPage />, (path, method) => {
+      if (path === "/api/me") return Response.json({ user: me.user, workspaces: [] });
+      if (path === "/api/members/alice/departure-impact") return Response.json({
+        autopilots: 0, workflows: 0, pending_reviews: 0, squads: 0, private_agents: 0, runtimes: 0, workspace_agents: 0,
+      });
       if (path === "/api/members" && method === "GET") {
         return Response.json({
           members: [
@@ -238,10 +242,11 @@ describe("TeamShell", () => {
     const leaveButton = await screen.findByRole("button", { name: t("memberLeaveWorkspace") });
     fireEvent.click(leaveButton);
     const confirm = await screen.findByRole("dialog", { name: t("memberConfirmLeaveWorkspace") });
-    fireEvent.click(within(confirm).getByRole("button", { name: t("memberConfirmLeaveWorkspace") }));
-
-    await screen.findByRole("heading", { name: t("settingsNavMembers"), level: 1 });
+    const submit = within(confirm).getByRole<HTMLButtonElement>("button", { name: t("memberConfirmLeaveWorkspace") });
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/onboarding"));
     expect(writes).toEqual([{ path: "/api/members/alice", method: "DELETE", body: undefined }]);
-    expect(navigation.replace).toHaveBeenCalledWith("/onboarding");
+    expect(screen.queryByRole("heading", { name: t("settingsNavMembers"), level: 1 })).toBeNull();
   });
 });

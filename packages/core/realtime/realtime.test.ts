@@ -2,7 +2,7 @@
 import { InfiniteQueryObserver, MutationObserver, QueryClient, QueryObserver, type QueryKey } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
-  ApiError, applyRealtimeEvents, boardColumnQueryOptions, commentsQueryOptions, CommentSchema, createApiClient, createRealtimeBatcher, createRealtimeSocket, IssueDetailSchema,
+  ApiError, authKeys, applyRealtimeEvents, boardColumnQueryOptions, commentsQueryOptions, CommentSchema, createApiClient, createRealtimeBatcher, createRealtimeSocket, IssueDetailSchema,
   issueQueryOptions,
   projectQueryOptions, ProjectSchema, resyncAfterReconnect, useMoveIssueMutation, workKeys, type RealtimeEvent, type RealtimeStatus,
 } from "../index";
@@ -50,6 +50,17 @@ afterEach(() => {
   client.clear();
   FakeSocket.instances = [];
 });
+
+test.each(["member:changed", "issue:updated", "comment:deleted", "run:changed", "project:deleted", "doc:changed", "doc_comment:changed"])(
+  "%s refreshes the guest's project-scoped identities in this workspace", async type => {
+    client.setQueryData(authKeys.me, { workspaces: [{ id: ws, role: "guest" }] });
+    client.setQueryData(workKeys.agents(ws), { agents: [] });
+    client.setQueryData(workKeys.agents(another), { agents: [] });
+    applyRealtimeEvent(client, ws, event(type, {}));
+    await vi.waitFor(() => expect(client.getQueryState(workKeys.agents(ws))?.isInvalidated).toBe(true));
+    expect(client.getQueryState(workKeys.agents(another))?.isInvalidated).toBe(false);
+  },
+);
 
 class FakeSocket {
   static instances: FakeSocket[] = [];

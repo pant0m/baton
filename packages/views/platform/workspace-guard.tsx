@@ -1,12 +1,18 @@
 "use client";
 
-import { isWorkspaceGuest, setCurrentWorkspace, type Workspace } from "@baton/core";
+import { clearWorkspaceCache, isWorkspaceGuest, matchesSection, paths, setCurrentWorkspace, watchWorkspaceAccess, type Workspace } from "@baton/core";
 import { Callout } from "@baton/ui";
+import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { t, useLanguage } from "../i18n";
 import { useLastWorkspace } from "./last-workspace";
-import { NavigationLink } from "./navigation";
+import { NavigationLink, useNavigation } from "./navigation";
 import { useAuth } from "./auth-context";
+
+const guestRestrictedPages = [
+  paths.agents, paths.squads, paths.members, paths.usage, paths.dashboard, paths.runtimes, paths.chats, paths.skills,
+  paths.settingsMembers, paths.settingsAutopilots,
+];
 
 const WorkspaceContext = createContext<Workspace | null>(null);
 
@@ -27,6 +33,8 @@ export function WorkspaceGuard({ slug, children }: { slug: string; children: Rea
   const workspace = me.workspaces.find((item) => item.slug === slug);
   const workspaceId = workspace?.id;
   const lastWorkspace = useLastWorkspace();
+  const { pathname, replace } = useNavigation();
+  const client = useQueryClient();
   const [scope, setScope] = useState<{ id: string; slug: string }>();
 
   useEffect(() => {
@@ -37,6 +45,22 @@ export function WorkspaceGuard({ slug, children }: { slug: string; children: Rea
     return () => setCurrentWorkspace(null, null);
   }, [slug, workspaceId, lastWorkspace]);
 
+  const departed = !workspace && (scope?.slug === slug || lastWorkspace.getState().slug === slug);
+  const nextWorkspace = me.workspaces[0];
+  const restricted = workspace?.role === "guest" && guestRestrictedPages.some(page => matchesSection(pathname, page(slug)));
+  useEffect(() => {
+    if (departed) {
+      if (scope?.slug === slug) clearWorkspaceCache(client, scope.id);
+      lastWorkspace.getState().setSlug(nextWorkspace?.slug ?? null);
+      replace(nextWorkspace ? paths.workspace(nextWorkspace.slug) : paths.onboarding());
+    } else if (restricted) {
+      replace(paths.issues(slug));
+    }
+  }, [client, departed, lastWorkspace, nextWorkspace, replace, restricted, scope, slug]);
+
+  useEffect(() => workspaceId ? watchWorkspaceAccess(client, workspaceId) : undefined, [client, workspaceId]);
+
+  if (departed || restricted) return null;
   if (!workspace) {
     return (
       <main className="mx-auto grid max-w-md justify-items-start gap-4 px-5 py-12">

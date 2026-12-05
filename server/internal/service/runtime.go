@@ -185,6 +185,13 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
 			return fmt.Errorf("lock workspace for runtime registration: %w", err)
 		}
+		member, err := isIssueMember(ctx, q, wsID, ownerUserID)
+		if err != nil {
+			return err
+		}
+		if !member {
+			return ErrRuntimeForbidden
+		}
 		rows, err := q.LockMachineRuntimes(ctx, db.LockMachineRuntimesParams{WorkspaceID: wsID, MachineID: in.MachineID})
 		if err != nil {
 			return fmt.Errorf("lock machine runtimes: %w", err)

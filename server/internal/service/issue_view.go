@@ -768,6 +768,9 @@ func (s *IssueViewService) Update(ctx context.Context, wsID, userID, id uuid.UUI
 	var shared bool
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if err := lockActiveMember(ctx, q, wsID, userID); err != nil {
+			return err
+		}
 		if err := lockIssueViewType(ctx, q, wsID, typeKey); err != nil {
 			return err
 		}

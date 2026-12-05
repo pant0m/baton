@@ -180,7 +180,7 @@ func TestIssueViewVisibility(t *testing.T) {
 	issueField(t, projectFields(t, resp, body, 200), "name", `"Mine"`)
 }
 
-func TestSharedIssueViewDisappearsWithItsOwner(t *testing.T) {
+func TestSharedIssueViewRemainsAvailableAfterMemberDeparture(t *testing.T) {
 	f := newProjectFixture(t)
 	author, authorID := f.member(t, f.ws, "view-author@x.com", "member")
 	id, _ := author.createView(t, `{"name":"Handover","layout":"board","shared":true,"filters":{}}`)
@@ -190,13 +190,14 @@ func TestSharedIssueViewDisappearsWithItsOwner(t *testing.T) {
 		t.Fatalf("views = %v, want the shared view", names)
 	}
 
-	if _, err := f.server.Pool.Exec(t.Context(), "DELETE FROM members WHERE workspace_id=$1 AND user_id=$2", f.ws, authorID); err != nil {
-		t.Fatal(err)
+	resp, body = collaborationRequest(t, f, "DELETE", "/api/members/"+authorID.String(), "")
+	if resp.StatusCode != 204 {
+		t.Fatalf("remove member = %d %s", resp.StatusCode, body)
 	}
 	resp, body = f.viewRequest(t, "GET", "/"+id, "")
-	assertStatusError(t, resp, body, 404, "not_found", "")
-	if names := f.viewNames(t, ""); len(names) != 0 {
-		t.Errorf("views after the owner left = %v, want none", names)
+	projectFields(t, resp, body, 200)
+	if names := f.viewNames(t, ""); !slices.Equal(names, []string{"Handover"}) {
+		t.Errorf("views after departure = %v, want the shared view", names)
 	}
 	for _, method := range []string{"GET", "PATCH", "DELETE"} {
 		resp, _ = author.viewRequest(t, method, "/"+id, `{"shared":true}`)

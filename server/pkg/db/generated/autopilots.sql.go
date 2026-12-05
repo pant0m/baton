@@ -75,12 +75,12 @@ INSERT INTO autopilots (
     webhook_token, payload_filter_path, payload_filter_value, conditions, project_id,
     assignee_type, assignee_id, issue_title_template, issue_description_template,
     next_run_at, created_by, created_at, updated_at
-) VALUES (
+) SELECT
     $1, $2, $3, $4, $5, $6, $7, $8,
     $9, $10, $11, $12, $13,
     $14, $15, $16, $17,
     $18, $19, $20, $20
-)
+FROM members m WHERE m.workspace_id = $1 AND m.user_id = $19 FOR SHARE OF m
 RETURNING id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions, execution_mode, run_chat_id
 `
 

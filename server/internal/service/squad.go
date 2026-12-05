@@ -243,6 +243,9 @@ func (s *SquadService) Create(ctx context.Context, wsID, actorUserID uuid.UUID, 
 	var result SquadResponse
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if _, err := q.LockActiveWorkspaceForShare(ctx, wsID); err != nil {
+			return fmt.Errorf("lock workspace for squad creation: %w", err)
+		}
 		if err := lockSquadRoster(ctx, q, wsID, row.LeaderAgentID, members, nil); err != nil {
 			return err
 		}
@@ -274,6 +277,11 @@ func (s *SquadService) Update(ctx context.Context, wsID, id uuid.UUID, in SquadI
 	var cancelled []archivedRun
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if in.Members != nil {
+			if _, err := q.LockActiveWorkspaceForShare(ctx, wsID); err != nil {
+				return fmt.Errorf("lock workspace for squad roster: %w", err)
+			}
+		}
 		row, err := lockSquadForWrite(ctx, q, wsID, id)
 		if err != nil {
 			return err

@@ -557,6 +557,7 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Delete("/api/workspace", h.deleteWorkspace)
 			scoped.Get("/api/workspace/code-settings", h.getWorkspaceCodeSettings)
 			scoped.Get("/api/workspace/repositories", h.listWorkspaceRepositories)
+			scoped.Get("/api/members/{user_id}/departure-impact", h.memberDepartureImpact)
 			scoped.Delete("/api/members/{user_id}", h.removeWorkspaceMember)
 			scoped.With(middleware.RequireSession("creating a daemon setup token requires a signed-in session")).
 				Post("/api/daemon/setup-tokens", h.createDaemonSetupToken)

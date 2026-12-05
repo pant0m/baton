@@ -17,11 +17,11 @@ INSERT INTO issue_views (workspace_id, owner_id, name, project_id, layout, filte
 VALUES (@workspace_id, @owner_id, @name, sqlc.narg(project_id), @layout, @filters, @shared, @created_at, @created_at)
 RETURNING *;
 
--- The join on members hides the views of people who have left the workspace.
+-- Shared views outlive the author's membership. Access follows the reader's membership.
 -- name: ListVisibleIssueViews :many
 SELECT sqlc.embed(v), u.name AS owner_name
 FROM issue_views v
-JOIN members m ON m.workspace_id = v.workspace_id AND m.user_id = v.owner_id
+JOIN members m ON m.workspace_id = v.workspace_id AND m.user_id = @viewer_id
 JOIN users u ON u.id = v.owner_id
 WHERE v.workspace_id = @workspace_id
   AND v.project_id IS NOT DISTINCT FROM sqlc.narg(project_id)::uuid
@@ -32,7 +32,7 @@ LIMIT @page_size;
 -- name: GetVisibleIssueView :one
 SELECT sqlc.embed(v), u.name AS owner_name
 FROM issue_views v
-JOIN members m ON m.workspace_id = v.workspace_id AND m.user_id = v.owner_id
+JOIN members m ON m.workspace_id = v.workspace_id AND m.user_id = @viewer_id
 JOIN users u ON u.id = v.owner_id
 WHERE v.workspace_id = @workspace_id AND v.id = @id
   AND (v.owner_id = @viewer_id OR v.shared);

@@ -32,6 +32,9 @@ test("owners manage member roles, remove members, create invites with copyable l
   ];
 
   const { writes } = mountSettings(<MembersSettingsPage />, (path, method, body) => {
+    if (path === "/api/members/bob/departure-impact") return Response.json({
+      autopilots: 2, workflows: 0, pending_reviews: 1, squads: 0, private_agents: 0, runtimes: 0, workspace_agents: 0,
+    });
     if (path === "/api/members" && method === "GET") {
       return Response.json({ members });
     }
@@ -112,6 +115,9 @@ test("owners manage member roles, remove members, create invites with copyable l
   // Remove Bob with confirmation dialog.
   fireEvent.click(screen.getByRole("button", { name: t("memberRemoveNamed", { name: "Bob" }) }));
   const confirmRemove = await screen.findByRole("dialog", { name: t("memberConfirmRemove") });
+  expect(await within(confirmRemove).findByText(t("departurePauseAutopilots", { count: 2 }))).toBeTruthy();
+  expect(within(confirmRemove).getByText(t("departureTransferReviews", { count: 1 }))).toBeTruthy();
+  expect(within(confirmRemove).queryByText(t("departureArchiveAgents", { count: 0 }))).toBeNull();
   fireEvent.click(within(confirmRemove).getByRole("button", { name: t("memberConfirmRemove") }));
   await waitFor(() => expect(screen.queryByText("Bob")).toBeNull());
 });
@@ -121,12 +127,14 @@ test.each([
   ["team", TeamMembersPage],
 ] as const)("leaving the workspace from %s redirects after the membership refresh unmounts the page", async (_, MembersPage) => {
   let left = false;
-  let finishMembers!: (response: Response) => void;
-  const remainingMembers = new Promise<Response>(resolve => { finishMembers = resolve; });
-  const { writes, navigation } = mountSettings(<MembersPage />, (path, method) => {
+  let finishRemoval!: () => void;
+  const confirmed = new Promise<void>(resolve => { finishRemoval = resolve; });
+  const { writes, navigation } = mountSettings(<MembersPage />, async (path, method) => {
     if (path === "/api/me" && left) return Response.json({ user: me.user, workspaces: [] });
+    if (path === "/api/members/alice/departure-impact") return Response.json({
+      autopilots: 0, workflows: 0, pending_reviews: 0, squads: 1, private_agents: 0, runtimes: 0, workspace_agents: 0,
+    });
     if (path === "/api/members" && method === "GET") {
-      if (left) return remainingMembers;
       return Response.json({
         members: [
           { user_id: "owner-1", name: "Owner", email: "owner@example.test", role: "owner", created_at: now },
@@ -135,6 +143,7 @@ test.each([
       });
     }
     if (path === "/api/members/alice" && method === "DELETE") {
+      await confirmed;
       left = true;
       return new Response(null, { status: 204 });
     }
@@ -149,11 +158,11 @@ test.each([
   const leaveButton = await screen.findByRole("button", { name: t("memberLeaveWorkspace") });
   fireEvent.click(leaveButton);
   const confirm = await screen.findByRole("dialog", { name: t("memberConfirmLeaveWorkspace") });
+  expect(await within(confirm).findByText(t("departureLeaveSquads", { count: 1 }))).toBeTruthy();
   fireEvent.click(within(confirm).getByRole("button", { name: t("memberConfirmLeaveWorkspace") }));
-
-  await screen.findByText(t("workspaceNotFound"));
-  expect(screen.queryByRole("dialog", { name: t("memberConfirmLeaveWorkspace") })).toBeNull();
-  finishMembers(failure("not_found", 404));
-  expect(writes).toEqual([{ path: "/api/members/alice", method: "DELETE", body: undefined }]);
+  await waitFor(() => expect(writes).toEqual([{ path: "/api/members/alice", method: "DELETE", body: undefined }]));
+  expect(navigation.replace).not.toHaveBeenCalled();
+  finishRemoval();
   await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/onboarding"));
+  expect(screen.queryByRole("dialog", { name: t("memberConfirmLeaveWorkspace") })).toBeNull();
 });

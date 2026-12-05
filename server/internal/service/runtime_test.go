@@ -113,13 +113,15 @@ func TestRuntimeRegistrationFencesStaleBoots(t *testing.T) {
 
 func TestRuntimeConcurrentFirstRegistrationBindsWholeMachine(t *testing.T) {
 	f := newWorkflowFixture(t)
-	s := service.NewRuntimeService(f.pool, db.New(f.pool), statusClock)
+	q := db.New(f.pool)
+	s := service.NewRuntimeService(f.pool, q, statusClock)
 	start := make(chan struct{})
 	results := make(chan error, 2)
 	for _, kind := range []string{"first-cli", "second-cli"} {
 		in := runtimeInput()
 		in.Runtimes[0].CLIKind = kind
-		owner := uuid.New()
+		owner := createWorkspaceUser(t, q, kind+"@example.test")
+		testutil.AddWorkspaceMember(t, f.pool, f.ws, owner, "member")
 		go func() {
 			<-start
 			_, err := s.Register(t.Context(), f.ws, owner, in)
