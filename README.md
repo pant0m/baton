@@ -43,6 +43,7 @@ Ask the Chief of Staff to take a piece of work from assignment through acceptanc
 - **Multi-CLI & Offline Local Model Execution Daemons Across Unlimited Machines**
   - Connect any number of laptops, workstations, or remote dev boxes to a single workspace via outbound HTTP/WebSocket connections (plus HTTP polling fallback — zero inbound firewall ports required).
   - A single `baton daemon` probes and registers `pi`, `claude`, `codex`, `grok`, and `praisonai` (`praisonai-code`) concurrently as distinct runtimes.
+  - **Machine names and sharing**: A machine's owner or a workspace owner or admin can rename the machine and choose who may use it from the row menu on the **Runtimes** page. Both apply to every runtime on the machine, and a CLI installed there later joins with the same name and sharing. The name stays when the daemon registers again. Sharing is the whole workspace (the default, also for machines connected earlier), specific members, or the owner only. Workspace owners and admins can always use any machine. Other members see only the machines they may use; binding an agent to another machine, browsing its folders, reading its provider status, and scanning or importing its local skills return `403 runtime_not_shared`. Agents already bound to a machine keep running there when its sharing narrows, and the Chief of Staff is only bound automatically to machines shared with the whole workspace.
   - **Offline & Local LLM Support via `PraisonAI`**: Pair `praisonai-code` with local model servers (`Ollama`, `vLLM`, `LM Studio`) for air-gapped or zero-API-cost agent execution alongside cloud coding CLIs.
   - **Zero server-side model API keys**: Baton never stores or proxies your LLM provider credentials; agents execute using the local CLI logins, local model servers, and environment on each worker machine.
 - **Conversational Agent Builder**
@@ -255,7 +256,7 @@ baton daemon autostart disable
 
 Key flags for `baton daemon start`:
 - `-d`, `--background`: Run detached in the background.
-- `--machine-name`: Display name in the **Runtimes** UI (defaults to OS hostname).
+- `--machine-name`: Display name in the **Runtimes** UI (defaults to OS hostname). A name set on the **Runtimes** page or with `baton runtime rename` takes precedence.
 - `--browse-root`: Root directory allowed for web folder browsing and local project resource binding.
 - `--max-concurrency`: Concurrent agent runs on this machine (`1`–`16`, default `2`).
 - `--clis`: Comma-separated subset of `pi,claude,codex,grok,praisonai` (probes all installed engines by default).
@@ -409,6 +410,8 @@ baton squad list
 baton squad get <squad-uuid>
 baton runtime list
 baton runtime models '<runtime-uuid>'
+baton runtime rename '<runtime-uuid>' "Build box"
+baton runtime share '<runtime-uuid>' --mode members --member '<user-uuid>'
 baton status list
 baton project list
 baton skill list

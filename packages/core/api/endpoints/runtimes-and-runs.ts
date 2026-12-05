@@ -5,7 +5,7 @@ import {
   DeleteRuntimeProfileResultSchema, DeleteRuntimeResultSchema, LocalSkillScanSchema,
   parseRuntimeProfileResponse, RuntimeListSchema, RuntimeMetricsSchema, RuntimeModelListSchema,
   RuntimeProfileListSchema, RuntimeProviderListSchema, RuntimeRateLimitListSchema, updateRuntimeProfileBody,
-  upsertRuntimeRateLimitsBody,
+  updateRuntimeSharingBody, upsertRuntimeRateLimitsBody,
 } from "../../runtimes/schema";
 import {
   RunSchema, RunCompareSchema, RunListSchema, RunEventPageSchema, RunUsageListSchema, RunInputListSchema,
@@ -89,6 +89,14 @@ export function runtimeAndRunEndpoints({ request, requestText }: RequestContext)
     },
     deleteRuntime(runtimeId, scope = {}) {
       return request(() => runtimePath(runtimeId), { ...scope, method: "DELETE" }, data => DeleteRuntimeResultSchema.parse(data));
+    },
+    renameRuntimeMachine(runtimeId, machineName, scope = {}) {
+      return request(() => runtimePath(runtimeId), { ...scope, method: "PATCH", body: { machine_name: machineName } },
+        data => RuntimeListSchema.parse(data));
+    },
+    updateRuntimeSharing(runtimeId, input, scope = {}) {
+      return request(() => `${runtimePath(runtimeId)}/sharing`, { ...scope, method: "PUT", body: updateRuntimeSharingBody(input) },
+        data => RuntimeListSchema.parse(data));
     },
     createDaemonSetupToken(scope = {}) {
       return request(

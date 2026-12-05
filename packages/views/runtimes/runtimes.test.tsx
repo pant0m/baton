@@ -347,8 +347,8 @@ test("runtimes that support local worktree mode carry a capability badge", async
 
 const deleteLabel = (name: string) => t("runtimeDeleteNamed", { name });
 
-function mountDeletion(role: "owner" | "admin" | "member", respondDelete?: () => Response) {
-  let runtimes = [runtime, offline];
+function mountDeletion(role: "owner" | "admin" | "member", respondDelete?: () => Response, machineOwner = runtime.owner_user_id) {
+  let runtimes = [runtime, offline].map(item => ({ ...item, owner_user_id: machineOwner }));
   const agents = [
     { ...activeAgent, runtime_id: offline.id },
     { ...archivedAgent, runtime_id: offline.id },
@@ -369,9 +369,9 @@ function mountDeletion(role: "owner" | "admin" | "member", respondDelete?: () =>
 
 test("admins delete an offline runtime after reviewing the agents bound to it", async () => {
   const { writes, fetch } = mountDeletion("admin");
-  await screen.findByRole("row", { name: /Build station/u });
+  const online = await screen.findByRole("row", { name: /Build station/u });
   expect(screen.queryByRole("button", { name: deleteLabel("Laptop") })).toBeNull();
-  expect(screen.queryByText(t("runtimeActions"))).toBeNull();
+  expect(within(online).getByRole("button", { name: t("runtimeMachineActionsNamed", { name: "Build station" }) })).toBeTruthy();
 
   fireEvent.click(screen.getByLabelText(t("runtimeShowOffline")));
   expect(screen.getByText(t("runtimeActions"))).toBeTruthy();
@@ -410,7 +410,7 @@ test("deleting a runtime with no bound agents says nothing is affected", async (
 });
 
 test("members never see the delete action, even for offline runtimes", async () => {
-  mountDeletion("member");
+  mountDeletion("member", undefined, "bob");
   fireEvent.click(await screen.findByLabelText(t("runtimeShowOffline")));
   expect(screen.getByRole("row", { name: /Laptop/u })).toBeTruthy();
   expect(screen.queryByRole("button", { name: deleteLabel("Laptop") })).toBeNull();

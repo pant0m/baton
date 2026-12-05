@@ -286,6 +286,7 @@ export const agentMessagesEn = {
   errorRuntimeOffline: "The runtime is offline. Wait for it to reconnect or choose another.",
   errorRuntimeOnline: "This runtime is online. Stop the daemon on its machine and try again once it's offline.",
   errorRuntimeInUse: "Wait for the runtime's active runs to finish or cancel them before deleting it.",
+  errorRuntimeNotShared: "This machine is not shared with you. Ask its owner or a workspace admin to change its sharing.",
   errorSkillNameConflict: "This skill name is taken. Choose a different name or conflict option.",
   errorStaleGeneration: "The runtime reconnected. Refresh and try again.",
   skillsEmptyTitle: "No workspace skills yet",

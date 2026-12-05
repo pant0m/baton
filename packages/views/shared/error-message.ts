@@ -48,6 +48,7 @@ const messages = new Map<string, MessageKey>([
   ["runtime_offline", "errorRuntimeOffline"],
   ["runtime_online", "errorRuntimeOnline"],
   ["runtime_in_use", "errorRuntimeInUse"],
+  ["runtime_not_shared", "errorRuntimeNotShared"],
   ["runtime_worktree_unsupported", "errorRuntimeWorktreeUnsupported"],
   ["runtime_docker_sandbox_unsupported", "errorRuntimeDockerSandboxUnsupported"],
   ["skill_file_exists", "skillFileDuplicate"],

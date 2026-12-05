@@ -285,6 +285,7 @@ export const agentMessages = {
   errorRuntimeOffline: "此运行时已离线。请等待它重新连接，或选择其他运行时。",
   errorRuntimeOnline: "运行时仍在线，无法删除。请先停止那台机器上的执行端，等它显示为离线后再试。",
   errorRuntimeInUse: "运行时还有未结束的运行，暂时无法删除。请等运行结束或取消后再试。",
+  errorRuntimeNotShared: "这台机器没有共享给你。请让它的所有者或工作区管理员调整共享设置。",
   errorSkillNameConflict: "此技能名称已存在，请换一个名称或选择冲突处理方式。",
   errorStaleGeneration: "运行时已重新连接，请刷新后重试。",
   skillsEmptyTitle: "工作区还没有技能",

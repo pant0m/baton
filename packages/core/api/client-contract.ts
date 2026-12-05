@@ -31,7 +31,7 @@ import type {
   BrowseDirsResponse, CreateRuntimeProfileInput, DaemonSetupTokenResponse, DeleteRuntimeProfileResult,
   DeleteRuntimeResult, GetRuntimeMetricsInput, ListRuntimeModelsInput, ListRuntimeProvidersInput, LocalSkillScan, RuntimeList,
   RuntimeMetrics, RuntimeModelList, RuntimeProfile, RuntimeProfileList, RuntimeProviderList, RuntimeRateLimitList,
-  UpdateRuntimeProfileInput, UpsertRuntimeRateLimitsInput,
+  UpdateRuntimeProfileInput, UpdateRuntimeSharingInput, UpsertRuntimeRateLimitsInput,
 } from "../runtimes/schema";
 import type { DashboardSummary, DashboardSummaryInput } from "../dashboard/schema";
 import type { EncryptionStatus } from "../security/schema";
@@ -266,6 +266,10 @@ export interface ApiClient {
   listRuntimeModels(runtimeId: string, input?: ListRuntimeModelsInput, scope?: RequestScope): Promise<RuntimeModelList>;
   listRuntimeProviders(runtimeId: string, input?: ListRuntimeProvidersInput, scope?: RequestScope): Promise<RuntimeProviderList>;
   deleteRuntime(runtimeId: string, scope?: WriteScope): Promise<DeleteRuntimeResult>;
+  /** Names the runtime's whole machine; the response lists every runtime on it. */
+  renameRuntimeMachine(runtimeId: string, machineName: string, scope?: WriteScope): Promise<RuntimeList>;
+  /** Sets who may use the runtime's whole machine; the response lists every runtime on it. */
+  updateRuntimeSharing(runtimeId: string, input: UpdateRuntimeSharingInput, scope?: WriteScope): Promise<RuntimeList>;
   createDaemonSetupToken(scope?: WriteScope): Promise<DaemonSetupTokenResponse>;
   listRuntimeProfiles(scope?: RequestScope): Promise<RuntimeProfileList>;
   createRuntimeProfile(input: CreateRuntimeProfileInput, scope?: WriteScope): Promise<RuntimeProfile>;

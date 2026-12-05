@@ -18,11 +18,15 @@ import {
   RuntimeProfileListSchema,
   RuntimeProfileSchema,
   runtimeProfilesQueryOptions,
+  RuntimeSchema,
   updateRuntimeProfileBody,
+  updateRuntimeSharingBody,
   useCreateRuntimeProfile,
   useDeleteRuntimeProfile,
+  useRenameRuntimeMachineMutation,
   useRuntimeProfiles,
   useUpdateRuntimeProfile,
+  useUpdateRuntimeSharingMutation,
   workKeys,
 } from "../index";
 
@@ -275,4 +279,51 @@ test("runtime profile API client, hooks, and realtime sync invalidate caches cle
   ]);
   expect(client.getQueryState(workKeys.runtimeProfiles(ws))?.isInvalidated).toBe(true);
   expect(client.getQueryState(workKeys.runtimes(ws))?.isInvalidated).toBe(true);
+});
+
+const wireRuntime = {
+  id: "rt-1", workspace_id: ws, owner_user_id: "user-1", machine_id: "machine-1", machine_name: "Build box",
+  cli_kind: "claude", cli_version: "2.1.0", max_concurrency: 4, boot_id: "boot-1", generation: 1,
+  last_heartbeat_at: now, created_at: now, updated_at: now, online: true,
+};
+
+test("runtime sharing fields default for older servers and unknown modes stay unknown", () => {
+  expect(RuntimeSchema.parse(wireRuntime)).toMatchObject({
+    machineName: "Build box", reportedMachineName: "Build box", sharingMode: "workspace", sharedUserIds: [],
+  });
+  expect(RuntimeSchema.parse({
+    ...wireRuntime, reported_machine_name: "mbp.local", sharing_mode: "members", shared_user_ids: ["user-2"],
+  })).toMatchObject({ machineName: "Build box", reportedMachineName: "mbp.local", sharingMode: "members", sharedUserIds: ["user-2"] });
+  expect(RuntimeSchema.parse({ ...wireRuntime, sharing_mode: "team" }).sharingMode).toBe("unknown");
+  expect(() => RuntimeSchema.parse({ ...wireRuntime, shared_user_ids: "user-2" })).toThrow();
+
+  expect(updateRuntimeSharingBody({ sharingMode: "members", sharedUserIds: ["user-2"] }))
+    .toEqual({ sharing_mode: "members", shared_user_ids: ["user-2"] });
+  expect(updateRuntimeSharingBody({ sharingMode: "private", sharedUserIds: ["user-2"] }))
+    .toEqual({ sharing_mode: "private", shared_user_ids: [] });
+});
+
+test("renaming or sharing a machine writes the machine route and refreshes the runtime list", async () => {
+  const calls: Array<{ url: string; method: string; body: unknown }> = [];
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const method = init?.method ?? "GET";
+    calls.push({ url: String(input), method, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined });
+    return Response.json({ runtimes: [{ ...wireRuntime, machine_name: "Team box", sharing_mode: "private", shared_user_ids: [] }] });
+  });
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => ws, getCsrfToken: () => "csrf" });
+
+  client.setQueryData(workKeys.runtimes(ws), { runtimes: [] });
+  const renamed = await useRenameRuntimeMachineMutation(api, ws).mutateAsync({ runtimeId: "rt-1", machineName: "Team box" });
+  expect(renamed.runtimes[0]).toMatchObject({ machineName: "Team box", sharingMode: "private" });
+  expect(client.getQueryState(workKeys.runtimes(ws))?.isInvalidated).toBe(true);
+
+  client.setQueryData(workKeys.runtimes(ws), { runtimes: [] });
+  await useUpdateRuntimeSharingMutation(api, ws).mutateAsync({
+    runtimeId: "rt-1", input: { sharingMode: "members", sharedUserIds: ["user-2", "user-3"] },
+  });
+  expect(client.getQueryState(workKeys.runtimes(ws))?.isInvalidated).toBe(true);
+  expect(calls).toEqual([
+    { url: "https://baton.test/api/runtimes/rt-1", method: "PATCH", body: { machine_name: "Team box" } },
+    { url: "https://baton.test/api/runtimes/rt-1/sharing", method: "PUT", body: { sharing_mode: "members", shared_user_ids: ["user-2", "user-3"] } },
+  ]);
 });
