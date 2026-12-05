@@ -353,11 +353,11 @@ export function RunExecutionSwimlane({
   if (!timeline) return null;
 
   const spanToneClass: Record<SwimlaneSpan["tone"], string> = {
-    thinking: "bg-emerald-500/85 hover:bg-emerald-500 dark:bg-emerald-400/80 dark:hover:bg-emerald-400",
-    text: "bg-sky-500/85 hover:bg-sky-500 dark:bg-sky-400/80 dark:hover:bg-sky-400",
-    tool: "bg-indigo-500/85 hover:bg-indigo-500 dark:bg-indigo-400/80 dark:hover:bg-indigo-400",
-    running: "bg-indigo-400/85 animate-pulse dark:bg-indigo-300/80",
-    error: "bg-red-500/90 hover:bg-red-500 dark:bg-red-400/85 dark:hover:bg-red-400",
+    thinking: "bg-online/85 hover:bg-online",
+    text: "bg-info-ink/85 hover:bg-info-ink",
+    tool: "bg-chart/85 hover:bg-chart",
+    running: "bg-chart/70 animate-pulse motion-reduce:animate-none",
+    error: "bg-error/90 hover:bg-error",
   };
 
   const renderSpan = (span: SwimlaneSpan) => {
@@ -403,20 +403,20 @@ export function RunExecutionSwimlane({
         <div className="flex flex-wrap items-center gap-3">
           <span className="font-medium text-ink">{t("runLogTimelineLabel")}</span>
           <span className="inline-flex items-center gap-1">
-            <span aria-hidden="true" className="size-2 rounded-full bg-emerald-500" />
+            <span aria-hidden="true" className="size-2 rounded-full bg-online" />
             {t("runLogLegendThinking")}
           </span>
           <span className="inline-flex items-center gap-1">
-            <span aria-hidden="true" className="size-2 rounded-full bg-sky-500" />
+            <span aria-hidden="true" className="size-2 rounded-full bg-info-ink" />
             {t("runLogReply")}
           </span>
           <span className="inline-flex items-center gap-1">
-            <span aria-hidden="true" className="size-2 rounded-full bg-indigo-500" />
+            <span aria-hidden="true" className="size-2 rounded-full bg-chart" />
             {t("runLogTrackTool")}
           </span>
           {timeline.hasErrorSpan && (
             <span className="inline-flex items-center gap-1">
-              <span aria-hidden="true" className="size-2 rounded-full bg-red-500" />
+              <span aria-hidden="true" className="size-2 rounded-full bg-error" />
               {t("runLogLegendError")}
             </span>
           )}
@@ -485,7 +485,7 @@ function StepBadge({ step, category }: { step: LogStep; category: StepCategory }
   if (category === "thinking") {
     return (
       <span className="inline-flex shrink-0 items-center gap-1 rounded-control bg-success-surface px-1.5 py-0.5 text-dense font-medium text-success-ink">
-        <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500" />
+        <span aria-hidden="true" className="size-1.5 rounded-full bg-online" />
         {t("runThinking")}
       </span>
     );
@@ -493,7 +493,7 @@ function StepBadge({ step, category }: { step: LogStep; category: StepCategory }
   if (category === "text") {
     return (
       <span className="inline-flex shrink-0 items-center gap-1 rounded-control bg-info-surface px-1.5 py-0.5 text-dense font-medium text-info-ink">
-        <span aria-hidden="true" className="size-1.5 rounded-full bg-sky-500" />
+        <span aria-hidden="true" className="size-1.5 rounded-full bg-info-ink" />
         {t("runLogReply")}
       </span>
     );
@@ -844,7 +844,7 @@ export function RunLogModal({
               <span>{t("runLogToolCallCount", { count: toolCallCount })}</span>
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-surface-subtle px-2.5 py-0.5 text-ink">
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500" />
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-online" />
               <span>{t("runLogThinkingCount", { count: thinkingCount })}</span>
             </span>
             {usageSummary && usageSummary.totalTokens > 0 && (

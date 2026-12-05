@@ -20,6 +20,7 @@
 
 | 要做的事 | 先读 |
 | --- | --- |
+| 改界面、样式或 `packages/ui` 组件 | `DESIGN.md` |
 | 改任何会加行锁的事务 | `docs/architecture/lock-order.md` |
 | 新模块、跨层改动，或判断一件事该不该做 | `docs/architecture/design.md`（第 6 节是"不做"的清单） |
 | 想知道某条规则或检查的来历 | `docs/architecture/governance-ledger.md` |

@@ -141,7 +141,7 @@ export function StepKindChip({ step, category }: { step: LogStep; category: Visi
   if (category === "thinking") {
     return (
       <span className="inline-flex shrink-0 items-center gap-1 rounded-control bg-success-surface px-1.5 py-0.5 text-[11px] font-medium leading-none text-success-ink">
-        <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500" />
+        <span aria-hidden="true" className="size-1.5 rounded-full bg-online" />
         {t("runLogLegendThinking")}
       </span>
     );
@@ -149,7 +149,7 @@ export function StepKindChip({ step, category }: { step: LogStep; category: Visi
   if (category === "text") {
     return (
       <span className="inline-flex shrink-0 items-center gap-1 rounded-control bg-info-surface px-1.5 py-0.5 text-[11px] font-medium leading-none text-info-ink">
-        <span aria-hidden="true" className="size-1.5 rounded-full bg-sky-500" />
+        <span aria-hidden="true" className="size-1.5 rounded-full bg-info-ink" />
         {t("runLogReply")}
       </span>
     );

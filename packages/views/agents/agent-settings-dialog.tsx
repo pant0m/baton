@@ -501,7 +501,7 @@ export function AgentSettingsDialog({
                         {dirty && (
                           <span
                             aria-hidden="true"
-                            className="ml-auto size-1.5 shrink-0 rounded-full bg-amber-500"
+                            className="ml-auto size-1.5 shrink-0 rounded-full bg-warning-ink"
                           />
                         )}
                       </button>

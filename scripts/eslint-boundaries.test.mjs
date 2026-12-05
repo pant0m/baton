@@ -216,6 +216,51 @@ test("Chinese copy is allowed in the catalog, tests, @baton/core, comments and r
   }
 });
 
+test("raw Tailwind palette classes are rejected across UI, views, web, and desktop sources and tests", async () => {
+  const source = [
+    "declare const active: boolean;",
+    'export const a = <div className="rounded-panel border border-zinc-800 bg-zinc-950 text-sky-400/80" />;',
+    'export const b = `px-2 ${active ? "dark:hover:bg-emerald-500/15" : "has-[:checked]:ring-offset-gray-900!"}`;',
+    'export const c = "!text-red-500 border-x-slate-200/[0.4]";',
+  ].join("\n");
+  for (const filePath of [
+    "packages/ui/components/example.tsx",
+    "packages/views/issues/example.tsx",
+    "packages/views/issues/example.test.tsx",
+    "apps/web/app/example.tsx",
+    "apps/desktop/src/example.tsx",
+  ]) {
+    const [result] = await eslint.lintText(source, { filePath });
+    assert.equal(result.fatalErrorCount, 0, JSON.stringify(result.messages));
+    assert.deepEqual(result.messages.map(({ ruleId }) => ruleId), Array(7).fill("baton/no-raw-tailwind-palette"), filePath);
+  }
+});
+
+test("semantic design tokens, physical white/black utilities, and non-UI packages pass baton/no-raw-tailwind-palette", async () => {
+  const cases = [
+    [
+      "packages/views/issues/example.tsx",
+      'export const view = <div className="rounded-panel border border-divider bg-surface-subtle text-ink hover:bg-action-hover ring-black/5 dark:ring-white/10" />;',
+    ],
+    [
+      "packages/ui/components/example.tsx",
+      'export const badge = <span className="bg-danger-surface text-danger-ink ring-info-ink/15 bg-online text-error bg-chart/85" />;',
+    ],
+    [
+      "packages/views/docs/example.tsx",
+      'export const link = "https://example.com/bg-red-500"; // bg-zinc-950 in comment is ignored',
+    ],
+    [
+      "packages/core/agents/example.ts",
+      'export const note = "bg-zinc-950";',
+    ],
+  ];
+  for (const [filePath, source] of cases) {
+    const [result] = await eslint.lintText(source, { filePath });
+    assert.deepEqual(result.messages, [], filePath);
+  }
+});
+
 const sharedViewImports = {
   forbidden: [
     'import "../issues/issue-display";',

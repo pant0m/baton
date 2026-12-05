@@ -160,7 +160,7 @@ export function IssueEnvironmentsSection({
                     <span className="text-dense font-medium text-danger-ink">
                       {t("issueEnvCrashExcerptLabel")}
                     </span>
-                    <pre className="max-h-28 overflow-auto rounded-control border border-zinc-800 bg-zinc-950 p-2 font-mono text-dense whitespace-pre-wrap wrap-anywhere text-red-200">
+                    <pre className="max-h-28 overflow-auto rounded-control border border-danger-ink/25 bg-danger-surface p-2 font-mono text-dense whitespace-pre-wrap wrap-anywhere text-danger-ink">
                       {env.logExcerpt}
                     </pre>
                   </div>

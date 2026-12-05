@@ -161,6 +161,42 @@ const noCjkOutsideI18n = {
   },
 };
 
+// Semantic color tokens live in packages/ui/styles/tokens.css (see DESIGN.md); raw Tailwind gray/chromatic scales bypass light/dark theme tokens.
+const rawPaletteCore = /^!?(?:bg|text|border(?:-[trblxyse])?|ring(?:-offset)?|inset-ring|outline|fill|stroke|from|via|to|decoration|divide|placeholder|caret|accent|(?:inset-|drop-)?shadow)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-(?:50|100|200|300|400|500|600|700|800|900|950)(?:\/(?:\d+(?:\.\d+)?|\[[^\]]+\]))?!?$/u;
+
+function stripTailwindVariants(token) {
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < token.length; i++) {
+    const ch = token[i];
+    if (ch === "[") depth++;
+    else if (ch === "]" && depth > 0) depth--;
+    else if (ch === ":" && depth === 0) start = i + 1;
+  }
+  return token.slice(start);
+}
+
+const noRawTailwindPalette = {
+  create(context) {
+    const check = (node, value) => {
+      if (typeof value !== "string") return;
+      for (const token of value.split(/\s+/u)) {
+        if (token && rawPaletteCore.test(stripTailwindVariants(token))) {
+          context.report({
+            node,
+            data: { token },
+            message: 'Raw Tailwind palette class "{{token}}" bypasses semantic design tokens; use packages/ui/styles/tokens.css (see DESIGN.md).',
+          });
+        }
+      }
+    };
+    return {
+      Literal: (node) => check(node, node.value),
+      TemplateElement: (node) => check(node, node.value.cooked ?? node.value.raw),
+    };
+  },
+};
+
 const viewsRoot = resolve(import.meta.dirname, "packages/views");
 // Layers every feature builds on, lowest first. A layer may import itself and the layers below it,
 // but never a layer above it, a feature module, or the package barrel.
@@ -209,7 +245,7 @@ export default tseslint.config(
     "package-imports": packageImports, "platform-access": platformAccess, "clipboard-access": clipboardAccess,
     "no-raw-run-event-dialect": runEventDialect, "no-view-cache-mutation": viewCacheMutation,
     "no-cjk-outside-i18n": noCjkOutsideI18n, "shared-view-boundaries": sharedViewBoundaries,
-    "no-legacy-validation-code": noLegacyValidationCode,
+    "no-legacy-validation-code": noLegacyValidationCode, "no-raw-tailwind-palette": noRawTailwindPalette,
   } } } },
   ...Object.keys(packageRestrictions).map((pkg) => ({
     files: [`packages/${pkg}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}`],
@@ -252,6 +288,15 @@ export default tseslint.config(
     ],
     ignores: ["packages/views/i18n/**", "**/*.test.{ts,tsx}"],
     rules: { "baton/no-cjk-outside-i18n": "error" },
+  },
+  {
+    files: [
+      "packages/ui/**/*.{ts,tsx}",
+      "packages/views/**/*.{ts,tsx}",
+      "apps/web/**/*.{ts,tsx}",
+      "apps/desktop/src/**/*.{ts,tsx}",
+    ],
+    rules: { "baton/no-raw-tailwind-palette": "error" },
   },
   {
     files: sharedViewLayers.map((layer) => `packages/views/${layer}/**/*.{ts,tsx}`),

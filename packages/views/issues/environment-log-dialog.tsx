@@ -23,7 +23,7 @@ export function EnvironmentStateBadge({ state }: { state: IssueEnvironmentState 
     case "starting":
       return (
         <Badge tone="warning">
-          <span aria-hidden="true" className="size-2 shrink-0 animate-pulse rounded-full bg-amber-500" />
+          <StatusDot tone="warning" pulse />
           {t("issueEnvStateStarting")}
         </Badge>
       );
@@ -111,16 +111,16 @@ export function EnvironmentLogDialog({
           {logsQuery.isPending && !logsContent ? (
             <div
               role="status"
-              className="flex min-h-48 items-center justify-center rounded-panel border border-zinc-800 bg-zinc-950 p-4 font-mono text-caption text-zinc-400"
+              className="flex min-h-48 items-center justify-center rounded-panel border border-divider bg-surface-subtle p-4 font-mono text-caption text-muted"
             >
               {t("loading")}
             </div>
           ) : logsContent ? (
-            <pre className="max-h-96 min-h-48 overflow-auto rounded-panel border border-zinc-800 bg-zinc-950 p-3.5 font-mono text-caption leading-relaxed whitespace-pre-wrap wrap-anywhere text-zinc-100">
+            <pre className="max-h-96 min-h-48 overflow-auto rounded-panel border border-divider bg-surface-subtle p-3.5 font-mono text-caption leading-relaxed whitespace-pre-wrap wrap-anywhere text-ink">
               {logsContent}
             </pre>
           ) : (
-            <div className="flex min-h-40 items-center justify-center rounded-panel border border-zinc-800 bg-zinc-950 p-4 font-mono text-caption text-zinc-400">
+            <div className="flex min-h-40 items-center justify-center rounded-panel border border-divider bg-surface-subtle p-4 font-mono text-caption text-muted">
               {t("issueEnvLogEmpty")}
             </div>
           )}

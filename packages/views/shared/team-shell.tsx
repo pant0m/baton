@@ -161,7 +161,7 @@ export function TeamShell({ activeSection, children }: {
                           {onlineBadge !== undefined && onlineBadge > 0 && (
                             <span
                               aria-hidden="true"
-                              className="ml-auto shrink-0 rounded-full bg-emerald-500/12 px-1.5 py-0.5 text-[11px] leading-none font-medium text-emerald-700 tabular-nums dark:text-emerald-400"
+                              className="ml-auto shrink-0 rounded-full bg-success-surface px-1.5 py-0.5 text-dense leading-none font-medium text-success-ink tabular-nums"
                             >
                               {t("teamRuntimesOnline", { count: onlineBadge })}
                             </span>

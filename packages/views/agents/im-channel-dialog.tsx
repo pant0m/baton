@@ -57,15 +57,15 @@ export function imProviderLabel(provider: string): string {
 function providerMonogram(provider: IMBotProvider): { short: string; className: string } {
   switch (provider) {
     case "feishu":
-      return { short: "FS", className: "bg-sky-500/15 text-sky-600 dark:text-sky-400" };
+      return { short: "FS", className: "bg-info-surface text-info-ink" };
     case "wecom":
-      return { short: "WC", className: "bg-blue-500/15 text-blue-600 dark:text-blue-400" };
+      return { short: "WC", className: "bg-success-surface text-success-ink" };
     case "dingtalk":
-      return { short: "DT", className: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400" };
+      return { short: "DT", className: "bg-chart/15 text-chart" };
     case "telegram":
-      return { short: "TG", className: "bg-cyan-500/15 text-cyan-600 dark:text-cyan-400" };
+      return { short: "TG", className: "bg-surface-subtle text-ink ring-1 ring-divider ring-inset" };
     case "slack":
-      return { short: "SL", className: "bg-purple-500/15 text-purple-600 dark:text-purple-400" };
+      return { short: "SL", className: "bg-accent-surface text-accent-ink" };
   }
 }
 
