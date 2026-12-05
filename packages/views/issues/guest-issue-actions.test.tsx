@@ -1,4 +1,4 @@
-import { IssueDetailSchema, type Status } from "@baton/core";
+import { AgentListSchema, IssueDetailSchema, type Status } from "@baton/core";
 import { fireEvent, screen, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { t } from "../i18n";
@@ -34,4 +34,27 @@ test("a guest's sub-issues list children without batch edits, run activity or th
   expect(screen.queryByRole("checkbox", { name: t("subIssueSelect", { identifier: "ACM-2" }) })).toBeNull();
   expect(screen.queryByRole("group", { name: t("subIssueViewMode") })).toBeNull();
   expect(reads.some(url => url.pathname === "/api/runs")).toBe(false);
+});
+
+test("a guest's recent assignees skip agents they picked as a member", async () => {
+  const { setup, me, workspace } = await import("../test-support");
+  const { AuthGuard } = await import("../shared/auth-guard");
+  const { WorkspaceGuard } = await import("../platform/workspace-guard");
+  const { RecentAssigneeChips } = await import("../shared/recent-assignee-chips");
+  const { activeAgent } = await import("../test-support");
+  const agent = AgentListSchema.parse({ agents: [activeAgent] }).agents[0]!;
+  setup(
+    <AuthGuard><WorkspaceGuard slug={workspace.slug}>
+      <RecentAssigneeChips
+        recentPicks={[{ type: "agent", id: agent.id }, { type: "member", id: "alice" }]}
+        selectedValue=""
+        members={[{ userId: "alice", name: "Alice", email: "alice@example.test", avatar: "", role: "guest" }]}
+        agents={[agent]}
+        onSelect={() => undefined}
+      />
+    </WorkspaceGuard></AuthGuard>,
+    { cachedMe: { ...me, workspaces: [{ ...workspace, role: "guest" }] } },
+  );
+  const chips = within(await screen.findByRole("group", { name: t("recentAssigneesLabel") }));
+  expect(chips.getAllByRole("button").map(button => button.textContent)).toEqual(["Alice"]);
 });
