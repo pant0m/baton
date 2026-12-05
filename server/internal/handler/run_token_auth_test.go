@@ -1,17 +1,24 @@
 package handler_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime/multipart"
 	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"baton/server/internal/cli"
 	"baton/server/internal/service"
 	"baton/server/internal/testutil"
 	db "baton/server/pkg/db/generated"
@@ -327,7 +334,7 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 			"/api/mcp-servers", "/api/runtimes", run + "/events", run + "/usage", run + "/inputs",
 			"/api/tokens", "/api/me", "/api/workspace", "/api/workspaces", "/api/realtime",
 			agent + "/skills", agent + "/mcp-servers", agent + "/private-mcp-servers"},
-		"POST": {"/api/attachments", "/api/projects", resources, "/api/pins", "/api/statuses", "/api/workflows",
+		"POST": {"/api/projects", resources, "/api/pins", "/api/statuses", "/api/workflows",
 			"/api/agents", agent + "/archive", agent + "/restore", "/api/skills", "/api/skills/import/upload",
 			"/api/skills/import/github", skill + "/refresh", "/api/mcp-servers", agent + "/private-mcp-servers",
 			"/api/daemon/register", "/api/daemon/runs/claim", daemon + "/start", daemon + "/heartbeat", daemon + "/finish",
@@ -351,7 +358,7 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 
 	for path, inputs := range map[string][]string{
 		"/api/issues": {
-			`{"title":"x","assignee":null}`, `{"title":"x","position":null}`, `{"title":"x","description_attachment_ids":[]}`,
+			`{"title":"x","assignee":null}`, `{"title":"x","position":null}`, `{"title":"x","attachment_ids":[]}`,
 			`{"title":"x","project_id":null}`, `{"title":"x","start_date":null}`, `{"title":"x","due_date":null}`,
 			`{"title":"x","parent_id":null}`, `{"title":"x","depends_on":["BAT-1"]}`,
 		},
@@ -359,19 +366,28 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 			`{"status_key":"todo","before_id":null}`, `{"status_key":"todo","after_id":null}`, `{"status_key":"todo","position":null}`,
 			`{"status_key":"done"}`,
 		},
-		f.issuePath + "/comments": {
-			`{"body":"x","attachment_ids":[]}`, `{"body":"x","attachment_ids":null}`,
-		},
 	} {
 		for _, input := range inputs {
 			resp, body := f.runRequest(t, "POST", path, input)
 			assertStatusError(t, resp, body, 403, "forbidden", "")
 		}
 	}
+	// A run may attach its own uploads, so empty attachment lists are accepted.
+	for path, input := range map[string]string{
+		"/api/issues":           `{"title":"x","description_attachment_ids":[]}`,
+		f.issuePath + "/comments": `{"body":"x","attachment_ids":[]}`,
+	} {
+		resp, body := f.runRequest(t, "POST", path, input)
+		if resp.StatusCode != http.StatusCreated {
+			t.Errorf("POST %s %s = %d %s", path, input, resp.StatusCode, body)
+		}
+	}
+	resp, body := f.runRequest(t, "POST", f.issuePath+"/comments", `{"body":"x","attachment_ids":null}`)
+	commentFromEnvelope(t, projectFields(t, resp, body, 201))
 
 	// Fields this server does not know (a newer CLI's additions, or identity
 	// fields the server never trusts) are dropped, not applied or rejected.
-	resp, body := f.runRequest(t, "POST", "/api/issues", `{"title":"x","creator_id":null,"workspace_id":null}`)
+	resp, body = f.runRequest(t, "POST", "/api/issues", `{"title":"x","creator_id":null,"workspace_id":null}`)
 	issueField(t, projectFields(t, resp, body, 201), "title", `"x"`)
 	resp, body = f.runRequest(t, "POST", f.issuePath+"/comments", `{"body":"x","author":{"type":"member","id":null}}`)
 	commentFromEnvelope(t, projectFields(t, resp, body, 201))
@@ -439,7 +455,13 @@ func TestRunTokenInvalidNeverFallsBackToCookie(t *testing.T) {
 				resp, body := f.bearer(t, f.bundle.RunToken, "GET", path, "", f.ws.String())
 				assertStatusError(t, resp, body, 401, "unauthorized", "")
 			}
+			resp, body := f.upload(t, f.bundle.RunToken, "late.txt", "late")
+			assertStatusError(t, resp, body, 401, "unauthorized", "")
 		})
+	}
+	var uploads int
+	if err := f.server.Pool.QueryRow(t.Context(), "SELECT count(*) FROM attachments WHERE workspace_id = $1", f.ws).Scan(&uploads); err != nil || uploads != 0 {
+		t.Fatalf("inactive run tokens stored %d uploads (%v)", uploads, err)
 	}
 }
 
@@ -815,5 +837,358 @@ func TestMemberlessRunDocumentFilesAndDeliverables(t *testing.T) {
 				t.Errorf("%s returned %d want %d", path, resp.StatusCode, want)
 			}
 		}
+	}
+}
+
+const runTestPNG = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+
+// upload sends one file to POST /api/attachments with a bearer token.
+func (f runAuthFixture) upload(t *testing.T, token, filename, payload string, workspace ...string) (*http.Response, string) {
+	t.Helper()
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	part, err := form.CreateFormFile("file", filename)
+	if err == nil {
+		_, err = io.WriteString(part, payload)
+	}
+	if err == nil {
+		err = form.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.server.URL+"/api/attachments", &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+token)
+	for _, id := range workspace {
+		req.Header.Add("X-Workspace-ID", id)
+	}
+	return performAuthRequest(t, f.client, req, "")
+}
+
+func (f runAuthFixture) runUpload(t *testing.T, token, filename, payload string) string {
+	t.Helper()
+	resp, body := f.upload(t, token, filename, payload)
+	return fieldID(t, projectFields(t, resp, body, http.StatusCreated)["id"])
+}
+
+// attachmentState reads an attachment's uploader ("type:id") and whether it
+// is bound to an issue or comment.
+func (f runAuthFixture) attachmentState(t *testing.T, id string) (uploader string, bound bool) {
+	t.Helper()
+	err := f.server.Pool.QueryRow(t.Context(), `SELECT uploader_type || ':' || uploader_id::text, issue_id IS NOT NULL OR comment_id IS NOT NULL
+		FROM attachments WHERE workspace_id = $1 AND id = $2`, f.ws, id).Scan(&uploader, &bound)
+	if err != nil {
+		t.Fatalf("read attachment %s: %v", id, err)
+	}
+	return uploader, bound
+}
+
+func (f runAuthFixture) claim(t *testing.T) protocol.RunExecutionBundle {
+	t.Helper()
+	claim, err := json.Marshal(protocol.ClaimRequest{RuntimeID: f.bundle.Run.RuntimeID, Generation: f.bundle.Run.Generation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, body := f.bearer(t, f.pat, "POST", "/api/daemon/runs/claim", string(claim), f.ws.String())
+	var bundle protocol.RunExecutionBundle
+	if resp.StatusCode != 200 || json.Unmarshal([]byte(body), &bundle) != nil || bundle.RunToken == "" {
+		t.Fatalf("claim run = %d %s", resp.StatusCode, body)
+	}
+	return bundle
+}
+
+func (f runAuthFixture) completeRun(t *testing.T, run uuid.UUID) {
+	t.Helper()
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE runs SET status = 'completed' WHERE workspace_id = $1 AND id = $2", f.ws, run); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func jsonIDs(ids ...string) string {
+	data, _ := json.Marshal(ids)
+	return string(data)
+}
+
+func TestRunTokenUploadsAndBindsOwnAttachments(t *testing.T) {
+	f := newRunAuthFixture(t)
+	token := f.bundle.RunToken
+	agent := fmt.Sprintf(`{"type":"agent","id":%q}`, f.bundle.Run.AgentID)
+	issue := strings.TrimPrefix(f.issuePath, "/api/issues")
+
+	// The server records the run's agent as the uploader.
+	shot := f.runUpload(t, token, "shot.png", runTestPNG)
+	if uploader, bound := f.attachmentState(t, shot); uploader != "agent:"+f.bundle.Run.AgentID.String() || bound {
+		t.Fatalf("run upload = %s bound=%t", uploader, bound)
+	}
+	resp, body := f.runRequest(t, "GET", "/api/attachments/"+shot, "")
+	if resp.StatusCode != 200 || body != runTestPNG {
+		t.Fatalf("run reads its own draft = %d %q", resp.StatusCode, body)
+	}
+
+	resp, body = f.runRequest(t, "POST", f.issuePath+"/comments", fmt.Sprintf(`{"body":"See ![shot](/api/attachments/%s)","attachment_ids":[%q]}`, shot, shot))
+	comment := commentFromEnvelope(t, projectFields(t, resp, body, 201))
+	issueField(t, comment, "author", agent)
+	checkAttachmentIDs(t, comment["attachments"], shot)
+	comments := attachmentRows(t, f.write(t, "GET", issue+"/comments", "", 200)["comments"])
+	checkAttachmentIDs(t, comments[len(comments)-1]["attachments"], shot)
+	resp, body = download(t, f.projectFixture, shot, "")
+	if resp.StatusCode != 200 || body != runTestPNG || !strings.HasPrefix(resp.Header.Get("Content-Disposition"), "inline;") {
+		t.Fatalf("member image = %d %q %s", resp.StatusCode, body, resp.Header.Get("Content-Disposition"))
+	}
+	resp, _ = download(t, f.projectFixture, shot+"?download=1", "")
+	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Disposition"), "attachment;") {
+		t.Fatalf("member download = %d %s", resp.StatusCode, resp.Header.Get("Content-Disposition"))
+	}
+
+	// The run keeps a member's description file and adds its own.
+	brief := uploadAttachment(t, f.projectFixture, "brief.txt", []byte("member brief"))
+	current := f.write(t, "GET", issue, "", 200)
+	current = f.write(t, "PATCH", issue, fmt.Sprintf(`{"revision":%s,"description_attachment_ids":[%q]}`, current["revision"], brief), 200)
+	f.server.Clock.Advance(time.Second)
+	notes := f.runUpload(t, token, "notes.txt", "run notes")
+	resp, body = f.runRequest(t, "PATCH", f.issuePath, fmt.Sprintf(`{"description":"[notes](/api/attachments/%s?download=1)","revision":%s,"description_attachment_ids":[%q,%q]}`,
+		notes, current["revision"], brief, notes))
+	current = projectFields(t, resp, body, 200)
+	checkAttachmentIDs(t, current["attachments"], brief, notes)
+	resp, body = download(t, f.projectFixture, notes+"/preview", "")
+	if resp.StatusCode != 200 || !strings.Contains(body, `"content":"run notes"`) {
+		t.Fatalf("member preview = %d %s", resp.StatusCode, body)
+	}
+	f.server.Clock.Advance(time.Second)
+	log := f.runUpload(t, token, "run.log", "log line")
+	resp, body = f.runRequest(t, "PATCH", f.issuePath, fmt.Sprintf(`{"revision":%s,"description_attachment_ids":%s}`, current["revision"], jsonIDs(brief, notes, log)))
+	current = projectFields(t, resp, body, 200)
+	checkAttachmentIDs(t, current["attachments"], brief, notes, log)
+
+	// A run adds description files but never removes one.
+	for _, ids := range [][]string{{notes, log}, {brief, notes}, {}} {
+		resp, body = f.runRequest(t, "PATCH", f.issuePath, fmt.Sprintf(`{"revision":%s,"description_attachment_ids":%s}`, current["revision"], jsonIDs(ids...)))
+		assertStatusError(t, resp, body, 403, "forbidden", "")
+	}
+	checkAttachmentIDs(t, f.write(t, "GET", issue, "", 200)["attachments"], brief, notes, log)
+
+	// It cannot bind a member's draft.
+	draft := uploadAttachment(t, f.projectFixture, "draft.txt", []byte("member draft"))
+	resp, body = f.runRequest(t, "POST", f.issuePath+"/comments", fmt.Sprintf(`{"body":"x","attachment_ids":[%q]}`, draft))
+	assertStatusError(t, resp, body, 400, "validation", "attachment_ids")
+	resp, body = f.runRequest(t, "PATCH", f.issuePath, fmt.Sprintf(`{"revision":%s,"description_attachment_ids":%s}`, current["revision"], jsonIDs(brief, notes, log, draft)))
+	assertStatusError(t, resp, body, 400, "validation", "description_attachment_ids")
+	resp, body = f.runRequest(t, "POST", "/api/issues", fmt.Sprintf(`{"title":"Taken","description_attachment_ids":[%q]}`, draft))
+	assertStatusError(t, resp, body, 400, "validation", "description_attachment_ids")
+	if _, bound := f.attachmentState(t, draft); bound {
+		t.Fatal("run bound a member's draft")
+	}
+
+	// Its own upload cannot go to an issue the run may not write.
+	spare := f.runUpload(t, token, "spare.txt", "spare")
+	other, _ := f.create(t, `{"title":"Someone else's issue"}`)
+	resp, body = f.runRequest(t, "POST", "/api/issues"+other+"/comments", fmt.Sprintf(`{"body":"x","attachment_ids":[%q]}`, spare))
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+	resp, body = f.runRequest(t, "PATCH", "/api/issues"+other, fmt.Sprintf(`{"revision":1,"description_attachment_ids":[%q]}`, spare))
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+	if _, bound := f.attachmentState(t, spare); bound {
+		t.Fatal("run bound its upload to an issue it may not write")
+	}
+	resp, body = f.runRequest(t, "POST", "/api/issues", fmt.Sprintf(`{"title":"Follow-up","description":"![spare](/api/attachments/%s)","description_attachment_ids":[%q]}`, spare, spare))
+	created := projectFields(t, resp, body, 201)
+	issueField(t, created, "creator", agent)
+	issueField(t, created, "revision", "1")
+	checkAttachmentIDs(t, created["attachments"], spare)
+	checkAttachmentIDs(t, f.write(t, "GET", "/"+fieldID(t, created["id"]), "", 200)["attachments"], spare)
+
+	resp, body = f.runRequest(t, "DELETE", "/api/attachments/"+shot, "")
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+	resp, body = f.upload(t, token, "foreign.txt", "foreign", f.otherWorkspace(t).String())
+	assertStatusError(t, resp, body, 403, "forbidden", "")
+
+	// A run without a triggering member still reads its own drafts, and only those.
+	pending := f.runUpload(t, token, "pending.png", runTestPNG)
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE runs SET triggered_by_type = 'agent', triggered_by_id = agent_id WHERE workspace_id = $1 AND id = $2", f.ws, f.bundle.Run.ID); err != nil {
+		t.Fatal(err)
+	}
+	resp, body = f.runRequest(t, "GET", "/api/attachments/"+pending, "")
+	if resp.StatusCode != 200 || body != runTestPNG {
+		t.Fatalf("memberless run reads its draft = %d %q", resp.StatusCode, body)
+	}
+	resp, body = f.runRequest(t, "GET", "/api/attachments/"+draft, "")
+	assertStatusError(t, resp, body, 404, "not_found", "")
+
+	// Drafts expire like a member's.
+	f.server.Clock.Advance(25 * time.Hour)
+	sweepOrphanAttachments(t, f.projectFixture)
+	kept := []string{shot, brief, notes, log, spare}
+	slices.Sort(kept)
+	var left []string
+	if err := f.server.Pool.QueryRow(t.Context(), "SELECT array_agg(id::text ORDER BY id::text) FROM attachments WHERE workspace_id = $1", f.ws).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(left, kept) {
+		t.Fatalf("attachments after sweep = %v, want %v", left, kept)
+	}
+}
+
+func TestRunTokenCannotBindAnotherAgentsUpload(t *testing.T) {
+	f := newRunAuthFixture(t)
+	reviewer := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"Reviewer","runtime_id":%q}`, f.bundle.Run.RuntimeID))
+	review, _ := f.create(t, fmt.Sprintf(`{"title":"Review","assignee":{"type":"agent","id":%q}}`, reviewer))
+	second := f.claim(t)
+	if second.Run.AgentID.String() != reviewer {
+		t.Fatalf("claimed run of agent %s, want %s", second.Run.AgentID, reviewer)
+	}
+	theirs := f.runUpload(t, second.RunToken, "review.txt", "review notes")
+	if uploader, _ := f.attachmentState(t, theirs); uploader != "agent:"+reviewer {
+		t.Fatalf("uploader = %s", uploader)
+	}
+	for _, tc := range []struct{ method, path, input, field string }{
+		{"POST", f.issuePath + "/comments", fmt.Sprintf(`{"body":"x","attachment_ids":[%q]}`, theirs), "attachment_ids"},
+		{"PATCH", f.issuePath, fmt.Sprintf(`{"revision":1,"description_attachment_ids":[%q]}`, theirs), "description_attachment_ids"},
+		{"POST", "/api/issues", fmt.Sprintf(`{"title":"x","description_attachment_ids":[%q]}`, theirs), "description_attachment_ids"},
+	} {
+		resp, body := f.runRequest(t, tc.method, tc.path, tc.input)
+		assertStatusError(t, resp, body, 400, "validation", tc.field)
+	}
+	if _, bound := f.attachmentState(t, theirs); bound {
+		t.Fatal("run bound another agent's upload")
+	}
+	resp, body := f.bearer(t, second.RunToken, "POST", "/api/issues"+review+"/comments", fmt.Sprintf(`{"body":"Notes","attachment_ids":[%q]}`, theirs))
+	checkAttachmentIDs(t, commentFromEnvelope(t, projectFields(t, resp, body, 201))["attachments"], theirs)
+}
+
+func TestRunTokenAttachmentCLIEndToEnd(t *testing.T) {
+	f := newRunAuthFixture(t)
+	dir := t.TempDir()
+	for name, content := range map[string]string{"shot.png": runTestPNG, "arch.png": runTestPNG, "spec.txt": "API spec\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(dir)
+	t.Setenv("BATON_RUN_ENV_FILE", "")
+	t.Setenv("BATON_API_URL", f.server.URL)
+	t.Setenv("BATON_WORKSPACE_ID", f.ws.String())
+	t.Setenv("BATON_ATTACHMENT_DIR", t.TempDir())
+	baton := func(token string, args ...string) (map[string]json.RawMessage, error) {
+		t.Helper()
+		t.Setenv("BATON_RUN_TOKEN", token)
+		var out, stderr bytes.Buffer
+		cmd := cli.NewRootCmd(cli.Deps{Out: &out, Err: &stderr})
+		cmd.SetArgs(args)
+		if err := cmd.ExecuteContext(t.Context()); err != nil {
+			return nil, fmt.Errorf("%w: %s", err, stderr.String())
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(out.Bytes(), &fields); err != nil {
+			t.Fatalf("baton %v printed %q: %v", args, out.String(), err)
+		}
+		return fields, nil
+	}
+	onlyAttachment := func(data json.RawMessage) string {
+		t.Helper()
+		rows := attachmentRows(t, data)
+		if len(rows) != 1 {
+			t.Fatalf("attachments = %s, want one", data)
+		}
+		return fieldID(t, rows[0]["id"])
+	}
+	memberReads := func(id, want string, inline bool) {
+		t.Helper()
+		resp, body := download(t, f.projectFixture, id, "")
+		if resp.StatusCode != 200 || body != want || strings.HasPrefix(resp.Header.Get("Content-Disposition"), "inline;") != inline {
+			t.Fatalf("member download of %s = %d %q %s", id, resp.StatusCode, body, resp.Header.Get("Content-Disposition"))
+		}
+	}
+	issueID := f.bundle.Run.IssueID.String()
+
+	envelope, err := baton(f.bundle.RunToken, "comment", "add", issueID, "--body", "See ![](./shot.png)", "--attachment", "./shot.png", "--output", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	comment := nestedFields(t, envelope["comment"])
+	shot := onlyAttachment(comment["attachments"])
+	issueField(t, comment, "body", jsonString("See ![](/api/attachments/"+shot+")"))
+	comments := attachmentRows(t, f.write(t, "GET", "/"+issueID+"/comments", "", 200)["comments"])
+	issueField(t, comments[len(comments)-1], "body", jsonString("See ![](/api/attachments/"+shot+")"))
+	checkAttachmentIDs(t, comments[len(comments)-1]["attachments"], shot)
+	memberReads(shot, runTestPNG, true)
+
+	updated, err := baton(f.bundle.RunToken, "issue", "update", issueID, "--description", "Updated ![](./arch.png)", "--attachment", "./arch.png", "--output", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	arch := onlyAttachment(updated["attachments"])
+	issueField(t, updated, "description", jsonString("Updated ![](/api/attachments/"+arch+")"))
+	checkAttachmentIDs(t, f.write(t, "GET", "/"+issueID, "", 200)["attachments"], arch)
+	memberReads(arch, runTestPNG, true)
+
+	// An ordinary chat run has nothing to attach files to.
+	chatter := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"Chatter","runtime_id":%q}`, f.bundle.Run.RuntimeID))
+	chat := attachmentChat(t, f.projectFixture, chatter, "private")
+	collaborationFields(t, f.projectFixture, "POST", chat+"/messages", `{"body":"Any news?"}`, 201)
+	chatRun := f.claim(t)
+	if chatRun.Chat == nil {
+		t.Fatal("claimed run is not the chat run")
+	}
+	if _, err := baton(chatRun.RunToken, "attachment", "upload", "spec.txt", "--json"); cli.ExitCode(err) != cli.ExitAuth || !strings.Contains(err.Error(), "forbidden") {
+		t.Fatalf("ordinary chat run upload = %v", err)
+	}
+	f.completeRun(t, chatRun.Run.ID)
+
+	var chief string
+	resp, body := f.runRequest(t, "GET", "/api/agents", "")
+	for id, row := range agentListByID(t, resp, body) {
+		if string(row["is_chief_of_staff"]) == "true" {
+			chief = id
+		}
+	}
+	chiefChat := attachmentChat(t, f.projectFixture, chief, "private")
+	collaborationFields(t, f.projectFixture, "POST", chiefChat+"/messages", `{"body":"File the spec review"}`, 201)
+	chiefRun := f.claim(t)
+	if chiefRun.Run.AgentID.String() != chief {
+		t.Fatalf("claimed run of agent %s, want the Chief of Staff", chiefRun.Run.AgentID)
+	}
+	// The Chief of Staff adds a file to another agent's issue and keeps the files it has.
+	updated, err = baton(chiefRun.RunToken, "issue", "update", issueID, "--attachment", "./spec.txt", "--output", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var added []string
+	for _, row := range attachmentRows(t, updated["attachments"]) {
+		if id := fieldID(t, row["id"]); id != arch {
+			added = append(added, id)
+		}
+	}
+	if len(added) != 1 || len(attachmentRows(t, updated["attachments"])) != 2 {
+		t.Fatalf("attachments after the Chief of Staff's update = %s", updated["attachments"])
+	}
+	memberReads(added[0], "API spec\n", false)
+	delegated := collaborationFields(t, f.projectFixture, "POST", "/api/issues/delegate", fmt.Sprintf(`{"agent_id":%q,"prompt":"File the spec"}`, chatter), 201)
+	for _, tc := range []struct {
+		name  string
+		token func() string
+		agent string
+	}{
+		{"chief of staff", func() string { return chiefRun.RunToken }, chief},
+		{"delegated creation", func() string {
+			f.completeRun(t, chiefRun.Run.ID)
+			run := f.claim(t)
+			if run.Run.ID.String() != fieldID(t, delegated["run_id"]) {
+				t.Fatalf("claimed run %s, want the delegated run", run.Run.ID)
+			}
+			return run.RunToken
+		}, chatter},
+	} {
+		created, err := baton(tc.token(), "issue", "create", "--title", "Spec review", "--description", "New ![](./spec.txt)", "--attachment", "./spec.txt", "--output", "json")
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		spec := onlyAttachment(created["attachments"])
+		issueField(t, created, "description", jsonString("New ![](/api/attachments/"+spec+")"))
+		issueField(t, created, "creator", fmt.Sprintf(`{"type":"agent","id":%q}`, tc.agent))
+		checkAttachmentIDs(t, f.write(t, "GET", "/"+fieldID(t, created["id"]), "", 200)["attachments"], spec)
+		memberReads(spec, "API spec\n", false)
 	}
 }

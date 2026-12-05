@@ -292,6 +292,18 @@ func drainAttachments(t *testing.T, f projectFixture) {
 	}
 }
 
+func sweepOrphanAttachments(t *testing.T, f projectFixture) {
+	t.Helper()
+	files, err := storage.NewLocal(f.server.StorageDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := service.NewAttachmentService(f.server.Pool, db.New(f.server.Pool), files, f.server.Clock.Now, slog.Default())
+	if err := s.SweepOrphans(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func checkAttachmentFile(t *testing.T, f projectFixture, id string, exists bool) {
 	t.Helper()
 	_, err := os.Stat(filepath.Join(f.server.StorageDir, f.ws.String(), id))

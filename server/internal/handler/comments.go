@@ -85,7 +85,7 @@ func (h *Handler) createComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dropUnknownJSONFields(r, fields, "body", "reply_to_id", "attachment_ids", "client_op_id", "busy_actions", "steer_agent_id", "is_note", "top_level")
-	if !allowRunFields(w, r, fields, "body", "reply_to_id", "client_op_id", "busy_actions", "steer_agent_id", "is_note", "top_level") {
+	if !allowRunFields(w, r, fields, "body", "reply_to_id", "attachment_ids", "client_op_id", "busy_actions", "steer_agent_id", "is_note", "top_level") {
 		return
 	}
 	var in service.CreateCommentInput
