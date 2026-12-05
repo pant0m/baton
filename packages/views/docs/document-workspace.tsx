@@ -29,7 +29,7 @@ import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useDesktopBridge, useDesktopState } from "../platform/desktop-bridge";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { DocMoveDialog } from "./doc-move-dialog";
 import { registerDocSessionPurge } from "./doc-session-registry";
@@ -290,6 +290,8 @@ export default function DocumentWorkspace({
   useEffect(() => session.remote(doc), [doc, session]);
   const isArchived = Boolean(doc.archivedAt);
   const canDelete = canDeleteDocResource(doc, user.id, ws.role, agents);
+  // Moving documents between folders is for members.
+  const canMove = !useIsGuest();
   useEffect(() => {
     if (isArchived) session.suspend();
     else session.resume();
@@ -481,7 +483,7 @@ export default function DocumentWorkspace({
               >
                 {t("docTabHistory")}
               </Button>
-              {!isArchived && (
+              {!isArchived && canMove && (
                 <Button
                   size="sm"
                   variant="ghost"

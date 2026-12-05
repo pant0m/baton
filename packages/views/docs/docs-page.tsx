@@ -145,6 +145,7 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
         onDeleteDoc={(doc) => setDialog({ kind: "delete-doc", doc })}
         canDeleteDoc={(doc) => canDeleteDocResource(doc, account, workspace.role, agents)}
         canDeleteFolder={(folder) => canDeleteDocResource(folder, account, workspace.role, agents)}
+        canOrganize={!guest}
       />
 
       <div className="min-w-0">
