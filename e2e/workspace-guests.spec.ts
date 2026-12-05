@@ -4,6 +4,11 @@ import { expectDualThemeA11y, setThemeMode } from "./support/a11y";
 import { account, verifyEmail } from "./support/browser";
 import { workspace, write } from "./support/work";
 
+/** Lets a page finish the reads it starts on load, so a refused read is seen before the next navigation. */
+async function settle(page: Page) {
+  await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => undefined);
+}
+
 async function seed(page: Page, workspaceId: string, path: string, data: object) {
   const response = await write(page, "POST", path, workspaceId, data);
   expect(response.status(), path).toBe(201);
@@ -85,17 +90,26 @@ test("a guest works only in the projects they were invited to and never involves
     await composer.fill("Thanks, this works now");
     await composer.press("Control+Enter");
     await expect(guestPage.getByText("Thanks, this works now")).toBeVisible();
+    await settle(guestPage);
     await expectDualThemeA11y(guestPage, "Guest issue detail");
     await setThemeMode(guestPage, "light");
 
     await guestPage.goto(`/${owner.slug}/projects`);
     await expect(guestPage.getByRole("link", { name: "Client Portal" })).toBeVisible();
     await expect(guestPage.getByText("Internal Roadmap")).toHaveCount(0);
-    await guestPage.goto(`/${owner.slug}/projects/${portal.id}`);
-    await expect(guestPage.getByRole("heading", { name: "Client Portal" })).toBeVisible();
+    await settle(guestPage);
+    for (const tab of ["", "?tab=overview", "?tab=docs", "?tab=activity"]) {
+      await guestPage.goto(`/${owner.slug}/projects/${portal.id}${tab}`);
+      await expect(guestPage.getByRole("heading", { name: "Client Portal" })).toBeVisible();
+      await settle(guestPage);
+    }
+    await guestPage.goto(`/${owner.slug}/my-issues`);
+    await expect(guestPage.getByRole("navigation", { name: t("tasksNav"), exact: true })).toBeVisible();
+    await settle(guestPage);
     await guestPage.goto(`/${owner.slug}/docs`);
     await expect(guestPage.getByText("Portal handbook").first()).toBeVisible();
     await expect(guestPage.getByText("Company wiki")).toHaveCount(0);
+    await settle(guestPage);
     // A guest's new document lands in their project.
     const newDoc = guestPage.waitForResponse(response => new URL(response.url()).pathname === "/api/docs" && response.request().method() === "POST");
     await guestPage.getByRole("button", { name: t("docsCreateMenu"), exact: true }).click();
@@ -105,6 +119,7 @@ test("a guest works only in the projects they were invited to and never involves
     expect((await createdDoc.json() as { project_id: string | null }).project_id).toBe(portal.id);
     await guestPage.goto(`/${owner.slug}/inbox`);
     await expect(guestPage.getByRole("navigation", { name: t("tasksNav"), exact: true })).toBeVisible();
+    await settle(guestPage);
     expect(forbidden, "guest pages request only what a guest may read").toEqual([]);
 
     // The server refuses agent work from a guest.
