@@ -25,16 +25,29 @@ function InlineDateControl({
   value,
   overdue,
   disabled,
+  readOnly,
   onSave,
 }: {
   ariaLabel: string;
   value: string | null;
   overdue?: boolean;
   disabled?: boolean;
+  readOnly?: boolean;
   onSave: (next: string | null) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value ?? "");
+
+  if (readOnly) {
+    return (
+      <span className={`inline-flex min-h-7 items-center gap-1.5 px-1.5 py-0.5 text-caption tabular-nums ${
+        overdue ? "font-medium text-danger-ink" : value ? "text-ink" : "text-muted"
+      }`}>
+        <ProjectDate value={value} />
+        {overdue && <Badge tone="danger">{t("projectOverdue")}</Badge>}
+      </span>
+    );
+  }
 
   if (!editing) {
     return (
@@ -108,6 +121,7 @@ export function ProjectPropertiesPanel({
   membersTruncated,
   folders,
   activeWorkflow,
+  canEdit,
   canSwitch,
   canChangeLead,
   showDescription,
@@ -121,6 +135,7 @@ export function ProjectPropertiesPanel({
   membersTruncated?: boolean;
   folders?: readonly ProjectFolder[];
   activeWorkflow?: Workflow;
+  canEdit: boolean;
   canSwitch: boolean;
   canChangeLead: boolean;
   showDescription: boolean;
@@ -166,7 +181,7 @@ export function ProjectPropertiesPanel({
 
       <div className="grid gap-2">
         <PropertyRow label={t("projectStatus")}>
-          <Menu
+          {canEdit ? <Menu
             label={t("projectInlineStatusAria")}
             description={projectStatusLabel(project.status)}
             disabled={pending}
@@ -182,11 +197,13 @@ export function ProjectPropertiesPanel({
                 if (project.status !== key) void save({ status: key });
               },
             }))}
-          />
+          /> : (
+            <span className="py-1"><Badge tone={projectStatusTones[project.status]}>{projectStatusLabel(project.status)}</Badge></span>
+          )}
         </PropertyRow>
 
         <PropertyRow label={t("projectPriority")}>
-          <Menu
+          {canEdit ? <Menu
             label={t("projectInlinePriorityAria")}
             description={projectPriorityLabel(project.priority)}
             disabled={pending}
@@ -202,7 +219,7 @@ export function ProjectPropertiesPanel({
                 if (project.priority !== key) void save({ priority: key });
               },
             }))}
-          />
+          /> : <span className="px-1.5 py-1 text-caption text-ink">{projectPriorityLabel(project.priority)}</span>}
         </PropertyRow>
 
         {members && (
@@ -269,7 +286,7 @@ export function ProjectPropertiesPanel({
           const currentLabel = currentFolder?.name ?? t("projectFolderNone");
           return (
             <PropertyRow label={t("projectFolderLabel")}>
-              <Menu
+              {canEdit ? <Menu
                 label={t("projectInlineFolderAria")}
                 description={currentLabel}
                 disabled={pending}
@@ -300,7 +317,12 @@ export function ProjectPropertiesPanel({
                     },
                   })),
                 ]}
-              />
+              /> : (
+                <span className={`inline-flex min-w-0 items-center gap-1.5 px-1.5 py-1 text-caption ${currentFolder ? "text-ink" : "text-muted"}`}>
+                  {currentFolder && <FolderIcon className="size-3.5 shrink-0 text-muted" />}
+                  <span className="truncate">{currentLabel}</span>
+                </span>
+              )}
             </PropertyRow>
           );
         })()}
@@ -310,6 +332,7 @@ export function ProjectPropertiesPanel({
             ariaLabel={t("projectInlineStartDateAria")}
             value={project.startDate}
             disabled={pending}
+            readOnly={!canEdit}
             onSave={next => saveDate("startDate", next)}
           />
         </PropertyRow>
@@ -320,6 +343,7 @@ export function ProjectPropertiesPanel({
             value={project.targetDate}
             overdue={overdue}
             disabled={pending}
+            readOnly={!canEdit}
             onSave={next => saveDate("targetDate", next)}
           />
         </PropertyRow>
@@ -327,9 +351,11 @@ export function ProjectPropertiesPanel({
         {!canSwitch && activeWorkflow && (
           <PropertyRow label={t("workflows")}>
             <div className="flex min-w-0 flex-wrap items-center gap-1.5 py-1 text-caption wrap-anywhere">
-              <NavigationLink variant="inline" href={paths.settingsWorkflow(workspaceSlug, activeWorkflow.id)} className="min-w-0 wrap-anywhere">
-                {activeWorkflow.name}
-              </NavigationLink>
+              {canEdit ? (
+                <NavigationLink variant="inline" href={paths.settingsWorkflow(workspaceSlug, activeWorkflow.id)} className="min-w-0 wrap-anywhere">
+                  {activeWorkflow.name}
+                </NavigationLink>
+              ) : <span className="min-w-0 wrap-anywhere">{activeWorkflow.name}</span>}
               {activeWorkflow.isDefault && <Badge tone="info">{t("workflowDefault")}</Badge>}
             </div>
           </PropertyRow>

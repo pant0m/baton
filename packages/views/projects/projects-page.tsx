@@ -34,7 +34,7 @@ import {
 } from "./project-display";
 import { ProjectForm } from "./project-form";
 import {
-  canArchiveProject, canChangeProjectLead, canCreateProjectFolder, canDeleteProject, canManageProjectFolder,
+  canArchiveProject, canChangeProjectLead, canCreateProjectFolder, canDeleteProject, canEditProject, canManageProjectFolder,
   filterProjects, groupProjects, isProjectOverdue, projectScopeCounts, sortProjects,
   type ProjectColumnKey, type ProjectGroupBy, type ProjectLayout, type ProjectScope,
   type ProjectSortDir, type ProjectSortField,
@@ -137,6 +137,7 @@ export function ProjectsPage() {
   const workflows = workflowsQuery.data?.workflows;
   const folders = useMemo(() => foldersQuery.data?.folders ?? [], [foldersQuery.data?.folders]);
   const canCreateFolder = canCreateProjectFolder(workspace.role);
+  const canEdit = canEditProject(workspace.role);
 
   const pinnedIds = useMemo(
     () => new Set((pinsQuery.data?.pins ?? []).filter(pin => pin.itemType === "project").map(pin => pin.itemId)),
@@ -147,12 +148,12 @@ export function ProjectsPage() {
     if (!members || !workflows?.length) return;
     const params = new URLSearchParams(search);
     if (params.get("new") === "1") {
-      setCreating(true);
+      if (canEdit) setCreating(true);
       params.delete("new");
       const next = params.toString();
       replace(next ? `${pathname}?${next}` : pathname);
     }
-  }, [members, pathname, replace, search, workflows]);
+  }, [canEdit, members, pathname, replace, search, workflows]);
 
   const scopeCounts = useMemo(() => projectScopeCounts(projects ?? []), [projects]);
 
@@ -343,7 +344,7 @@ export function ProjectsPage() {
     ] satisfies MenuItem[]) : []),
   ];
 
-  const createButton = <Button disabled={!members || !workflows?.length} onClick={() => {
+  const createButton = canEdit && <Button disabled={!members || !workflows?.length} onClick={() => {
     setResourceLinkError(undefined);
     setCreating(true);
   }}>{t("projectCreate")}</Button>;
@@ -390,7 +391,8 @@ export function ProjectsPage() {
     );
   }
 
-  function renderTable(rows: readonly ProjectListItem[], draggableRows = false) {
+  function renderTable(rows: readonly ProjectListItem[], dragToFolder = false) {
+    const draggableRows = canEdit && dragToFolder;
     return (
       <DataTable>
         <TableHead>
@@ -448,6 +450,7 @@ export function ProjectsPage() {
                 <TableCell className="whitespace-nowrap">
                   <ProjectInlineStatusPicker
                     project={project}
+                    readOnly={!canEdit}
                     onChange={status => handleInlineUpdate(project, { status })}
                   />
                 </TableCell>
@@ -455,6 +458,7 @@ export function ProjectsPage() {
                   <TableCell className="whitespace-nowrap">
                     <ProjectInlinePriorityPicker
                       project={project}
+                      readOnly={!canEdit}
                       onChange={priority => handleInlineUpdate(project, { priority })}
                     />
                   </TableCell>
@@ -509,6 +513,7 @@ export function ProjectsPage() {
                     workspaceSlug={workspace.slug}
                     pinned={pinnedIds.has(project.id)}
                     folders={folders}
+                    canEdit={canEdit}
                     canArchive={canArchiveProject(project, workspace.role, me.user.id)}
                     canDelete={canDeleteProject(project, workspace.role, me.user.id)}
                     onUpdate={input => handleInlineUpdate(project, input)}
@@ -730,7 +735,8 @@ export function ProjectsPage() {
           {tableGroups.map(group => {
             const isFolderGroup = groupBy === "folder";
             const collapsed = isFolderGroup && Boolean(collapsedGroups[group.id]);
-            const dropActive = isFolderGroup && dragOverGroupId === group.id;
+            const dropZone = isFolderGroup && canEdit;
+            const dropActive = dropZone && dragOverGroupId === group.id;
             const folder = group.folder ?? null;
             const canManageFolder = Boolean(folder && canManageProjectFolder(folder, workspace.role, me.user.id));
 
@@ -739,17 +745,17 @@ export function ProjectsPage() {
                 key={group.id}
                 role="region"
                 aria-label={group.label}
-                onDragOver={isFolderGroup ? event => {
+                onDragOver={dropZone ? event => {
                   event.preventDefault();
                   event.dataTransfer.dropEffect = "move";
                   if (dragOverGroupId !== group.id) setDragOverGroupId(group.id);
                 } : undefined}
-                onDragLeave={isFolderGroup ? event => {
+                onDragLeave={dropZone ? event => {
                   if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
                     setDragOverGroupId(current => (current === group.id ? null : current));
                   }
                 } : undefined}
-                onDrop={isFolderGroup ? event => {
+                onDrop={dropZone ? event => {
                   event.preventDefault();
                   handleDropOnFolderGroup(
                     group.id,
@@ -862,6 +868,7 @@ export function ProjectsPage() {
             workspaceSlug: workspace.slug,
             pinned: pinnedIds.has(contextMenu.project.id),
             folders,
+            canEdit,
             canArchive: canArchiveProject(contextMenu.project, workspace.role, me.user.id),
             canDelete: canDeleteProject(contextMenu.project, workspace.role, me.user.id),
             onUpdate: input => handleInlineUpdate(contextMenu.project, input),

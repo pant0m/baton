@@ -20,13 +20,16 @@ const priorityKeys = ["urgent", "high", "medium", "low", "none"] as const satisf
 export function ProjectInlineStatusPicker({
   project,
   disabled,
+  readOnly,
   onChange,
 }: {
   project: ProjectListItem;
   disabled?: boolean;
+  readOnly?: boolean;
   onChange: (status: Exclude<Project["status"], "unknown">) => void;
 }) {
   const display = projectStatusLabel(project.status);
+  if (readOnly) return <Badge tone={projectStatusTones[project.status]}>{display}</Badge>;
   return (
     <Menu
       label={t("projectStatus")}
@@ -51,10 +54,12 @@ export function ProjectInlineStatusPicker({
 export function ProjectInlinePriorityPicker({
   project,
   disabled,
+  readOnly,
   onChange,
 }: {
   project: ProjectListItem;
   disabled?: boolean;
+  readOnly?: boolean;
   onChange: (priority: Exclude<Project["priority"], "unknown">) => void;
 }) {
   const display = projectPriorityLabel(project.priority);
@@ -65,6 +70,7 @@ export function ProjectInlinePriorityPicker({
       : project.priority === "none"
         ? "text-muted!"
         : "text-ink!";
+  if (readOnly) return <span className={`text-caption ${toneClass}`}>{display}</span>;
   return (
     <Menu
       label={t("projectPriority")}
@@ -167,6 +173,7 @@ export function buildProjectActionItems({
   workspaceSlug,
   pinned,
   folders,
+  canEdit = true,
   canArchive,
   canDelete,
   onUpdate,
@@ -182,6 +189,7 @@ export function buildProjectActionItems({
   workspaceSlug: string;
   pinned: boolean;
   folders?: readonly ProjectFolder[];
+  canEdit?: boolean;
   canArchive?: boolean;
   canDelete: boolean;
   onUpdate: (input: UpdateProjectInput) => void;
@@ -193,7 +201,7 @@ export function buildProjectActionItems({
   onRestore?: () => void;
   onDelete: () => void;
 }): MenuItem[] {
-  const showFolderSubmenu = Boolean((folders && folders.length > 0) || project.folderId !== null);
+  const showFolderSubmenu = canEdit && Boolean((folders && folders.length > 0) || project.folderId !== null);
   const items: MenuItem[] = [
     {
       id: "open-new-tab",
@@ -207,7 +215,7 @@ export function buildProjectActionItems({
       label: t(pinned ? "projectActionUnpin" : "projectActionPin"),
       onSelect: onTogglePin,
     },
-    {
+    ...(canEdit ? [{
       id: "status-sub",
       label: t("projectStatus"),
       separatorBefore: true,
@@ -219,8 +227,7 @@ export function buildProjectActionItems({
           if (project.status !== key) onUpdate({ status: key });
         },
       })),
-    },
-    {
+    }, {
       id: "priority-sub",
       label: t("projectPriority"),
       submenu: priorityKeys.map(key => ({
@@ -231,7 +238,7 @@ export function buildProjectActionItems({
           if (project.priority !== key) onUpdate({ priority: key });
         },
       })),
-    },
+    }] : []),
     ...(showFolderSubmenu ? [{
       id: "folder-sub",
       label: t("projectActionMoveToFolder"),
@@ -265,12 +272,12 @@ export function buildProjectActionItems({
       label: t("projectActionCopyMarkdown"),
       onSelect: onCopyMarkdown,
     },
-    {
+    ...(canEdit ? [{
       id: "edit",
       label: t("projectEdit"),
       separatorBefore: true,
       onSelect: onEdit,
-    },
+    }] : []),
   ];
 
   if (canArchive) {
@@ -309,6 +316,7 @@ export function ProjectRowActionsMenu({
   workspaceSlug,
   pinned,
   folders,
+  canEdit = true,
   canArchive,
   canDelete,
   onUpdate,
@@ -324,6 +332,7 @@ export function ProjectRowActionsMenu({
   workspaceSlug: string;
   pinned: boolean;
   folders?: readonly ProjectFolder[];
+  canEdit?: boolean;
   canArchive?: boolean;
   canDelete: boolean;
   onUpdate: (input: UpdateProjectInput) => void;
@@ -340,6 +349,7 @@ export function ProjectRowActionsMenu({
     workspaceSlug,
     pinned,
     folders,
+    canEdit,
     canArchive,
     canDelete,
     onUpdate,

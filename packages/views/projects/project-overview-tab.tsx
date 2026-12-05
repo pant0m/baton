@@ -6,7 +6,9 @@ import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { t } from "../i18n";
 import { useIsGuest } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
-import { ProjectDate, ProjectProgressBar, projectPriorityLabel, projectStatusLabel, projectStatusTones } from "./project-display";
+import {
+  ProjectDate, ProjectIcon, ProjectProgressBar, projectPriorityLabel, projectStatusLabel, projectStatusTones,
+} from "./project-display";
 import { ResourcesPanel } from "./resources-panel";
 
 const ProjectProgressTrend = lazy(() =>
@@ -19,11 +21,13 @@ export function ProjectOverviewTab({
   project,
   deleting,
   showStatsSummary,
+  canEdit,
   onUpdate,
 }: {
   project: Project;
   deleting: boolean;
   showStatsSummary: boolean;
+  canEdit: boolean;
   onUpdate: (input: UpdateProjectInput) => Promise<unknown>;
 }) {
   const descHeadingId = useId();
@@ -114,7 +118,7 @@ export function ProjectOverviewTab({
       {saveError && <Callout tone="warning" role="alert">{saveError}</Callout>}
 
       <section className="grid gap-4 rounded-panel border border-divider bg-surface p-5 shadow-(--shadow-card)">
-        <div className="flex items-center gap-3">
+        {canEdit ? <div className="flex items-center gap-3">
           <IconPicker
             label={t("projectIconChange")}
             value={project.icon}
@@ -148,7 +152,12 @@ export function ProjectOverviewTab({
               className="border-transparent! bg-transparent! px-2! text-heading! font-semibold! shadow-none! hover:border-divider! focus:border-action! focus:bg-surface!"
             />
           </div>
-        </div>
+        </div> : (
+          <p className="flex min-w-0 items-center gap-2 px-2 text-heading font-semibold wrap-anywhere">
+            <ProjectIcon icon={project.icon} />
+            <span className="min-w-0">{project.name}</span>
+          </p>
+        )}
 
         <div className="grid gap-2 border-t border-divider/70 pt-4">
           <div className="flex items-center justify-between gap-2">
@@ -157,7 +166,11 @@ export function ProjectOverviewTab({
             {saveState === "saved" && <span role="status" className="text-caption text-muted">{t("saved")}</span>}
           </div>
 
-          {!editingDescription && project.description ? (
+          {!canEdit ? (
+            <p className={`px-2 py-1.5 text-[14px] leading-relaxed whitespace-pre-wrap wrap-anywhere ${project.description ? "text-ink" : "text-muted"}`}>
+              {project.description || t("projectOverviewNoDescription")}
+            </p>
+          ) : !editingDescription && project.description ? (
             <button
               type="button"
               onClick={() => setEditingDescription(true)}

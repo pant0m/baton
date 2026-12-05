@@ -1,4 +1,6 @@
-import type { Member, Project, ProjectFolder, ProjectListItem, ProjectMember, WorkspaceRole } from "@baton/core";
+import {
+  isWorkspaceGuest, type Member, type Project, type ProjectFolder, type ProjectListItem, type ProjectMember, type WorkspaceRole,
+} from "@baton/core";
 import { t } from "../i18n";
 import { projectLeadLabel, projectPriorityLabel, projectStatusLabel } from "./project-display";
 
@@ -226,6 +228,8 @@ export function canChangeProjectLead(
   userId: string,
 ): boolean {
   if (role === "owner" || role === "admin") return true;
+  // A guest may have led or created the project as a member before; that grants nothing now.
+  if (isWorkspaceGuest(role)) return false;
   if (project.lead?.type === "member" && project.lead.id === userId) return true;
   if (project.creator.type === "member" && project.creator.id === userId) return true;
   return false;
@@ -238,6 +242,7 @@ export function canArchiveProject(
   projectMembers?: readonly ProjectMember[],
 ): boolean {
   if (canChangeProjectLead(project, role, userId)) return true;
+  if (isWorkspaceGuest(role)) return false;
   return Boolean(projectMembers?.some(member => member.userId === userId && member.role === "lead"));
 }
 
@@ -247,7 +252,12 @@ export function canDeleteProject(
   userId: string,
 ): boolean {
   if (role === "owner" || role === "admin") return true;
-  return project.creator.type === "member" && project.creator.id === userId;
+  return canEditProject(role) && project.creator.type === "member" && project.creator.id === userId;
+}
+
+/** Guests read the projects opened to them; changing a project's details is for members. */
+export function canEditProject(role: WorkspaceRole): boolean {
+  return !isWorkspaceGuest(role);
 }
 
 export function canCreateProjectFolder(role: WorkspaceRole): boolean {
@@ -259,5 +269,5 @@ export function canManageProjectFolder(
   role: WorkspaceRole,
   userId: string,
 ): boolean {
-  return role === "owner" || role === "admin" || folder.createdBy === userId;
+  return role === "owner" || role === "admin" || (canEditProject(role) && folder.createdBy === userId);
 }

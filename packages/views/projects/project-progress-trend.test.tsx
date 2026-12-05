@@ -81,6 +81,7 @@ test("ProjectOverviewTab shows unavailable forecast note when completion rate la
       }}
       deleting={false}
       showStatsSummary
+      canEdit
       onUpdate={async () => {}}
     />,
     (path, method) => {
