@@ -99,6 +99,22 @@ func (h *Hub) Publish(workspaceID uuid.UUID, userID *uuid.UUID, frame []byte) {
 	}
 }
 
+// RestrictedUserIDs returns the users with a restricted connection to workspaceID.
+func (h *Hub) RestrictedUserIDs(workspaceID uuid.UUID) []uuid.UUID {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []uuid.UUID
+	for id, connections := range h.workspaces[workspaceID] {
+		for c := range connections {
+			if c.restricted {
+				out = append(out, id)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // PublishRestricted shares a workspace-wide frame with restricted connections only.
 func (h *Hub) PublishRestricted(workspaceID uuid.UUID, frame []byte) {
 	h.mu.Lock()

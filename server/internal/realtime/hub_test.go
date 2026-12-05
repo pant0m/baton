@@ -253,3 +253,21 @@ func TestRestrictedConnectionsGetTargetedAndRestrictedFramesOnly(t *testing.T) {
 		t.Fatalf("lifted frames = %q", got)
 	}
 }
+
+func TestRestrictedUserIDsListsUsersWithRestrictedConnections(t *testing.T) {
+	h := NewHub()
+	workspace, guest, member := uuid.New(), uuid.New(), uuid.New()
+	g, err := h.ReserveRestricted(workspace, guest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Release)
+	reserve(t, h, workspace, member)
+	if got := h.RestrictedUserIDs(workspace); len(got) != 1 || got[0] != guest {
+		t.Fatalf("restricted users = %v, want [%s]", got, guest)
+	}
+	g.SetRestricted(false)
+	if got := h.RestrictedUserIDs(workspace); len(got) != 0 {
+		t.Fatalf("restricted users after lift = %v", got)
+	}
+}

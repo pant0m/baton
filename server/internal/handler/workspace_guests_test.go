@@ -466,3 +466,34 @@ func TestGuestDownloadsDeliverablesOfTheirProjectsOnly(t *testing.T) {
 		t.Fatalf("owner download = %d", resp.StatusCode)
 	}
 }
+
+func TestGuestRealtimeCarriesOnlyTheirProjects(t *testing.T) {
+	f := newGuestFixture(t)
+	conn := openRealtime(t, f.guest)
+	collaborationFields(t, f.projectFixture, "PATCH", "/api/projects/"+f.hidden, `{"name":"Secret codename"}`, 200)
+	hidden, _ := f.create(t, fmt.Sprintf(`{"title":"Hidden launch","project_id":%q}`, f.hidden))
+	shared, _ := f.create(t, fmt.Sprintf(`{"title":"Shared fix","project_id":%q}`, f.shared))
+	var frames []string
+	sawShared := false
+	for !sawShared {
+		if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		_, frame, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatalf("read after %s: %v", frames, err)
+		}
+		frames = append(frames, string(frame))
+		sawShared = strings.Contains(string(frame), `"type":"activity:created"`) && strings.Contains(string(frame), strings.TrimPrefix(shared, "/"))
+	}
+	for _, frame := range frames {
+		for _, leak := range []string{"Secret codename", "Hidden launch", strings.TrimPrefix(hidden, "/")} {
+			if strings.Contains(frame, leak) {
+				t.Errorf("guest frame leaks %q: %s", leak, frame)
+			}
+		}
+	}
+	if !strings.Contains(strings.Join(frames, "\n"), `{"type":"project:updated","workspace_id":"`+f.ws.String()) {
+		t.Errorf("guest missed the project refresh hint: %s", frames)
+	}
+}

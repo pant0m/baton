@@ -303,7 +303,50 @@ func (p realtimePublisher) publishToGuests(event service.Event, wire realtime.Ev
 		p.logger.Error("encode guest realtime event", "type", event.Type, "error", err)
 		return
 	}
-	p.hub.PublishRestricted(wire.WorkspaceID, frame)
+	issueID, scoped := guestEventIssue(event)
+	if !scoped {
+		p.hub.PublishRestricted(wire.WorkspaceID, frame)
+		return
+	}
+	// An event about one issue reaches only the guests who may read it.
+	guests := p.hub.RestrictedUserIDs(wire.WorkspaceID)
+	if len(guests) == 0 || p.issues == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	readers, err := p.issues.ConnectedReaders(ctx, wire.WorkspaceID, issueID, guests)
+	if err != nil {
+		p.logger.Error("resolve realtime guest readers", "type", event.Type, "error", err)
+		return
+	}
+	for _, reader := range readers {
+		p.hub.Publish(wire.WorkspaceID, &reader, frame)
+	}
+}
+
+// guestEventIssue returns the issue a guest-visible event is about, if any.
+func guestEventIssue(event service.Event) (uuid.UUID, bool) {
+	switch value := event.Value.(type) {
+	case service.CommentDeletion:
+		return value.IssueID, true
+	case service.CommentReactionChanged:
+		return value.IssueID, true
+	case service.IssueSubscriberChanged:
+		return value.IssueID, true
+	case service.IssueDeliverableChanged:
+		return value.IssueID, true
+	case service.RunChanged:
+		if value.IssueID != nil {
+			return *value.IssueID, true
+		}
+	case uuid.UUID:
+		switch event.Type {
+		case service.EventActivityCreated, service.EventIssueAttachmentsChanged, service.EventIssuePRChanged:
+			return value, true
+		}
+	}
+	return uuid.Nil, false
 }
 
 // guestRealtimeWire returns the frame a guest connection gets for a
