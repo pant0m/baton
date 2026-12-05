@@ -1057,6 +1057,10 @@ func shouldEvaluateAutopilotEvent(ctx context.Context, actor Actor) bool {
 	if _, fromRun := RunPrincipalFrom(ctx); fromRun {
 		return false
 	}
+	// A guest's changes never set agents to work, automated or not.
+	if actorIsGuest(ctx, actor) {
+		return false
+	}
 	return actor.Type == ActorMember && actor.ID != uuid.Nil
 }
 
