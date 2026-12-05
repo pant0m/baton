@@ -123,31 +123,48 @@ func readableChatAttachment(ctx context.Context, q *db.Queries, userID, id uuid.
 	return q.GetChatDownloadableAttachment(ctx, params)
 }
 
-// The source rows stay locked until the issue gets its own attachment IDs.
-func lockIssueChatAttachments(ctx context.Context, q *db.Queries, ws uuid.UUID, actor Actor, in IssueInput) ([]uuid.UUID, error) {
-	ids := in.ChatAttachmentIDs
+// lockNewIssueAttachments locks, in one ID-ordered statement, the chat
+// attachments a new issue copies and the uploads its description binds once
+// the issue exists, and returns the chat attachment IDs. The rows stay locked
+// until the issue gets its own attachments.
+func lockNewIssueAttachments(ctx context.Context, q *db.Queries, ws uuid.UUID, actor Actor, in IssueInput) ([]uuid.UUID, error) {
+	chatIDs := in.ChatAttachmentIDs
 	if source := in.ChatSource; source != nil {
 		rows, err := chatMessageAttachments(ctx, q, ws, source.ChatID, []uuid.UUID{source.MessageID})
 		if err != nil {
 			return nil, err
 		}
-		ids = attachmentIDs(rows)
+		chatIDs = attachmentIDs(rows)
 	}
+	if len(chatIDs) > descriptionAttachmentLimit {
+		return nil, AttachmentIDsError("attachment_ids")
+	}
+	if len(chatIDs)+len(in.DescriptionAttachmentIDs) > descriptionAttachmentLimit {
+		return nil, AttachmentIDsError("description_attachment_ids")
+	}
+	ids := append(slices.Clone(chatIDs), in.DescriptionAttachmentIDs...)
 	if len(ids) == 0 {
 		return nil, nil
-	}
-	if len(ids) > descriptionAttachmentLimit {
-		return nil, AttachmentIDsError("attachment_ids")
 	}
 	rows, err := lockAttachments(ctx, q, ws, ids, pgtype.UUID{})
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) != len(ids) {
-		return nil, AttachmentIDsError("attachment_ids")
-	}
+	locked := make(map[uuid.UUID]db.Attachment, len(rows))
 	for _, row := range rows {
-		if !row.ChatMessageID.Valid {
+		locked[row.ID] = row
+	}
+	for i, id := range ids {
+		row, found := locked[id]
+		// Removing the row rejects a repeated ID.
+		delete(locked, id)
+		if i >= len(chatIDs) {
+			if !found || row.IssueID.Valid || row.ChatID.Valid || row.Size == 0 || row.UploaderType != actor.Type || row.UploaderID != actor.ID {
+				return nil, AttachmentIDsError("description_attachment_ids")
+			}
+			continue
+		}
+		if !found || !row.ChatMessageID.Valid {
 			return nil, AttachmentIDsError("attachment_ids")
 		}
 		if _, err := readableChatAttachment(ctx, q, actor.ID, row.ID); err != nil {
@@ -157,7 +174,7 @@ func lockIssueChatAttachments(ctx context.Context, q *db.Queries, ws uuid.UUID, 
 			return nil, fmt.Errorf("authorize chat attachment for issue: %w", err)
 		}
 	}
-	return ids, nil
+	return chatIDs, nil
 }
 
 func attachmentSnapshots(rows []db.Attachment) []protocol.AttachmentSnapshot {

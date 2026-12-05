@@ -261,9 +261,6 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 	if len(in.DependsOn) > maxIssueDependencies {
 		return Issue{}, ErrValidation{Field: "depends_on", Message: "an issue can wait on at most 50 issues"}
 	}
-	if in.DescriptionAttachmentIDs != nil {
-		return Issue{}, ErrValidation{Field: "description_attachment_ids", Message: "description attachments require an existing issue"}
-	}
 	if in.Title == nil {
 		return Issue{}, ErrValidation{Field: "title", Message: "title is required"}
 	}
@@ -404,7 +401,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 				return err
 			}
 		}
-		attachmentIDs, err := lockIssueChatAttachments(ctx, q, wsID, actor, in)
+		attachmentIDs, err := lockNewIssueAttachments(ctx, q, wsID, actor, in)
 		if err != nil {
 			return err
 		}
@@ -436,6 +433,18 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			})
 			if err != nil {
 				return fmt.Errorf("copy chat attachments to issue: %w", err)
+			}
+		}
+		if len(in.DescriptionAttachmentIDs) > 0 {
+			// lockNewIssueAttachments holds these rows.
+			if err := q.BindAttachments(ctx, db.BindAttachmentsParams{
+				WorkspaceID: wsID, IssueID: pgconv.UUID(created.ID), Ids: in.DescriptionAttachmentIDs,
+				BoundAt: pgconv.Timestamptz(created.CreatedAt),
+			}); err != nil {
+				return fmt.Errorf("bind new issue description attachments: %w", err)
+			}
+			if attachments, err = listIssueAttachments(ctx, q, created, true); err != nil {
+				return err
 			}
 		}
 		if in.SetLabels {

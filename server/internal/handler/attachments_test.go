@@ -448,13 +448,14 @@ func TestCannotBindSomeoneElsesOrOtherWorkspaceOrAlreadyBound(t *testing.T) {
 	valid := uploadAttachment(t, f.projectFixture, "own.txt", []byte("mine"))
 	cases := [][]string{{uuid.NewString()}, {foreignID}, {otherUploader}, {bound}, {valid, valid}, {"invalid-uuid"}}
 	for _, target := range []struct {
-		field, method, suffix, prefix string
-		limit                         int
+		field, method, path, prefix string
+		limit                       int
 	}{
-		{"attachment_ids", "POST", "/comments", `"body":"Rejected",`, 20},
-		{"description_attachment_ids", "PATCH", "", `"title":"Rejected","revision":1,`, 50},
+		{"attachment_ids", "POST", path + "/comments", `"body":"Rejected",`, 20},
+		{"description_attachment_ids", "PATCH", path, `"title":"Rejected","revision":1,`, 50},
+		{"description_attachment_ids", "POST", "", `"title":"Rejected",`, 50},
 	} {
-		t.Run(target.field, func(t *testing.T) {
+		t.Run(target.method+" "+target.field, func(t *testing.T) {
 			tooMany := make([]string, target.limit+1)
 			for i := range tooMany {
 				tooMany[i] = uuid.NewString()
@@ -465,7 +466,7 @@ func TestCannotBindSomeoneElsesOrOtherWorkspaceOrAlreadyBound(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				resp, body := f.request(t, target.method, path+target.suffix, fmt.Sprintf(`{%s"%s":%s}`, target.prefix, target.field, data))
+				resp, body := f.request(t, target.method, target.path, fmt.Sprintf(`{%s"%s":%s}`, target.prefix, target.field, data))
 				code := "validation"
 				if target.method == "POST" {
 					code = "validation"
@@ -487,6 +488,10 @@ func TestCannotBindSomeoneElsesOrOtherWorkspaceOrAlreadyBound(t *testing.T) {
 		t.Fatalf("comments after failed binding = %v", comments)
 	}
 	f.createComment(t, path+"/comments", `{"body":"Comment without attachments","attachment_ids":null}`)
+	_, created := f.create(t, fmt.Sprintf(`{"title":"With file","description_attachment_ids":[%q]}`, valid))
+	issueField(t, created, "revision", "1")
+	checkAttachmentIDs(t, created["attachments"], valid)
+	checkAttachmentIDs(t, f.write(t, "GET", "/"+fieldID(t, created["id"]), "", 200)["attachments"], valid)
 }
 
 func TestBindFailsWhenCommentWasDeleted(t *testing.T) {

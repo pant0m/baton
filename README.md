@@ -430,6 +430,8 @@ During automated runs, `baton daemon` injects a single-run `BATON_RUN_TOKEN`, `B
 
 With `BATON_RUN_TOKEN`, those commands and `baton doc create`, `update`, and `edit` exit with code 2 when a Markdown link or image points at the runtime's own files: a `file:` URL, a drive or `~/` path, an absolute path under a local directory such as `/Users/`, `/home/`, or `/tmp/` or inside the working directory, or the path of a file that exists. The error names each target and how to upload it. Links the edited text already had are not checked. Personal tokens are not checked. The upload endpoint accepts member credentials only for now, so an upload with a run token returns 403.
 
+`POST /api/issues` takes `description_attachment_ids` as well: unbound files the creator uploaded become the new issue's description attachments in the same request.
+
 The matching MCP tools are `baton_update_issue`, `baton_add_comment`, `baton_react_issue`, `baton_issue_property_list` (with an optional `issue` to include its values), `baton_issue_property_set` (typed `value`, or `clear`), `baton_manage_issue_subscriber`, `baton_list_issue_runs` (with optional `include_descendants`), `baton_get_issue_usage`, `baton_create_agent`, `baton_list_runtimes`, `baton_list_runtime_models`, and `baton_autopilot_*` (with `execution_mode`: `create_issue` or `run_only`). A Chief of Staff run may change issue titles and descriptions across its workspace. Other issue runs may change the title and description of their own issue. Agent creation, autopilot management, and model discovery use the existing workspace administrator permission, including Chief of Staff runs initiated by an administrator.
 
 ### Stable Exit-Code Taxonomy (`server/internal/cli/exit.go`)
