@@ -3,8 +3,8 @@ import {
   parseWorkspaceCodeSettingsResponse, updateWorkspaceCodeSettingsBody, WorkspaceRepositoryListSchema,
 } from "../../code-settings/schema";
 import {
-  AcceptInviteResponseSchema, CreateWorkspaceInviteResponseSchema, MemberEnvelopeSchema, MemberListSchema,
-  PublicInviteEnvelopeSchema, WorkspaceInviteListSchema,
+  AcceptInviteResponseSchema, CreateWorkspaceInviteResponseSchema, GuestProjectsSchema, MemberEnvelopeSchema,
+  MemberListSchema, PublicInviteEnvelopeSchema, WorkspaceInviteListSchema,
 } from "../../members/schema";
 import {
   MessagingChannelListSchema, parseMessagingChannelResponse, parseWeixinQRSessionResponse,
@@ -279,6 +279,20 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
     removeMember(userId, scope = {}) {
       return request(() => `/api/members/${encodeURIComponent(userId)}`, { ...scope, method: "DELETE" });
     },
+    getGuestProjects(userId, scope = {}) {
+      return request(
+        () => `/api/members/${encodeURIComponent(userId)}/projects`,
+        scope,
+        (data) => GuestProjectsSchema.parse(data),
+      );
+    },
+    setGuestProjects(userId, projectIds, scope = {}) {
+      return request(
+        () => `/api/members/${encodeURIComponent(userId)}/projects`,
+        { ...scope, method: "PUT", body: { project_ids: [...projectIds] } },
+        (data) => GuestProjectsSchema.parse(data),
+      );
+    },
     listWorkspaceInvites(scope = {}) {
       return request("/api/workspace/invites", scope, (data, headers) => ({
         ...WorkspaceInviteListSchema.parse(data),
@@ -296,6 +310,7 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
             role: input.role,
             ...(input.expiresInDays !== undefined ? { expires_in_days: input.expiresInDays } : {}),
             ...(input.maxUses !== undefined ? { max_uses: input.maxUses } : {}),
+            ...(input.projectIds?.length ? { project_ids: [...input.projectIds] } : {}),
           },
         },
         (data) => CreateWorkspaceInviteResponseSchema.parse(data),

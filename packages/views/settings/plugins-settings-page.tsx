@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  canAdministerWorkspace,
   pluginCatalogQueryOptions,
   pluginsQueryOptions,
   useCreatePluginMutation,
@@ -82,7 +83,7 @@ function isValidHttpsUrl(raw: string): boolean {
 export function PluginsSettingsPage() {
   const api = useApi();
   const workspace = useWorkspace();
-  const canManage = workspace.role !== "member";
+  const canManage = canAdministerWorkspace(workspace.role);
 
   const pluginsQuery = useQuery(pluginsQueryOptions(api, workspace.id));
   const catalogQuery = useQuery(pluginCatalogQueryOptions(api, workspace.id));

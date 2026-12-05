@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  canAdministerWorkspace,
   decodeActorKey,
   encodeActorKey,
   quickActionsQueryOptions,
@@ -110,7 +111,7 @@ export function QuickActionsSettingsPage() {
   const api = useApi();
   const workspace = useWorkspace();
   const { me } = useAuth();
-  const canManageWorkspace = workspace.role !== "member";
+  const canManageWorkspace = canAdministerWorkspace(workspace.role);
 
   const actionsQuery = useQuery(quickActionsQueryOptions(api, workspace.id));
   const statusesQuery = useQuery(statusesQueryOptions(api, workspace.id));

@@ -27,7 +27,8 @@ export const UserSchema = z.object({
 }));
 
 export const WorkspaceRoleSchema = z.string().transform(
-  (role): "owner" | "admin" | "member" => (role === "owner" || role === "admin" ? role : "member"),
+  (role): "owner" | "admin" | "member" | "guest" =>
+    role === "owner" || role === "admin" || role === "guest" ? role : "member",
 );
 
 export const WorkspaceSchema = z.object({

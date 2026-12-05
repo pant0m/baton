@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  canAdministerWorkspace,
   paths,
   useArchiveChat,
   useDeleteChat,
@@ -121,7 +122,7 @@ export function ChatDetailPage({ id }: { id: string }) {
       isChiefOfStaff={agent?.isChiefOfStaff} badge={headerDotTone ? <StatusDot tone={headerDotTone} /> : undefined} />
     <span className="truncate text-control font-medium">{agentLabel}</span>
   </>;
-  const canManageChat = !chat.docThreadId && (chat.ownerUserId === me.user.id || workspace.role !== "member");
+  const canManageChat = !chat.docThreadId && (chat.ownerUserId === me.user.id || canAdministerWorkspace(workspace.role));
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">

@@ -8,7 +8,7 @@ import { Fragment, lazy, Suspense, useEffect, useId, useRef, useState, type Reac
 import { agentName, useWorkspaceSquads } from "../shared/actor-options";
 import { findById } from "../shared/actor-directory";
 import { formatCalendarDate, t } from "../i18n";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { projectPriorityLabel } from "../projects/project-display";
@@ -191,6 +191,8 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
   const localTray = useAnnotationTrayState();
   const annotationTray = parentTray ?? localTray;
   const [inspectedRun, setInspectedRun] = useState<Run | null>(null);
+  // Run logs show the machine an agent works on, so guests see the run's status only.
+  const guest = useIsGuest();
   const [subtaskComment, setSubtaskComment] = useState<Comment | null>(null);
   const [showAllTrailingActivities, setShowAllTrailingActivities] = useState(false);
   const [highlightedCommentId, setHighlightedCommentId] = useState<string | null>(() => readCommentHash());
@@ -332,16 +334,18 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
               <RunDuration key={run.id} {...run} />
             </span>
           )}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="min-h-7 gap-1 px-2 py-0.5 text-caption"
-            onClick={() => setInspectedRun(run)}
-          >
-            <span aria-hidden="true" className="font-mono text-dense">&gt;_</span>
-            <span>{t("runFullLog")}</span>
-          </Button>
-          <RunLogsLink slug={slug} id={run.id} />
+          {!guest && <>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="min-h-7 gap-1 px-2 py-0.5 text-caption"
+              onClick={() => setInspectedRun(run)}
+            >
+              <span aria-hidden="true" className="font-mono text-dense">&gt;_</span>
+              <span>{t("runFullLog")}</span>
+            </Button>
+            <RunLogsLink slug={slug} id={run.id} />
+          </>}
           {isActiveRun(run.status) && <RunStopButton run={run} />}
           {run.id === retryableRunId && <RunRetryButton run={run} />}
         </div>

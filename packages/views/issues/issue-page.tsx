@@ -16,7 +16,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { useAgentWorkload } from "../shared/agent-workload";
 import { errorMessage } from "../shared/error-message";
@@ -52,6 +52,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
 }) {
   const api = useApi();
   const { id, slug } = useWorkspace();
+  const guest = useIsGuest();
   const cache = useQueryClient();
   const rootRef = useRef<HTMLDivElement>(null);
   const view = useOptionalIssueView(id);
@@ -316,12 +317,12 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
               {...references}
             />
             <div className="grid divide-y divide-divider border-y border-divider">
-              <RememberedIssueSection name="summon" label={t("summonSectionHeading")}>
+              {!guest && <RememberedIssueSection name="summon" label={t("summonSectionHeading")}>
                 <IssueSummonSection issue={issue} members={references.members} membersTruncated={references.membersTruncated} agents={agents} />
-              </RememberedIssueSection>
-              <RememberedIssueSection name="handoff" label={t("handoffSwimlaneHeading")}>
+              </RememberedIssueSection>}
+              {!guest && <RememberedIssueSection name="handoff" label={t("handoffSwimlaneHeading")}>
                 <IssueHandoffSection issue={issue} {...references} />
-              </RememberedIssueSection>
+              </RememberedIssueSection>}
               <RememberedIssueSection name="deliverables" label={t("deliverablesHeading")}>
                 <IssueDeliverablesSection issue={issue} apiBase={apiBase} members={references.members} membersTruncated={references.membersTruncated} agents={agents} />
               </RememberedIssueSection>

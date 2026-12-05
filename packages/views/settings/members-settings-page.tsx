@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  canAdministerWorkspace,
   membersQueryOptions,
   paths,
   useCreateWorkspaceInviteMutation,
@@ -41,7 +42,8 @@ import { useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorDescriber, validationField } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
-import { RoleBadge, SettingsCard } from "./settings-controls";
+import { GuestInviteProjectsField, GuestProjectsCell } from "../shared/guest-access";
+import { RoleBadge, roleLabel, SettingsCard } from "./settings-controls";
 
 const memberErrorMessage = errorDescriber({
   last_owner: "errorLastOwner",
@@ -59,6 +61,7 @@ interface Phase5CreateWorkspaceInviteInput {
   role: Exclude<WorkspaceRole, "owner">;
   expiresInDays?: number;
   maxUses?: number;
+  projectIds?: readonly string[];
 }
 
 function getInviteMaxUses(invite: WorkspaceInvite): number | null {
@@ -88,7 +91,7 @@ export function MembersSettingsPage() {
   const { me } = useAuth();
   const { replace } = useNavigation();
   const workspace = useWorkspace();
-  const canManage = workspace.role !== "member";
+  const canManage = canAdministerWorkspace(workspace.role);
   const isOwner = workspace.role === "owner";
 
   const membersQuery = useQuery(membersQueryOptions(api, workspace.id));
@@ -135,8 +138,10 @@ export function MembersSettingsPage() {
 
   const showActionsColumn = canManage || members.some(canLeaveWorkspace);
 
-  function roleOptionsFor(): readonly WorkspaceRole[] {
-    return isOwner ? ["owner", "admin", "member"] : ["admin", "member"];
+  function roleOptionsFor(target: Member): readonly WorkspaceRole[] {
+    const roles: readonly WorkspaceRole[] = isOwner ? ["owner", "admin", "member"] : ["admin", "member"];
+    // A guest can be promoted; a member cannot become a guest.
+    return target.role === "guest" ? ["guest", ...roles] : roles;
   }
 
   async function handleRoleChange(member: Member, nextRole: WorkspaceRole) {
@@ -204,14 +209,19 @@ export function MembersSettingsPage() {
                             void handleRoleChange(member, event.currentTarget.value as WorkspaceRole);
                           }}
                         >
-                          {roleOptionsFor().map(role => (
+                          {roleOptionsFor(member).map(role => (
                             <option key={role} value={role}>
-                              {t(role === "owner" ? "roleOwner" : role === "admin" ? "roleAdmin" : "roleMember")}
+                              {roleLabel(role)}
                             </option>
                           ))}
                         </Select>
                       ) : (
                         <RoleBadge role={member.role} />
+                      )}
+                      {member.role === "guest" && (
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <GuestProjectsCell workspaceId={workspace.id} member={member} canManage={canManage} />
+                        </div>
                       )}
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-caption tabular-nums text-muted">
@@ -389,7 +399,8 @@ function InviteMemberDialog({ workspaceId, onCreated, onClose }: {
   const createInvite = useCreateWorkspaceInviteMutation(api, workspaceId);
   const [mode, setMode] = useState<"email" | "link">("email");
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<"member" | "admin">("member");
+  const [role, setRole] = useState<"member" | "admin" | "guest">("member");
+  const [projectIds, setProjectIds] = useState<readonly string[]>([]);
   const [maxUses, setMaxUses] = useState<number>(10);
   const [expiresInDays, setExpiresInDays] = useState<number>(7);
   const [created, setCreated] = useState<CreateWorkspaceInviteResponse>();
@@ -399,13 +410,18 @@ function InviteMemberDialog({ workspaceId, onCreated, onClose }: {
     event.preventDefault();
     if (createInvite.isPending) return;
     setError(undefined);
+    if (role === "guest" && projectIds.length === 0) {
+      setError({ message: t("guestProjectsRequired"), field: "project_ids" });
+      return;
+    }
+    const guestProjects = role === "guest" ? { projectIds } : {};
     try {
       const submitInvite = createInvite.mutateAsync as (
         input: Phase5CreateWorkspaceInviteInput,
       ) => Promise<CreateWorkspaceInviteResponse>;
       const result = mode === "link"
-        ? await submitInvite({ role, maxUses, expiresInDays })
-        : await createInvite.mutateAsync({ email: email.trim() || undefined, role });
+        ? await submitInvite({ role, maxUses, expiresInDays, ...guestProjects })
+        : await createInvite.mutateAsync({ email: email.trim() || undefined, role, ...guestProjects });
       setCreated(result);
       onCreated(result);
     } catch (cause) {
@@ -448,7 +464,7 @@ function InviteMemberDialog({ workspaceId, onCreated, onClose }: {
         </div>
       ) : (
         <form className="grid gap-4" onSubmit={event => { void submit(event); }}>
-          {error && error.field !== "email" && error.field !== "role" && (
+          {error && error.field !== "email" && error.field !== "role" && error.field !== "project_ids" && (
             <Callout tone="warning" role="alert">{error.message}</Callout>
           )}
           <div className="grid gap-1.5">
@@ -492,15 +508,24 @@ function InviteMemberDialog({ workspaceId, onCreated, onClose }: {
                 disabled={createInvite.isPending}
                 value={role}
                 onChange={event => {
-                  setRole(event.currentTarget.value as "member" | "admin");
+                  setRole(event.currentTarget.value as "member" | "admin" | "guest");
                   setError(undefined);
                 }}
               >
                 <option value="member">{t("roleMember")}</option>
                 <option value="admin">{t("roleAdmin")}</option>
+                <option value="guest">{t("roleGuest")}</option>
               </Select>
             )}
           </Field>
+          {role === "guest" && (
+            <GuestInviteProjectsField workspaceId={workspaceId} selected={projectIds} disabled={createInvite.isPending}
+              error={error?.field === "project_ids" ? error.message : undefined}
+              onChange={next => {
+                setProjectIds(next);
+                setError(undefined);
+              }} />
+          )}
           {mode === "link" && (
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label={t("inviteMaxUsesLabel")}>

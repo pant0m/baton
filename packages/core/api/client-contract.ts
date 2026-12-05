@@ -1,6 +1,7 @@
 /** The API client contract. Type-only, so endpoint modules can type against it without importing the factory. */
 import type {
-  CreateWorkspaceInviteInput, CreateWorkspaceInviteResponse, Member, MemberList, PublicInvite, WorkspaceInviteList,
+  CreateWorkspaceInviteInput, CreateWorkspaceInviteResponse, GuestProjects, Member, MemberList, PublicInvite,
+  WorkspaceInviteList,
 } from "../members/schema";
 import type { IssueDependencies } from "../issues/dependencies-schema";
 import type { CollabTicket } from "./collab-ticket";
@@ -178,6 +179,8 @@ export interface ApiClient {
   listMembers(scope?: RequestScope): Promise<MemberList>;
   updateMemberRole(userId: string, role: WorkspaceRole, scope?: WriteScope): Promise<Member>;
   removeMember(userId: string, scope?: WriteScope): Promise<void>;
+  getGuestProjects(userId: string, scope?: RequestScope): Promise<GuestProjects>;
+  setGuestProjects(userId: string, projectIds: readonly string[], scope?: WriteScope): Promise<GuestProjects>;
   listWorkspaceInvites(scope?: RequestScope): Promise<WorkspaceInviteList>;
   createWorkspaceInvite(input: CreateWorkspaceInviteInput, scope?: WriteScope): Promise<CreateWorkspaceInviteResponse>;
   revokeWorkspaceInvite(id: string, scope?: WriteScope): Promise<void>;

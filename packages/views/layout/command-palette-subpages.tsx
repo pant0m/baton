@@ -15,7 +15,7 @@ import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useTheme } from "../platform/theme-provider";
 import { useWorkspace } from "../platform/workspace-guard";
-import { isSquadSelectable, useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
+import { isSquadSelectable, useAssignable, useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { statusKeyLabel, statusLabel } from "../shared/status-label";
 import { scoreText } from "./command-palette-matching";
@@ -129,6 +129,8 @@ export function useSubpageOptions({
   });
   const agentsQuery = useWorkspaceAgents(page === "issue-assignee" || page === "issue-quick-action");
   const squadsQuery = useWorkspaceSquads(page === "issue-assignee" || page === "issue-quick-action");
+  const assignableAgents = useAssignable(agentsQuery.data?.agents);
+  const assignableSquads = useAssignable(squadsQuery.data?.squads);
   const labelsQuery = useQuery({
     ...labelsQueryOptions(api, workspace.id),
     enabled: page === "issue-labels",
@@ -226,8 +228,8 @@ export function useSubpageOptions({
 
   if (page === "issue-assignee" && issue) {
     const members: readonly Member[] = membersQuery.data?.members ?? [];
-    const activeAgents = (agentsQuery.data?.agents ?? []).filter(agent => agent.archivedAt === null);
-    const activeSquads = (squadsQuery.data?.squads ?? []).filter(squad => isSquadSelectable(squad, agentsQuery.data?.agents));
+    const activeAgents = (assignableAgents ?? []).filter(agent => agent.archivedAt === null);
+    const activeSquads = (assignableSquads ?? []).filter(squad => isSquadSelectable(squad, agentsQuery.data?.agents));
     const items: SubpageOption[] = [
       {
         id: "sub-assignee-none",

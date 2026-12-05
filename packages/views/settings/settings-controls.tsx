@@ -23,11 +23,15 @@ export const sortLabels: SortableListLabels = {
   canceled: name => t("sortCanceled", { name }),
 };
 
-const roleCopy = { owner: "roleOwner", admin: "roleAdmin", member: "roleMember" } as const;
-const roleTones: Record<WorkspaceRole, BadgeTone> = { owner: "info", admin: "success", member: "neutral" };
+const roleCopy = { owner: "roleOwner", admin: "roleAdmin", member: "roleMember", guest: "roleGuest" } as const;
+const roleTones: Record<WorkspaceRole, BadgeTone> = { owner: "info", admin: "success", member: "neutral", guest: "accent" };
+
+export function roleLabel(role: WorkspaceRole): string {
+  return t(roleCopy[role]);
+}
 
 export function RoleBadge({ role }: { role: WorkspaceRole }) {
-  return <Badge tone={roleTones[role]}>{t(roleCopy[role])}</Badge>;
+  return <Badge tone={roleTones[role]}>{roleLabel(role)}</Badge>;
 }
 
 export function SettingsCard({ title, description, children, footer }: {

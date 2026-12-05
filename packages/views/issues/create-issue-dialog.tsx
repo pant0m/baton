@@ -7,12 +7,12 @@ import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, I
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { LoadFeedback } from "../shared/load-feedback";
-import { ActorOptions, isSquadSelectable, useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
+import { ActorOptions, isSquadSelectable, useAssignable, useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { RecentAssigneeChips } from "../shared/recent-assignee-chips";
 import { useAgentWorkload } from "../shared/agent-workload";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { LabelPicker } from "../labels/label-picker";
 import { useWorkspaceLabels } from "../labels/use-labels";
 import { useApi } from "../platform/api-context";
@@ -47,11 +47,15 @@ export function CreateIssueDialog({
 }) {
   const api = useApi();
   const workspace = useWorkspace();
+  const guest = useIsGuest();
   const create = useCreateIssueMutation(api, workspace.id, chatDraft);
   const fields = chatDraft?.fields;
   const attachmentNames = chatDraft?.attachmentNames?.join("、");
   const [title, setTitle] = useState(fields?.title ?? chatDraft?.title ?? initialTitle ?? "");
-  const [projectId, setProjectId] = useState(fields?.projectId ?? initialProjectId ?? defaultProjectId ?? "");
+  const [projectChoice, setProjectId] = useState(fields?.projectId ?? initialProjectId ?? defaultProjectId ?? "");
+  const openProjects = projects.filter(item => !item.archivedAt);
+  // A guest's issues belong to one of their projects, so the first one is the default.
+  const projectId = projectChoice || (guest ? openProjects[0]?.id ?? "" : "");
   const [statusKey, setStatusKey] = useState(fields?.statusKey ?? initialStatusKey ?? "");
   const [priority, setPriority] = useState<CreateIssueInput["priority"]>(fields?.priority ?? initialPriority);
   const issueTypesQuery = useWorkspaceIssueTypes();
@@ -59,11 +63,12 @@ export function CreateIssueDialog({
   const [selectedTypeKey, setSelectedTypeKey] = useState("task");
   const agentQuery = useWorkspaceAgents();
   const squadQuery = useWorkspaceSquads();
-  const agents = agentQuery.data?.agents;
-  const squads = squadQuery.data?.squads;
+  const agents = useAssignable(agentQuery.data?.agents);
+  const squads = useAssignable(squadQuery.data?.squads);
   const workload = useAgentWorkload();
   const { recentPicks, recordPick } = useWorkspaceAssigneePicks();
-  const [assigneeValue, setAssigneeValue] = useState(() => fields?.assignee ?? actorKeyOf(initialAssignee ?? null));
+  // A guest leaves new issues unassigned unless they pick a person, so no type default hands it to an agent.
+  const [assigneeValue, setAssigneeValue] = useState(() => fields?.assignee ?? (actorKeyOf(initialAssignee ?? null) || (guest ? "none" : "")));
   const [assigneeTouched, setAssigneeTouched] = useState(() => Boolean(fields?.assignee || initialAssignee));
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
   const [customFieldErrors, setCustomFieldErrors] = useState<Record<string, string>>({});
@@ -149,7 +154,7 @@ export function CreateIssueDialog({
       setStatusKey("");
       chatDraft?.onEdit({ statusKey: "" });
     }
-    if (!assigneeTouched) {
+    if (!assigneeTouched && !guest) {
       const nextAssignee = nextType?.defaultAssignee ? actorKeyOf(nextType.defaultAssignee) : "";
       setAssigneeValue(nextAssignee);
       chatDraft?.onEdit({ assignee: nextAssignee });
@@ -241,7 +246,7 @@ export function CreateIssueDialog({
   }
 
   return <Dialog title={t("issueNew")} busy={busy || delegating} onClose={onClose}>
-    {!chatDraft && <SegmentedControl label={t("issueCreationMode")} mode="radiogroup" value={creationMode}
+    {!chatDraft && !guest && <SegmentedControl label={t("issueCreationMode")} mode="radiogroup" value={creationMode}
       className="mb-3 self-start" onChange={setCreationMode} options={[
         { value: "manual", label: t("issueCreateManually"), disabled: busy || delegating },
         { value: "agent", label: t("issueCreateWithAgent"), disabled: busy || delegating },
@@ -274,8 +279,8 @@ export function CreateIssueDialog({
             {initialProjectId
               ? <option value={initialProjectId}>{fixedProject?.name ?? t("loading")}</option>
               : <>
-                <option value="">{t("issueProjectUnset")}</option>
-                <option value="none">{t("issueCreateNoProject")}</option>
+                {!guest && <option value="">{t("issueProjectUnset")}</option>}
+                {!guest && <option value="none">{t("issueCreateNoProject")}</option>}
                 {defaultProjectId && !defaultProject?.archivedAt && !projects.some(item => item.id === defaultProjectId && !item.archivedAt) && (
                   <option value={defaultProjectId}>{defaultProject?.name ?? t("loading")}</option>
                 )}
@@ -301,7 +306,7 @@ export function CreateIssueDialog({
               setAssigneeValue(nextValue);
               chatDraft?.onEdit({assignee:nextValue});
             }}>
-              <option value="">{t("issueDefaultAssignee")}</option>
+              {!guest && <option value="">{t("issueDefaultAssignee")}</option>}
               <option value="none">{t("issueCreateNoAssignee")}</option>
               {unavailableAssignee && <option value={assigneeValue} disabled>{actorLabel(assignee ?? null, members, membersTruncated, agents, squads)}</option>}
               <ActorOptions members={members} agents={agents} squads={squads} workload={workload} recentPicks={recentPicks} />

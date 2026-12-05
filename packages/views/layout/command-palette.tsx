@@ -26,7 +26,7 @@ import { useDesktopBridge, usePublicServerUrl } from "../platform/desktop-bridge
 import { useNavigation } from "../platform/navigation";
 import { useOnboardingGuide } from "../platform/onboarding-guide";
 import { useTheme } from "../platform/theme-provider";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { getSettingsSections } from "../settings/settings-sections";
 import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
@@ -138,6 +138,9 @@ function BoltIcon() {
     </Icon>
   );
 }
+
+/** The pages a guest may open; the rest belong to members (chats, the workforce, dashboards and saved views). */
+const guestPageKeys: ReadonlySet<string> = new Set(["issues", "inbox", "myIssues", "projects", "docs"]);
 
 const basePageEntries: readonly PageEntry[] = [
   { key: "issues", get label() { return t("issues"); }, keywords: "issues tasks board", href: paths.issues, icon: ChecklistIcon },
@@ -296,6 +299,7 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
   const api = useApi();
   const { me } = useAuth();
   const workspace = useWorkspace();
+  const guest = useIsGuest();
   const { pathname, push } = useNavigation();
   const { reopen } = useOnboardingGuide();
   const { theme, setTheme } = useTheme();
@@ -305,11 +309,11 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
   const issueView = useOptionalIssueView(workspace.id);
 
   const pageEntries = useMemo<readonly PageEntry[]>(() => [
-    ...basePageEntries,
-    ...getSettingsSections(hasDesktop).map(({ key, labelKey, keywords, href, icon }) => ({
+    ...basePageEntries.filter(entry => !guest || guestPageKeys.has(entry.key)),
+    ...getSettingsSections(hasDesktop, guest).map(({ key, labelKey, keywords, href, icon }) => ({
       key, label: t(labelKey), keywords, href, icon,
     })),
-  ], [hasDesktop, language]);
+  ], [hasDesktop, guest, language]);
 
   const modal = useModalDialog({ onClose });
   const inputRef = useRef<HTMLInputElement>(null);
@@ -365,11 +369,11 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
 
   const statuses = useQuery({ ...statusesQueryOptions(api, workspace.id), retry: false });
   const projects = useQuery({ ...projectsQueryOptions(api, workspace.id), retry: false });
-  const skills = useQuery({ ...skillsQueryOptions(api, workspace.id), retry: false });
-  const agents = useWorkspaceAgents();
-  const squads = useWorkspaceSquads();
+  const skills = useQuery({ ...skillsQueryOptions(api, workspace.id), enabled: !guest, retry: false });
+  const agents = useWorkspaceAgents(!guest);
+  const squads = useWorkspaceSquads(!guest);
 
-  const needsPeopleLookup = !subpage && (scope === "people" || (scope === "all" && searchText.length > 0));
+  const needsPeopleLookup = !guest && !subpage && (scope === "people" || (scope === "all" && searchText.length > 0));
   const membersQuery = useQuery({
     ...membersQueryOptions(api, workspace.id),
     enabled: needsPeopleLookup,
@@ -377,12 +381,12 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
   });
   const viewsQuery = useQuery({
     ...savedIssueViewsQueryOptions(api, workspace.id),
-    enabled: !subpage && scope === "all" && searchText.length > 0,
+    enabled: !guest && !subpage && scope === "all" && searchText.length > 0,
     retry: false,
   });
   const autopilotsQuery = useQuery({
     ...autopilotsQueryOptions(api, workspace.id),
-    enabled: !subpage && scope === "all" && searchText.length > 0,
+    enabled: !guest && !subpage && scope === "all" && searchText.length > 0,
     retry: false,
   });
   const pinsQuery = useQuery({
@@ -493,10 +497,10 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
           id: "ctx-issue-project", group: "context", label: t("commandIssueMoveProject"),
           keywords: "project move", hasSubpage: true, run: enterSubpage("issue-project"),
         },
-        {
-          id: "ctx-issue-quick-action", group: "context", label: t("commandIssueRunQuickAction"),
+        ...(guest ? [] : [{
+          id: "ctx-issue-quick-action", group: "context" as const, label: t("commandIssueRunQuickAction"),
           keywords: "quick action prompt run", icon: BoltIcon, hasSubpage: true, run: enterSubpage("issue-quick-action"),
-        },
+        }]),
         {
           id: "ctx-issue-subscribe", group: "context",
           label: t(currentIssue.subscribed ? "commandIssueUnsubscribe" : "commandIssueSubscribe"),
@@ -598,13 +602,15 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
       createKeywords,
     );
     const newProjectHref = `${paths.projects(workspace.slug)}?new=1`;
-    pushActionIfMatched(
-      {
-        id: "create-project", group: "actions", label: t("projectCreate"), icon: PlusIcon,
-        href: newProjectHref, run: go(newProjectHref),
-      },
-      createProjectKeywords,
-    );
+    if (!guest) {
+      pushActionIfMatched(
+        {
+          id: "create-project", group: "actions", label: t("projectCreate"), icon: PlusIcon,
+          href: newProjectHref, run: go(newProjectHref),
+        },
+        createProjectKeywords,
+      );
+    }
     if (onOpenQuickChat) {
       pushActionIfMatched(
         {
@@ -626,17 +632,19 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
         markInboxKeywords,
       );
     }
-    pushActionIfMatched(
-      {
-        id: "open-guide", group: "actions", label: t("commandOpenGuide"), icon: ChecklistIcon,
-        run: () => {
-          reopen(workspace.id);
-          push(paths.issues(workspace.slug));
-          onClose();
+    if (!guest) {
+      pushActionIfMatched(
+        {
+          id: "open-guide", group: "actions", label: t("commandOpenGuide"), icon: ChecklistIcon,
+          run: () => {
+            reopen(workspace.id);
+            push(paths.issues(workspace.slug));
+            onClose();
+          },
         },
-      },
-      guideKeywords,
-    );
+        guideKeywords,
+      );
+    }
     pushActionIfMatched(
       {
         id: "create-workspace", group: "actions", label: t("commandCreateWorkspace"), icon: PlusIcon,
@@ -750,8 +758,8 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
     }
   }
 
-  // 6. Client-side workspace entities.
-  if (!subpage && (scope === "people" || (scope === "all" && terms.length > 0 && effectiveCategory === "all"))) {
+  // 6. Client-side workspace entities; members, agents and squads open member pages a guest cannot use.
+  if (!guest && !subpage && (scope === "people" || (scope === "all" && terms.length > 0 && effectiveCategory === "all"))) {
     const peopleQuery = searchText;
     const activeMembers = membersQuery.data?.members ?? [];
     const memberHits = activeMembers

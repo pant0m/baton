@@ -1,6 +1,7 @@
 import { ApiError, type Agent, type IssueDetail, type Member, type ProjectListItem, type ReviewDeliveryInput, type Squad, type Status } from "@baton/core";
 import { Menu, PlusIcon } from "@baton/ui";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
+import { useIsGuest } from "../platform/workspace-guard";
 import { t } from "../i18n";
 import { LabelDot } from "../labels/label-chip";
 import { useWorkspaceLabels } from "../labels/use-labels";
@@ -143,6 +144,8 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
     },
   }));
   const projectValue = projectPending ? selectedProject : issue.projectId ?? "";
+  // A guest's issues stay in their projects, and agents' tools stay with members.
+  const guest = useIsGuest();
   const assigneeHealth = issue.assignee?.type === "agent" ? workload.get(issue.assignee.id) : undefined;
   const hasHealth = assigneeHealth && (assigneeHealth.machineName || assigneeHealth.cliKind ||
     assigneeHealth.configuredModel || assigneeHealth.lastRunStatus);
@@ -176,7 +179,7 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
           display={projectValue ? projects.find(project => project.id === projectValue)?.name ?? t("issueUnknownProject") : t("issueNoProject")}
           disabled={!projectsReady || needsDelivery} loading={projectField.pending} error={needsDelivery ? undefined : projectField.error}
           initialOpen={requested === "project"} onDismiss={dismiss("project")}
-          options={[{ id: "", label: t("issueNoProject") }, ...projects.filter(project => !project.archivedAt || project.id === issue.projectId).map(project => ({ id: project.id, label: project.name }))]}
+          options={[...guest ? [] : [{ id: "", label: t("issueNoProject") }], ...projects.filter(project => !project.archivedAt || project.id === issue.projectId).map(project => ({ id: project.id, label: project.name }))]}
           onSelect={id => { if (id !== (issue.projectId ?? "")) changeProject(id); }} />}
         {show("labels") && <LabelsProperty issue={issue} save={save} initialOpen={requested === "labels"} onDismiss={dismiss("labels")} />}
         {(properties.dates.present || datesOpen) && <Suspense fallback={null}>
@@ -195,16 +198,16 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
         dismiss("project")?.(false);
       }}
       onConfirm={delivery => changeProject(selectedProject, delivery)} />}
-    <IssueWakeupsSection issue={issue} agents={agents} members={members} squads={squads} statuses={statuses} />
-    <Suspense fallback={<h3 className="border-t border-divider pt-3 text-control font-semibold text-muted">{t("runLogs")}</h3>}>
+    {!guest && <IssueWakeupsSection issue={issue} agents={agents} members={members} squads={squads} statuses={statuses} />}
+    {!guest && <Suspense fallback={<h3 className="border-t border-divider pt-3 text-control font-semibold text-muted">{t("runLogs")}</h3>}>
       <IssueRunList issueId={issue.id} issueIdentifier={issue.identifier} hasSubIssues={issue.subIssueCount > 0} agents={agents}>
         {hasHealth && <AgentDispatchHealthHint workload={assigneeHealth} showRunLink />}
       </IssueRunList>
-    </Suspense>
+    </Suspense>}
     <IssueRelations issue={issue} statuses={statuses} save={save} />
-    <IssueQuickActionsSection issue={issue} issueTypes={issueTypes} statuses={statuses} agents={agents} squads={squads} />
-    <Suspense fallback={null}><IssueEnvironmentsSection issueId={issue.id} projectId={issue.projectId} /></Suspense>
-    <IssuePeerAsksSection issueId={issue.id} agents={agents} />
+    {!guest && <IssueQuickActionsSection issue={issue} issueTypes={issueTypes} statuses={statuses} agents={agents} squads={squads} />}
+    {!guest && <Suspense fallback={null}><IssueEnvironmentsSection issueId={issue.id} projectId={issue.projectId} /></Suspense>}
+    {!guest && <IssuePeerAsksSection issueId={issue.id} agents={agents} />}
     <AttachmentList issueId={issue.id} apiBase={apiBase} />
     <footer className="grid gap-1 border-t border-divider pt-3 text-caption text-muted wrap-anywhere">
       <span>{issueCreationText(issue, membersReady ? members : undefined, membersTruncated, agents)}</span>

@@ -33,7 +33,7 @@ import {
 } from "../shared/shortcut-guard";
 import { Pins } from "./pins";
 import { useSidebar } from "./sidebar-provider";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 
 const QuickChatDrawer = lazy(() =>
   import("../chats/quick-chat-drawer").then(({ QuickChatDrawer }) => ({ default: QuickChatDrawer })),
@@ -79,6 +79,9 @@ const workNavItems: readonly NavItem[] = [
 const projectsNavItem: NavItem = {
   key: "projects", href: paths.projects, get label() { return t("projects"); }, icon: ProjectBoardIcon,
 };
+
+/** Chats and the workforce are members' tools; a guest keeps docs from this group. */
+const guestWorkspaceNavKeys: ReadonlySet<string> = new Set(["docs"]);
 
 const workspaceNavItems: readonly NavItem[] = [
   { key: "docs", href: paths.docs, get label() { return t("navDocs"); }, icon: DocsBookIcon },
@@ -153,11 +156,12 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
   const { me, logout } = useAuth();
   const api = useApi();
   const workspace = useWorkspace();
+  const guest = useIsGuest();
   const { push } = useNavigation();
   const { dismissed, reopen } = useOnboardingGuide();
   const [projectsExpanded, setProjectsExpanded] = useState(false);
   const settingsLink = useRef<HTMLAnchorElement>(null);
-  const reviews = useQuery(myReviewsQuery(api, workspace.id, me.user.id));
+  const reviews = useQuery({ ...myReviewsQuery(api, workspace.id, me.user.id), enabled: !guest });
   const inbox = useQuery(inboxQueryOptions(api, workspace.id, "inbox"));
   const projectsQuery = useQuery({ ...projectsQueryOptions(api, workspace.id), enabled: !collapsed && projectsExpanded });
   const inboxUnreadCount = inbox.data?.unreadCount ?? 0;
@@ -232,7 +236,7 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
                     <path d="m6 9 6 6 6-6" />
                   </Icon>
                 </button>
-                <button
+                {!guest && <button
                   type="button"
                   aria-label={t("navNewProject")}
                   title={t("navNewProject")}
@@ -243,12 +247,12 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
                   className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-surface-subtle hover:text-ink"
                 >
                   <PlusIcon />
-                </button>
+                </button>}
               </div>
               {projectsExpanded && <div className="grid gap-0.5 pl-2">
-                <NavigationLink href={paths.issuesPreset(workspace.slug, "unassigned_project")} variant="nav" match="exact">
+                {!guest && <NavigationLink href={paths.issuesPreset(workspace.slug, "unassigned_project")} variant="nav" match="exact">
                   <span className="truncate text-caption text-muted">{t("navNoProjectIssues")}</span>
-                </NavigationLink>
+                </NavigationLink>}
                 {sidebarProjects.map(proj => (
                   <NavigationLink key={proj.id} href={paths.project(workspace.slug, proj.id)} variant="nav" match="exact">
                     <span className="flex min-w-0 items-center gap-1.5 text-caption">
@@ -260,12 +264,12 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
               </div>}
             </>
           )}
-          {workspaceNavItems.map(item => renderLink(item))}
+          {workspaceNavItems.filter(item => !guest || guestWorkspaceNavKeys.has(item.key)).map(item => renderLink(item))}
         </div>
 
         {!collapsed && <Pins key={workspace.id} followingLink={settingsLink} />}
         <div className="mt-auto grid gap-0.5 border-t border-divider pt-2">
-          {Boolean(dismissed[workspace.id]) && (
+          {!guest && Boolean(dismissed[workspace.id]) && (
             <button
               type="button"
               title={collapsed ? t("guideReopen") : undefined}
@@ -280,7 +284,7 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
               <span className={collapsed ? "sr-only" : "truncate"}>{t("guideReopen")}</span>
             </button>
           )}
-          {renderLink(dashboardNavItem)}
+          {!guest && renderLink(dashboardNavItem)}
           {renderLink(settingsNavItem, true)}
         </div>
       </nav>
@@ -332,8 +336,9 @@ type WorkspaceContextMenuState = {
   workspace: { name: string; slug: string };
 };
 
-function WorkspaceContextMenu({ state, onClose, onNavigate, onCopyLink }: {
+function WorkspaceContextMenu({ state, guest, onClose, onNavigate, onCopyLink }: {
   state: WorkspaceContextMenuState;
+  guest: boolean;
   onClose: () => void;
   onNavigate: (href: string) => void;
   onCopyLink?: (slug: string) => void;
@@ -399,9 +404,11 @@ function WorkspaceContextMenu({ state, onClose, onNavigate, onCopyLink }: {
 
   const slug = state.workspace.slug;
   const actionItems = [
-    { id: "general", label: t("workspaceActionGeneral"), icon: <SettingsGearIcon />, run: () => onNavigate(paths.settingsGeneral(slug)) },
-    { id: "members", label: t("workspaceActionMembers"), icon: <TeamIcon />, run: () => onNavigate(paths.members(slug)) },
-    { id: "workflows", label: t("workspaceActionWorkflows"), icon: <FlowchartIcon />, run: () => onNavigate(paths.settingsWorkflows(slug)) },
+    ...(guest ? [] : [
+      { id: "general", label: t("workspaceActionGeneral"), icon: <SettingsGearIcon />, run: () => onNavigate(paths.settingsGeneral(slug)) },
+      { id: "members", label: t("workspaceActionMembers"), icon: <TeamIcon />, run: () => onNavigate(paths.members(slug)) },
+      { id: "workflows", label: t("workspaceActionWorkflows"), icon: <FlowchartIcon />, run: () => onNavigate(paths.settingsWorkflows(slug)) },
+    ]),
     ...(onCopyLink ? [{ id: "copy-link", label: t("workspaceActionCopyLink"), icon: <CopyIcon />, run: () => onCopyLink(slug) }] : []),
   ];
 
@@ -468,11 +475,15 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const { me } = useAuth();
   useRecordWorkPageVisit(me.user.id);
   const workspace = useWorkspace();
+  const guest = useIsGuest();
   // Leaving a workspace ends its connected live sessions.
   useEffect(() => () => purgeLive(scope => scope.workspaceId === workspace.id), [workspace.id]);
-  const { data: chatSummary } = useQuery(chatSummaryQueryOptions(useApi(), workspace.id));
+  const chatSummaryOptions = chatSummaryQueryOptions(useApi(), workspace.id);
+  const { data: chatSummary } = useQuery({ ...chatSummaryOptions, enabled: !guest && chatSummaryOptions.enabled !== false });
   const { pathname, push } = useNavigation();
-  const quickChat = useQuickChat();
+  // Chats are for members; a guest has no quick chat.
+  const memberQuickChat = useQuickChat();
+  const quickChat = guest ? null : memberQuickChat;
   const quickChatOpen = quickChat?.open ?? false;
   const [lastQuickChatOpen, setLastQuickChatOpen] = useState(quickChatOpen);
   const [restoreLauncherFocus, setRestoreLauncherFocus] = useState(false);
@@ -534,7 +545,14 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   }, [drawerOpen]);
 
   useEffect(() => {
-    const chordTargets: Readonly<Record<string, (slug: string) => string>> = {
+    const chordTargets: Readonly<Record<string, (slug: string) => string>> = guest ? {
+      i: paths.issues,
+      n: paths.inbox,
+      m: paths.myIssues,
+      p: paths.projects,
+      d: paths.docs,
+      s: paths.settings,
+    } : {
       i: paths.issues,
       n: paths.inbox,
       m: paths.myIssues,
@@ -605,7 +623,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
       window.removeEventListener("keydown", onCaptureKeyDown, true);
       clearGlobalChord();
     };
-  }, [push, workspace.slug]);
+  }, [push, workspace.slug, guest]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -719,24 +737,26 @@ function AppShellFrame({ children }: { children: ReactNode }) {
                   if (item.slug !== workspace.slug) push(paths.workspace(item.slug));
                 },
               })),
-              {
-                id: "manage-general",
-                group: t("workspaceManageGroup"),
-                label: t("workspaceActionGeneral"),
-                onSelect: () => push(paths.settingsGeneral(workspace.slug)),
-              },
-              {
-                id: "manage-members",
-                group: t("workspaceManageGroup"),
-                label: t("workspaceActionMembers"),
-                onSelect: () => push(paths.members(workspace.slug)),
-              },
-              {
-                id: "manage-workflows",
-                group: t("workspaceManageGroup"),
-                label: t("workspaceActionWorkflows"),
-                onSelect: () => push(paths.settingsWorkflows(workspace.slug)),
-              },
+              ...(guest ? [] : [
+                {
+                  id: "manage-general",
+                  group: t("workspaceManageGroup"),
+                  label: t("workspaceActionGeneral"),
+                  onSelect: () => push(paths.settingsGeneral(workspace.slug)),
+                },
+                {
+                  id: "manage-members",
+                  group: t("workspaceManageGroup"),
+                  label: t("workspaceActionMembers"),
+                  onSelect: () => push(paths.members(workspace.slug)),
+                },
+                {
+                  id: "manage-workflows",
+                  group: t("workspaceManageGroup"),
+                  label: t("workspaceActionWorkflows"),
+                  onSelect: () => push(paths.settingsWorkflows(workspace.slug)),
+                },
+              ]),
               ...(serverUrl ? [{
                 id: "manage-copy-link",
                 group: t("workspaceManageGroup"),
@@ -791,6 +811,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
         <WorkspaceContextMenu
           key={`${workspaceContextMenu.workspace.slug}:${workspaceContextMenu.x}:${workspaceContextMenu.y}`}
           state={workspaceContextMenu}
+          guest={guest}
           onClose={() => setWorkspaceContextMenu(null)}
           onNavigate={push}
           onCopyLink={serverUrl ? copyWorkspaceUrl : undefined}

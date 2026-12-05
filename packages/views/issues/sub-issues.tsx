@@ -17,7 +17,7 @@ import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { projectPriorityLabel } from "../projects/project-display";
 import { findById, findMember } from "../shared/actor-directory";
-import { isSquadSelectable, useWorkspaceSquads } from "../shared/actor-options";
+import { isSquadSelectable, useAssignable, useWorkspaceSquads } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { statusLabel } from "../shared/status-label";
@@ -202,16 +202,18 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents, 
     setSelectedIds(allSelected ? [] : children.map(child => child.id));
   }
 
+  const assignableAgents = useAssignable(agents);
+  const assignableSquads = useAssignable(squads);
   const assigneeOptions = useMemo(() => [
     { id: "", label: t("issueUnassigned") },
     ...members.map(member => ({ id: encodeActorKey("member", member.userId), label: member.name, group: t("actorMembers") })),
-    ...(agents ?? []).filter(agent => agent.archivedAt === null).map(agent => ({
+    ...(assignableAgents ?? []).filter(agent => agent.archivedAt === null).map(agent => ({
       id: encodeActorKey("agent", agent.id), label: agent.name, group: t("agents"),
     })),
-    ...(squads ?? []).filter(squad => isSquadSelectable(squad, agents)).map(squad => ({
+    ...(assignableSquads ?? []).filter(squad => isSquadSelectable(squad, agents)).map(squad => ({
       id: encodeActorKey("squad", squad.id), label: t("squadOptionLabel", { name: squad.name }), group: t("actorSquads"),
     })),
-  ], [members, agents, squads]);
+  ], [members, agents, assignableAgents, assignableSquads]);
 
   const isQuietEmpty = totalCount === 0 && draft === undefined && !query.isError && !query.data?.truncated;
 

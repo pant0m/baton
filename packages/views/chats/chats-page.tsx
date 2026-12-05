@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  canAdministerWorkspace,
   matchesSection, paths, useChatPinnedAgents, useCreateChat, useInfiniteChats,
   type Agent, type ChatListItem, type ChatVisibilityFilter, type Member, type Runtime,
 } from "@baton/core";
@@ -354,7 +355,7 @@ function ChatList({ selected }: { selected: boolean }) {
               const executor = describeChatExecutor(agent, runtimes, members, executorContext);
               return <ChatListRow key={chat.id} chat={chat} agent={agent} agentName={agentName(chat.agentId, agents)}
                 runtimeOnline={executor.runtimeOnline}
-                canManage={chat.ownerUserId === me.user.id || (chat.visibility === "workspace" && workspace.role !== "member")} />;
+                canManage={chat.ownerUserId === me.user.id || (chat.visibility === "workspace" && canAdministerWorkspace(workspace.role))} />;
             })}
           </ul>
         )}

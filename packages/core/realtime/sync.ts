@@ -278,6 +278,12 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         break;
       case "member:changed":
         include(workKeys.members(wsId));
+        include(workPrefixes.guestProjects(wsId), false);
+        // A role change or a guest's new project list changes what this reader may open.
+        includeProjects();
+        includeDocAccess();
+        includeIssueFamilies();
+        allLists = true;
         workspaceChanged = true;
         break;
       case "invite:changed":

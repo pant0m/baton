@@ -4,7 +4,7 @@ import {
 } from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
 import { t } from "../i18n";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { workloadOptionLabel } from "./agent-workload";
 import { findById, findMember } from "./actor-directory";
@@ -19,6 +19,11 @@ export function useWorkspaceSquads(enabled = true) {
   const api = useApi();
   const { id } = useWorkspace();
   return useQuery({ ...squadsQueryOptions(api, id, { includeArchived: true }), enabled });
+}
+
+/** The agents or squads a member may hand work to; a guest hands work to people only. */
+export function useAssignable<T>(items: readonly T[] | undefined): readonly T[] | undefined {
+  return useIsGuest() ? [] : items;
 }
 
 export function isSquadSelectable(squad: Squad, agents?: readonly Agent[]): boolean {
@@ -53,8 +58,9 @@ export function ActorOptions({ members, agents, squads, workload, showEmail = fa
   showEmail?: boolean;
   recentPicks?: readonly AssigneePick[];
 }) {
-  const active = agents?.filter(agent => agent.archivedAt === null);
-  const activeSquads = squads?.filter(squad => isSquadSelectable(squad, agents));
+  const guest = useIsGuest();
+  const active = guest ? [] : agents?.filter(agent => agent.archivedAt === null);
+  const activeSquads = guest ? [] : squads?.filter(squad => isSquadSelectable(squad, agents));
   const recentOptions: { key: string; label: string }[] = [];
   if (recentPicks?.length) {
     const seen = new Set<string>();

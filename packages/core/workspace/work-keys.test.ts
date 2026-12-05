@@ -46,6 +46,7 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   agentMCPServers: ["agent-1"],
   agentPrivateMCPServers: ["agent-1"],
   members: [],
+  guestProjects: ["user-1"],
   invites: [],
   statuses: [],
   labels: [],
@@ -146,6 +147,7 @@ test("keys sit under their prefixes", () => {
   under(workKeys.issueRunsInfinite(ws, "APP-1"), workKeys.issueRuns(ws, "APP-1"));
   under(workKeys.workflow(ws, "workflow-1"), workPrefixes.workflow(ws));
   under(workKeys.project(ws, "project-1"), workPrefixes.project(ws));
+  under(workKeys.guestProjects(ws, "user-1"), workPrefixes.guestProjects(ws));
   under(workKeys.messagingChannels(ws, "agent-1"), workPrefixes.messagingChannels(ws));
   under(workKeys.messagingChannels(ws), workPrefixes.messagingChannels(ws));
   under(workKeys.inbox(ws, "inbox"), workPrefixes.inbox(ws));

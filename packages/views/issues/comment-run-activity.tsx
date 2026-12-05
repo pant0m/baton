@@ -3,11 +3,13 @@ import { Avatar, Button, TerminalIcon } from "@baton/ui";
 import { t } from "../i18n";
 import { RunDuration, RunRetryButton, RunStopButton, RunWaitReasonText } from "../runs/run-display";
 import { agentName } from "../shared/actor-options";
+import { useIsGuest } from "../platform/workspace-guard";
 import { RunLiveActivity } from "../shared/run-live-activity";
 
 export default function CommentRunActivity({ run, agents, onOpenFullLog, retry }: {
   run: Run; agents?: readonly Agent[]; onOpenFullLog: () => void; retry: boolean;
 }) {
+  const guest = useIsGuest();
   if (retry) return <RunRetryButton run={run} />;
   const name = agentName(run.agentId, agents);
   const agent = agents?.find(candidate => candidate.id === run.agentId);
@@ -21,7 +23,7 @@ export default function CommentRunActivity({ run, agents, onOpenFullLog, retry }
       <span className="text-caption text-muted tabular-nums" aria-label={t("runDuration")}>
         <RunDuration {...run} live startedAt={run.startedAt ?? run.claimedAt ?? run.createdAt} />
       </span>
-      <Button variant="ghost" size="sm" aria-label={t("runFullLog")} title={t("runFullLog")} onClick={onOpenFullLog}><TerminalIcon /></Button>
+      {!guest && <Button variant="ghost" size="sm" aria-label={t("runFullLog")} title={t("runFullLog")} onClick={onOpenFullLog}><TerminalIcon /></Button>}
       <RunStopButton run={run} size="sm" />
     </>,
   }} />;

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  canAdministerWorkspace,
   paths, projectsQueryOptions, statusesQueryOptions, useDeleteWorkflowMutation, useSetDefaultWorkflowMutation,
   workflowsQueryOptions, workspaceCodeSettingsQueryOptions, type Workflow,
 } from "@baton/core";
@@ -34,7 +35,7 @@ export function WorkflowsPage() {
   const [deleting, setDeleting] = useState<Workflow>();
   const [settingDefaultId, setSettingDefaultId] = useState<string>();
   const [defaultError, setDefaultError] = useState<string>();
-  const canWrite = role !== "member";
+  const canWrite = canAdministerWorkspace(role);
   const library = new Map(statuses.data?.statuses.map(status => [status.key, status]));
   const projectList = projects.isError ? undefined : projects.data?.projects;
 

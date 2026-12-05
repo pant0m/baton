@@ -14,7 +14,7 @@ import { Badge, Button, Callout, CloseIcon, Field, Input, Select, Textarea } fro
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { BusyRunDialog } from "./busy-run-dialog";
 
@@ -202,6 +202,7 @@ export function CommentAnnotationTray({
   const [busy, setBusy] = useState<{ conflict: BusyRunConflict; input: CreateCommentInput; revision: number }>();
 
   const { staged, mentionAgentId, setMentionAgentId, removeAnnotation, clearAnnotations } = tray;
+  const guest = useIsGuest();
   if (staged.length === 0) return null;
 
   const activeAgents = (agents ?? []).filter(agent => agent.archivedAt === null);
@@ -292,7 +293,7 @@ export function CommentAnnotationTray({
       </ol>
 
       <div className="grid gap-2.5 sm:grid-cols-2">
-        <Field label={t("commentAnnotationMentionLabel")}>
+        {!guest && <Field label={t("commentAnnotationMentionLabel")}>
           {props => (
             <Select
               {...props}
@@ -308,7 +309,7 @@ export function CommentAnnotationTray({
               ))}
             </Select>
           )}
-        </Field>
+        </Field>}
         <Field label={t("commentAnnotationNoteLabel")}>
           {props => (
             <Input

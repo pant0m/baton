@@ -1,6 +1,6 @@
 "use client";
 
-import { setCurrentWorkspace, type Workspace } from "@baton/core";
+import { isWorkspaceGuest, setCurrentWorkspace, type Workspace } from "@baton/core";
 import { Callout } from "@baton/ui";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { t, useLanguage } from "../i18n";
@@ -14,6 +14,11 @@ export function useWorkspace(): Workspace {
   const workspace = useContext(WorkspaceContext);
   if (!workspace) throw new Error("WorkspaceGuard is required");
   return workspace;
+}
+
+/** Whether the signed-in member is a guest of this workspace: they see only their projects and never work with agents. */
+export function useIsGuest(): boolean {
+  return isWorkspaceGuest(useWorkspace().role);
 }
 
 export function WorkspaceGuard({ slug, children }: { slug: string; children: ReactNode }) {

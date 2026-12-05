@@ -5,7 +5,7 @@ import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { RunDuration, RunStatusBadge, RunStopButton, RunWaitReasonText, runTriggerLabel } from "../runs/run-display";
 import { findById } from "../shared/actor-directory";
 import { agentName } from "../shared/actor-options";
@@ -19,6 +19,8 @@ const STATUS_ORDER: Record<string, number> = { running: 0, claimed: 1, queued: 2
 export default function IssueRunHeader({ issue, agents }: { issue: IssueDetail; agents?: readonly Agent[] }) {
   const api = useApi();
   const { id, slug } = useWorkspace();
+  // A guest sees that agents work on the issue, not their logs, and cannot start or stop them.
+  const guest = useIsGuest();
   const popoverId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -163,7 +165,7 @@ export default function IssueRunHeader({ issue, agents }: { issue: IssueDetail; 
                         </span>
                       </div>
                       <RunWaitReasonText {...run} />
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      {!guest && <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                         <Button
                           variant="secondary"
                           size="sm"
@@ -181,7 +183,7 @@ export default function IssueRunHeader({ issue, agents }: { issue: IssueDetail; 
                         <div className="ms-auto">
                           <RunStopButton run={run} size="sm" />
                         </div>
-                      </div>
+                      </div>}
                     </li>
                   );
                 })}
@@ -191,7 +193,7 @@ export default function IssueRunHeader({ issue, agents }: { issue: IssueDetail; 
         </div>
       )}
 
-      {issue.startDeferred && (
+      {issue.startDeferred && !guest && (
         <div className="grid gap-1">
           <Button size="sm" variant="secondary" loading={start.isPending} onClick={() => start.mutate(issue.id)}>
             {t("issueStartDeferred")}

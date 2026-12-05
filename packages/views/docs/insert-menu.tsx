@@ -12,7 +12,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import {
   UnifiedComposerPopover,
   type UnifiedMentionOption,
@@ -31,8 +31,9 @@ export function MentionMenu({
 }) {
   const api = useApi(),
     ws = useWorkspace();
-  const agents = useQuery(agentsQueryOptions(api, ws.id)),
-    squads = useSquads(api, ws.id);
+  const guest = useIsGuest();
+  const agents = useQuery({ ...agentsQueryOptions(api, ws.id), enabled: !guest }),
+    squads = useSquads(api, ws.id, { enabled: !guest });
   const docs = useQuery(docsQueryOptions(api, ws.id)),
     projects = useQuery(projectsQueryOptions(api, ws.id));
   const workflows = useQuery(workflowsQueryOptions(api, ws.id)),

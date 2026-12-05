@@ -38,7 +38,7 @@ import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
 import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { useWorkspace } from "../platform/workspace-guard";
-import { isSquadSelectable } from "../shared/actor-options";
+import { isSquadSelectable, useAssignable } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import type { MoveTarget } from "./issue-card";
 import type { IssueMenuRequest } from "./issue-context-menu-trigger";
@@ -128,6 +128,8 @@ function IssueContextMenuPanel({
 
   const currentAssigneeKey = actorKeyOf(issue.assignee);
   const assigneeDisplay = actorLabel(issue.assignee, members, membersTruncated, agents, squads);
+  const assignableAgents = useAssignable(agents);
+  const assignableSquads = useAssignable(squads);
   const assigneeItems = [
     {
       id: "assignee:none",
@@ -149,7 +151,7 @@ function IssueContextMenuPanel({
         },
       };
     }),
-    ...(agents ?? []).filter(agent => agent.archivedAt === null).map(agent => {
+    ...(assignableAgents ?? []).filter(agent => agent.archivedAt === null).map(agent => {
       const key = encodeActorKey("agent", agent.id);
       return {
         id: `assignee:${key}`,
@@ -161,7 +163,7 @@ function IssueContextMenuPanel({
         },
       };
     }),
-    ...(squads ?? []).filter(squad => isSquadSelectable(squad, agents)).map(squad => {
+    ...(assignableSquads ?? []).filter(squad => isSquadSelectable(squad, agents)).map(squad => {
       const key = encodeActorKey("squad", squad.id);
       return {
         id: `assignee:${key}`,

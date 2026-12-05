@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  canAdministerWorkspace,
   autopilotRunsQueryOptions,
   autopilotsQueryOptions,
   decodeActorKey,
@@ -172,7 +173,7 @@ function assigneeLabel(autopilot: Autopilot, agents?: readonly Agent[], squads?:
 export function AutopilotsPage() {
   const api = useApi();
   const workspace = useWorkspace();
-  const canManage = workspace.role !== "member";
+  const canManage = canAdministerWorkspace(workspace.role);
 
   const autopilotsQuery = useQuery(autopilotsQueryOptions(api, workspace.id));
   const projectsQuery = useQuery(projectsQueryOptions(api, workspace.id));

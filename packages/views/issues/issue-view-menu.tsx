@@ -13,7 +13,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { describeError, errorMessage, validationField } from "../shared/error-message";
 import { t, type MessageKey } from "../i18n";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
 import { useIssueView } from "../shared/issue-view-provider";
@@ -55,7 +55,8 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
   const activeId = projectId === undefined ? activeViews.workspace :
     Object.hasOwn(activeViews.projects, projectId) ? activeViews.projects[projectId] : undefined;
   const listOptions = savedIssueViewsQueryOptions(api, wsId, projectId);
-  const list = useQuery(listOptions);
+  const guest = useIsGuest();
+  const list = useQuery({ ...listOptions, enabled: !guest });
   const views = list.data?.views ?? [];
   const active = activeId === undefined ? undefined : views.find(view => view.id === activeId);
   const isModified = !!active && !sameIssueViewSnapshot(snapshot, active);
@@ -254,7 +255,7 @@ export function useIssueViewMenu(projectId: string | undefined, triggerClassName
   return {
     activeView: active,
     leaveView: () => setActiveView(projectId, undefined),
-    menu: <Menu label={label} triggerClassName={triggerClassName} panelClassName="end-0 w-64 max-h-[min(30rem,70dvh)]!" items={items} />,
+    menu: guest ? null : <Menu label={label} triggerClassName={triggerClassName} panelClassName="end-0 w-64 max-h-[min(30rem,70dvh)]!" items={items} />,
     feedback: <>
       {notice && <Callout tone={notice.tone} role={notice.tone === "warning" ? "alert" : "status"}>
         <div className="flex flex-wrap items-center justify-between gap-2">

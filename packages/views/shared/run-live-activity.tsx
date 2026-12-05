@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useId, useMemo, useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { isActiveRun } from "./run-timing";
 import { describeVisibleStep, formatActionLine, isVisibleStep, StepKindChip } from "./run-live-step";
 
@@ -20,12 +20,14 @@ export function RunLiveActivity({ run, chatId, onOpenFullLog, thread }: {
 }) {
   const api = useApi();
   const { id: workspaceId } = useWorkspace();
+  // A guest sees that the run is active, not its steps.
+  const guest = useIsGuest();
   const panelId = useId();
   const [expanded, setExpanded] = useState(false);
   const isRunning = run.status === "running";
   const eventsQuery = useQuery({
     ...(chatId ? chatRunEventsQueryOptions(api, workspaceId, chatId, run.id) : runEventsQueryOptions(api, workspaceId, run.id)),
-    enabled: isRunning,
+    enabled: isRunning && !guest,
     refetchInterval: isRunning ? (chatId ? 2_000 : 4_000) : false,
   });
 

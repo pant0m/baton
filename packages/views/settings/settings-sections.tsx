@@ -261,8 +261,12 @@ export const DESKTOP_SETTINGS_SECTION: SettingsSection = {
 
 const DESKTOP_SETTINGS_SECTIONS: readonly SettingsSection[] = [...SETTINGS_SECTIONS, DESKTOP_SETTINGS_SECTION];
 
-export function getSettingsSections(hasDesktop = false): readonly SettingsSection[] {
-  return hasDesktop ? DESKTOP_SETTINGS_SECTIONS : SETTINGS_SECTIONS;
+/** The sections about the signed-in person rather than the workspace; a guest sees only these. */
+const PERSONAL_SETTINGS_SECTIONS: ReadonlySet<SettingsSectionKey> = new Set(["profile", "appearance", "notifications", "tokens", "desktop"]);
+
+export function getSettingsSections(hasDesktop = false, guest = false): readonly SettingsSection[] {
+  const sections = hasDesktop ? DESKTOP_SETTINGS_SECTIONS : SETTINGS_SECTIONS;
+  return guest ? sections.filter(section => PERSONAL_SETTINGS_SECTIONS.has(section.key)) : sections;
 }
 
 export const settingsSections = getSettingsSections;

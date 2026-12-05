@@ -17,8 +17,8 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { errorDescriber } from "../shared/error-message";
 import { FormPage } from "../shared/form-page";
 
-const roleLabelKey = { owner: "roleOwner", admin: "roleAdmin", member: "roleMember" } as const;
-const roleTones: Record<WorkspaceRole, BadgeTone> = { owner: "info", admin: "success", member: "neutral" };
+const roleLabelKey = { owner: "roleOwner", admin: "roleAdmin", member: "roleMember", guest: "roleGuest" } as const;
+const roleTones: Record<WorkspaceRole, BadgeTone> = { owner: "info", admin: "success", member: "neutral", guest: "accent" };
 
 const inviteErrorMessage = errorDescriber({
   invite_unavailable: "inviteUnavailable",

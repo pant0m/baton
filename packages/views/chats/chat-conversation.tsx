@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  canAdministerWorkspace,
   ApiError,
   generateClientOpId,
   membersQueryOptions,
@@ -791,7 +792,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
                     message={message}
                     previous={orderedMessages[index - 1]?.wakeupId ? undefined : orderedMessages[index - 1]}
                     agentId={chat.agentId}
-                    canManageAgent={workspace.role !== "member"}
+                    canManageAgent={canAdministerWorkspace(workspace.role)}
                     slug={workspace.slug}
                     members={members}
                     agents={allAgents}

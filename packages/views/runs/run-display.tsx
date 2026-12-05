@@ -2,7 +2,7 @@ import { paths, useCancelRunMutation, useRetryRunMutation, type Run, type RunSta
 import { Badge, Button, Callout, StatusDot, type BadgeTone } from "@baton/ui";
 import { errorMessage } from "../shared/error-message";
 import { formatDateTime, t } from "../i18n";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { isActiveRun } from "../shared/run-timing";
@@ -176,8 +176,9 @@ export function isRetryableRun(run: Pick<Run, "scope" | "status">) {
 export function RunStopButton({ run, size }: { run: Run; size?: "sm" }) {
   const api = useApi();
   const { id } = useWorkspace();
+  const guest = useIsGuest();
   const stop = useCancelRunMutation(api, id);
-  if (run.workspaceId !== id || !isActiveRun(run.status)) return null;
+  if (guest || run.workspaceId !== id || !isActiveRun(run.status)) return null;
   return <div className="grid justify-items-start gap-2">
     <Button variant="ghost" size={size} loading={stop.isPending} onClick={() => stop.mutate(run.id)}>{t("runStop")}</Button>
     {stop.isError && <Callout tone="warning" role="alert">{errorMessage(stop.error)}</Callout>}
@@ -187,8 +188,9 @@ export function RunStopButton({ run, size }: { run: Run; size?: "sm" }) {
 export function RunRetryButton({ run, onRetried }: { run: Run; onRetried?: (retried: Run) => void }) {
   const api = useApi();
   const { id } = useWorkspace();
+  const guest = useIsGuest();
   const retry = useRetryRunMutation(api, id);
-  if (run.workspaceId !== id || !isRetryableRun(run)) return null;
+  if (guest || run.workspaceId !== id || !isRetryableRun(run)) return null;
   return <div className="grid justify-items-start gap-2">
     <Button
       variant="secondary"

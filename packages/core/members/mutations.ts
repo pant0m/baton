@@ -4,7 +4,7 @@ import { authKeys } from "../auth/queries";
 import { invalidateWithFreshRead } from "../issues/cache";
 import { workKeys } from "../workspace/work-keys";
 import { inviteKeys } from "./queries";
-import type { CreateWorkspaceInviteInput, UpdateMemberRoleInput } from "./schema";
+import type { CreateWorkspaceInviteInput, SetGuestProjectsInput, UpdateMemberRoleInput } from "./schema";
 
 export function useCreateWorkspaceInviteMutation(api: ApiClient, wsId: string) {
   const client = useQueryClient();
@@ -61,6 +61,17 @@ export function useRemoveMemberMutation(api: ApiClient, wsId: string) {
         invalidateWithFreshRead(client, { queryKey: workKeys.members(wsId), exact: true }),
         client.invalidateQueries({ queryKey: authKeys.me }),
       ]);
+    },
+  });
+}
+
+export function useSetGuestProjectsMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ userId, projectIds }: SetGuestProjectsInput) => api.setGuestProjects(userId, projectIds, { workspaceId: wsId }),
+    onSuccess: async (result, { userId }) => {
+      client.setQueryData(workKeys.guestProjects(wsId, userId), result);
+      await invalidateWithFreshRead(client, { queryKey: workKeys.members(wsId), exact: true });
     },
   });
 }
