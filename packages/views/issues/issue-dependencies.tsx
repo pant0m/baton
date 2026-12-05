@@ -4,7 +4,7 @@ import { issueDependenciesQueryOptions, paths, useIssueDependencyMutation, type 
 import { Badge, Button, Field, PropertyRow } from "@baton/ui";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { IssueHoverCard } from "../shared/issue-hover-card";
@@ -64,6 +64,7 @@ export function IssueDependenciesSection({ issue, statuses, editing, onClose }: 
   const { id, slug } = useWorkspace();
   const query = useQuery(issueDependenciesQueryOptions(api, id, issue.id));
   const change = useIssueDependencyMutation(api, id, issue.id);
+  const guest = useIsGuest();
 
   function related(item: IssueDependencies["waitingOn"][number]) {
     return <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -85,9 +86,9 @@ export function IssueDependenciesSection({ issue, statuses, editing, onClose }: 
           {query.data.waitingOn.map(item => <li key={item.id} className="grid min-w-0 gap-1">
             <div className="flex min-w-0 items-start justify-between gap-1">
               {related(item)}
-              <Button variant="ghost" size="sm" disabled={change.isPending}
+              {!guest && <Button variant="ghost" size="sm" disabled={change.isPending}
                 aria-label={t("issueDependencyRemoveNamed", { issue: item.identifier })}
-                onClick={() => change.mutate({ removeId: item.id })}>{t("issueDependencyRemove")}</Button>
+                onClick={() => change.mutate({ removeId: item.id })}>{t("issueDependencyRemove")}</Button>}
             </div>
             {item.state === "cancelled" && <div className="text-caption text-muted">
               <Badge tone="danger">{t("issueDependencyCancelled")}</Badge>
@@ -102,9 +103,9 @@ export function IssueDependenciesSection({ issue, statuses, editing, onClose }: 
         <ul className="grid gap-2 py-1.5">
           {query.data.blocking.map(item => <li key={item.id} className="flex min-w-0 items-start justify-between gap-1">
             {related(item)}
-            <Button variant="ghost" size="sm" disabled={change.isPending}
+            {!guest && <Button variant="ghost" size="sm" disabled={change.isPending}
               aria-label={t("issueBlockingRemoveNamed", { issue: item.identifier })}
-              onClick={() => change.mutate({ unblock: item.id })}>{t("issueDependencyRemove")}</Button>
+              onClick={() => change.mutate({ unblock: item.id })}>{t("issueDependencyRemove")}</Button>}
           </li>)}
         </ul>
       </PropertyRow>

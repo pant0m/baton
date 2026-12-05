@@ -10,7 +10,7 @@ import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
 import { NavigationLink } from "../platform/navigation";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { purgeLive } from "../shared/live-tickets";
 import { IssueHoverCard } from "../shared/issue-hover-card";
@@ -25,6 +25,7 @@ export function IssueDuplicateBanner({ issue, statuses }: { issue: IssueDetail; 
     enabled: Boolean(canonicalRef),
   });
   const markDuplicate = useMarkIssueDuplicateMutation(api, id);
+  const guest = useIsGuest();
   const canonical = canonicalQuery.data?.identifier ?? issue.duplicateOfIdentifier ?? issue.duplicateOfId;
   const hasCanonical = Boolean(issue.duplicateOfId && canonical);
   const reverseDuplicates = issue.duplicates ?? [];
@@ -55,7 +56,7 @@ export function IssueDuplicateBanner({ issue, statuses }: { issue: IssueDetail; 
             </IssueHoverCard>
             {canonicalStatus && <Badge tone="neutral">{statusLabel(canonicalStatus)}</Badge>}
           </div>
-          <Button
+          {!guest && <Button
             variant="ghost"
             size="sm"
             className="min-h-7 px-2 text-caption"
@@ -63,7 +64,7 @@ export function IssueDuplicateBanner({ issue, statuses }: { issue: IssueDetail; 
             onClick={() => { void markDuplicate.mutateAsync({ id: issue.id, duplicateOf: null }).catch(() => undefined); }}
           >
             {t("issueDuplicateClear")}
-          </Button>
+          </Button>}
           {markDuplicate.isError && (
             <p role="alert" className="w-full text-caption text-error">{errorMessage(markDuplicate.error)}</p>
           )}
@@ -130,8 +131,9 @@ export function IssueActionsMenu({
   const { copy: writeClipboard } = useCopy();
   const [confirm, setConfirm] = useState(false);
   const pinned = pins.data?.pins.some(pin => pin.itemType === "issue" && pin.itemId === issue.id);
+  const guest = useIsGuest();
   const canDelete = role === "owner" || role === "admin" ||
-    (issue.creator.type === "member" && issue.creator.id === me.user.id);
+    (!guest && issue.creator.type === "member" && issue.creator.id === me.user.id);
 
   function copy(value: string, label: string) {
     void writeClipboard(value).then(ok => {

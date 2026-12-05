@@ -76,7 +76,8 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
   }, [copiedNotice]);
 
   useIssueDetailShortcuts({
-    onOpenDialog: setQuickDialog,
+    // Quick actions start agent work, which a guest never does.
+    onOpenDialog: mode => { if (!guest || mode !== "quick-actions") setQuickDialog(mode); },
     onFocusComposer: () => {
       const box = rootRef.current?.querySelector<HTMLTextAreaElement>('[data-main-composer="true"] textarea');
       if (!box) return;

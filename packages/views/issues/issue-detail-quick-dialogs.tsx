@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { useWorkspaceSquads } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { statusKeyLabel, statusLabel } from "../shared/status-label";
@@ -44,6 +44,8 @@ export function IssueDetailQuickDialogs({
 }) {
   const api = useApi();
   const { id: wsId } = useWorkspace();
+  // A guest's issues stay in one of their projects.
+  const guest = useIsGuest();
   const projectQuery = useQuery({ ...projectQueryOptions(api, wsId, issue.projectId ?? ""), enabled: Boolean(issue.projectId) });
   const workflowsQuery = useQuery(workflowsQueryOptions(api, wsId));
   const issueTypesQuery = useWorkspaceIssueTypes();
@@ -204,7 +206,7 @@ export function IssueDetailQuickDialogs({
             <DialogBody>
               <div className="grid gap-1.5">
                 <p className="truncate text-caption text-muted">{issue.title}</p>
-                {[{ id: "", name: t("issueNoProject") }, ...projects.filter(project => !project.archivedAt || project.id === issue.projectId)].map((item, idx) => {
+                {[...(guest ? [] : [{ id: "", name: t("issueNoProject") }]), ...projects.filter(project => !project.archivedAt || project.id === issue.projectId)].map((item, idx) => {
                   const selected = (issue.projectId ?? "") === item.id;
                   return (
                     <button

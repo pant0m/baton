@@ -26,7 +26,7 @@ import { LabelDot } from "../labels/label-chip";
 import { useWorkspaceLabels } from "../labels/use-labels";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { useWorkspaceSquads } from "../shared/actor-options";
 import { useAgentWorkload } from "../shared/agent-workload";
 import { errorMessage } from "../shared/error-message";
@@ -101,6 +101,8 @@ export function IssuePeekDrawer({
 
   const squadQuery = useWorkspaceSquads();
   const squads = squadQuery.data?.squads;
+  // A guest's issues stay in one of their projects.
+  const guest = useIsGuest();
   const workload = useAgentWorkload();
   const labelsQuery = useWorkspaceLabels();
   const annotationTray = useAnnotationTrayState();
@@ -409,7 +411,7 @@ export function IssuePeekDrawer({
                   display={detail.projectId ? projects.find(p => p.id === detail.projectId)?.name ?? t("issueUnknownProject") : t("issueNoProject")}
                   loading={projectField.pending}
                   disabled={Boolean(deliveryProjectId)}
-                  options={[{ id: "", label: t("issueNoProject") }, ...projects.filter(project => !project.archivedAt || project.id === detail.projectId).map(project => ({ id: project.id, label: project.name }))]}
+                  options={[...guest ? [] : [{ id: "", label: t("issueNoProject") }], ...projects.filter(project => !project.archivedAt || project.id === detail.projectId).map(project => ({ id: project.id, label: project.name }))]}
                   onSelect={next => {
                     if (next !== (detail.projectId ?? "")) void changeProject(next);
                   }}

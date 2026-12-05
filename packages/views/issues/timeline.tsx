@@ -275,7 +275,8 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
     membersTruncated: names.membersTruncated,
     agents: names.agents,
     highlightedCommentId,
-    pinnedCount: comments.data ? pinned.length : undefined,
+    // Pinning comments is for members.
+    pinnedCount: comments.data && !guest ? pinned.length : undefined,
     onCreateSubtaskFromComment: issueIdentifier ? (item: Comment) => setSubtaskComment(item) : undefined,
   };
   const queries = [comments, activities, history, ...active];

@@ -41,7 +41,7 @@ import { formatByteSize, formatDateTimeShort, t, type MessageKey } from "../i18n
 import { isHttpUrl } from "../runs/run-display";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { actorLabel } from "./issue-display";
@@ -536,6 +536,8 @@ export function IssueDeliverablesSection({
 
   const deliverablesQuery = useIssueDeliverables(api, workspace.id, issue.id);
   const deleteDeliverable = useDeleteIssueDeliverableMutation(api, workspace.id);
+  // A guest downloads deliverables; adding and replacing them is for members.
+  const canManage = !useIsGuest();
 
   const deliverables = deliverablesQuery.data?.deliverables ?? [];
 
@@ -558,10 +560,10 @@ export function IssueDeliverablesSection({
             <Badge tone="neutral">{deliverables.length}</Badge>
           )}
         </div>
-        <Button variant="secondary" size="sm" onClick={() => setCreateOpen(true)}>
+        {canManage && <Button variant="secondary" size="sm" onClick={() => setCreateOpen(true)}>
           <PlusIcon />
           {t("deliverableAddAction")}
-        </Button>
+        </Button>}
       </div>
 
       <LoadFeedback queries={[deliverablesQuery]} />
@@ -655,13 +657,13 @@ export function IssueDeliverablesSection({
                   >
                     {t("deliverableDownloadLatest")}
                   </a>
-                  <Button
+                  {canManage && <Button
                     variant="secondary"
                     size="sm"
                     onClick={() => setVersionTarget(item)}
                   >
                     {t("deliverableUploadNewVersion")}
-                  </Button>
+                  </Button>}
                   <Button
                     variant="ghost"
                     size="sm"
@@ -669,7 +671,7 @@ export function IssueDeliverablesSection({
                   >
                     {t("deliverableHistoryCount", { count: versionCount })}
                   </Button>
-                  <Button
+                  {canManage && <Button
                     variant="ghost"
                     size="sm"
                     className="ml-auto text-danger-ink! hover:bg-danger-surface!"
@@ -679,7 +681,7 @@ export function IssueDeliverablesSection({
                     }}
                   >
                     {t("deliverableDeleteAction")}
-                  </Button>
+                  </Button>}
                 </div>
               </li>
             );
