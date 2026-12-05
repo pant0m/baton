@@ -1,4 +1,4 @@
-import { createApiClient, paths } from "@baton/core";
+import { createApiClient, paths, type Workspace } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { NavigationProvider, useNavigation } from "../platform/navigation";
@@ -69,6 +69,7 @@ function mountInbox(tabs: {
   archived?: ReturnType<typeof wireItem>[];
   unreadCount?: number;
   search?: string;
+  role?: Workspace["role"];
   respond?: (path: string, method: string, body: unknown) => Response | undefined;
 } = {}) {
   const requests: { path: string; method: string; body: unknown }[] = [];
@@ -100,7 +101,11 @@ function mountInbox(tabs: {
     requests,
     ...setup(
       <AuthGuard><WorkspaceGuard slug={workspace.slug}><InboxRoute /></WorkspaceGuard></AuthGuard>,
-      { api, cachedMe: me, navigation: { pathname: paths.inbox(workspace.slug), search: tabs.search ?? "" } },
+      {
+        api,
+        cachedMe: tabs.role ? { ...me, workspaces: [{ ...workspace, role: tabs.role }] } : me,
+        navigation: { pathname: paths.inbox(workspace.slug), search: tabs.search ?? "" },
+      },
     ),
   };
 }
@@ -274,6 +279,15 @@ test("shows empty states on empty snoozed and archived tabs", async () => {
 
   fireEvent.click(within(tabs).getByRole("button", { name: t("inboxTabArchived") }));
   expect(await screen.findByText(t("inboxEmptyArchivedTitle"))).toBeTruthy();
+});
+
+test("a guest's inbox has no review queue, even from a reviews link", async () => {
+  const { requests } = mountInbox({ role: "guest", search: "?tab=reviews", inbox: [wireItem()] });
+  const tabs = within(await screen.findByRole("group", { name: t("inboxTabsLabel") }));
+  expect(tabs.queryByRole("button", { name: t("myReviews") })).toBeNull();
+  expect(tabs.getByRole("button", { name: t("inboxTabInbox"), pressed: true })).toBeTruthy();
+  expect(await screen.findByRole("listitem")).toBeTruthy();
+  expect(requests.some(request => request.path.startsWith("/api/reviews/mine"))).toBe(false);
 });
 
 test("a reviews deep link shows the counted review queue and disables notification triage", async () => {

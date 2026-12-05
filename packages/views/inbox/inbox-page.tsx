@@ -22,7 +22,7 @@ import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
 import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink, useNavigation } from "../platform/navigation";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { TasksShell } from "../shared/tasks-shell";
@@ -113,7 +113,9 @@ export function InboxPage() {
   const publicUrl = usePublicServerUrl();
   const { pathname, search, push, replace } = useNavigation();
   const requestedTab = new URLSearchParams(search).get("tab");
-  const showingReviews = requestedTab === "reviews";
+  // Reviews come from workflow steps a guest never reviews.
+  const guest = useIsGuest();
+  const showingReviews = !guest && requestedTab === "reviews";
   const tab = requestedTab === "snoozed" || requestedTab === "archived" ? requestedTab : "inbox";
   const [selection, setSelection] = useState<{ id: string; index: number; tab: InboxTab }>();
   const [snoozeRequest, setSnoozeRequest] = useState(0);
@@ -130,7 +132,7 @@ export function InboxPage() {
     setContextMenu(null);
   }
 
-  const reviews = useQuery(myReviewsQuery(api, workspace.id, me.user.id));
+  const reviews = useQuery({ ...myReviewsQuery(api, workspace.id, me.user.id), enabled: !guest });
   const reviewsCount = reviews.data?.reviews.length ?? 0;
   const query = useQuery(inboxQueryOptions(api, workspace.id, tab));
   const markRead = useMarkInboxReadMutation(api, workspace.id);
@@ -304,7 +306,7 @@ export function InboxPage() {
         className="max-w-full justify-self-start"
         options={[
           { value: "inbox", label: t(tabMeta.inbox.label), count: unreadCount || undefined },
-          { value: "reviews", label: t("myReviews"), count: reviewsCount || undefined },
+          ...(guest ? [] : [{ value: "reviews", label: t("myReviews"), count: reviewsCount || undefined }]),
           { value: "snoozed", label: t(tabMeta.snoozed.label) },
           { value: "archived", label: t(tabMeta.archived.label) },
         ]}
