@@ -168,6 +168,38 @@ const live = (page: Page) => page.getByText(t("docLive"), { exact: true });
 const reconnecting = (page: Page) =>
   page.getByText(t("docReconnecting"), { exact: true });
 
+test("a member who returns to a document left moments ago is shown to others again", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const d = await documentFixture(page);
+  const elsewhere = await write(page, "POST", "/api/docs", d.ws.id, {
+    title: "Elsewhere",
+    content: "First",
+  });
+  expect(elsewhere.ok()).toBe(true);
+  const context = await browser.newContext({ baseURL });
+  try {
+    const peer = await context.newPage();
+    await joinAsMember(peer, d.ws);
+    await Promise.all([page.goto(d.route), peer.goto(d.route)]);
+    for (const p of [page, peer]) await expect(live(p)).toBeVisible();
+    const me = (await (await page.request.get("/api/me")).json()).user;
+    const seen = peer.locator('[data-visitor="' + me.id + '"]');
+    await expect(seen).toBeVisible();
+    await page.getByRole("link", { name: "Elsewhere", exact: true }).first().click();
+    await expect(page).toHaveURL(new RegExp((await elsewhere.json()).id + "$"));
+    await expect(seen).toBeHidden();
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(d.id + "$"));
+    await expect(live(page)).toBeVisible();
+    await expect(seen).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
 test("service death, solo saves and a concurrent direct write recover exactly once", async ({
   page,
   browser,

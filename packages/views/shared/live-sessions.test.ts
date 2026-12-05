@@ -23,7 +23,8 @@ class MockProvider {
   isAuthenticated = true;
   attached = false;
   destroyed = false;
-  awareness = { setLocalState: vi.fn() };
+  awareness = { setLocalState: vi.fn(), getLocalState: () => null };
+  forceSync = vi.fn();
   constructor(readonly options: Options) {
     created.providers.push(this);
   }
@@ -115,6 +116,29 @@ test("at most three left sessions stay warm, for a minute, then the socket close
   expect(created.sockets[0]!.destroyed).toBe(false);
   vi.advanceTimersByTime(SOCKET_IDLE_MS);
   expect(created.sockets[0]!.destroyed).toBe(true);
+});
+
+test("a left session keeps exchanging messages so its silent socket is not taken for dead", async () => {
+  const { openLiveSession, releaseLiveSession, WARM_MS, WARM_PING_MS, SOCKET_IDLE_MS } = await import("./live-sessions");
+  // The socket reconnects after 30 seconds without a message.
+  expect(WARM_PING_MS).toBeLessThan(30_000);
+  expect(SOCKET_IDLE_MS).toBeLessThan(30_000);
+  const a = openLiveSession({ url, scope: scope("a"), grant: grant(), renew });
+  const ping = created.providers[0]!.forceSync;
+  vi.advanceTimersByTime(WARM_PING_MS * 2);
+  expect(ping).not.toHaveBeenCalled();
+
+  releaseLiveSession(a, true);
+  vi.advanceTimersByTime(WARM_PING_MS * 2);
+  expect(ping).toHaveBeenCalledTimes(2);
+  openLiveSession({ url, scope: scope("a"), grant: grant(), renew });
+  vi.advanceTimersByTime(WARM_PING_MS * 2);
+  expect(ping).toHaveBeenCalledTimes(2);
+
+  releaseLiveSession(a, true);
+  vi.advanceTimersByTime(WARM_MS + WARM_PING_MS * 2);
+  expect(a.ended).toBe(true);
+  expect(ping.mock.calls.length).toBeLessThanOrEqual(2 + WARM_MS / WARM_PING_MS);
 });
 
 test("purging drops prefetched tickets and left sessions but not open ones", async () => {

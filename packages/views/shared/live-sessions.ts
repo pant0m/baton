@@ -32,8 +32,13 @@ export type LiveHandlers = {
 export const WARM_MS = 60_000;
 /** How many left sessions stay connected at once. */
 export const WARM_MAX = 3;
-/** How long a socket with no sessions stays open. */
-export const SOCKET_IDLE_MS = 60_000;
+/**
+ * How often a left session checks it is still in sync. It publishes no
+ * presence, and a socket that receives nothing for 30 seconds reconnects.
+ */
+export const WARM_PING_MS = 15_000;
+/** How long a socket with no sessions stays open. It is silent, so this stays under those 30 seconds. */
+export const SOCKET_IDLE_MS = 20_000;
 
 /** Reasons after which a session cannot continue in its epoch. */
 export const TERMINAL_REASONS = [
@@ -142,6 +147,7 @@ export class LiveSession {
   identity?: LiveVisitor;
   lastUsed = 0;
   idle?: ReturnType<typeof setTimeout>;
+  ping?: ReturnType<typeof setInterval>;
   private first = true;
 
   constructor(
@@ -213,8 +219,13 @@ export class LiveSession {
 
   /** Publishes our identity to the other people in the session. */
   announce() {
-    if (this.identity && !this.ended)
-      this.provider.setAwarenessField("user", this.identity);
+    const awareness = this.provider.awareness;
+    if (!this.identity || this.ended || !awareness) return;
+    // Leaving cleared the local state, and a field cannot be set on a cleared one.
+    awareness.setLocalState({
+      ...awareness.getLocalState(),
+      user: this.identity,
+    });
   }
 
   private refuse(reason: "archived" | "stale_epoch") {
@@ -227,6 +238,7 @@ export class LiveSession {
     if (this.ended) return;
     this.ended = true;
     clearTimeout(this.idle);
+    clearInterval(this.ping);
     if (registry.get(this.key) === this) registry.delete(this.key);
     this.handlers = {};
     this.provider.destroy();
@@ -284,6 +296,8 @@ export function openLiveSession(options: {
     if (warm.grant.epoch === options.grant.epoch) {
       clearTimeout(warm.idle);
       warm.idle = undefined;
+      clearInterval(warm.ping);
+      warm.ping = undefined;
       warm.renew = options.renew;
       warm.bound = true;
       if (warm.provider.isAuthenticated) warm.announce();
@@ -323,6 +337,7 @@ export function releaseLiveSession(session: LiveSession, keepWarm: boolean) {
   session.provider.awareness?.setLocalState(null);
   session.lastUsed = Date.now();
   session.idle = setTimeout(() => session.destroy(), WARM_MS);
+  session.ping = setInterval(() => session.provider.forceSync(), WARM_PING_MS);
   const warm = [...registry.values()]
     .filter((s) => !s.bound && !s.ended)
     .sort((a, b) => b.lastUsed - a.lastUsed);
