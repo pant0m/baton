@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { createMemorySecretStore, DaemonSupervisor } from "./daemon-supervisor.ts";
+import { createMemorySecretStore, DaemonSupervisor, readActiveRunCount } from "./daemon-supervisor.ts";
 
 function listenLoopback(server: Server): Promise<number> {
   return new Promise((resolvePort, rejectPort) => {
@@ -203,6 +203,29 @@ describe("DaemonSupervisor", () => {
     } finally {
       await supervisor.stop();
       await closeServer(apiServer);
+    }
+  });
+});
+
+describe("readActiveRunCount", () => {
+  it("trusts only a well-formed report from the given process", () => {
+    const dir = mkdtempSync(join(tmpdir(), "baton-run-activity-test-"));
+    try {
+      const file = join(dir, "run-activity.json");
+      assert.equal(readActiveRunCount(file, 4242), 0, "missing file");
+      const report = (fields: Record<string, unknown>) =>
+        writeFileSync(file, JSON.stringify({ pid: 4242, active_runs: 3, updated_at: "2026-12-05T08:00:00Z", ...fields }));
+      report({});
+      assert.equal(readActiveRunCount(file, 4242), 3);
+      assert.equal(readActiveRunCount(file, 4243), 0, "a report from an earlier daemon process");
+      for (const activeRuns of [0, -1, 1.5, "2", null]) {
+        report({ active_runs: activeRuns });
+        assert.equal(readActiveRunCount(file, 4242), 0, `active_runs ${JSON.stringify(activeRuns)}`);
+      }
+      writeFileSync(file, "{");
+      assert.equal(readActiveRunCount(file, 4242), 0, "unreadable JSON");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

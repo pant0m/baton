@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { normalizeServerUrl } from "./bridge-server.ts";
@@ -9,6 +9,8 @@ import type { BridgeAuthContext, DesktopDaemonState, DesktopDaemonStatus } from 
 const MAX_LOG_LINES = 200;
 const TOKEN_REDACT_REGEX = /\bbat_[0-9a-f]{40}\b/gi;
 const EXIT_AUTH_CODE = 3;
+// Written by `baton daemon` into its data directory whenever its number of claimed runs changes.
+const RUN_ACTIVITY_FILE = "run-activity.json";
 
 export interface SecretStore {
   getToken(serverUrl: string): Promise<string | null> | string | null;
@@ -58,6 +60,22 @@ export interface DaemonSupervisorOptions {
 
 export function redactDaemonLogLine(line: string): string {
   return line.replace(TOKEN_REDACT_REGEX, "bat_[REDACTED]");
+}
+
+/**
+ * The runs a daemon process reports in its run activity file. A missing or unreadable file, or one written by
+ * another process, counts as no runs: the daemon rewrites the file atomically, so only a stale file fails these checks.
+ */
+export function readActiveRunCount(filePath: string, pid: number): number {
+  let report: unknown;
+  try {
+    report = JSON.parse(readFileSync(filePath, "utf8"));
+  } catch {
+    return 0;
+  }
+  if (typeof report !== "object" || report === null || Reflect.get(report, "pid") !== pid) return 0;
+  const activeRuns = Reflect.get(report, "active_runs");
+  return typeof activeRuns === "number" && Number.isInteger(activeRuns) && activeRuns > 0 ? activeRuns : 0;
 }
 
 function goPlatformName(platform: NodeJS.Platform): string {
@@ -207,6 +225,13 @@ export class DaemonSupervisor {
     };
   }
 
+  /** The runs the supervised daemon is executing; 0 unless it is running. */
+  getActiveRunCount(): number {
+    const pid = this.child?.pid;
+    if (this.status !== "running" || pid === undefined) return 0;
+    return readActiveRunCount(join(this.daemonDataDir(), RUN_ACTIVITY_FILE), pid);
+  }
+
   async start(): Promise<DesktopDaemonState> {
     await this.enqueueReconcile(false);
     return this.getState();
@@ -292,6 +317,10 @@ export class DaemonSupervisor {
     await this.reconcileQueue.catch(() => {});
     await this.stopChildProcess();
     this.setInternalState({ status: "stopped", pid: null, error: null });
+  }
+
+  private daemonDataDir(): string {
+    return join(this.stateRootDir, "daemon-data");
   }
 
   private clearRetryTimer(): void {
@@ -482,7 +511,7 @@ export class DaemonSupervisor {
     fingerprint: string,
   ): Promise<void> {
     const cliHome = join(this.stateRootDir, "cli-home");
-    const daemonDir = join(this.stateRootDir, "daemon-data");
+    const daemonDir = this.daemonDataDir();
     mkdirSync(cliHome, { recursive: true, mode: 0o700 });
     mkdirSync(daemonDir, { recursive: true, mode: 0o700 });
 
