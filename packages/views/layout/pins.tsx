@@ -55,7 +55,7 @@ export function Pins({ followingLink }: { followingLink: RefObject<HTMLAnchorEle
     ? t("sidebarPinsChanged") : errorMessage(error);
   return (
     <section ref={section} aria-labelledby={heading} className="mb-5">
-      <h2 id={heading} className="mb-1 px-2.5 text-dense font-medium tracking-wider text-muted/80 uppercase">{t("sidebarPins")}</h2>
+      <h2 id={heading} className="mb-1 px-2.5 text-dense font-medium tracking-wider text-muted uppercase">{t("sidebarPins")}</h2>
       {visible.length > 0 && <>
         <SortableList compact items={visible} labels={sortLabels} pending={pending}
           onReorder={ids => {

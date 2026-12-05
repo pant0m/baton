@@ -1,0 +1,152 @@
+import { expect, test } from "@playwright/test";
+import { t } from "../packages/views/i18n";
+import { auditPageA11y, expectDualThemeA11y, setThemeMode } from "./support/a11y";
+import { webUrl } from "./support/ports";
+import { openSettings } from "./support/settings";
+import { workspace, write } from "./support/work";
+
+test("auditPageA11y detects unlabeled controls, aria-hidden focus traps, positive tabindex, pointer-events-none disabled buttons, low contrast, and horizontal overflow", async ({ page }) => {
+  await page.setContent(`
+    <!doctype html>
+    <html data-theme="light">
+      <body style="margin: 0; background: #ffffff; color: #18181b;">
+        <button id="unlabeled-btn"><svg width="12" height="12"></svg></button>
+        <div aria-hidden="true"><button id="hidden-focusable">Hidden action</button></div>
+        <button id="pos-tab" tabindex="3">Jump order</button>
+        <button id="dead-disabled" disabled style="pointer-events: none;">Disabled</button>
+        <p id="low-contrast" style="color: #b0b0b8; background: #ffffff;">Faint copy</p>
+        <div style="width: 2400px; height: 8px;"></div>
+      </body>
+    </html>
+  `);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const report = await auditPageA11y(page, "light");
+  expect(report.unlabeledControls).toEqual(["button#unlabeled-btn"]);
+  expect(report.ariaHiddenFocusable).toEqual(['button#hidden-focusable ("Hidden action")']);
+  expect(report.positiveTabIndex).toEqual(['button#pos-tab ("Jump order") [tabindex=3]']);
+  expect(report.nonHitTestableDisabledButtons).toEqual(['button#dead-disabled ("Disabled")']);
+  expect(report.contrastViolations).toHaveLength(1);
+  expect(report.contrastViolations[0]).toContain("p#low-contrast");
+  expect(report.horizontalOverflowPx).toBe(1120);
+});
+
+test("core workspace surfaces and modal dialogs pass light and dark accessibility, contrast, focus, and split-screen checks", async ({ page, context }) => {
+  await context.route((url) => url.origin !== webUrl, (route) => route.abort());
+  const owner = await workspace(page);
+
+  // Seed representative data across projects, folders, issues, and docs.
+  const folderResp = await write(page, "POST", "/api/project-folders", owner.id, { name: "Platform Core" });
+  expect(folderResp.status()).toBe(201);
+  const folder = await folderResp.json() as { id: string };
+
+  const projResp = await write(page, "POST", "/api/projects", owner.id, {
+    name: "Accessibility Gate",
+    status: "in_progress",
+    folder_id: folder.id,
+  });
+  expect(projResp.status()).toBe(201);
+  const proj = await projResp.json() as { id: string };
+
+  const issueResp = await write(page, "POST", "/api/issues", owner.id, {
+    title: "Verify WCAG contrast across light and dark themes",
+    description: "Ensure semantic tokens maintain AA readability.",
+    project_id: proj.id,
+    priority: "high",
+  });
+  expect(issueResp.status()).toBe(201);
+  const issue = await issueResp.json() as { id: string; identifier: string };
+
+  const docResp = await write(page, "POST", "/api/docs", owner.id, {
+    title: "Design Token Checklist",
+    content: "## Overview\n\n- Semantic surfaces\n- Keyboard focus restoration\n",
+  });
+  expect(docResp.status()).toBe(201);
+  const doc = await docResp.json() as { id: string };
+
+  const commentResp = await write(page, "POST", `/api/docs/${doc.id}/comments`, owner.id, {
+    body: "Verify discussion thread contrast in both themes.",
+  });
+  expect(commentResp.status()).toBe(201);
+
+  // 1. Issues board/list + Create Issue modal + focus ring & Escape focus restoration
+  await page.goto(`/${owner.slug}/issues`);
+  await expect(page.getByText(issue.identifier).first()).toBeVisible();
+  await expectDualThemeA11y(page, "Issues page");
+
+  const quickNewBtn = page.getByRole("button", { name: t("quickNewIssue"), exact: true });
+  await quickNewBtn.focus();
+  const focusRingVisible = await quickNewBtn.evaluate((el) => {
+    const st = getComputedStyle(el);
+    return (st.outlineStyle !== "none" && parseFloat(st.outlineWidth) >= 1) || st.boxShadow !== "none";
+  });
+  expect(focusRingVisible).toBe(true);
+
+  await quickNewBtn.click();
+  const createDialog = page.getByRole("dialog", { name: t("issueNew"), exact: true });
+  await expect(createDialog).toBeVisible();
+  await expectDualThemeA11y(page, "Create Issue dialog");
+  await page.keyboard.press("Escape");
+  await expect(createDialog).toBeHidden();
+  await expect(quickNewBtn).toBeFocused();
+
+  // 2. Issue detail page + `S` quick status modal
+  await page.goto(`/${owner.slug}/issues/${issue.identifier}`);
+  await expect(page.getByRole("heading", { name: "Verify WCAG contrast across light and dark themes" })).toBeVisible();
+  await expectDualThemeA11y(page, "Issue detail page");
+
+  await page.locator("body").click({ position: { x: 8, y: 8 } });
+  await page.keyboard.press("s");
+  const statusDialog = page.getByRole("dialog").first();
+  await expect(statusDialog).toBeVisible();
+  await expectDualThemeA11y(page, "Issue quick status dialog");
+  await page.keyboard.press("Escape");
+  await expect(statusDialog).toBeHidden();
+
+  // 3. Projects list & Project overview (with progress trend & recent activity truncation) + 13-inch split-screen check
+  await page.goto(`/${owner.slug}/projects`);
+  await expect(page.getByRole("link", { name: "Accessibility Gate" })).toBeVisible();
+  await expectDualThemeA11y(page, "Projects page (1280x800)");
+
+  await page.setViewportSize({ width: 900, height: 760 });
+  await expectDualThemeA11y(page, "Projects page (900x760 split-screen)");
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  await page.goto(`/${owner.slug}/projects/${proj.id}?tab=overview`);
+  await expect(page.getByRole("heading", { name: "Accessibility Gate" })).toBeVisible();
+  await expectDualThemeA11y(page, "Project overview page (1280x800)");
+
+  await page.setViewportSize({ width: 900, height: 760 });
+  await expectDualThemeA11y(page, "Project overview page (900x760 split-screen)");
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // 4. Document page + Discussion inspector
+  await page.goto(`/${owner.slug}/docs/${doc.id}`);
+  await expect(page.locator(".ProseMirror").first()).toBeVisible();
+  await page.getByRole("button", { name: new RegExp(t("docTabComments"), "u") }).click();
+  await expect(page.getByText("Verify discussion thread contrast in both themes.")).toBeVisible();
+  await expectDualThemeA11y(page, "Document workspace + discussion inspector");
+
+  // 5. Chats & Team Agents pages
+  await page.goto(`/${owner.slug}/chats`);
+  await expect(page.getByRole("navigation", { name: t("workspaceNav"), exact: true })).toBeVisible();
+  await expectDualThemeA11y(page, "Chats page");
+
+  await page.goto(`/${owner.slug}/agents`);
+  await expect(page.getByRole("heading", { name: t("agents"), level: 1 })).toBeVisible();
+  await expectDualThemeA11y(page, "Agents hub page");
+
+  // 6. Command Palette (⌘K) & Settings PanelDialog in both themes
+  await page.keyboard.press("Control+k");
+  const palette = page.getByRole("dialog", { name: t("commandPaletteLabel"), exact: true });
+  await expect(palette).toBeVisible();
+  await expectDualThemeA11y(page, "Command palette dialog");
+  await page.keyboard.press("Escape");
+  await expect(palette).toBeHidden();
+
+  const settings = await openSettings(page);
+  await expectDualThemeA11y(page, "Settings panel dialog");
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+
+  await setThemeMode(page, "light");
+});

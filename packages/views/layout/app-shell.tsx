@@ -210,7 +210,7 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
         <QuickActions collapsed={collapsed} onOpenSearch={onOpenSearch} onOpenCreate={onOpenCreate} />
         <div className="mb-3 grid gap-0.5">
           {!collapsed && (
-            <span className="px-2.5 pb-0.5 text-[11px] font-semibold tracking-wide text-muted/80">
+            <span className="px-2.5 pb-0.5 text-dense font-semibold tracking-wide text-muted">
               {t("navWorkSection")}
             </span>
           )}

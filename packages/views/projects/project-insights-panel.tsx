@@ -120,7 +120,7 @@ export function ProjectInsightsPanel({
   return (
     <>
       <section aria-labelledby={progressHeading}
-        className="grid gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
+        className="grid min-w-0 gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id={progressHeading} className="text-heading font-semibold">{t("projectProgress")}</h2>
           <p className="font-medium tabular-nums">{t("projectPercent", { percent })}</p>
@@ -147,7 +147,7 @@ export function ProjectInsightsPanel({
 
       {issues.length > 0 && (
         <section aria-labelledby={breakdownHeading}
-          className="grid gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
+          className="grid min-w-0 gap-3 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 id={breakdownHeading} className="text-control font-semibold text-ink">{t("projectBreakdownHeading")}</h2>
             <div className="inline-flex rounded-control border border-divider bg-surface-subtle p-0.5 text-[11.5px]">
@@ -178,9 +178,9 @@ export function ProjectInsightsPanel({
             assigneeRows.length === 0 ? (
               <p className="text-caption text-muted">{t("projectBreakdownEmpty")}</p>
             ) : (
-              <ul className="grid gap-1.5">
+              <ul className="grid min-w-0 gap-1.5">
                 {assigneeRows.map(row => (
-                  <li key={row.key}>
+                  <li key={row.key} className="min-w-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -200,9 +200,9 @@ export function ProjectInsightsPanel({
             labelRows.length === 0 ? (
               <p className="text-caption text-muted">{t("projectBreakdownNoLabels")}</p>
             ) : (
-              <ul className="grid gap-1.5">
+              <ul className="grid min-w-0 gap-1.5">
                 {labelRows.map(row => (
-                  <li key={row.id}>
+                  <li key={row.id} className="min-w-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -227,16 +227,16 @@ export function ProjectInsightsPanel({
 
       {showRecentActivity && recentActivities.length > 0 && (
         <section aria-labelledby={recentHeading}
-          className="grid gap-2.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
+          className="grid min-w-0 gap-2.5 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card)">
           <div className="flex items-center justify-between gap-2">
             <h2 id={recentHeading} className="text-control font-semibold text-ink">{t("projectRecentActivityHeading")}</h2>
             <Button variant="ghost" size="sm" className="min-h-6! px-1.5! text-caption!" onClick={onViewAllActivity}>
               {t("projectRecentActivityViewAll")}
             </Button>
           </div>
-          <ul className="grid gap-2">
+          <ul className="grid min-w-0 gap-2">
             {recentActivities.map(item => (
-              <li key={item.id} className="flex items-baseline justify-between gap-2 text-caption">
+              <li key={item.id} className="flex min-w-0 items-baseline justify-between gap-2 text-caption">
                 {item.issueIdentifier ? (
                   <NavigationLink
                     variant="title"

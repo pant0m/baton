@@ -476,7 +476,7 @@ export function AgentSettingsDialog({
         <nav aria-label={t("agentSettingsNav")} className="grid gap-4">
           {TAB_GROUPS.map(group => (
             <div key={group.key} className="grid gap-1">
-              <p className="px-2.5 pb-1 text-dense font-medium tracking-wider text-muted/80 uppercase">
+              <p className="px-2.5 pb-1 text-dense font-medium tracking-wider text-muted uppercase">
                 {t(group.titleKey)}
               </p>
               <ul className="grid gap-0.5">

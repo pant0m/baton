@@ -131,7 +131,7 @@ export function TeamShell({ activeSection, children }: {
         >
           {groups.map(group => (
             <div key={group.key} className="flex shrink-0 items-center gap-1 md:grid md:gap-0.5">
-              <p className="hidden px-2.5 pb-1 text-dense font-medium tracking-wider text-muted/80 md:block">
+              <p className="hidden px-2.5 pb-1 text-dense font-medium tracking-wider text-muted md:block">
                 {group.title}
               </p>
               <ul className="flex items-center gap-1 md:grid md:gap-0.5">

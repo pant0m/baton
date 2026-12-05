@@ -170,7 +170,7 @@ function SwimlaneCell({
       }`}
     >
       {cards.length === 0 ? (
-        <div className="flex flex-1 min-h-20 flex-col items-center justify-center gap-1.5 rounded-control border border-dashed border-divider/60 px-2 py-3 text-center text-dense text-muted/65">
+        <div className="flex flex-1 min-h-20 flex-col items-center justify-center gap-1.5 rounded-control border border-dashed border-divider/60 px-2 py-3 text-center text-dense text-muted">
           <span>{blocked ? t("issueCannotDrop") : t("swimlaneCellEmpty")}</span>
           {onQuickCreate && !blocked && (
             <button

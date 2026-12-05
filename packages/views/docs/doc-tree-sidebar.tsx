@@ -513,7 +513,7 @@ function FolderBranch({
                 ) : (
                   <p
                     style={{ paddingLeft: `${(node.depth + 1) * 0.75 + 1.5}rem` }}
-                    className="py-1 text-caption text-muted/75"
+                    className="py-1 text-caption text-muted"
                   >
                     {t("docsEmptyFolder")}
                   </p>

@@ -97,7 +97,7 @@ export function BoardColumn({
         ? "rounded-[calc(var(--radius-panel)-1px)] bg-surface-subtle/50"
         : "rounded-t-[calc(var(--radius-panel)-1px)] border-b border-divider bg-surface-subtle/70"}`}>
         {title}
-        {empty && <p className="ms-auto min-w-0 truncate ps-3 text-caption text-muted/75">{emptyText}</p>}
+        {empty && <p className="ms-auto min-w-0 truncate ps-3 text-caption text-muted">{emptyText}</p>}
       </div>
       <div className="px-3.5 py-2 empty:hidden"><LoadFeedback queries={[query]} /></div>
       {listItems}
@@ -187,7 +187,7 @@ export function BoardColumn({
     </div>
     {blocked && <p className="mb-2 px-1 text-caption font-medium text-warning-ink">{t("issueCannotDrop")}</p>}
     <div className="px-1 empty:hidden"><LoadFeedback queries={[query]} /></div>
-    {empty && <p className="rounded-control border border-dashed border-divider px-3 py-5 text-center text-caption text-muted/75">{emptyText}</p>}
+    {empty && <p className="rounded-control border border-dashed border-divider px-3 py-5 text-center text-caption text-muted">{emptyText}</p>}
     <SortableContext id={`status:${statusKey}`} items={cards.map(card => card.id)}
       strategy={verticalListSortingStrategy}>{listItems}</SortableContext>
     <DropArea statusKey={statusKey} other={other} slot={{ kind: "end" }} disabled={disabled || cards.length === 0}>

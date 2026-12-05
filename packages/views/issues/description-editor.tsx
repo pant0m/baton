@@ -104,7 +104,7 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
           <Button
             variant="ghost"
             size="sm"
-            className="text-muted opacity-80 transition-opacity group-hover/desc:opacity-100 focus-visible:opacity-100"
+            className="text-muted"
             onClick={() => beginEditing()}
           >
             {t("issueEditDescription")}

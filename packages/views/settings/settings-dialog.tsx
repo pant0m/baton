@@ -38,7 +38,7 @@ function SectionGroup({ title, items, slug }: { title?: string; items: readonly 
   if (!items.length) return null;
   return (
     <div className="grid gap-1">
-      {title !== undefined && <p className="px-2.5 pb-1 text-dense font-medium tracking-wider text-muted/80 uppercase">{title}</p>}
+      {title !== undefined && <p className="px-2.5 pb-1 text-dense font-medium tracking-wider text-muted uppercase">{title}</p>}
       <ul className="grid gap-0.5">
         {items.map(({ key, href, labelKey, icon: Glyph }) => (
           <li key={key}>
