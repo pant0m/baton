@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAgentWorkload } from "../shared/agent-workload";
 import { t } from "../i18n";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { DraftUploads, initialDraftFiles } from "./draft-uploads";
 import { Markdown } from "../shared/markdown";
@@ -60,6 +60,8 @@ export function CommentEditor({
   assignee, recipientAgents,
 }: Props) {
   const { id, slug } = useWorkspace();
+  // A guest's comments reach people only, so agents and squads are not offered.
+  const guest = useIsGuest();
   const api = useApi();
   const listId = useId();
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -77,9 +79,9 @@ export function CommentEditor({
   const [mention, setMention] = useState<{ start: number; end: number; term: string }>();
   const [active, setActive] = useState(0);
   const loadActors = !!comment && !!mention && !pending && !preview;
-  const agents = useQuery({ ...agentsQueryOptions(api, id), enabled: loadActors });
+  const agents = useQuery({ ...agentsQueryOptions(api, id), enabled: loadActors && !guest });
   const workload = useAgentWorkload(loadActors);
-  const squads = useSquads(api, id, { enabled: loadActors });
+  const squads = useSquads(api, id, { enabled: loadActors && !guest });
   const issues = useQuery({ ...issueSearchQueryOptions(api, id, mention?.term ?? "", 8), enabled: loadActors });
   const projects = useQuery({ ...projectsQueryOptions(api, id), enabled: loadActors });
   const docs = useQuery({ ...docsQueryOptions(api, id), enabled: !!mention || markdown.includes("](mention://doc/") });
@@ -118,7 +120,7 @@ export function CommentEditor({
       }
     }
     if (comment) {
-      const activeAgents = (agents.data?.agents ?? []).filter(agent => !agent.archivedAt);
+      const activeAgents = guest ? [] : (agents.data?.agents ?? []).filter(agent => !agent.archivedAt);
       for (const agent of activeAgents) {
         if (agent.name.toLowerCase().includes(term)) {
           rawSuggestions.push({
@@ -128,7 +130,7 @@ export function CommentEditor({
         }
       }
       const activeAgentIds = new Set(activeAgents.map(agent => agent.id));
-      for (const squad of squads.data?.squads ?? []) {
+      for (const squad of guest ? [] : squads.data?.squads ?? []) {
         if (comment !== "discussion" && !squad.archivedAt && activeAgentIds.has(squad.leaderAgentId) && squad.name.toLowerCase().includes(term)) {
           rawSuggestions.push({ type: "squad", id: squad.id, name: squad.name });
         }
@@ -277,7 +279,7 @@ export function CommentEditor({
     void (note ? onSubmit(markdown, ids, true) : onSubmit(markdown, ids));
   }
 
-  const recipients = comment === "create" && <Suspense fallback={null}>
+  const recipients = comment === "create" && !guest && <Suspense fallback={null}>
     <CommentRecipientChip issueId={issueId} body={markdown} replyToId={replyToId}
       assignee={assignee} agents={recipientAgents ?? agents.data?.agents} note={note} disabled={pending}
       onNoteChange={value => { setNote(value); onDraftChange?.(); }} />

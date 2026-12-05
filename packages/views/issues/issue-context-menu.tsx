@@ -37,8 +37,8 @@ import { formatCalendarDate, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
 import { usePublicServerUrl } from "../platform/desktop-bridge";
-import { useWorkspace } from "../platform/workspace-guard";
-import { isSquadSelectable } from "../shared/actor-options";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
+import { isSquadSelectable, useAssignable } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import type { MoveTarget } from "./issue-card";
 import type { IssueMenuRequest } from "./issue-context-menu-trigger";
@@ -119,8 +119,10 @@ function IssueContextMenuPanel({
 
   const isPinned = Boolean(pins.data?.pins.some(pin => pin.itemType === "issue" && pin.itemId === issue.id));
   const pinPending = createPin.isPending || deletePin.isPending;
+  // Deleting issues and linking dependencies or duplicates are for members.
+  const guest = useIsGuest();
   const canDelete = role === "owner" || role === "admin" ||
-    (issue.creator.type === "member" && issue.creator.id === me.user.id);
+    (!guest && issue.creator.type === "member" && issue.creator.id === me.user.id);
 
   const allowedStatusSet = new Set([issue.statusKey, ...destinations]);
   const workflowOrder = steps?.map(step => step.statusKey) ?? [];
@@ -128,6 +130,8 @@ function IssueContextMenuPanel({
 
   const currentAssigneeKey = actorKeyOf(issue.assignee);
   const assigneeDisplay = actorLabel(issue.assignee, members, membersTruncated, agents, squads);
+  const assignableAgents = useAssignable(agents);
+  const assignableSquads = useAssignable(squads);
   const assigneeItems = [
     {
       id: "assignee:none",
@@ -149,7 +153,7 @@ function IssueContextMenuPanel({
         },
       };
     }),
-    ...(agents ?? []).filter(agent => agent.archivedAt === null).map(agent => {
+    ...(assignableAgents ?? []).filter(agent => agent.archivedAt === null).map(agent => {
       const key = encodeActorKey("agent", agent.id);
       return {
         id: `assignee:${key}`,
@@ -161,7 +165,7 @@ function IssueContextMenuPanel({
         },
       };
     }),
-    ...(squads ?? []).filter(squad => isSquadSelectable(squad, agents)).map(squad => {
+    ...(assignableSquads ?? []).filter(squad => isSquadSelectable(squad, agents)).map(squad => {
       const key = encodeActorKey("squad", squad.id);
       return {
         id: `assignee:${key}`,
@@ -215,17 +219,16 @@ function IssueContextMenuPanel({
       label: t("issueClearParent"),
       onSelect: () => onUpdateField(issue, { parentId: null }),
     }] : []),
-    {
+    ...(guest ? [] : [{
       id: "relation:wait",
       label: t("issueRelationWait"),
       onSelect: () => onOpenDialog({ kind: "wait", issue }),
-    },
-    {
+    }, {
       id: "relation:block",
       label: t("issueRelationBlock"),
       onSelect: () => onOpenDialog({ kind: "block", issue }),
-    },
-    ...(allowsCancelled ? [{
+    }]),
+    ...(allowsCancelled && !guest ? [{
       id: "relation:duplicate",
       label: t("issueRelationDuplicate"),
       disabled: Boolean(issue.duplicateOfId),

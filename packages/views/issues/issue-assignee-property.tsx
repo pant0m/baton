@@ -2,7 +2,7 @@ import { actorKeyOf, decodeActorKey, encodeActorKey, type Agent, type AgentWorkl
   type IssueDetail, type Member, type Squad, type Status } from "@baton/core";
 import { useState } from "react";
 import { t } from "../i18n";
-import { isSquadSelectable } from "../shared/actor-options";
+import { isSquadSelectable, useAssignable } from "../shared/actor-options";
 import { workloadOptionLabel } from "../shared/agent-workload";
 import { useWorkspaceAssigneePicks } from "../shared/issue-view-provider";
 import { actorLabel } from "./issue-display";
@@ -28,12 +28,14 @@ export function IssueAssigneeProperty({ issue, statuses, members, membersTruncat
   const [selected, setSelected] = useState(current);
   const value = field.pending ? selected : current;
   const display = actorLabel(field.pending ? decodeActorKey(selected) : issue.assignee, members, membersTruncated, agents, squads);
+  const assignableAgents = useAssignable(agents);
+  const assignableSquads = useAssignable(squads);
   const actors: PropertyOption[] = [
     ...(members ?? []).map(member => ({ id: encodeActorKey("member", member.userId), label: member.name, group: t("actorMembers") })),
-    ...(agents ?? []).filter(agent => agent.archivedAt === null).map(agent => ({
+    ...(assignableAgents ?? []).filter(agent => agent.archivedAt === null).map(agent => ({
       id: encodeActorKey("agent", agent.id), label: workloadOptionLabel(agent.name, workload.get(agent.id)), group: t("agents"),
     })),
-    ...(squads ?? []).filter(squad => isSquadSelectable(squad, agents)).map(squad => ({
+    ...(assignableSquads ?? []).filter(squad => isSquadSelectable(squad, agents)).map(squad => ({
       id: encodeActorKey("squad", squad.id), label: t("squadOptionLabel", { name: squad.name }), group: t("actorSquads"),
     })),
   ];

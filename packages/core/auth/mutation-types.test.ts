@@ -12,7 +12,7 @@ test("mutation data retains the API result types", () => {
     name: string;
     slug: string;
     issuePrefix: string;
-    role: "owner" | "admin" | "member";
+    role: "owner" | "admin" | "member" | "guest";
   } | undefined>();
   expectTypeOf<ReturnType<typeof useUpdateNameMutation>["data"]>().toEqualTypeOf<User | undefined>();
   expectTypeOf<ReturnType<typeof useVerifyCodeMutation>["data"]>().toEqualTypeOf<{

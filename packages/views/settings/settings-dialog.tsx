@@ -6,7 +6,7 @@ import { Suspense, useId, useLayoutEffect, useMemo, useRef, useState, type React
 import { t, useLanguage } from "../i18n";
 import { useDesktopBridge } from "../platform/desktop-bridge";
 import { useQuickChat } from "../platform/quick-chat";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { NavigationLink, NavigationProvider, useNavigation, type NavigationAdapter } from "../platform/navigation";
 import { LoadFeedback } from "../shared/load-feedback";
 import {
@@ -14,14 +14,16 @@ import {
 } from "./settings-sections";
 
 const defaultSection: SettingsSectionKey = "general";
+const guestDefaultSection: SettingsSectionKey = "profile";
 
 /** Maps a settings path to what the dialog shows; undefined when the path is outside settings. Unknown pages fall back to the default section. */
-export function settingsViewOf(slug: string, pathname: string, hasDesktop = false): SettingsView | undefined {
+export function settingsViewOf(slug: string, pathname: string, hasDesktop = false, guest = false): SettingsView | undefined {
   const root = paths.settings(slug);
   if (!matchesSection(pathname, root)) return undefined;
   const path = pathname.replace(/\/+$/u, "");
-  const section = getSettingsSections(hasDesktop).find(item => item.href(slug) === path);
+  const section = getSettingsSections(hasDesktop, guest).find(item => item.href(slug) === path);
   if (section) return { section: section.key };
+  if (guest) return { section: guestDefaultSection };
   const workflows = paths.settingsWorkflows(slug);
   const rest = path.startsWith(`${workflows}/`) ? path.slice(workflows.length + 1) : "";
   if (rest && !rest.includes("/")) {
@@ -61,8 +63,9 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
   const { slug } = useWorkspace();
   const { pathname, push } = useNavigation();
   const hasDesktop = useDesktopBridge() !== null;
-  const sections = getSettingsSections(hasDesktop);
-  const view = settingsViewOf(slug, pathname, hasDesktop) ?? { section: defaultSection };
+  const guest = useIsGuest();
+  const sections = getSettingsSections(hasDesktop, guest);
+  const view = settingsViewOf(slug, pathname, hasDesktop, guest) ?? { section: guest ? guestDefaultSection : defaultSection };
   const current = settingsSection(view.section);
   const sidebar = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -158,6 +161,7 @@ export function SettingsDialogProvider({ children }: { children: ReactNode }) {
   const outer = useNavigation();
   const { slug } = useWorkspace();
   const hasDesktop = useDesktopBridge() !== null;
+  const guest = useIsGuest();
   const quickChat = useQuickChat();
   const quickChatOpen = quickChat?.open ?? false;
   const root = paths.settings(slug);
@@ -183,10 +187,10 @@ export function SettingsDialogProvider({ children }: { children: ReactNode }) {
   }, [outer, root, onRoute]);
   const inside = useMemo<NavigationAdapter>(() => {
     // The settings root and unknown pages show the default section; report its path so its nav entry reads as current.
-    const view = settingsPath === undefined ? undefined : settingsViewOf(slug, settingsPath, hasDesktop);
+    const view = settingsPath === undefined ? undefined : settingsViewOf(slug, settingsPath, hasDesktop, guest);
     const pathname = view && !view.workflow ? settingsSection(view.section).href(slug) : settingsPath;
     return { ...navigation, pathname: pathname ?? navigation.pathname, search: onRoute ? navigation.search : "" };
-  }, [navigation, settingsPath, onRoute, slug, hasDesktop]);
+  }, [navigation, settingsPath, onRoute, slug, hasDesktop, guest]);
 
   return (
     <NavigationProvider navigation={navigation}>

@@ -1,5 +1,6 @@
 "use client";
 
+import { canAdministerWorkspace } from "@baton/core";
 import { Badge, Button, Callout, ConfirmDialog } from "@baton/ui";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -57,7 +58,7 @@ export function SecuritySettingsPage() {
   const api = useApi();
   const securityApi = api as unknown as Phase5SecurityApi;
   const workspace = useWorkspace();
-  const isMember = workspace.role === "member";
+  const isMember = !canAdministerWorkspace(workspace.role);
   const isOwner = workspace.role === "owner";
 
   const [confirmOpen, setConfirmOpen] = useState(false);

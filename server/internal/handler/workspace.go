@@ -10,6 +10,7 @@ import (
 
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
+	db "baton/server/pkg/db/generated"
 )
 
 type createWorkspaceRequest struct {
@@ -141,6 +142,17 @@ type memberResponse struct {
 	Avatar    string    `json:"avatar"`
 	Role      string    `json:"role"`
 	CreatedAt time.Time `json:"created_at"`
+	// ProjectCount is how many projects a guest may open; other roles omit it.
+	ProjectCount *int64 `json:"project_count,omitempty"`
+}
+
+func toMemberResponse(row db.ListWorkspaceMembersRow) memberResponse {
+	out := memberResponse{UserID: row.UserID, Name: row.Name, Email: row.Email, Avatar: row.Avatar, Role: row.Role, CreatedAt: row.CreatedAt}
+	if row.Role == service.RoleGuest {
+		count := row.ProjectCount
+		out.ProjectCount = &count
+	}
+	return out
 }
 
 func (h *Handler) listMembers(w http.ResponseWriter, r *http.Request) {
@@ -156,7 +168,7 @@ func (h *Handler) listMembers(w http.ResponseWriter, r *http.Request) {
 		if run {
 			row.Email = ""
 		}
-		out = append(out, memberResponse(row))
+		out = append(out, toMemberResponse(row))
 	}
 	writeTruncatedJSON(w, http.StatusOK, truncated, struct {
 		Members []memberResponse `json:"members"`
@@ -182,7 +194,7 @@ func (h *Handler) updateWorkspaceMember(w http.ResponseWriter, r *http.Request) 
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Member memberResponse `json:"member"`
-	}{memberResponse(result)})
+	}{toMemberResponse(result)})
 }
 
 func (h *Handler) removeWorkspaceMember(w http.ResponseWriter, r *http.Request) {
@@ -200,7 +212,50 @@ func (h *Handler) removeWorkspaceMember(w http.ResponseWriter, r *http.Request) 
 
 func (h *Handler) writeMemberChangeError(w http.ResponseWriter, err error) {
 	h.writeServiceError(w, "change workspace member", err, notFoundError(service.ErrMemberNotFound),
-		forbiddenError(service.ErrMemberForbidden), conflictError(service.ErrLastOwner, "last_owner"))
+		forbiddenError(service.ErrMemberForbidden), conflictError(service.ErrLastOwner, "last_owner"),
+		conflictError(service.ErrMemberNotGuest, "member_not_guest"))
+}
+
+type guestProjectsResponse struct {
+	ProjectIDs []uuid.UUID `json:"project_ids"`
+}
+
+func (h *Handler) getGuestProjects(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "user_id")
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	ids, err := h.workspaces.GuestProjects(r.Context(), ws.ID, id)
+	if err != nil {
+		h.writeMemberChangeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, guestProjectsResponse{ProjectIDs: ids})
+}
+
+func (h *Handler) setGuestProjects(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "user_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		ProjectIDs *[]uuid.UUID `json:"project_ids"`
+	}
+	if !h.readCollaborationJSON(w, r, &input, 64<<10) {
+		return
+	}
+	if input.ProjectIDs == nil {
+		writeValidationError(w, "project_ids", "project_ids is required")
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	ids, err := h.workspaces.SetGuestProjects(r.Context(), ws.ID, member.UserID, id, *input.ProjectIDs)
+	if err != nil {
+		h.writeMemberChangeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, guestProjectsResponse{ProjectIDs: ids})
 }
 
 func (h *Handler) getWorkspaceCodeSettings(w http.ResponseWriter, r *http.Request) {

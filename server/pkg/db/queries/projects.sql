@@ -11,9 +11,9 @@ FROM projects p
 WHERE p.workspace_id = @workspace_id
     AND (
         NOT @filter_viewer::boolean
-        OR p.visibility = 'workspace'
+        OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
         OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
-        OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)
+        OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
         OR EXISTS (
             SELECT 1 FROM project_members pm
             WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
@@ -111,9 +111,9 @@ WHERE pr.workspace_id = @workspace_id
     AND pr.kind IN ('repository', 'local_directory')
     AND (
         NOT @filter_viewer::boolean
-        OR p.visibility = 'workspace'
+        OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
         OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
-        OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)
+        OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
         OR EXISTS (
             SELECT 1 FROM project_members pm
             WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
@@ -159,3 +159,31 @@ WHERE workspace_id = @workspace_id AND project_id = @project_id AND user_id = @u
 -- name: DeleteProjectMembersByProject :exec
 DELETE FROM project_members
 WHERE workspace_id = @workspace_id AND project_id = @project_id;
+
+-- name: DeleteProjectMembersByUser :exec
+DELETE FROM project_members
+WHERE workspace_id = @workspace_id AND user_id = @user_id;
+
+-- name: ListMemberProjectIDs :many
+SELECT project_id FROM project_members
+WHERE workspace_id = @workspace_id AND user_id = @user_id
+ORDER BY project_id;
+
+-- name: LockProjectsForShare :many
+SELECT id FROM projects
+WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[])
+ORDER BY id FOR SHARE;
+
+-- name: RemoveMemberProjectsExcept :exec
+DELETE FROM project_members
+WHERE workspace_id = @workspace_id AND user_id = @user_id AND NOT (project_id = ANY(@keep_ids::uuid[]));
+
+-- name: AddMemberProjects :exec
+INSERT INTO project_members (workspace_id, project_id, user_id, role, added_by, created_at)
+SELECT @workspace_id, project_id, @user_id, 'member', @added_by, @created_at
+FROM unnest(@project_ids::uuid[]) AS project_id
+ON CONFLICT (project_id, user_id) DO NOTHING;
+
+-- name: CountMemberProjects :one
+SELECT count(*)::bigint FROM project_members
+WHERE workspace_id = @workspace_id AND user_id = @user_id;

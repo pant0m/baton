@@ -5,6 +5,7 @@ import {
   clearDocDrafts,
   membersQueryOptions,
   paths,
+  projectsQueryOptions,
   useCreateDocMutation,
   useDoc,
   useDocFolders,
@@ -17,7 +18,7 @@ import { t, useLanguage } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { useWorkspaceAgents } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
@@ -56,6 +57,9 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
   const allDocsQuery = useDocs(api, workspace.id, { includeArchived: true });
   const foldersQuery = useDocFolders(api, workspace.id);
   const membersQuery = useQuery(membersQueryOptions(api, workspace.id));
+  // A guest's documents belong to one of their projects.
+  const guest = useIsGuest();
+  const guestProjects = useQuery({ ...projectsQueryOptions(api, workspace.id), enabled: guest });
   const agentsQuery = useWorkspaceAgents();
 
   const visibleDocs = docsQuery.data?.docs ?? [];
@@ -81,12 +85,16 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
   function handleCreateDoc(target?: { folderId?: string | null; parentId?: string | null }) {
     if (createDoc.isPending) return;
     createDoc.reset();
+    const parentProject = target?.parentId ? allDocs.find(doc => doc.id === target.parentId)?.projectId : undefined;
+    const guestProject = guest
+      ? parentProject ?? guestProjects.data?.projects.find(project => !project.archivedAt)?.id ?? null
+      : null;
     void createDoc.mutateAsync({
       title: t("docUntitled"),
       content: "",
       folderId: target?.parentId ? null : (target?.folderId ?? null),
       parentId: target?.parentId ?? null,
-      projectId: null,
+      projectId: guestProject,
     }).then(created => {
       setJustCreatedDocId(created.id);
       navigateToDoc(created.id);
@@ -137,6 +145,7 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
         onDeleteDoc={(doc) => setDialog({ kind: "delete-doc", doc })}
         canDeleteDoc={(doc) => canDeleteDocResource(doc, account, workspace.role, agents)}
         canDeleteFolder={(folder) => canDeleteDocResource(folder, account, workspace.role, agents)}
+        canOrganize={!guest}
       />
 
       <div className="min-w-0">

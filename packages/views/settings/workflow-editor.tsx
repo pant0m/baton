@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  canAdministerWorkspace,
   ApiError, effectiveNext, fixedWorkflowStep, membersQueryOptions, normalizeSteps, paths, requiredWorkflowStatusKeys,
   statusesQueryOptions, useCreateWorkflowMutation, useUpdateWorkflowMutation, validateWorkflowDraft, workflowQueryOptions,
   type Agent, type Member, type Squad, type Status, type UpdateWorkflowInput, type Workflow, type WorkflowDraftError, type WorkflowStepInput,
@@ -36,7 +37,7 @@ export function WorkflowEditor({ id }: { id?: string }) {
 function WorkflowEditorContent({ id }: { id?: string }) {
   const api = useApi();
   const workspace = useWorkspace();
-  const canWrite = workspace.role !== "member";
+  const canWrite = canAdministerWorkspace(workspace.role);
   const canRead = canWrite || id !== undefined;
   const statuses = useQuery({ ...statusesQueryOptions(api, workspace.id), enabled: canRead });
   const workflow = useQuery({

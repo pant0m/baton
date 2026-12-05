@@ -15,13 +15,13 @@ import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
 import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink, useNavigation } from "../platform/navigation";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { ProjectIcon } from "./project-display";
 import { ProjectForm } from "./project-form";
 import { ProjectInsightsPanel } from "./project-insights-panel";
-import { canArchiveProject } from "./project-list-model";
+import { canArchiveProject, canEditProject } from "./project-list-model";
 import { getProjectVisibility, ProjectMembersDialog } from "./project-members-dialog";
 import { ProjectOverviewTab } from "./project-overview-tab";
 import { ProjectPropertiesPanel } from "./project-properties-panel";
@@ -133,8 +133,11 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
   }
 
   const canAdminister = workspace.role === "owner" || workspace.role === "admin";
-  const canSwitch = canAdminister || (project.lead?.type === "member" && project.lead.id === me.user.id);
-  const canDelete = canAdminister || (project.creator.type === "member" && project.creator.id === me.user.id);
+  // Project resources point at members' machines and repositories.
+  const guest = useIsGuest();
+  const canEdit = canEditProject(workspace.role);
+  const canSwitch = canAdminister || (canEdit && project.lead?.type === "member" && project.lead.id === me.user.id);
+  const canDelete = canAdminister || (canEdit && project.creator.type === "member" && project.creator.id === me.user.id);
   const canChangeLead = canSwitch || canDelete;
   const isPrivate = getProjectVisibility(project as Project & { visibility?: string }) === "private";
   const projectMembersQuery = useProjectMembers(api, workspace.id, project.id, {
@@ -214,7 +217,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
               <span>{t("projectVisibilityPrivateBadge")}</span>
             </Badge>
           )}
-          {activeWorkflow && (
+          {activeWorkflow && (canEdit ? (
             <NavigationLink
               variant="title"
               href={paths.settingsWorkflow(workspace.slug, activeWorkflow.id)}
@@ -223,7 +226,12 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
               <span aria-hidden="true" className="inline-flex shrink-0 [&_svg]:size-3.5"><FlowchartIcon /></span>
               <span>{t("workflowHeaderBadge", { name: activeWorkflow.name })}</span>
             </NavigationLink>
-          )}
+          ) : (
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface-subtle px-2.5 py-0.5 text-caption font-medium text-muted ring-1 ring-divider">
+              <span aria-hidden="true" className="inline-flex shrink-0 [&_svg]:size-3.5"><FlowchartIcon /></span>
+              <span>{t("workflowHeaderBadge", { name: activeWorkflow.name })}</span>
+            </span>
+          ))}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -247,7 +255,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
           <Button variant="secondary" disabled={!members.data} onClick={() => setDialog("members")}>
             {t("projectManageAccess")}
           </Button>
-          <Button variant="secondary" disabled={!members.data} onClick={() => setDialog("edit")}>{t("projectEdit")}</Button>
+          {canEdit && <Button variant="secondary" disabled={!members.data} onClick={() => setDialog("edit")}>{t("projectEdit")}</Button>}
           {canDelete && <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!"
             onClick={() => setDialog("delete")}>{t("projectDelete")}</Button>}
           <Button variant="secondary" className="aria-expanded:border-border-strong aria-expanded:bg-surface-subtle" aria-expanded={detailsOpen}
@@ -363,6 +371,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
               project={project}
               deleting={deleting}
               showStatsSummary={!detailsOpen}
+              canEdit={canEdit}
               onUpdate={input => update.mutateAsync({ id: project.id, input })}
             />
           )}
@@ -393,6 +402,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
               membersTruncated={members.data?.truncated}
               folders={foldersQuery.data?.folders}
               activeWorkflow={activeWorkflow}
+              canEdit={canEdit}
               canSwitch={canSwitch}
               canChangeLead={canChangeLead}
               showDescription={activeTab !== "overview"}
@@ -411,7 +421,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
               onViewAllActivity={() => selectTab("activity")}
             />
 
-            {activeTab !== "overview" && <ResourcesPanel projectId={project.id} deleting={deleting} />}
+            {activeTab !== "overview" && !guest && <ResourcesPanel projectId={project.id} deleting={deleting} />}
           </aside>
         )}
       </div>

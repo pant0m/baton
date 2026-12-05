@@ -4,7 +4,7 @@ import { Badge, Button, Field, PropertyRow } from "@baton/ui";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { IssueHoverCard } from "../shared/issue-hover-card";
 import { statusLabel } from "../shared/status-label";
@@ -19,6 +19,7 @@ export function IssueDuplicateRelation({ issue, statuses, editing, onClose }: {
   const api = useApi();
   const { id, slug } = useWorkspace();
   const change = useMarkIssueDuplicateMutation(api, id);
+  const guest = useIsGuest();
   const [draft, setDraft] = useState("");
   const target = draft.trim().replace(/^#+/u, "").trim();
   const canonical = issue.duplicateOfIdentifier ?? issue.duplicateOfId;
@@ -38,8 +39,8 @@ export function IssueDuplicateRelation({ issue, statuses, editing, onClose }: {
           {t("issueDuplicateBanner", { identifier: canonical })}
         </NavigationLink>
       </IssueHoverCard>
-      <Button variant="ghost" size="sm" loading={change.isPending}
-        onClick={() => { void change.mutateAsync({ id: issue.id, duplicateOf: null }).catch(() => undefined); }}>{t("issueDuplicateClear")}</Button>
+      {!guest && <Button variant="ghost" size="sm" loading={change.isPending}
+        onClick={() => { void change.mutateAsync({ id: issue.id, duplicateOf: null }).catch(() => undefined); }}>{t("issueDuplicateClear")}</Button>}
       </div>
     </PropertyRow>}
     {reverseDuplicates.length > 0 && <PropertyRow label={t("issueReverseDuplicatesLabel")}>

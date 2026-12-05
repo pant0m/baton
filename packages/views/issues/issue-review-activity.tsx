@@ -7,7 +7,7 @@ import { lazy, useEffect, useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { IssueDisclosure } from "./issue-section";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
 
@@ -38,8 +38,9 @@ export function useIssueReviewActivity(issue: IssueDetail, references: {
 }, apiBase: string): ReviewActivity {
   const api = useApi();
   const { id } = useWorkspace();
+  const guest = useIsGuest();
   const { me } = useAuth();
-  const { data } = useQuery(issueReviewsQuery(api, id, issue.id));
+  const { data } = useQuery({ ...issueReviewsQuery(api, id, issue.id), enabled: !guest });
   const { data: workflows } = useQuery(workflowsQueryOptions(api, id));
   const issueTypes = useWorkspaceIssueTypes().data?.issueTypes;
   const project = references.projects.find(item => item.id === issue.projectId);

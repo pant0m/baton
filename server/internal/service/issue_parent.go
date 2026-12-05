@@ -78,8 +78,19 @@ func (s *IssueService) Children(ctx context.Context, wsID uuid.UUID, ref string)
 		if truncated {
 			rows = rows[:issueChildrenLimit]
 		}
+		ids := make([]uuid.UUID, 0, len(rows))
+		for _, row := range rows {
+			ids = append(ids, row.Issue.ID)
+		}
+		visible, err := guestIssueFilter(ctx, q, wsID, ids)
+		if err != nil {
+			return err
+		}
 		children = make([]Issue, 0, len(rows))
 		for _, row := range rows {
+			if visible != nil && !visible[row.Issue.ID] {
+				continue
+			}
 			children = append(children, issueDetails(workspace.IssuePrefix, row.Issue, row.SubIssueCount, row.SubIssueDoneCount))
 		}
 		if err := attachIssueDependencyCounts(ctx, q, wsID, children); err != nil {

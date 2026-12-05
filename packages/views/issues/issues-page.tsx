@@ -16,7 +16,7 @@ import { t, useLanguage } from "../i18n";
 import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useOnboardingGuide, useWorkspaceSetupGuideRenderer } from "../platform/onboarding-guide";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { useDeliveryMoveConfirmation } from "./use-delivery-move-confirmation";
 import { useApi } from "../platform/api-context";
 import { LoadFeedback, OverlayLoading } from "../shared/load-feedback";
@@ -424,7 +424,9 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const deleteIssue = useDeleteIssueMutation(api, wsId);
   const { dismissed } = useOnboardingGuide();
   const SetupGuide = useWorkspaceSetupGuideRenderer();
-  const showSetupGuide = projectId === undefined && !preset && !dismissed[wsId] && SetupGuide !== null;
+  // The setup guide connects machines and agents, which is members' work.
+  const guest = useIsGuest();
+  const showSetupGuide = projectId === undefined && !preset && !dismissed[wsId] && SetupGuide !== null && !guest;
   const displayTrigger = useRef<HTMLButtonElement>(null);
   const [displayOpen, setDisplayOpen] = useState(false);
   const [creating, setCreating] = useState<CreateDialogPreset | null>(null);

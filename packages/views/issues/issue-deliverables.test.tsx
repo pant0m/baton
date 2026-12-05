@@ -540,3 +540,33 @@ test("DeliverableDialog uploads a local file via uploadAttachment and creates a 
     ),
   );
 });
+
+test("a guest downloads deliverables but does not add, replace or delete them", async () => {
+  const { setup, me, workspace: testWs } = await import("../test-support");
+  const { AuthGuard } = await import("../shared/auth-guard");
+  const { WorkspaceGuard } = await import("../platform/workspace-guard");
+  const deliverable = {
+    id: "del-report", workspaceId: testWs.id, issueId: issueRecord.id, slotKey: "report", title: "Final report", kind: "document",
+    currentVersion: 1, currentAttachmentId: "att-1", currentDocId: null, currentDocRevision: null,
+    currentUrl: "/api/attachments/att-1", currentFilename: "report.pdf", currentContentType: "application/pdf", currentSize: 512,
+    acceptedVersion: null, acceptedReviewId: null, acceptedAt: null, createdByType: "member", createdById: "alice",
+    createdAt: timestamp, updatedAt: timestamp, versions: [],
+  };
+  setup(
+    <AuthGuard>
+      <WorkspaceGuard slug={testWs.slug}>
+        <IssueDeliverablesSection issue={{ id: issueRecord.id, identifier: issueRecord.identifier, title: issueRecord.title } as never} />
+      </WorkspaceGuard>
+    </AuthGuard>,
+    {
+      cachedMe: { ...me, workspaces: [{ ...testWs, role: "guest" }] },
+      api: { listIssueDeliverables: vi.fn().mockResolvedValue({ deliverables: [deliverable] }) },
+    },
+  );
+
+  const section = within(await screen.findByRole("region", { name: t("deliverablesHeading") }));
+  expect(await section.findByRole("link", { name: t("deliverableDownloadLatest") })).toBeTruthy();
+  expect(section.queryByRole("button", { name: t("deliverableAddAction") })).toBeNull();
+  expect(section.queryByRole("button", { name: t("deliverableUploadNewVersion") })).toBeNull();
+  expect(section.queryByRole("button", { name: t("deliverableDeleteAction") })).toBeNull();
+});

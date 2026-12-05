@@ -14,10 +14,10 @@ import { formatCalendarDate, t } from "../i18n";
 import { LabelDot } from "../labels/label-chip";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { projectPriorityLabel } from "../projects/project-display";
 import { findById, findMember } from "../shared/actor-directory";
-import { isSquadSelectable, useWorkspaceSquads } from "../shared/actor-options";
+import { isSquadSelectable, useAssignable, useWorkspaceSquads } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { statusLabel } from "../shared/status-label";
@@ -76,6 +76,8 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents, 
 }) {
   const api = useApi();
   const { id, slug } = useWorkspace();
+  // Batch edits, workspace run activity and the subtask graph are members' tools.
+  const guest = useIsGuest();
   const heading = useId();
   const listPanelId = useId();
   const [expanded, setExpanded] = useState(true);
@@ -91,11 +93,11 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents, 
   const doneCount = children.length > issue.subIssueCount
     ? children.filter(child => statuses.find(s => s.key === child.statusKey)?.category === "done").length
     : issue.subIssueDoneCount;
-  const showDag = totalCount > 0 && viewMode === "dag";
+  const showDag = !guest && totalCount > 0 && viewMode === "dag";
 
   const activeRuns = useQuery({
     ...runsQueryOptions(api, id, { status: "running" }),
-    enabled: !showDag && children.length > 0,
+    enabled: !guest && !showDag && children.length > 0,
   });
   const graphQuery = useQuery({
     ...subtaskGraphQueryOptions(api, id, issue.id),
@@ -202,16 +204,18 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents, 
     setSelectedIds(allSelected ? [] : children.map(child => child.id));
   }
 
+  const assignableAgents = useAssignable(agents);
+  const assignableSquads = useAssignable(squads);
   const assigneeOptions = useMemo(() => [
     { id: "", label: t("issueUnassigned") },
     ...members.map(member => ({ id: encodeActorKey("member", member.userId), label: member.name, group: t("actorMembers") })),
-    ...(agents ?? []).filter(agent => agent.archivedAt === null).map(agent => ({
+    ...(assignableAgents ?? []).filter(agent => agent.archivedAt === null).map(agent => ({
       id: encodeActorKey("agent", agent.id), label: agent.name, group: t("agents"),
     })),
-    ...(squads ?? []).filter(squad => isSquadSelectable(squad, agents)).map(squad => ({
+    ...(assignableSquads ?? []).filter(squad => isSquadSelectable(squad, agents)).map(squad => ({
       id: encodeActorKey("squad", squad.id), label: t("squadOptionLabel", { name: squad.name }), group: t("actorSquads"),
     })),
-  ], [members, agents, squads]);
+  ], [members, agents, assignableAgents, assignableSquads]);
 
   const isQuietEmpty = totalCount === 0 && draft === undefined && !query.isError && !query.data?.truncated;
 
@@ -268,7 +272,7 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents, 
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {expanded && !showDag && children.length > 1 && (
+          {expanded && !showDag && !guest && children.length > 1 && (
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-control px-1.5 py-0.5 text-caption text-muted hover:text-ink">
               <input
                 type="checkbox"
@@ -279,7 +283,7 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents, 
               />
             </label>
           )}
-          {totalCount > 0 && (
+          {totalCount > 0 && !guest && (
             <SegmentedControl
               size="sm"
               label={t("subIssueViewMode")}
@@ -380,7 +384,7 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents, 
                         }`}
                       >
                         <div className="flex min-w-0 flex-1 items-center gap-2">
-                          <input
+                          {!guest && <input
                             type="checkbox"
                             aria-label={t("subIssueSelect", { identifier: child.identifier })}
                             checked={checked}
@@ -388,7 +392,7 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents, 
                             className={`size-3.5 shrink-0 cursor-pointer accent-action transition-opacity ${
                               anySelected || checked ? "opacity-100" : "opacity-0 group-hover/sub:opacity-100 focus-visible:opacity-100"
                             }`}
-                          />
+                          />}
                           {isRunning && (
                             <span
                               data-sub-issue-running="true"

@@ -82,6 +82,9 @@ func (s *IssueService) SetPropertyValue(ctx context.Context, wsID uuid.UUID, ref
 		if err != nil {
 			return issueLookupError("lock issue for property value", err)
 		}
+		if err := checkIssueVisible(ctx, q, wsID, row); err != nil {
+			return err
+		}
 		if err := checkIssuePropertyActors(ctx, q, wsID, agentRequester(ctx, actor), property.Name, actors); err != nil {
 			return err
 		}

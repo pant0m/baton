@@ -1,5 +1,5 @@
 import {
-  IssueDateWindowSchema, createApiClient, createMemoryStorage, issueDateWindowMs, type StorageAdapter,
+  IssueDateWindowSchema, createApiClient, createMemoryStorage, issueDateWindowMs, type StorageAdapter, type Workspace,
 } from "@baton/core";
 import { fireEvent, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -143,6 +143,7 @@ export function mountIssues(children: ReactNode, options: {
   defaultKeys?: string[];
   navigation?: Partial<NavigationAdapter>;
   respond?: (url: URL, method: string, body: unknown) => Response | Promise<Response> | undefined;
+  role?: Workspace["role"];
 } = {}) {
   const rows = options.issues ?? [];
   const backlog = rows.some(row => row.status_key === "backlog") ? ["backlog"] : [];
@@ -223,7 +224,8 @@ export function mountIssues(children: ReactNode, options: {
     <IssueViewProvider storage={options.storage ?? createMemoryStorage()}>
       <AuthGuard><WorkspaceGuard slug={workspace.slug}>{children}</WorkspaceGuard></AuthGuard>
     </IssueViewProvider>, {
-      api, cachedMe: me, navigation: options.navigation, onboardingGuideStorage: options.onboardingGuideStorage,
+      api, cachedMe: options.role ? { ...me, workspaces: [{ ...workspace, role: options.role }] } : me,
+      navigation: options.navigation, onboardingGuideStorage: options.onboardingGuideStorage,
     },
   ) };
 }

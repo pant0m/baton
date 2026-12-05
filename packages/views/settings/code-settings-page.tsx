@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  canAdministerWorkspace,
   ApiError, paths, projectsQueryOptions, refreshProjectResources, refreshWorkspaceRepositories,
   statusesQueryOptions, useUpdateWorkspaceCodeSettingsMutation, workspaceCodeSettingsQueryOptions,
   workspaceRepositoriesQueryOptions, type AddProjectResourceInput, type Status,
@@ -92,7 +93,7 @@ function sortStatuses(list: readonly Status[] | undefined): Status[] {
 export function CodeSettingsPage() {
   const api = useApi();
   const workspace = useWorkspace();
-  const canEdit = workspace.role !== "member";
+  const canEdit = canAdministerWorkspace(workspace.role);
   const settingsQuery = useQuery(workspaceCodeSettingsQueryOptions(api, workspace.id));
   const reposQuery = useQuery(workspaceRepositoriesQueryOptions(api, workspace.id));
   const statusesQuery = useQuery(statusesQueryOptions(api, workspace.id));

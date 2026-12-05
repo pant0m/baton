@@ -4,6 +4,7 @@ import type { Agent, Issue, Member, ProjectListItem, ResolvedIssueWorkflow, Stat
 import { Button, Callout, Checkbox } from "@baton/ui";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { t } from "../i18n";
+import { useIsGuest } from "../platform/workspace-guard";
 import { BatchActionToolbar, type BatchOutcomeBanner } from "./batch-action-toolbar";
 
 export { BatchActionToolbar } from "./batch-action-toolbar";
@@ -45,6 +46,8 @@ export function IssueList({
   projects?: readonly ProjectListItem[];
   children: ReactNode;
 }) {
+  // Batch edits are for members; a guest changes issues one at a time.
+  const guest = useIsGuest();
   const [selectedSet, setSelectedSet] = useState<ReadonlySet<string>>(() => new Set());
   const [lastClickedId, setLastClickedId] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<BatchOutcomeBanner | null>(null);
@@ -114,6 +117,14 @@ export function IssueList({
     } else {
       setSelectedSet(new Set(visibleIssueIds));
     }
+  }
+
+  if (guest) {
+    return (
+      <div data-issue-list="" className="grid min-w-0 gap-3">
+        <div className="grid min-w-0 gap-4">{children}</div>
+      </div>
+    );
   }
 
   return (

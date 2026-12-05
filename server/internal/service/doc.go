@@ -494,7 +494,18 @@ func grantDocAttachments(ctx context.Context, q *db.Queries, ws, doc, user uuid.
 
 func visibleDocProject(ctx context.Context, q *db.Queries, ws uuid.UUID, project pgtype.UUID) error {
 	filter, user := docViewer(ctx)
-	if !filter || !project.Valid {
+	if !filter {
+		return nil
+	}
+	if !project.Valid {
+		// Documents outside projects are shared with members, not with guests.
+		role, err := memberRole(ctx, q, ws, user)
+		if err != nil {
+			return err
+		}
+		if role == RoleGuest {
+			return ErrDocNotFound
+		}
 		return nil
 	}
 	row, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: ws, ID: project.Bytes})
@@ -649,6 +660,9 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 		if err := validateActiveDocFolder(ctx, q, wsID, in.FolderID); err != nil {
 			return err
 		}
+		if in.ProjectID == nil && actorIsGuest(ctx, actor) {
+			return ErrValidation{Field: "project_id", Message: "a guest's documents must belong to one of their projects"}
+		}
 		if in.ProjectID != nil {
 			if *in.ProjectID == uuid.Nil {
 				return ErrValidation{Field: "project_id", Message: "project must belong to this workspace"}
@@ -785,6 +799,9 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			if err := lockLiveDocWorkspace(ctx, q, wsID); err != nil {
 				return err
 			}
+		}
+		if in.SetProject && in.ProjectID == nil && viewerIsGuest(ctx) {
+			return ErrValidation{Field: "project_id", Message: "a guest's documents must belong to one of their projects"}
 		}
 		if in.SetProject && in.ProjectID != nil {
 			if *in.ProjectID == uuid.Nil {
@@ -1324,6 +1341,13 @@ func (s *DocService) CreateComment(ctx context.Context, wsID, docID uuid.UUID, a
 	if err != nil {
 		return DocComment{}, err
 	}
+	guest := actorIsGuest(ctx, actor)
+	if guest && in.MentionAgentID != nil {
+		return DocComment{}, ErrGuestAgentForbidden
+	}
+	if err := checkGuestText(ctx, actor, &body); err != nil {
+		return DocComment{}, err
+	}
 	anchorQuote, err := validateDocAnchor(in.AnchorQuote, "anchor_quote")
 	if err != nil {
 		return DocComment{}, err
@@ -1396,9 +1420,13 @@ func (s *DocService) CreateComment(ctx context.Context, wsID, docID uuid.UUID, a
 				return err
 			}
 		}
-		ids, err := discussionAgents(ctx, q, doc, created, parentRow, mentions, in.MentionAgentID)
-		if err != nil {
-			return err
+		var ids []uuid.UUID
+		// A guest's reply stays with the people in the thread; it never wakes the thread's agent.
+		if !guest {
+			ids, err = discussionAgents(ctx, q, doc, created, parentRow, mentions, in.MentionAgentID)
+			if err != nil {
+				return err
+			}
 		}
 		var unavailable []uuid.UUID
 		if len(ids) > 0 {
@@ -1487,6 +1515,9 @@ func (s *DocService) UpdateComment(ctx context.Context, wsID, docID, commentID u
 		body := existing.Body
 		if validatedBody != nil {
 			body = *validatedBody
+		}
+		if err := checkGuestTextEdit(ctx, actor, existing.Body, validatedBody); err != nil {
+			return err
 		}
 		now := s.now()
 		resolvedAt := existing.ResolvedAt

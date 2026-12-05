@@ -14,6 +14,7 @@ export interface DocAgentOwner {
 /**
  * Mirrors server authorization for deleting documents and folders:
  * workspace owners/admins, the human creator, or the creator of the authoring agent.
+ * Guests never delete.
  */
 export function canDeleteDocResource(
   item: DeletableDocResource,
@@ -22,6 +23,7 @@ export function canDeleteDocResource(
   agents: readonly DocAgentOwner[],
 ): boolean {
   if (role === "owner" || role === "admin") return true;
+  if (role === "guest") return false;
   if (item.createdByType === "member") {
     return item.createdById === userId;
   }

@@ -15,11 +15,11 @@ import (
 
 const createWorkspaceInvite = `-- name: CreateWorkspaceInvite :one
 INSERT INTO workspace_invites (
-    workspace_id, email, role, token_hash, token_prefix, invited_by, max_uses, use_count, expires_at, created_at
+    workspace_id, email, role, token_hash, token_prefix, invited_by, max_uses, use_count, expires_at, created_at, project_ids
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, 0, $8, $9
+    $1, $2, $3, $4, $5, $6, $7, 0, $8, $9, $10::uuid[]
 )
-RETURNING id, workspace_id, email, role, token_hash, token_prefix, invited_by, expires_at, accepted_by, accepted_at, revoked_at, created_at, max_uses, use_count
+RETURNING id, workspace_id, email, role, token_hash, token_prefix, invited_by, expires_at, accepted_by, accepted_at, revoked_at, created_at, max_uses, use_count, project_ids
 `
 
 type CreateWorkspaceInviteParams struct {
@@ -32,6 +32,7 @@ type CreateWorkspaceInviteParams struct {
 	MaxUses     pgtype.Int4 `json:"max_uses"`
 	ExpiresAt   time.Time   `json:"expires_at"`
 	CreatedAt   time.Time   `json:"created_at"`
+	ProjectIds  []uuid.UUID `json:"project_ids"`
 }
 
 func (q *Queries) CreateWorkspaceInvite(ctx context.Context, arg CreateWorkspaceInviteParams) (WorkspaceInvite, error) {
@@ -45,6 +46,7 @@ func (q *Queries) CreateWorkspaceInvite(ctx context.Context, arg CreateWorkspace
 		arg.MaxUses,
 		arg.ExpiresAt,
 		arg.CreatedAt,
+		arg.ProjectIds,
 	)
 	var i WorkspaceInvite
 	err := row.Scan(
@@ -62,6 +64,7 @@ func (q *Queries) CreateWorkspaceInvite(ctx context.Context, arg CreateWorkspace
 		&i.CreatedAt,
 		&i.MaxUses,
 		&i.UseCount,
+		&i.ProjectIds,
 	)
 	return i, err
 }
@@ -152,7 +155,7 @@ SELECT
     i.id, i.workspace_id, i.email, i.role, i.token_prefix, i.invited_by,
     COALESCE(u.name, '') AS inviter_name,
     i.max_uses, i.use_count,
-    i.expires_at, i.accepted_by, i.accepted_at, i.revoked_at, i.created_at
+    i.expires_at, i.accepted_by, i.accepted_at, i.revoked_at, i.created_at, i.project_ids
 FROM workspace_invites i
 LEFT JOIN users u ON u.id = i.invited_by
 WHERE i.workspace_id = $1
@@ -180,6 +183,7 @@ type ListWorkspaceInvitesRow struct {
 	AcceptedAt  pgtype.Timestamptz `json:"accepted_at"`
 	RevokedAt   pgtype.Timestamptz `json:"revoked_at"`
 	CreatedAt   time.Time          `json:"created_at"`
+	ProjectIds  []uuid.UUID        `json:"project_ids"`
 }
 
 func (q *Queries) ListWorkspaceInvites(ctx context.Context, arg ListWorkspaceInvitesParams) ([]ListWorkspaceInvitesRow, error) {
@@ -206,6 +210,7 @@ func (q *Queries) ListWorkspaceInvites(ctx context.Context, arg ListWorkspaceInv
 			&i.AcceptedAt,
 			&i.RevokedAt,
 			&i.CreatedAt,
+			&i.ProjectIds,
 		); err != nil {
 			return nil, err
 		}
@@ -218,7 +223,7 @@ func (q *Queries) ListWorkspaceInvites(ctx context.Context, arg ListWorkspaceInv
 }
 
 const lockWorkspaceInviteByTokenHash = `-- name: LockWorkspaceInviteByTokenHash :one
-SELECT id, workspace_id, email, role, token_hash, token_prefix, invited_by, expires_at, accepted_by, accepted_at, revoked_at, created_at, max_uses, use_count FROM workspace_invites
+SELECT id, workspace_id, email, role, token_hash, token_prefix, invited_by, expires_at, accepted_by, accepted_at, revoked_at, created_at, max_uses, use_count, project_ids FROM workspace_invites
 WHERE token_hash = $1 AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = workspace_invites.workspace_id AND deleted_at IS NULL)
 FOR UPDATE
 `
@@ -241,6 +246,7 @@ func (q *Queries) LockWorkspaceInviteByTokenHash(ctx context.Context, tokenHash 
 		&i.CreatedAt,
 		&i.MaxUses,
 		&i.UseCount,
+		&i.ProjectIds,
 	)
 	return i, err
 }
@@ -251,7 +257,7 @@ SET use_count = $1,
     accepted_by = $2,
     accepted_at = $3
 WHERE id = $4 AND revoked_at IS NULL
-RETURNING id, workspace_id, email, role, token_hash, token_prefix, invited_by, expires_at, accepted_by, accepted_at, revoked_at, created_at, max_uses, use_count
+RETURNING id, workspace_id, email, role, token_hash, token_prefix, invited_by, expires_at, accepted_by, accepted_at, revoked_at, created_at, max_uses, use_count, project_ids
 `
 
 type RecordWorkspaceInviteUseParams struct {
@@ -284,6 +290,7 @@ func (q *Queries) RecordWorkspaceInviteUse(ctx context.Context, arg RecordWorksp
 		&i.CreatedAt,
 		&i.MaxUses,
 		&i.UseCount,
+		&i.ProjectIds,
 	)
 	return i, err
 }
@@ -292,7 +299,7 @@ const revokeWorkspaceInvite = `-- name: RevokeWorkspaceInvite :one
 UPDATE workspace_invites
 SET revoked_at = $1
 WHERE workspace_id = $2 AND id = $3 AND revoked_at IS NULL AND accepted_at IS NULL
-RETURNING id, workspace_id, email, role, token_hash, token_prefix, invited_by, expires_at, accepted_by, accepted_at, revoked_at, created_at, max_uses, use_count
+RETURNING id, workspace_id, email, role, token_hash, token_prefix, invited_by, expires_at, accepted_by, accepted_at, revoked_at, created_at, max_uses, use_count, project_ids
 `
 
 type RevokeWorkspaceInviteParams struct {
@@ -319,6 +326,7 @@ func (q *Queries) RevokeWorkspaceInvite(ctx context.Context, arg RevokeWorkspace
 		&i.CreatedAt,
 		&i.MaxUses,
 		&i.UseCount,
+		&i.ProjectIds,
 	)
 	return i, err
 }

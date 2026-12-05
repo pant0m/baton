@@ -41,7 +41,8 @@ WHERE a.id = @id AND a.size > 0 AND a.chat_id IS NULL
   AND (sqlc.narg(run_workspace_id)::uuid IS NULL OR a.workspace_id = sqlc.narg(run_workspace_id))
   AND (m.user_id IS NOT NULL OR a.workspace_id = sqlc.narg(run_workspace_id))
   AND (
-    (m.user_id IS NOT NULL AND a.issue_id IS NULL) AND NOT a.used_in_document AND NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
+    (m.user_id IS NOT NULL AND a.issue_id IS NULL AND (m.role <> 'guest' OR a.uploader_type = 'member' AND a.uploader_id = m.user_id))
+        AND NOT a.used_in_document AND NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
     OR EXISTS (
         SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id AND doc_readable_by(r.workspace_id,r.doc_id,@user_id::uuid)
     )
@@ -52,11 +53,12 @@ WHERE a.id = @id AND a.size > 0 AND a.chat_id IS NULL
               SELECT v.issue_id FROM issue_deliverable_versions v
               WHERE v.workspace_id = a.workspace_id AND v.attachment_id = a.id
           ))
-          AND (i.project_id IS NULL OR m.role = 'owner' OR i.id = sqlc.narg(run_issue_id)::uuid
-              OR p.visibility = 'workspace' OR (p.creator_type = 'member' AND p.creator_id = m.user_id)
-              OR (p.lead_type = 'member' AND p.lead_id = m.user_id)
-              OR EXISTS (SELECT 1 FROM project_members pm
-                  WHERE pm.workspace_id = i.workspace_id AND pm.project_id = i.project_id AND pm.user_id = m.user_id))
+          AND (i.id = sqlc.narg(run_issue_id)::uuid
+              OR (m.role <> 'guest' AND (i.project_id IS NULL OR m.role = 'owner'
+                  OR p.visibility = 'workspace' OR (p.creator_type = 'member' AND p.creator_id = m.user_id)
+                  OR (p.lead_type = 'member' AND p.lead_id = m.user_id)))
+              OR (p.id IS NOT NULL AND EXISTS (SELECT 1 FROM project_members pm
+                  WHERE pm.workspace_id = i.workspace_id AND pm.project_id = i.project_id AND pm.user_id = m.user_id)))
     )
   );
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
-import { useWorkspace } from "./workspace-guard";
+import { useIsGuest, useWorkspace } from "./workspace-guard";
 
 export interface QuickChatOpenOptions {
   /** Jump straight into this conversation. */
@@ -48,6 +48,8 @@ const QuickChatContext = createContext<QuickChatValue | null>(null);
 /** Floating quick-chat drawer state for the current workspace. */
 export function QuickChatProvider({ children }: { children: ReactNode }) {
   const workspace = useWorkspace();
+  // Chats are for members, so a guest gets no drawer and every "ask" entry point hides itself.
+  const guest = useIsGuest();
   const prefillSeqRef = useRef(0);
   const [state, setState] = useState<QuickChatState>({
     workspaceId: workspace.id,
@@ -145,13 +147,13 @@ export function QuickChatProvider({ children }: { children: ReactNode }) {
   ]);
 
   return (
-    <QuickChatContext.Provider value={value}>
+    <QuickChatContext.Provider value={guest ? null : value}>
       {children}
     </QuickChatContext.Provider>
   );
 }
 
-/** The quick-chat drawer controls, or `null` when rendered outside the app shell (e.g. standalone tests). */
+/** The quick-chat drawer controls, or `null` for a guest or outside the app shell (e.g. standalone tests). */
 export function useQuickChat(): QuickChatValue | null {
   return useContext(QuickChatContext);
 }

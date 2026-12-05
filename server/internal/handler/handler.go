@@ -300,6 +300,10 @@ func New(deps Deps) *Handler {
 		h.deps.Realtime.DisconnectWorkspaceUser(wsID, userID)
 		h.DaemonHub.DisconnectWorkspaceUser(wsID, userID)
 	}
+	h.workspaces.OnMemberAccessChanged = func(wsID, userID uuid.UUID) {
+		// The socket reconnects with the member's new realtime audience.
+		h.deps.Realtime.DisconnectWorkspaceUser(wsID, userID)
+	}
 	h.workspaces.OnWorkspaceDeleted = func(wsID uuid.UUID) {
 		h.deps.Realtime.DisconnectWorkspace(wsID)
 		h.DaemonHub.DisconnectWorkspace(wsID)
@@ -408,7 +412,8 @@ func (h *Handler) Routes() http.Handler {
 	router.With(rejectRun, allowUnknownJSONFields).Post("/api/webhooks/autopilots/{token}", h.handleAutopilotWebhook)
 	router.With(rejectRun).Get("/api/im/inbound/{provider}/{token}", h.handleIMInbound)
 	router.With(rejectRun).Post("/api/im/inbound/{provider}/{token}", h.handleIMInbound)
-	workspace := middleware.RequireWorkspace(middleware.WorkspaceDeps{Workspaces: h.workspaces, Logger: h.deps.Logger})
+	requireWorkspace := middleware.RequireWorkspace(middleware.WorkspaceDeps{Workspaces: h.workspaces, Logger: h.deps.Logger})
+	workspace := func(next http.Handler) http.Handler { return requireWorkspace(guestGate(next)) }
 	actor := router.With(middleware.RequireActor(authDeps), middleware.RequireCSRF, workspace)
 	// Routes marked allowUnknownJSONFields are the ones the baton CLI writes
 	// to; they tolerate fields added by a newer CLI. Browser-only routes stay
@@ -603,6 +608,8 @@ func (h *Handler) Routes() http.Handler {
 			writes.Patch("/api/workspace", h.updateWorkspace)
 			writes.Patch("/api/workspace/code-settings", h.updateWorkspaceCodeSettings)
 			writes.Patch("/api/members/{user_id}", h.updateWorkspaceMember)
+			writes.Get("/api/members/{user_id}/projects", h.getGuestProjects)
+			writes.Put("/api/members/{user_id}/projects", h.setGuestProjects)
 			writes.Get("/api/workspace/invites", h.listWorkspaceInvites)
 			writes.Post("/api/workspace/invites", h.createWorkspaceInvite)
 			writes.Delete("/api/workspace/invites/{id}", h.revokeWorkspaceInvite)

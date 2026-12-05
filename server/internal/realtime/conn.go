@@ -20,8 +20,16 @@ type Connection struct {
 	closeCode           int // set under hub.mu before closing done
 	hub                 *Hub
 	workspaceID, userID uuid.UUID
+	restricted          bool // guarded by hub.mu
 	send                chan []byte
 	done                chan struct{}
+}
+
+// SetRestricted changes which workspace-wide frames the connection receives.
+func (c *Connection) SetRestricted(restricted bool) {
+	c.hub.mu.Lock()
+	defer c.hub.mu.Unlock()
+	c.restricted = restricted
 }
 
 func (c *Connection) stop(code int) {

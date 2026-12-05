@@ -1,6 +1,6 @@
 "use client";
 
-import { paths, setCurrentWorkspace, useDeleteWorkspaceMutation, useUpdateWorkspaceMutation, type Workspace } from "@baton/core";
+import { canAdministerWorkspace, paths, setCurrentWorkspace, useDeleteWorkspaceMutation, useUpdateWorkspaceMutation, type Workspace } from "@baton/core";
 import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input } from "@baton/ui";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { t } from "../i18n";
@@ -13,7 +13,7 @@ import { RoleBadge, SavedStatus, SettingsCard, settingsError, type SettingsError
 
 export function GeneralSettingsPage() {
   const workspace = useWorkspace();
-  const canEdit = workspace.role !== "member";
+  const canEdit = canAdministerWorkspace(workspace.role);
   return (
     <section className="grid gap-6">
       <header className="grid gap-2">

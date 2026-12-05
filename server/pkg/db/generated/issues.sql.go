@@ -148,11 +148,11 @@ SELECT m.user_id FROM members m
 JOIN issues i ON i.workspace_id = m.workspace_id AND i.id = $1
 LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
 WHERE m.workspace_id = $2 AND m.user_id = ANY($3::uuid[])
-  AND (i.project_id IS NULL OR m.role = 'owner' OR p.visibility = 'workspace'
-    OR (p.creator_type = 'member' AND p.creator_id = m.user_id)
-    OR (p.lead_type = 'member' AND p.lead_id = m.user_id)
-    OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.workspace_id = i.workspace_id
-        AND pm.project_id = i.project_id AND pm.user_id = m.user_id))
+  AND ((m.role <> 'guest' AND (i.project_id IS NULL OR m.role = 'owner' OR p.visibility = 'workspace'
+      OR (p.creator_type = 'member' AND p.creator_id = m.user_id)
+      OR (p.lead_type = 'member' AND p.lead_id = m.user_id)))
+    OR (p.id IS NOT NULL AND EXISTS (SELECT 1 FROM project_members pm WHERE pm.workspace_id = i.workspace_id
+        AND pm.project_id = i.project_id AND pm.user_id = m.user_id)))
 `
 
 type ConnectedIssueReadersParams struct {
@@ -210,14 +210,14 @@ SELECT count(*) FROM issues i
 WHERE i.workspace_id = $1
     AND (
         NOT $2::boolean
-        OR i.project_id IS NULL
+        OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $3::uuid AND gm.role = 'guest'))
         OR EXISTS (
             SELECT 1 FROM projects p
             WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
                 AND (
-                    p.visibility = 'workspace'
+                    (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $3::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
                     OR (p.creator_type = 'member' AND p.creator_id = $3::uuid)
-                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $3::uuid, FALSE)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $3::uuid, FALSE)))
                     OR EXISTS (
                         SELECT 1 FROM project_members pm
                         WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $3::uuid
@@ -702,6 +702,37 @@ func (q *Queries) DetachProjectIssues(ctx context.Context, arg DetachProjectIssu
 	return items, nil
 }
 
+const filterMemberVisibleIssueIDs = `-- name: FilterMemberVisibleIssueIDs :many
+SELECT issue_id FROM member_visible_issues
+WHERE workspace_id = $1 AND user_id = $2 AND issue_id = ANY($3::uuid[])
+`
+
+type FilterMemberVisibleIssueIDsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	UserID      uuid.UUID   `json:"user_id"`
+	IssueIds    []uuid.UUID `json:"issue_ids"`
+}
+
+func (q *Queries) FilterMemberVisibleIssueIDs(ctx context.Context, arg FilterMemberVisibleIssueIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, filterMemberVisibleIssueIDs, arg.WorkspaceID, arg.UserID, arg.IssueIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var issue_id uuid.UUID
+		if err := rows.Scan(&issue_id); err != nil {
+			return nil, err
+		}
+		items = append(items, issue_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getIssue = `-- name: GetIssue :one
 SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values FROM issues WHERE workspace_id = $1 AND id = $2
 `
@@ -1161,14 +1192,14 @@ WITH entries AS (
     WHERE i.workspace_id = $3
         AND (
             NOT $4::boolean
-            OR i.project_id IS NULL
+            OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $3 AND gm.user_id = $5::uuid AND gm.role = 'guest'))
             OR EXISTS (
                 SELECT 1 FROM projects p
                 WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
                     AND (
-                        p.visibility = 'workspace'
+                        (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $3 AND gm.user_id = $5::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
                         OR (p.creator_type = 'member' AND p.creator_id = $5::uuid)
-                        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)
+                        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)))
                         OR EXISTS (
                             SELECT 1 FROM project_members pm
                             WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $5::uuid

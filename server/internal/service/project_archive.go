@@ -35,7 +35,11 @@ type ProjectArchiveResult struct {
 // creation and project moves call it under the workspace lock that archiving
 // also takes first.
 func ensureProjectAcceptsIssues(ctx context.Context, q *db.Queries, wsID uuid.UUID, projectID pgtype.UUID) error {
+	guest := viewerIsGuest(ctx)
 	if !projectID.Valid {
+		if guest {
+			return ErrValidation{Field: "project_id", Message: "a guest's issues must belong to one of their projects"}
+		}
 		return nil
 	}
 	project, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: projectID.Bytes})
@@ -44,6 +48,11 @@ func ensureProjectAcceptsIssues(ctx context.Context, q *db.Queries, wsID uuid.UU
 	}
 	if err != nil {
 		return fmt.Errorf("load issue project: %w", err)
+	}
+	if guest {
+		if err := ensureProjectVisible(ctx, q, project, ErrValidation{Field: "project_id", Message: "project must exist in this workspace"}); err != nil {
+			return err
+		}
 	}
 	if project.ArchivedAt.Valid {
 		if err := ensureProjectVisible(ctx, q, project, ErrValidation{Field: "project_id", Message: "project must exist in this workspace"}); err != nil {

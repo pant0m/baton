@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  ApiError, ISSUE_PROPERTY_ACTIVE_LIMIT, ISSUE_PROPERTY_DESCRIPTION_MAX, ISSUE_PROPERTY_KINDS, ISSUE_PROPERTY_NAME_MAX,
+  ApiError, canAdministerWorkspace, ISSUE_PROPERTY_ACTIVE_LIMIT, ISSUE_PROPERTY_DESCRIPTION_MAX, ISSUE_PROPERTY_KINDS, ISSUE_PROPERTY_NAME_MAX,
   issuePropertyHasOptions, useArchiveIssuePropertyMutation, useCreateIssuePropertyMutation,
   useReorderIssuePropertiesMutation, useRestoreIssuePropertyMutation, useUpdateIssuePropertyMutation,
   type IssueProperty, type IssuePropertyKind,
@@ -30,7 +30,7 @@ export function IssuePropertiesPage() {
   const workspace = useWorkspace();
   const query = useWorkspaceIssueProperties();
   const [dialog, setDialog] = useState<PropertyDialog>();
-  const canWrite = workspace.role !== "member";
+  const canWrite = canAdministerWorkspace(workspace.role);
   const properties = query.data?.issueProperties;
   const active = (properties ?? []).filter(property => !property.archivedAt).sort((a, b) => a.position - b.position);
   const archived = (properties ?? []).filter(property => property.archivedAt);

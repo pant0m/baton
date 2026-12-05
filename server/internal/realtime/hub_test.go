@@ -217,3 +217,57 @@ func TestHeartbeatSkipsBusyQueue(t *testing.T) {
 		})
 	}
 }
+
+func nextFrame(t *testing.T, c *Connection) string {
+	t.Helper()
+	select {
+	case frame := <-c.send:
+		return string(frame)
+	default:
+		return ""
+	}
+}
+
+func TestRestrictedConnectionsGetTargetedAndRestrictedFramesOnly(t *testing.T) {
+	h := NewHub()
+	workspace, guest, member := uuid.New(), uuid.New(), uuid.New()
+	g, err := h.ReserveRestricted(workspace, guest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Release)
+	m := reserve(t, h, workspace, member)
+	h.Publish(workspace, nil, []byte("everyone"))
+	h.Publish(workspace, &guest, []byte("mine"))
+	h.PublishRestricted(workspace, []byte("hint"))
+	if got := []string{nextFrame(t, g), nextFrame(t, g), nextFrame(t, g)}; got[0] != "mine" || got[1] != "hint" || got[2] != "" {
+		t.Fatalf("restricted frames = %q", got)
+	}
+	if got := []string{nextFrame(t, m), nextFrame(t, m)}; got[0] != "everyone" || got[1] != "" {
+		t.Fatalf("member frames = %q", got)
+	}
+	g.SetRestricted(false)
+	h.Publish(workspace, nil, []byte("everyone"))
+	h.PublishRestricted(workspace, []byte("hint"))
+	if got := []string{nextFrame(t, g), nextFrame(t, g)}; got[0] != "everyone" || got[1] != "" {
+		t.Fatalf("lifted frames = %q", got)
+	}
+}
+
+func TestRestrictedUserIDsListsUsersWithRestrictedConnections(t *testing.T) {
+	h := NewHub()
+	workspace, guest, member := uuid.New(), uuid.New(), uuid.New()
+	g, err := h.ReserveRestricted(workspace, guest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Release)
+	reserve(t, h, workspace, member)
+	if got := h.RestrictedUserIDs(workspace); len(got) != 1 || got[0] != guest {
+		t.Fatalf("restricted users = %v, want [%s]", got, guest)
+	}
+	g.SetRestricted(false)
+	if got := h.RestrictedUserIDs(workspace); len(got) != 0 {
+		t.Fatalf("restricted users after lift = %v", got)
+	}
+}

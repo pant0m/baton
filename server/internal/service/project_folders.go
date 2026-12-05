@@ -80,9 +80,25 @@ func (s *ProjectService) ListFolders(ctx context.Context, wsID uuid.UUID) ([]Pro
 	if err != nil {
 		return nil, fmt.Errorf("list project folders: %w", err)
 	}
+	var holding map[uuid.UUID]bool
+	if viewerIsGuest(ctx) {
+		// A guest sees the folders of their own projects and no other names.
+		projects, _, err := s.List(ctx, wsID)
+		if err != nil {
+			return nil, err
+		}
+		holding = make(map[uuid.UUID]bool, len(projects))
+		for _, project := range projects {
+			if project.FolderID.Valid {
+				holding[project.FolderID.Bytes] = true
+			}
+		}
+	}
 	out := make([]ProjectFolder, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, toProjectFolder(r))
+		if holding == nil || holding[r.ID] {
+			out = append(out, toProjectFolder(r))
+		}
 	}
 	return out, nil
 }

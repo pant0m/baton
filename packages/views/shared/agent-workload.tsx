@@ -1,4 +1,4 @@
-import { agentWorkloadQueryOptions, cliKindLabel, paths, type AgentWorkload, type RunStatus } from "@baton/core";
+import { agentWorkloadQueryOptions, cliKindLabel, isWorkspaceGuest, paths, type AgentWorkload, type RunStatus } from "@baton/core";
 import { Badge } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { t } from "../i18n";
@@ -8,8 +8,8 @@ import { NavigationLink } from "../platform/navigation";
 
 export function useAgentWorkload(enabled = true) {
   const api = useApi();
-  const { id } = useWorkspace();
-  const query = useQuery({ ...agentWorkloadQueryOptions(api, id), enabled });
+  const { id, role } = useWorkspace();
+  const query = useQuery({ ...agentWorkloadQueryOptions(api, id), enabled: enabled && !isWorkspaceGuest(role) });
   return new Map(query.data?.agents.map(agent => [agent.agentId, agent]));
 }
 

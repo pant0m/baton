@@ -9,11 +9,13 @@ export const MemberSchema = z.object({
   avatar: z.string().nullish(),
   role: WorkspaceRoleSchema,
   created_at: timestamp.nullish(),
-}).transform(({ user_id, avatar, created_at, ...member }) => ({
+  project_count: z.number().int().nonnegative().nullish().catch(null),
+}).transform(({ user_id, avatar, created_at, project_count, ...member }) => ({
   ...member,
   userId: user_id,
   avatar: avatar ?? "",
   ...(created_at ? { createdAt: created_at } : {}),
+  ...(project_count != null ? { projectCount: project_count } : {}),
 }));
 
 export const MemberEnvelopeSchema = z.object({
@@ -39,6 +41,7 @@ export const WorkspaceInviteSchema = z.object({
   accepted_at: timestamp.nullish(),
   revoked_at: timestamp.nullish(),
   created_at: timestamp,
+  project_ids: z.array(z.string()).nullish().catch(null),
 }).transform(row => ({
   id: row.id,
   workspaceId: row.workspace_id,
@@ -54,6 +57,7 @@ export const WorkspaceInviteSchema = z.object({
   acceptedAt: row.accepted_at ?? null,
   revokedAt: row.revoked_at ?? null,
   createdAt: row.created_at,
+  projectIds: row.project_ids ?? [],
 }));
 
 export const WorkspaceInviteListSchema = z.object({
@@ -106,11 +110,22 @@ export const AcceptInviteResponseSchema = z.object({
   workspace: WorkspaceSchema,
 }).transform(({ workspace }) => workspace);
 
+export const GuestProjectsSchema = z.object({
+  project_ids: z.array(z.string()).nullish(),
+}).transform(({ project_ids }) => ({ projectIds: project_ids ?? [] }));
+
 export interface CreateWorkspaceInviteInput {
   email?: string;
   role: Exclude<WorkspaceRole, "owner">;
   expiresInDays?: number;
   maxUses?: number | null;
+  /** The projects a guest invite opens; other roles send none. */
+  projectIds?: readonly string[];
+}
+
+export interface SetGuestProjectsInput {
+  userId: string;
+  projectIds: readonly string[];
 }
 
 export interface UpdateMemberRoleInput {
@@ -125,4 +140,5 @@ export type WorkspaceInvite = z.infer<typeof WorkspaceInviteSchema>;
 export type WorkspaceInviteList = z.infer<typeof WorkspaceInviteListSchema> & { truncated: boolean };
 export type CreateWorkspaceInviteResponse = z.infer<typeof CreateWorkspaceInviteResponseSchema>;
 export type PublicInvite = z.infer<typeof PublicInviteSchema>;
+export type GuestProjects = z.infer<typeof GuestProjectsSchema>;
 export type PublicWorkspaceInvite = PublicInvite;

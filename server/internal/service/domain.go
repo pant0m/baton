@@ -2,11 +2,13 @@ package service
 
 import "slices"
 
-// Workspace member roles, stored in members.role.
+// Workspace member roles, stored in members.role. A guest works only in the
+// projects listed for them in project_members.
 const (
 	RoleOwner  = "owner"
 	RoleAdmin  = "admin"
 	RoleMember = "member"
+	RoleGuest  = "guest"
 )
 
 // CanAdministerWorkspace reports whether a workspace member role may manage

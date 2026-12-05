@@ -45,6 +45,7 @@ vi.mock("../platform/api-context", () => ({
 vi.mock("../platform/workspace-guard", () => ({
   useWorkspace: () => currentWorkspace,
   useOptionalWorkspace: () => currentWorkspace,
+  useIsGuest: () => false,
 }));
 
 vi.mock("../platform/auth-context", () => ({

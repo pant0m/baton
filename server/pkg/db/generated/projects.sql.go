@@ -13,6 +13,32 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addMemberProjects = `-- name: AddMemberProjects :exec
+INSERT INTO project_members (workspace_id, project_id, user_id, role, added_by, created_at)
+SELECT $1, project_id, $2, 'member', $3, $4
+FROM unnest($5::uuid[]) AS project_id
+ON CONFLICT (project_id, user_id) DO NOTHING
+`
+
+type AddMemberProjectsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	UserID      uuid.UUID   `json:"user_id"`
+	AddedBy     uuid.UUID   `json:"added_by"`
+	CreatedAt   time.Time   `json:"created_at"`
+	ProjectIds  []uuid.UUID `json:"project_ids"`
+}
+
+func (q *Queries) AddMemberProjects(ctx context.Context, arg AddMemberProjectsParams) error {
+	_, err := q.db.Exec(ctx, addMemberProjects,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.AddedBy,
+		arg.CreatedAt,
+		arg.ProjectIds,
+	)
+	return err
+}
+
 const addProjectResource = `-- name: AddProjectResource :one
 INSERT INTO project_resources (
     workspace_id, project_id, kind, ref, label, position, verification_policy, created_by, created_at, updated_at
@@ -105,6 +131,23 @@ func (q *Queries) ArchiveProject(ctx context.Context, arg ArchiveProjectParams) 
 		&i.FolderID,
 	)
 	return i, err
+}
+
+const countMemberProjects = `-- name: CountMemberProjects :one
+SELECT count(*)::bigint FROM project_members
+WHERE workspace_id = $1 AND user_id = $2
+`
+
+type CountMemberProjectsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) CountMemberProjects(ctx context.Context, arg CountMemberProjectsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countMemberProjects, arg.WorkspaceID, arg.UserID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const countProjectContents = `-- name: CountProjectContents :one
@@ -250,6 +293,21 @@ func (q *Queries) DeleteProjectMembersByProject(ctx context.Context, arg DeleteP
 	return err
 }
 
+const deleteProjectMembersByUser = `-- name: DeleteProjectMembersByUser :exec
+DELETE FROM project_members
+WHERE workspace_id = $1 AND user_id = $2
+`
+
+type DeleteProjectMembersByUserParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) DeleteProjectMembersByUser(ctx context.Context, arg DeleteProjectMembersByUserParams) error {
+	_, err := q.db.Exec(ctx, deleteProjectMembersByUser, arg.WorkspaceID, arg.UserID)
+	return err
+}
+
 const deleteProjectResources = `-- name: DeleteProjectResources :exec
 DELETE FROM project_resources WHERE workspace_id = $1 AND project_id = $2
 `
@@ -368,6 +426,37 @@ func (q *Queries) IsWorkflowUsedByProject(ctx context.Context, arg IsWorkflowUse
 	return exists, err
 }
 
+const listMemberProjectIDs = `-- name: ListMemberProjectIDs :many
+SELECT project_id FROM project_members
+WHERE workspace_id = $1 AND user_id = $2
+ORDER BY project_id
+`
+
+type ListMemberProjectIDsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) ListMemberProjectIDs(ctx context.Context, arg ListMemberProjectIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listMemberProjectIDs, arg.WorkspaceID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var project_id uuid.UUID
+		if err := rows.Scan(&project_id); err != nil {
+			return nil, err
+		}
+		items = append(items, project_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjectMembers = `-- name: ListProjectMembers :many
 SELECT
     pm.project_id, pm.user_id, pm.role,
@@ -478,9 +567,9 @@ FROM projects p
 WHERE p.workspace_id = $1
     AND (
         NOT $2::boolean
-        OR p.visibility = 'workspace'
+        OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $3::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
         OR (p.creator_type = 'member' AND p.creator_id = $3::uuid)
-        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $3::uuid, FALSE)
+        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $3::uuid, FALSE)))
         OR EXISTS (
             SELECT 1 FROM project_members pm
             WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $3::uuid
@@ -574,9 +663,9 @@ WHERE pr.workspace_id = $1
     AND pr.kind IN ('repository', 'local_directory')
     AND (
         NOT $2::boolean
-        OR p.visibility = 'workspace'
+        OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $3::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
         OR (p.creator_type = 'member' AND p.creator_id = $3::uuid)
-        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $3::uuid, FALSE)
+        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $3::uuid, FALSE)))
         OR EXISTS (
             SELECT 1 FROM project_members pm
             WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $3::uuid
@@ -675,6 +764,37 @@ func (q *Queries) LockProjectForWrite(ctx context.Context, arg LockProjectForWri
 	return i, err
 }
 
+const lockProjectsForShare = `-- name: LockProjectsForShare :many
+SELECT id FROM projects
+WHERE workspace_id = $1 AND id = ANY($2::uuid[])
+ORDER BY id FOR SHARE
+`
+
+type LockProjectsForShareParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	Ids         []uuid.UUID `json:"ids"`
+}
+
+func (q *Queries) LockProjectsForShare(ctx context.Context, arg LockProjectsForShareParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockProjectsForShare, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockProjectsUsingWorkflow = `-- name: LockProjectsUsingWorkflow :many
 SELECT id FROM projects
 WHERE workspace_id = $1 AND workflow_id = $2
@@ -721,6 +841,22 @@ func (q *Queries) NextProjectResourcePosition(ctx context.Context, arg NextProje
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const removeMemberProjectsExcept = `-- name: RemoveMemberProjectsExcept :exec
+DELETE FROM project_members
+WHERE workspace_id = $1 AND user_id = $2 AND NOT (project_id = ANY($3::uuid[]))
+`
+
+type RemoveMemberProjectsExceptParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	UserID      uuid.UUID   `json:"user_id"`
+	KeepIds     []uuid.UUID `json:"keep_ids"`
+}
+
+func (q *Queries) RemoveMemberProjectsExcept(ctx context.Context, arg RemoveMemberProjectsExceptParams) error {
+	_, err := q.db.Exec(ctx, removeMemberProjectsExcept, arg.WorkspaceID, arg.UserID, arg.KeepIds)
+	return err
 }
 
 const removeProjectMember = `-- name: RemoveProjectMember :execrows

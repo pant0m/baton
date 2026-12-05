@@ -37,4 +37,10 @@ describe("canDeleteDocResource", () => {
       canDeleteDocResource({ createdByType: "unknown", createdById: "user-alice" }, "user-alice", "member", agents),
     ).toBe(false);
   });
+
+  it("never lets a guest delete, even what they wrote", () => {
+    expect(
+      canDeleteDocResource({ createdByType: "member", createdById: "user-gia" }, "user-gia", "guest", agents),
+    ).toBe(false);
+  });
 });

@@ -27,3 +27,10 @@ export function publicInviteQueryOptions(api: ApiClient, token: string) {
     retry: false,
   });
 }
+
+export function guestProjectsQueryOptions(api: ApiClient, wsId: string, userId: string) {
+  return queryOptions({
+    queryKey: workKeys.guestProjects(wsId, userId),
+    queryFn: ({ signal }) => api.getGuestProjects(userId, { workspaceId: wsId, signal }),
+  });
+}

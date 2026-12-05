@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  canAdministerWorkspace,
   ApiError, useCreateLabelMutation, useDeleteLabelMutation, useUpdateLabelMutation, type Label,
 } from "@baton/core";
 import {
@@ -36,7 +37,7 @@ export function LabelsSettingsPage() {
   const workspace = useWorkspace();
   const query = useWorkspaceLabels();
   const [dialog, setDialog] = useState<LabelDialog>();
-  const canWrite = workspace.role !== "member";
+  const canWrite = canAdministerWorkspace(workspace.role);
   const labels = query.data?.labels;
   const close = () => setDialog(undefined);
 

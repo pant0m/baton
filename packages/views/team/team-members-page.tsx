@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  canAdministerWorkspace,
   membersQueryOptions,
   paths,
   useCreateWorkspaceInviteMutation,
@@ -39,8 +40,9 @@ import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
 import { useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
-import { RoleBadge, SettingsCard } from "../settings/settings-controls";
+import { RoleBadge, roleLabel, SettingsCard } from "../settings/settings-controls";
 import { errorDescriber, validationField } from "../shared/error-message";
+import { GuestInviteProjectsField, GuestProjectsCell } from "../shared/guest-access";
 import { LoadFeedback } from "../shared/load-feedback";
 import { TeamShell } from "../shared/team-shell";
 
@@ -58,7 +60,7 @@ export function TeamMembersPage() {
   const { me } = useAuth();
   const { replace } = useNavigation();
   const workspace = useWorkspace();
-  const canManage = workspace.role !== "member";
+  const canManage = canAdministerWorkspace(workspace.role);
   const isOwner = workspace.role === "owner";
 
   const membersQuery = useQuery(membersQueryOptions(api, workspace.id));
@@ -113,8 +115,10 @@ export function TeamMembersPage() {
 
   const showActionsColumn = canManage || members.some(canLeaveWorkspace);
 
-  function roleOptionsFor(): readonly WorkspaceRole[] {
-    return isOwner ? ["owner", "admin", "member"] : ["admin", "member"];
+  function roleOptionsFor(target: Member): readonly WorkspaceRole[] {
+    const roles: readonly WorkspaceRole[] = isOwner ? ["owner", "admin", "member"] : ["admin", "member"];
+    // A guest can be promoted; a member cannot become a guest.
+    return target.role === "guest" ? ["guest", ...roles] : roles;
   }
 
   async function handleRoleChange(member: Member, nextRole: WorkspaceRole) {
@@ -192,12 +196,15 @@ export function TeamMembersPage() {
                                 void handleRoleChange(member, event.currentTarget.value as WorkspaceRole);
                               }}
                             >
-                              {roleOptionsFor().map(role => (
+                              {roleOptionsFor(member).map(role => (
                                 <option key={role} value={role}>
-                                  {t(role === "owner" ? "roleOwner" : role === "admin" ? "roleAdmin" : "roleMember")}
+                                  {roleLabel(role)}
                                 </option>
                               ))}
                             </Select>
+                          )}
+                          {member.role === "guest" && (
+                            <GuestProjectsCell workspaceId={workspace.id} member={member} canManage={canManage} />
                           )}
                         </div>
                       </TableCell>
@@ -370,7 +377,8 @@ function TeamInviteMemberDialog({ workspaceId, onCreated, onClose }: {
   const api = useApi();
   const createInvite = useCreateWorkspaceInviteMutation(api, workspaceId);
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<"member" | "admin">("member");
+  const [role, setRole] = useState<"member" | "admin" | "guest">("member");
+  const [projectIds, setProjectIds] = useState<readonly string[]>([]);
   const [created, setCreated] = useState<CreateWorkspaceInviteResponse>();
   const [error, setError] = useState<{ message: string; field?: string }>();
 
@@ -378,10 +386,15 @@ function TeamInviteMemberDialog({ workspaceId, onCreated, onClose }: {
     event.preventDefault();
     if (createInvite.isPending) return;
     setError(undefined);
+    if (role === "guest" && projectIds.length === 0) {
+      setError({ message: t("guestProjectsRequired"), field: "project_ids" });
+      return;
+    }
     try {
       const result = await createInvite.mutateAsync({
         email: email.trim() || undefined,
         role,
+        ...(role === "guest" ? { projectIds } : {}),
       });
       setCreated(result);
       onCreated(result);
@@ -425,7 +438,7 @@ function TeamInviteMemberDialog({ workspaceId, onCreated, onClose }: {
         </div>
       ) : (
         <form className="grid gap-4" onSubmit={event => { void submit(event); }}>
-          {error && error.field !== "email" && error.field !== "role" && (
+          {error && error.field !== "email" && error.field !== "role" && error.field !== "project_ids" && (
             <Callout tone="warning" role="alert">{error.message}</Callout>
           )}
           <Field label={t("inviteEmailLabel")} error={error?.field === "email" ? error.message : undefined}>
@@ -451,15 +464,24 @@ function TeamInviteMemberDialog({ workspaceId, onCreated, onClose }: {
                 disabled={createInvite.isPending}
                 value={role}
                 onChange={event => {
-                  setRole(event.currentTarget.value as "member" | "admin");
+                  setRole(event.currentTarget.value as "member" | "admin" | "guest");
                   setError(undefined);
                 }}
               >
                 <option value="member">{t("roleMember")}</option>
                 <option value="admin">{t("roleAdmin")}</option>
+                <option value="guest">{t("roleGuest")}</option>
               </Select>
             )}
           </Field>
+          {role === "guest" && (
+            <GuestInviteProjectsField workspaceId={workspaceId} selected={projectIds} disabled={createInvite.isPending}
+              error={error?.field === "project_ids" ? error.message : undefined}
+              onChange={next => {
+                setProjectIds(next);
+                setError(undefined);
+              }} />
+          )}
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="ghost" disabled={createInvite.isPending} onClick={onClose}>{t("cancel")}</Button>
             <Button type="submit" loading={createInvite.isPending}>{t("inviteCreateSubmit")}</Button>

@@ -22,7 +22,7 @@ import {
 import { useMemo, useState } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { useApi } from "../platform/api-context";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 
 export function CreateDocDialog({
@@ -40,11 +40,14 @@ export function CreateDocDialog({
 }) {
   const api = useApi();
   const workspace = useWorkspace();
+  // A guest's documents belong to one of their projects.
+  const guest = useIsGuest();
   const createDoc = useCreateDocMutation(api, workspace.id);
   const [parentId,setParentId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [icon, setIcon] = useState("");
-  const [projectId, setProjectId] = useState<string>(defaultProjectId ?? "");
+  const [projectChoice, setProjectId] = useState<string>(defaultProjectId ?? "");
+  const projectId = projectChoice || (guest ? projects.find(project => !project.archivedAt)?.id ?? "" : "");
   const [content, setContent] = useState("");
   const [titleError, setTitleError] = useState<string>();
 
@@ -119,7 +122,7 @@ export function CreateDocDialog({
                 value={projectId}
                 onChange={(event) => setProjectId(event.currentTarget.value)}
               >
-                <option value="">{t("docProjectNone")}</option>
+                {!guest && <option value="">{t("docProjectNone")}</option>}
                 {projects.map((project) => (
                   <option key={project.id} value={project.id}>
                     {project.name}

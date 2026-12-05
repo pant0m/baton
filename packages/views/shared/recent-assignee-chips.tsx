@@ -2,7 +2,7 @@ import { encodeActorKey, type Agent, type AssigneePick, type Member, type Squad 
 import { Avatar, CheckIcon } from "@baton/ui";
 import { t } from "../i18n";
 import { findById, findMember } from "./actor-directory";
-import { isSquadSelectable } from "./actor-options";
+import { isSquadSelectable, useAssignable } from "./actor-options";
 
 const MAX_RECENT_ASSIGNEE_CHIPS = 4;
 
@@ -31,6 +31,9 @@ export function RecentAssigneeChips({
   disabled?: boolean;
   onSelect: (actorKey: string, pick: AssigneePick) => void;
 }) {
+  // A guest's picks from an earlier membership may name agents or squads.
+  const assignableAgents = useAssignable(agents);
+  const assignableSquads = useAssignable(squads);
   if (!recentPicks?.length) return null;
 
   const items: ResolvedAssigneeChip[] = [];
@@ -52,7 +55,7 @@ export function RecentAssigneeChips({
         avatar: member.avatar,
       });
     } else if (pick.type === "agent") {
-      const agent = findById(agents, pick.id);
+      const agent = findById(assignableAgents, pick.id);
       if (!agent || agent.archivedAt !== null) continue;
       seen.add(actorKey);
       items.push({
@@ -63,7 +66,7 @@ export function RecentAssigneeChips({
         isChiefOfStaff: agent.isChiefOfStaff,
       });
     } else if (pick.type === "squad") {
-      const squad = findById(squads, pick.id);
+      const squad = findById(assignableSquads, pick.id);
       if (!squad || !isSquadSelectable(squad, agents)) continue;
       seen.add(actorKey);
       items.push({

@@ -1,6 +1,6 @@
 "use client";
 
-import { statusesQueryOptions, workspaceCodeSettingsQueryOptions } from "@baton/core";
+import { canAdministerWorkspace, statusesQueryOptions, workspaceCodeSettingsQueryOptions } from "@baton/core";
 import { useQuery } from "@tanstack/react-query";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
@@ -13,7 +13,7 @@ export function StatusesPage() {
   const workspace = useWorkspace();
   const query = useQuery(statusesQueryOptions(api, workspace.id));
   const codeSettings = useQuery({ ...workspaceCodeSettingsQueryOptions(api, workspace.id), enabled: true, retry: false });
-  const canWrite = workspace.role !== "member";
+  const canWrite = canAdministerWorkspace(workspace.role);
 
   return (
     <section className="grid gap-6">

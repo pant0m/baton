@@ -3,11 +3,11 @@ SELECT m.user_id FROM members m
 JOIN issues i ON i.workspace_id = m.workspace_id AND i.id = @issue_id
 LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
 WHERE m.workspace_id = @workspace_id AND m.user_id = ANY(@user_ids::uuid[])
-  AND (i.project_id IS NULL OR m.role = 'owner' OR p.visibility = 'workspace'
-    OR (p.creator_type = 'member' AND p.creator_id = m.user_id)
-    OR (p.lead_type = 'member' AND p.lead_id = m.user_id)
-    OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.workspace_id = i.workspace_id
-        AND pm.project_id = i.project_id AND pm.user_id = m.user_id));
+  AND ((m.role <> 'guest' AND (i.project_id IS NULL OR m.role = 'owner' OR p.visibility = 'workspace'
+      OR (p.creator_type = 'member' AND p.creator_id = m.user_id)
+      OR (p.lead_type = 'member' AND p.lead_id = m.user_id)))
+    OR (p.id IS NOT NULL AND EXISTS (SELECT 1 FROM project_members pm WHERE pm.workspace_id = i.workspace_id
+        AND pm.project_id = i.project_id AND pm.user_id = m.user_id)));
 
 -- name: NextIssueNumber :one
 UPDATE workspaces SET issue_counter = issue_counter + 1
@@ -137,14 +137,14 @@ WITH entries AS (
     WHERE i.workspace_id = @workspace_id
         AND (
             NOT @filter_viewer::boolean
-            OR i.project_id IS NULL
+            OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
             OR EXISTS (
                 SELECT 1 FROM projects p
                 WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
                     AND (
-                        p.visibility = 'workspace'
+                        (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
                         OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
-                        OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)
+                        OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
                         OR EXISTS (
                             SELECT 1 FROM project_members pm
                             WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
@@ -358,14 +358,14 @@ SELECT count(*) FROM issues i
 WHERE i.workspace_id = @workspace_id
     AND (
         NOT @filter_viewer::boolean
-        OR i.project_id IS NULL
+        OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
         OR EXISTS (
             SELECT 1 FROM projects p
             WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
                 AND (
-                    p.visibility = 'workspace'
+                    (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
                     OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
-                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
                     OR EXISTS (
                         SELECT 1 FROM project_members pm
                         WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
@@ -697,3 +697,7 @@ WHERE c.workspace_id = @workspace_id
   AND c.assignee_type = 'agent'
   AND c.assignee_id IS NOT NULL
   AND s.category NOT IN ('done', 'closed');
+
+-- name: FilterMemberVisibleIssueIDs :many
+SELECT issue_id FROM member_visible_issues
+WHERE workspace_id = @workspace_id AND user_id = @user_id AND issue_id = ANY(@issue_ids::uuid[]);

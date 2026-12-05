@@ -179,9 +179,34 @@ func (s *DocService) ListFolders(ctx context.Context, wsID uuid.UUID) ([]DocFold
 	if err != nil {
 		return nil, fmt.Errorf("list doc folders: %w", err)
 	}
+	keep := func(db.DocFolder) bool { return true }
+	if viewer, ok := ViewerFromContext(ctx); ok && viewerIsGuest(ctx) {
+		// A guest sees the folders that lead to their documents and no other names.
+		docs, err := s.queries.ListDocs(ctx, db.ListDocsParams{WorkspaceID: wsID, IncludeArchived: true, FilterViewer: true, ViewerUserID: viewer.UserID})
+		if err != nil {
+			return nil, fmt.Errorf("list guest documents for folders: %w", err)
+		}
+		parents := make(map[uuid.UUID]uuid.UUID, len(rows))
+		for _, r := range rows {
+			if r.ParentID.Valid {
+				parents[r.ID] = r.ParentID.Bytes
+			}
+		}
+		visible := map[uuid.UUID]bool{}
+		for _, doc := range docs {
+			for folder := doc.FolderID; folder.Valid && !visible[folder.Bytes]; {
+				visible[folder.Bytes] = true
+				parent, ok := parents[folder.Bytes]
+				folder = pgtype.UUID{Bytes: parent, Valid: ok}
+			}
+		}
+		keep = func(r db.DocFolder) bool { return visible[r.ID] }
+	}
 	out := make([]DocFolder, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, toDocFolder(r))
+		if keep(r) {
+			out = append(out, toDocFolder(r))
+		}
 	}
 	return out, nil
 }

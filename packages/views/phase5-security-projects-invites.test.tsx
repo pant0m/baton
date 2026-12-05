@@ -302,6 +302,7 @@ test("MembersSettingsPage and InviteAcceptPage support shareable maxUses links a
       acceptedAt: null,
       revokedAt: null,
       createdAt: now,
+      projectIds: [],
       maxUses: 5,
       useCount: 2,
     },
@@ -318,6 +319,7 @@ test("MembersSettingsPage and InviteAcceptPage support shareable maxUses links a
       acceptedAt: null,
       revokedAt: null,
       createdAt: now,
+      projectIds: [],
       maxUses: 5,
       useCount: 5,
     },
@@ -342,6 +344,7 @@ test("MembersSettingsPage and InviteAcceptPage support shareable maxUses links a
       acceptedAt: null,
       revokedAt: null,
       createdAt: now,
+      projectIds: [],
       maxUses: input.maxUses === 0 ? null : input.maxUses ?? null,
       useCount: 0,
     };

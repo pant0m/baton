@@ -10,7 +10,7 @@ import { t } from "../i18n";
 import { NavigationLink } from "../platform/navigation";
 import { ProjectDate, ProjectIcon, ProjectProgressBar } from "./project-display";
 import {
-  canArchiveProject, canChangeProjectLead, canDeleteProject, groupProjects, isProjectOverdue, type ProjectGroupBy,
+  canArchiveProject, canChangeProjectLead, canDeleteProject, canEditProject, groupProjects, isProjectOverdue, type ProjectGroupBy,
 } from "./project-list-model";
 import { getProjectVisibility } from "./project-members-dialog";
 import {
@@ -62,7 +62,8 @@ export function ProjectBoardView({
   const groups = groupProjects(projects, effectiveGroup, members, membersTruncated, folders, { includeEmptyFolders });
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
-  const canDragToFolder = effectiveGroup === "folder";
+  const canEdit = canEditProject(role);
+  const canDragToFolder = canEdit && effectiveGroup === "folder";
 
   return (
     <div className="flex min-w-0 items-stretch gap-3 overflow-x-auto pb-2">
@@ -164,6 +165,7 @@ export function ProjectBoardView({
                         workspaceSlug={workspaceSlug}
                         pinned={pinnedIds.has(project.id)}
                         folders={folders}
+                        canEdit={canEdit}
                         canArchive={canArchiveProject(project, role, userId)}
                         canDelete={canDeleteProject(project, role, userId)}
                         onUpdate={input => onUpdate(project, input)}
@@ -188,12 +190,14 @@ export function ProjectBoardView({
                         {effectiveGroup !== "status" && (
                           <ProjectInlineStatusPicker
                             project={project}
+                            readOnly={!canEdit}
                             onChange={status => onUpdate(project, { status })}
                           />
                         )}
                         {effectiveGroup !== "priority" && (
                           <ProjectInlinePriorityPicker
                             project={project}
+                            readOnly={!canEdit}
                             onChange={priority => onUpdate(project, { priority })}
                           />
                         )}

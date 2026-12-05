@@ -111,8 +111,13 @@ func (h *Handler) listDocDiscussionRuns(w http.ResponseWriter, r *http.Request) 
 		Run      runResponse `json:"run"`
 	}
 	out := make([]discussionRun, 0, len(runs))
+	guest := requestIsGuest(r)
 	for _, row := range runs {
-		out = append(out, discussionRun{ThreadID: row.DocThreadID.Bytes, Run: toRunResponse(row.Run)})
+		run := toRunResponse(row.Run)
+		if guest {
+			run = guestRun(run)
+		}
+		out = append(out, discussionRun{ThreadID: row.DocThreadID.Bytes, Run: run})
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	writeJSON(w, http.StatusOK, struct {

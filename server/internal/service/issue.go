@@ -261,6 +261,9 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 	if len(in.DependsOn) > maxIssueDependencies {
 		return Issue{}, ErrValidation{Field: "depends_on", Message: "an issue can wait on at most 50 issues"}
 	}
+	if err := checkGuestText(ctx, actor, in.Description, in.AcceptanceCriteria); err != nil {
+		return Issue{}, err
+	}
 	if in.DescriptionAttachmentIDs != nil {
 		return Issue{}, ErrValidation{Field: "description_attachment_ids", Message: "description attachments require an existing issue"}
 	}
@@ -604,6 +607,9 @@ func (s *IssueService) EditDescription(ctx context.Context, wsID uuid.UUID, ref 
 			return ErrValidation{Field: "old_text", Message: "old_text matches multiple places in issue description; provide more surrounding context"}
 		}
 		nextDesc := strings.Replace(currentDesc, in.OldText, in.NewText, 1)
+		if err := checkGuestTextEdit(ctx, actor, currentDesc, &nextDesc); err != nil {
+			return err
+		}
 		validated := IssueInput{Description: &nextDesc}
 		if err := validateIssueInput(&validated); err != nil {
 			return err
@@ -753,6 +759,12 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		// A concurrent move can turn an echoed field into a change. Retry in lock order.
 		if !lockWorkspace && (changesPlacement(row) || changesSquadAssignee(row)) {
 			return errIssuePlacementChanged
+		}
+		if err := checkGuestTextEdit(ctx, actor, row.Description, in.Description); err != nil {
+			return err
+		}
+		if err := checkGuestTextEdit(ctx, actor, row.AcceptanceCriteria, in.AcceptanceCriteria); err != nil {
+			return err
 		}
 		titleChanged := in.Title != nil && *in.Title != row.Title
 		descriptionChanged := in.DescriptionAttachmentIDs != nil || (in.Description != nil && *in.Description != row.Description)

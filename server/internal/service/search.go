@@ -262,7 +262,7 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 			}
 		}
 
-		if category == "" || category == "chat" {
+		if (category == "" || category == "chat") && !viewerIsGuest(ctx) {
 			seenChatMessages := make(map[uuid.UUID]bool)
 			msgRows, err := qtx.SearchWorkspaceChatMessages(ctx, db.SearchWorkspaceChatMessagesParams{
 				WorkspaceID:  wsID,

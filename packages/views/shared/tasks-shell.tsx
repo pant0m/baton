@@ -10,7 +10,7 @@ import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
 import { useNavigation } from "../platform/navigation";
-import { useWorkspace } from "../platform/workspace-guard";
+import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { useOptionalIssueView } from "./issue-view-provider";
 
 export type TasksSection =
@@ -77,11 +77,13 @@ export function TasksShell({
   const api = useApi();
   const { me } = useAuth();
   const workspace = useWorkspace();
+  // Reviews and saved views are members' workflows.
+  const guest = useIsGuest();
   const issueView = useOptionalIssueView(workspace.id);
 
   const inboxQuery = useQuery({ ...inboxQueryOptions(api, workspace.id, "inbox"), retry: false });
-  const reviewsQuery = useQuery({ ...myReviewsQuery(api, workspace.id, me.user.id), retry: false });
-  const viewsQuery = useQuery({ ...savedIssueViewsQueryOptions(api, workspace.id), retry: false });
+  const reviewsQuery = useQuery({ ...myReviewsQuery(api, workspace.id, me.user.id), enabled: !guest, retry: false });
+  const viewsQuery = useQuery({ ...savedIssueViewsQueryOptions(api, workspace.id), enabled: !guest, retry: false });
 
   const inboxUnreadCount = inboxQuery.data?.unreadCount ?? 0;
   const reviewsPendingCount = reviewsQuery.data?.reviews.length ?? 0;
@@ -168,13 +170,13 @@ export function TasksShell({
           </>
         )}
 
-        <TaskNavTab
+        {!guest && <TaskNavTab
           href={paths.views(workspace.slug)}
           active={activeSection === "views"}
           className="ml-auto"
         >
           {t("navAllViews")}
-        </TaskNavTab>
+        </TaskNavTab>}
       </nav>
       <div className="min-w-0">{children}</div>
     </div>

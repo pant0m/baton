@@ -108,6 +108,7 @@ function HighlightedSnippet({ text, ranges }: { text: string; ranges: readonly M
 
 interface SidebarActionCallbacks {
   creatingDoc?: boolean;
+  canOrganize: boolean;
   canDeleteDoc: (doc: DocSummary) => boolean;
   canDeleteFolder: (folder: DocFolder) => boolean;
   onCreateDocInFolder: (folderId: string) => void;
@@ -142,12 +143,12 @@ function buildDocRowMenuItems(doc: DocSummary, actions: SidebarActionCallbacks):
       disabled: Boolean(doc.archivedAt),
       onSelect: () => actions.onRenameDoc(doc),
     },
-    {
+    ...(actions.canOrganize ? [{
       id: "move",
       label: t("docsMoveEllipsis"),
       disabled: Boolean(doc.archivedAt),
       onSelect: () => actions.onMoveDoc(doc),
-    },
+    }] : []),
     {
       id: "copy-link",
       label: t("docCopyLink"),
@@ -175,21 +176,19 @@ function buildFolderRowMenuItems(folder: DocFolder, actions: SidebarActionCallba
       disabled: Boolean(actions.creatingDoc),
       onSelect: () => actions.onCreateDocInFolder(folder.id),
     },
-    {
+    ...(actions.canOrganize ? [{
       id: "new-folder",
       label: t("docsNewFolder"),
       onSelect: () => actions.onCreateSubfolder(folder.id),
-    },
-    {
+    }, {
       id: "rename",
       label: t("docsRenameAction"),
       onSelect: () => actions.onRenameFolder(folder),
-    },
-    {
+    }, {
       id: "move",
       label: t("docsMoveEllipsis"),
       onSelect: () => actions.onMoveFolder(folder),
-    },
+    }] : []),
     ...(actions.canDeleteFolder(folder)
       ? [
           {
@@ -289,7 +288,7 @@ function DocBranch({
           <li key={node.doc.id} className="grid gap-0.5">
             <div
               style={{ paddingLeft: `${node.depth * 0.75}rem` }}
-              draggable={!node.doc.archivedAt}
+              draggable={actions.canOrganize && !node.doc.archivedAt}
               data-doc-node={`doc:${node.doc.id}`}
               {...dropProps(destination)}
               onDragStart={(event) => onDragStart(dragItem, event)}
@@ -417,7 +416,7 @@ function FolderBranch({
           <li key={node.folder.id} className="grid gap-0.5">
             <div
               style={{ paddingLeft: `${node.depth * 0.75}rem` }}
-              draggable
+              draggable={actions.canOrganize}
               data-doc-folder={node.folder.id}
               {...dropProps(node.folder.id)}
               onDragStart={(event) => onDragStart(dragItem, event)}
@@ -550,6 +549,7 @@ export function DocTreeSidebar({
   onDeleteDoc,
   canDeleteDoc = () => true,
   canDeleteFolder = () => true,
+  canOrganize = true,
 }: {
   workspaceId: string;
   slug: string;
@@ -573,6 +573,8 @@ export function DocTreeSidebar({
   onDeleteDoc: (doc: DocSummary) => void;
   canDeleteDoc?: (doc: DocSummary) => boolean;
   canDeleteFolder?: (folder: DocFolder) => boolean;
+  /** Folders and moves; without it the tree only opens and creates documents. */
+  canOrganize?: boolean;
 }) {
   const api = useApi();
   const queryClient = useQueryClient();
@@ -697,7 +699,7 @@ export function DocTreeSidebar({
 
   function handleDragStart(item: DocTreeDragItem, event: DragEvent<HTMLElement>) {
     const targetEl = event.target instanceof HTMLElement ? event.target : null;
-    if (targetEl?.closest('[data-row-action="true"], [aria-haspopup="menu"]')) {
+    if (!canOrganize || targetEl?.closest('[data-row-action="true"], [aria-haspopup="menu"]')) {
       event.preventDefault();
       return;
     }
@@ -779,6 +781,7 @@ export function DocTreeSidebar({
 
   const rowActions: SidebarActionCallbacks = {
     creatingDoc,
+    canOrganize,
     canDeleteDoc,
     canDeleteFolder,
     onCreateDocInFolder: (folderId) => {
@@ -841,11 +844,11 @@ export function DocTreeSidebar({
               disabled: creatingDoc,
               onSelect: () => onCreateRootDoc(),
             },
-            {
+            ...(canOrganize ? [{
               id: "new-folder",
               label: t("docsNewFolder"),
               onSelect: () => onCreateFolder(null),
-            },
+            }] : []),
           ]}
         />
       </div>
