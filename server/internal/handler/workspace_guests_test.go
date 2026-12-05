@@ -442,3 +442,27 @@ func TestGuestSeesOnlyFoldersOfTheirProjects(t *testing.T) {
 	resp, body := collaborationRequest(t, f.guest, "POST", "/api/project-folders", `{"name":"Mine"}`)
 	assertStatusError(t, resp, body, 403, "forbidden", "")
 }
+
+func TestGuestDownloadsDeliverablesOfTheirProjectsOnly(t *testing.T) {
+	f := newGuestFixture(t)
+	link := func(project string) string {
+		t.Helper()
+		issue, _ := f.create(t, fmt.Sprintf(`{"title":"Delivered","project_id":%q}`, project))
+		deliverable := collaborationFields(t, f.projectFixture, "POST", "/api/issues"+issue+"/deliverables",
+			`{"slot_key":"dashboard","title":"Dashboard","external_url":"https://staging.example.test/dashboard"}`, 201)
+		return f.server.URL + "/api/deliverables/" + fieldID(t, deliverable["id"]) + "/download"
+	}
+	shared, hidden := link(f.shared), link(f.hidden)
+	resp, _ := rawAuthedGetNoRedirect(t, f.guest.client, shared, nil)
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("guest download in a granted project = %d", resp.StatusCode)
+	}
+	resp, body := rawAuthedGetNoRedirect(t, f.guest.client, hidden, nil)
+	if resp.StatusCode != http.StatusNotFound || resp.Header.Get("Location") != "" {
+		t.Fatalf("guest download in another project = %d %s", resp.StatusCode, body)
+	}
+	resp, _ = rawAuthedGetNoRedirect(t, f.client, hidden, nil)
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("owner download = %d", resp.StatusCode)
+	}
+}
