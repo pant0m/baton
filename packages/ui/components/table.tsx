@@ -7,10 +7,12 @@ type CellAlign = "start" | "end";
 
 const DensityContext = createContext<TableDensity>("comfortable");
 
+// `relative` makes the scroll box the containing block of absolutely positioned content such as `sr-only`
+// labels, which would otherwise escape the clip and widen the page on narrow screens.
 const wrappers: Record<TableVariant, string> = {
-  card: "overflow-x-auto rounded-panel border border-divider bg-surface shadow-(--shadow-card)",
+  card: "relative overflow-x-auto rounded-panel border border-divider bg-surface shadow-(--shadow-card)",
   // For tables that sit flush at the bottom of a card, which already draws the frame.
-  flush: "overflow-x-auto border-t border-divider",
+  flush: "relative overflow-x-auto border-t border-divider",
 };
 const textSizes: Record<TableDensity, string> = { comfortable: "text-[13.5px]", compact: "text-caption" };
 const cellPadding: Record<TableDensity, string> = { comfortable: "px-4 py-2.5", compact: "px-3 py-2" };

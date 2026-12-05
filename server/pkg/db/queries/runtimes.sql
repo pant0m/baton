@@ -1,7 +1,7 @@
 -- name: ListRuntimes :many
 SELECT * FROM runtimes
 WHERE workspace_id = $1
-ORDER BY lower(machine_name), cli_kind, id;
+ORDER BY lower(COALESCE(NULLIF(custom_machine_name, ''), machine_name)), cli_kind, id;
 
 -- name: LockMachineRuntimes :many
 SELECT * FROM runtimes
@@ -21,7 +21,7 @@ WHERE workspace_id = $1 AND machine_id = $2
 ORDER BY generation DESC, updated_at DESC, id DESC;
 
 -- name: LockRuntimeForUse :one
-SELECT id FROM runtimes
+SELECT * FROM runtimes
 WHERE workspace_id = $1 AND id = $2
 FOR SHARE;
 
@@ -29,8 +29,8 @@ FOR SHARE;
 INSERT INTO runtimes (
     workspace_id, owner_user_id, machine_id, machine_name, cli_kind,
     cli_version, max_concurrency, capabilities, daemon_secret_hash, boot_id, generation, last_heartbeat_at,
-    created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $12)
+    created_at, updated_at, sharing_mode, custom_machine_name
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $12, $13, $14)
 RETURNING *;
 
 -- name: UpdateRuntimeRegistration :one
@@ -86,3 +86,45 @@ WHERE workspace_id = $1 AND runtime_id = $2;
 
 -- name: DeleteRuntime :execrows
 DELETE FROM runtimes WHERE workspace_id = $1 AND id = $2;
+
+-- name: UpdateRuntimesCustomMachineName :many
+UPDATE runtimes SET custom_machine_name = @custom_machine_name, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[])
+RETURNING *;
+
+-- name: UpdateRuntimesSharingMode :many
+UPDATE runtimes SET sharing_mode = @sharing_mode, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[])
+RETURNING *;
+
+-- name: ListRuntimeSharedMembers :many
+SELECT runtime_id, user_id FROM runtime_shared_members
+WHERE workspace_id = @workspace_id
+ORDER BY runtime_id, user_id;
+
+-- name: ListRuntimeSharedUserIDs :many
+SELECT user_id FROM runtime_shared_members
+WHERE workspace_id = @workspace_id AND runtime_id = @runtime_id
+ORDER BY user_id;
+
+-- name: IsRuntimeSharedWith :one
+SELECT EXISTS (
+    SELECT 1 FROM runtime_shared_members
+    WHERE workspace_id = @workspace_id AND runtime_id = @runtime_id AND user_id = @user_id
+);
+
+-- name: DeleteRuntimeSharedMembers :exec
+DELETE FROM runtime_shared_members
+WHERE workspace_id = @workspace_id AND runtime_id = ANY(@runtime_ids::uuid[]);
+
+-- name: InsertRuntimeSharedMembers :exec
+INSERT INTO runtime_shared_members (workspace_id, runtime_id, user_id, created_at)
+SELECT @workspace_id, runtime_id, user_id, @created_at
+FROM unnest(@runtime_ids::uuid[]) AS runtime_id
+CROSS JOIN unnest(@user_ids::uuid[]) AS user_id
+ON CONFLICT DO NOTHING;
+
+-- name: DeleteRuntimeSharedMembersByUser :many
+DELETE FROM runtime_shared_members
+WHERE workspace_id = @workspace_id AND user_id = @user_id
+RETURNING runtime_id;

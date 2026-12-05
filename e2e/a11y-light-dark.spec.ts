@@ -344,3 +344,43 @@ test("tool call privacy and transcript purge surfaces pass light and dark access
     await setThemeMode(page, "light");
   });
 });
+
+test("the runtimes page and its machine rename and sharing dialogs pass light and dark accessibility, contrast and split-screen checks", async ({ page, context }) => {
+  await context.route((url) => url.origin !== webUrl, (route) => route.abort());
+  const owner = await workspace(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  await withDaemon(page, owner.id, async (daemon) => {
+    await page.goto(`/${owner.slug}/runtimes`);
+    const row = page.getByRole("row", { name: new RegExp(daemon.machineName, "u") });
+    await expect(row.getByText(t("runtimeSharingWorkspace"), { exact: true })).toBeVisible();
+    await expectDualThemeA11y(page, "Runtimes page with machine sharing (1280x800)");
+    await page.setViewportSize({ width: 900, height: 760 });
+    await expectDualThemeA11y(page, "Runtimes page with machine sharing (900x760 split-screen)");
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    const actions = row.getByRole("button", { name: t("runtimeMachineActionsNamed", { name: daemon.machineName }), exact: true });
+    await actions.click();
+    await page.getByRole("menuitem", { name: t("runtimeSharingSettings"), exact: true }).click();
+    const sharing = page.getByRole("dialog", { name: t("runtimeSharingTitle", { name: daemon.machineName }), exact: true });
+    await sharing.getByRole("radio", { name: t("runtimeSharingMembers"), exact: true }).click();
+    await expect(sharing.getByRole("searchbox", { name: t("runtimeSharingSearch"), exact: true })).toBeVisible();
+    await expectDualThemeA11y(page, "Runtime sharing dialog (1280x800)");
+    await page.setViewportSize({ width: 900, height: 760 });
+    await expectDualThemeA11y(page, "Runtime sharing dialog (900x760 split-screen)");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.keyboard.press("Escape");
+    await expect(sharing).toBeHidden();
+    await expect(actions).toBeFocused();
+
+    await actions.click();
+    await page.getByRole("menuitem", { name: t("runtimeRenameMachine"), exact: true }).click();
+    const rename = page.getByRole("dialog", { name: t("runtimeRenameMachine"), exact: true });
+    await expect(rename.getByLabel(t("runtimeMachineNameLabel"), { exact: true })).toHaveValue(daemon.machineName);
+    await expectDualThemeA11y(page, "Rename machine dialog");
+    await page.keyboard.press("Escape");
+    await expect(rename).toBeHidden();
+    await expect(actions).toBeFocused();
+    await setThemeMode(page, "light");
+  });
+});

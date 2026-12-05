@@ -11,12 +11,18 @@ export const RuntimeCapabilitiesSchema = z.object({
   dockerSandbox: row.docker_sandbox,
 }));
 
+export const runtimeSharingModes = ["private", "members", "workspace"] as const;
+export type RuntimeSharingMode = (typeof runtimeSharingModes)[number];
+// Servers without runtime sharing let the whole workspace use every runtime.
+const RuntimeSharingModeSchema = withUnknown(runtimeSharingModes).optional().transform(mode => mode ?? "workspace");
+
 export const RuntimeSchema = z.object({
   id: z.string(),
   workspace_id: z.string(),
   owner_user_id: z.string(),
   machine_id: z.string(),
   machine_name: z.string(),
+  reported_machine_name: z.string().optional(),
   cli_kind: z.string(),
   cli_version: z.string(),
   max_concurrency: z.number().int(),
@@ -27,12 +33,16 @@ export const RuntimeSchema = z.object({
   created_at: timestamp,
   updated_at: timestamp,
   online: z.boolean(),
+  sharing_mode: RuntimeSharingModeSchema,
+  // Filled in only for members who manage the runtime.
+  shared_user_ids: z.array(z.string()).optional().default([]),
 }).transform((row) => ({
   id: row.id,
   workspaceId: row.workspace_id,
   ownerUserId: row.owner_user_id,
   machineId: row.machine_id,
   machineName: row.machine_name,
+  reportedMachineName: row.reported_machine_name ?? row.machine_name,
   cliKind: row.cli_kind,
   cliVersion: row.cli_version,
   maxConcurrency: row.max_concurrency,
@@ -43,9 +53,23 @@ export const RuntimeSchema = z.object({
   createdAt: row.created_at,
   updatedAt: row.updated_at,
   online: row.online,
+  sharingMode: row.sharing_mode,
+  sharedUserIds: row.shared_user_ids,
 }));
 
 export const RuntimeListSchema = z.object({ runtimes: z.array(RuntimeSchema) });
+
+export interface UpdateRuntimeSharingInput {
+  sharingMode: RuntimeSharingMode;
+  sharedUserIds: readonly string[];
+}
+
+export function updateRuntimeSharingBody(input: UpdateRuntimeSharingInput) {
+  return {
+    sharing_mode: input.sharingMode,
+    shared_user_ids: input.sharingMode === "members" ? [...input.sharedUserIds] : [],
+  };
+}
 
 export const BrowseDirsResponseSchema = z.object({
   current_path: z.string(),

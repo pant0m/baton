@@ -424,7 +424,11 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 				return db.Agent{}, fmt.Errorf("lock workspace for agent secrets: %w", err)
 			}
 		}
-		if err := lockAgentRuntimes(ctx, q, wsID, in.RuntimeID, in.FallbackRoutes); err != nil {
+		runtimes, err := lockAgentRuntimes(ctx, q, wsID, in.RuntimeID, in.FallbackRoutes)
+		if err != nil {
+			return db.Agent{}, err
+		}
+		if err := requireRuntimesUsable(ctx, q, runtimes, nil); err != nil {
 			return db.Agent{}, err
 		}
 		row := db.Agent{Visibility: AgentVisibilityWorkspace, ToolDetailsVisibility: ToolDetailsEveryone, MaxConcurrency: 6, DoomLoopProtection: true, EnvVars: []byte("{}"), CustomArgs: []byte("[]"), FallbackRoutes: []byte("[]"), ConversationStarters: []byte("[]")}
@@ -437,7 +441,7 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 			}
 		}
 		now := s.now()
-		row, err := q.CreateAgent(ctx, db.CreateAgentParams{
+		row, err = q.CreateAgent(ctx, db.CreateAgentParams{
 			WorkspaceID: wsID, RuntimeID: row.RuntimeID, Name: row.Name, Description: row.Description,
 			Avatar: row.Avatar, Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
 			EnvVars: row.EnvVars, CustomArgs: row.CustomArgs, MaxConcurrency: row.MaxConcurrency,
@@ -518,7 +522,8 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 				return db.Agent{}, fmt.Errorf("lock workspace for agent secrets: %w", err)
 			}
 		}
-		if err := lockAgentRuntimes(ctx, q, wsID, in.RuntimeID, in.FallbackRoutes); err != nil {
+		runtimes, err := lockAgentRuntimes(ctx, q, wsID, in.RuntimeID, in.FallbackRoutes)
+		if err != nil {
 			return db.Agent{}, err
 		}
 		row, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: wsID, ID: id})
@@ -531,6 +536,9 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 			return db.Agent{}, ErrAgentNotFound
 		}
 		prompt := agentPromptOf(row)
+		if err := requireRuntimesUsable(ctx, q, runtimes, agentRuntimeIDs(row)); err != nil {
+			return db.Agent{}, err
+		}
 		becamePrivate = in.Visibility != nil && *in.Visibility == AgentVisibilityPrivate && row.Visibility != AgentVisibilityPrivate
 		if becamePrivate {
 			if row.IsChiefOfStaff {
@@ -782,7 +790,8 @@ func (s *AgentService) write(ctx context.Context, wsID uuid.UUID, change func(pg
 	return view, nil
 }
 
-func lockAgentRuntimes(ctx context.Context, q *db.Queries, wsID uuid.UUID, primary *pgtype.UUID, routes *[]FallbackRoute) error {
+// lockAgentRuntimes share-locks the runtimes an agent write references and returns them in id order.
+func lockAgentRuntimes(ctx context.Context, q *db.Queries, wsID uuid.UUID, primary *pgtype.UUID, routes *[]FallbackRoute) ([]db.Runtime, error) {
 	var ids []uuid.UUID
 	seen := make(map[uuid.UUID]struct{})
 	var primaryID uuid.UUID
@@ -802,19 +811,52 @@ func lockAgentRuntimes(ctx context.Context, q *db.Queries, wsID uuid.UUID, prima
 			}
 		}
 	}
+	locked := make([]db.Runtime, 0, len(ids))
 	for _, rtID := range sortUUIDs(ids) {
-		_, err := q.LockRuntimeForUse(ctx, db.LockRuntimeForUseParams{WorkspaceID: wsID, ID: rtID})
+		row, err := q.LockRuntimeForUse(ctx, db.LockRuntimeForUseParams{WorkspaceID: wsID, ID: rtID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			if primaryID != uuid.Nil && rtID == primaryID {
-				return ErrValidation{Field: "runtime_id", Message: "runtime must belong to this workspace"}
+				return nil, ErrValidation{Field: "runtime_id", Message: "runtime must belong to this workspace"}
 			}
-			return ErrValidation{Field: "fallback_routes", Message: "fallback runtime must belong to this workspace"}
+			return nil, ErrValidation{Field: "fallback_routes", Message: "fallback runtime must belong to this workspace"}
 		}
 		if err != nil {
-			return fmt.Errorf("lock agent runtime: %w", err)
+			return nil, fmt.Errorf("lock agent runtime: %w", err)
+		}
+		locked = append(locked, row)
+	}
+	return locked, nil
+}
+
+// requireRuntimesUsable rejects binding an agent to a runtime the requester may not use. Runtimes in kept are
+// already bound, so the agent's other fields stay editable after its machine stops being shared.
+func requireRuntimesUsable(ctx context.Context, q *db.Queries, runtimes []db.Runtime, kept map[uuid.UUID]bool) error {
+	viewer, _ := ViewerFromContext(ctx)
+	for _, runtime := range runtimes {
+		if kept[runtime.ID] {
+			continue
+		}
+		usable, err := runtimeUsable(ctx, q, runtime, viewer)
+		if err != nil {
+			return err
+		}
+		if !usable {
+			return ErrRuntimeNotShared
 		}
 	}
 	return nil
+}
+
+// agentRuntimeIDs lists the runtimes an agent is bound to, as its primary runtime or in a fallback route.
+func agentRuntimeIDs(row db.Agent) map[uuid.UUID]bool {
+	ids := make(map[uuid.UUID]bool)
+	if row.RuntimeID.Valid {
+		ids[uuid.UUID(row.RuntimeID.Bytes)] = true
+	}
+	for _, route := range decodeFallbackRoutes(row.FallbackRoutes) {
+		ids[route.RuntimeID] = true
+	}
+	return ids
 }
 
 func agentWriteError(action string, err error) error {

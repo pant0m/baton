@@ -5,8 +5,8 @@ import {
   useRuntimeMetrics, useRuntimeProfiles, type Runtime, type RuntimeProfile,
 } from "@baton/core";
 import {
-  Avatar, Badge, Button, Checkbox, ConfirmDialog, DataTable, EmptyState, MonitorIcon, StatusDot, TableBody,
-  TableCell, TableHead, TableHeaderCell, TableRow, TerminalIcon,
+  Avatar, Badge, Button, Checkbox, ConfirmDialog, DataTable, EmptyState, Menu, MonitorIcon, MoreHorizontalIcon, StatusDot,
+  TableBody, TableCell, TableHead, TableHeaderCell, TableRow, TerminalIcon,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useId, useMemo, useState } from "react";
@@ -16,6 +16,7 @@ import { canManageAgents } from "../shared/agent-display";
 import { errorMessage } from "../shared/error-message";
 import { t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
+import { useAuth } from "../platform/auth-context";
 import { useDesktopBridge, useDesktopState } from "../platform/desktop-bridge";
 import { useWorkspace } from "../platform/workspace-guard";
 import { LoadFeedback } from "../shared/load-feedback";
@@ -25,6 +26,7 @@ import { TeamShell } from "../shared/team-shell";
 import { onlineRuntimeIds } from "./connect-commands";
 import { ActivityHeatmap } from "./activity-heatmap";
 import { ConnectRuntimeDialog } from "./connect-runtime-dialog";
+import { RenameMachineDialog, RuntimeSharingBadge, RuntimeSharingDialog } from "./machine-sharing";
 import { ModelPricingDialog } from "./model-pricing-dialog";
 import { RateLimitSection } from "./rate-limit-section";
 import { RuntimeProfilesPanel } from "./runtime-profiles-panel";
@@ -34,7 +36,10 @@ export interface MachineGroup {
   key: string;
   machineId: string;
   machineName: string;
+  reportedMachineName: string;
   ownerUserId: string;
+  sharingMode: Runtime["sharingMode"];
+  sharedUserIds: readonly string[];
   runtimes: readonly Runtime[];
   online: boolean;
   latestHeartbeatAt: string;
@@ -78,7 +83,10 @@ export function groupRuntimesByMachine(runtimes: readonly Runtime[]): MachineGro
       key,
       machineId: first.machineId,
       machineName: first.machineName,
+      reportedMachineName: first.reportedMachineName,
       ownerUserId: first.ownerUserId,
+      sharingMode: first.sharingMode,
+      sharedUserIds: first.sharedUserIds,
       runtimes: items,
       online: items.some(item => item.online),
       latestHeartbeatAt,
@@ -130,9 +138,14 @@ export function RuntimesPage() {
   });
 
   const canManage = canManageAgents(workspace.role);
+  const { me } = useAuth();
+  // The machine's owner and workspace admins rename it and choose who may use it.
+  const canManageMachine = (machine: MachineGroup) => canManage || machine.ownerUserId === me.user.id;
   const profilesQuery = useRuntimeProfiles(api, workspace.id);
   const profiles = profilesQuery.data?.profiles;
   const [deleting, setDeleting] = useState<Runtime>();
+  const [renaming, setRenaming] = useState<Runtime>();
+  const [sharing, setSharing] = useState<Runtime>();
   const runtimes = query.data?.runtimes;
   const [showOffline, setShowOffline] = useState(false);
   const [connectFrom, setConnectFrom] = useState<ReadonlySet<string>>();
@@ -154,10 +167,8 @@ export function RuntimesPage() {
   );
 
   const localMachineName = desktopState?.daemon.machineName?.trim() || "";
-  // Direct row-level delete column is shown when a single-runtime offline machine is visible for admins/owners.
-  const showActions = showOffline && canManage && !!machines?.some(
-    machine => machine.runtimes.length === 1 && !machine.runtimes[0]!.online,
-  );
+  // The actions column holds the machine menu and, for admins, the delete button of a single-runtime offline machine.
+  const showActions = !!machines?.some(canManageMachine);
   const columnCount = showActions ? 6 : 5;
   const connectButton = runtimes && <Button onClick={() => setConnectFrom(onlineRuntimeIds(runtimes))}>{t("runtimeConnect")}</Button>;
   // Provider readiness sits beside the table, not in a row, so table rows keep only their row-level actions.
@@ -227,7 +238,9 @@ export function RuntimesPage() {
                 const autoExpand = showOffline && machine.runtimes.length > 1 && machine.runtimes.some(item => !item.online);
                 const isExpanded = toggledMachines[machine.key] ?? autoExpand;
                 const detailId = `${baseDetailId}-${index}`;
-                const isThisMachine = localMachineName !== "" && localMachineName === machine.machineName;
+                // The desktop app knows the name its daemon reports, which a rename does not change.
+                const isThisMachine = localMachineName !== "" && localMachineName === machine.reportedMachineName;
+                const managesMachine = canManageMachine(machine);
                 const owner = findMember(membersQuery.data?.members, machine.ownerUserId);
                 const machineRuntimeIds = new Set(machine.runtimes.map(item => item.id));
                 const boundAgents = activeAgents.filter(agent => agent.runtimeId !== null && machineRuntimeIds.has(agent.runtimeId));
@@ -275,6 +288,8 @@ export function RuntimesPage() {
                                   <span className="truncate">{owner.name}</span>
                                 </span>
                               )}
+                              <RuntimeSharingBadge mode={machine.sharingMode}
+                                memberCount={managesMachine ? machine.sharedUserIds.length : undefined} />
                               {machine.capabilities.localWorktree && (
                                 <Badge tone="info">{t("runtimeWorktreeCapable")}</Badge>
                               )}
@@ -362,17 +377,31 @@ export function RuntimesPage() {
                       </TableCell>
                       {showActions && (
                         <TableCell align="end" className="whitespace-nowrap">
-                          {singleOfflineRuntime && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="text-danger-ink! hover:bg-danger-surface!"
-                              aria-label={t("runtimeDeleteNamed", { name: singleOfflineRuntime.machineName })}
-                              onClick={() => setDeleting(singleOfflineRuntime)}
-                            >
-                              {t("runtimeDelete")}
-                            </Button>
-                          )}
+                          <div className="flex items-center justify-end gap-1">
+                            {canManage && singleOfflineRuntime && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="text-danger-ink! hover:bg-danger-surface!"
+                                aria-label={t("runtimeDeleteNamed", { name: singleOfflineRuntime.machineName })}
+                                onClick={() => setDeleting(singleOfflineRuntime)}
+                              >
+                                {t("runtimeDelete")}
+                              </Button>
+                            )}
+                            {managesMachine && (
+                              <Menu
+                                label={t("runtimeMachineActionsNamed", { name: machine.machineName })}
+                                icon={<MoreHorizontalIcon />}
+                                triggerClassName="size-7! px-0! text-muted hover:text-ink"
+                                panelClassName="end-0 w-44"
+                                items={[
+                                  { id: "rename", label: t("runtimeRenameMachine"), onSelect: () => setRenaming(machine.runtimes[0]) },
+                                  { id: "sharing", label: t("runtimeSharingSettings"), onSelect: () => setSharing(machine.runtimes[0]) },
+                                ]}
+                              />
+                            )}
+                          </div>
                         </TableCell>
                       )}
                     </TableRow>
@@ -437,6 +466,8 @@ export function RuntimesPage() {
           </DataTable>
         )}
         {canManage && deleting && <DeleteRuntimeDialog runtime={deleting} onClose={() => setDeleting(undefined)} />}
+        {renaming && <RenameMachineDialog machine={renaming} onClose={() => setRenaming(undefined)} />}
+        {sharing && <RuntimeSharingDialog machine={sharing} onClose={() => setSharing(undefined)} />}
         {canManage && showModelPricing && <ModelPricingDialog onClose={() => setShowModelPricing(false)} />}
         {connectFrom && <ConnectRuntimeDialog knownOnline={connectFrom} onClose={() => setConnectFrom(undefined)} />}
         <RuntimeProfilesPanel runtimes={runtimes ?? []} canManage={canManage} />

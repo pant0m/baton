@@ -126,5 +126,5 @@ WHERE workspace_id = $1 AND id = $2 AND is_chief_of_staff
 RETURNING *;
 
 -- name: FirstRuntimeForChiefOfStaff :one
-SELECT id FROM runtimes WHERE workspace_id = $1
-ORDER BY lower(machine_name), cli_kind, id LIMIT 1 FOR SHARE;
+SELECT id FROM runtimes WHERE workspace_id = $1 AND sharing_mode = 'workspace'
+ORDER BY lower(COALESCE(NULLIF(custom_machine_name, ''), machine_name)), cli_kind, id LIMIT 1 FOR SHARE;

@@ -30,6 +30,7 @@ func (e DaemonRPCFailure) Error() string { return "daemon RPC failed" }
 
 type daemonRPCQueries interface {
 	GetRuntime(context.Context, db.GetRuntimeParams) (db.Runtime, error)
+	IsRuntimeSharedWith(context.Context, db.IsRuntimeSharedWithParams) (bool, error)
 	ListSkillCatalogHints(context.Context, uuid.UUID) ([]db.ListSkillCatalogHintsRow, error)
 }
 
@@ -89,6 +90,27 @@ func (s *DaemonRPCService) onlineDaemonTarget(ctx context.Context, key db.GetRun
 	}, nil
 }
 
+// requireRuntimeUse refuses an interactive RPC when the request's viewer may not use the runtime, before the
+// request reaches the machine.
+func (s *DaemonRPCService) requireRuntimeUse(ctx context.Context, wsID, runtimeID uuid.UUID) error {
+	row, err := s.q.GetRuntime(ctx, db.GetRuntimeParams{WorkspaceID: wsID, ID: runtimeID})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return ErrRuntimeNotFound
+	case err != nil:
+		return fmt.Errorf("read runtime for use: %w", err)
+	}
+	viewer, _ := ViewerFromContext(ctx)
+	usable, err := runtimeUsable(ctx, s.q, row, viewer)
+	if err != nil {
+		return err
+	}
+	if !usable {
+		return ErrRuntimeNotShared
+	}
+	return nil
+}
+
 func callDaemonTarget[T any](ctx context.Context, s *DaemonRPCService, target protocol.RuntimeTarget, method string, params any, timeout time.Duration) (T, error) {
 	var out T
 	raw, err := json.Marshal(params)
@@ -123,6 +145,9 @@ func callDaemonTarget[T any](ctx context.Context, s *DaemonRPCService, target pr
 }
 
 func (s *DaemonRPCService) BrowseDirs(ctx context.Context, wsID, runtimeID uuid.UUID, req protocol.BrowseDirsRequest) (protocol.BrowseDirsResponse, error) {
+	if err := s.requireRuntimeUse(ctx, wsID, runtimeID); err != nil {
+		return protocol.BrowseDirsResponse{Entries: []protocol.DirEntry{}}, err
+	}
 	out, err := callDaemon[protocol.BrowseDirsResponse](ctx, s, wsID, runtimeID, protocol.RPCBrowseDirs, req, daemonRPCTimeout)
 	if out.Entries == nil {
 		out.Entries = []protocol.DirEntry{}
@@ -147,6 +172,9 @@ func (s *DaemonRPCService) EnvironmentLogs(ctx context.Context, wsID, runtimeID 
 }
 
 func (s *DaemonRPCService) LocalSkills(ctx context.Context, wsID, runtimeID uuid.UUID) (protocol.ScanSkillsResponse, error) {
+	if err := s.requireRuntimeUse(ctx, wsID, runtimeID); err != nil {
+		return protocol.ScanSkillsResponse{}, err
+	}
 	out, err := callDaemon[protocol.ScanSkillsResponse](ctx, s, wsID, runtimeID, protocol.RPCScanSkills, nil, daemonRPCTimeout)
 	if err != nil {
 		return out, err
@@ -167,6 +195,9 @@ func (s *DaemonRPCService) ImportRuntimeSkill(ctx context.Context, wsID, actorID
 		return ImportSkillResult{}, ErrValidation{Field: "candidate_id", Message: "candidate ID is required"}
 	}
 	if err := checkSkillConflictPolicy(policy); err != nil {
+		return ImportSkillResult{}, err
+	}
+	if err := s.requireRuntimeUse(ctx, wsID, runtimeID); err != nil {
 		return ImportSkillResult{}, err
 	}
 	req := protocol.ReadSkillRequest{CandidateID: candidateID}
@@ -221,6 +252,9 @@ func (s *DaemonRPCService) GenerateAgent(ctx context.Context, wsID, runtimeID uu
 		if err := validateCurrentDraft(in.CurrentDraft); err != nil {
 			return protocol.GenerateAgentResponse{}, err
 		}
+	}
+	if err := s.requireRuntimeUse(ctx, wsID, runtimeID); err != nil {
+		return protocol.GenerateAgentResponse{}, err
 	}
 	rows, err := s.q.ListSkillCatalogHints(ctx, wsID)
 	if err != nil {

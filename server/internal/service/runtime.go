@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -33,21 +34,26 @@ var (
 )
 
 type Runtime struct {
-	ID              uuid.UUID                    `json:"id"`
-	WorkspaceID     uuid.UUID                    `json:"workspace_id"`
-	OwnerUserID     uuid.UUID                    `json:"owner_user_id"`
-	MachineID       string                       `json:"machine_id"`
-	MachineName     string                       `json:"machine_name"`
-	CLIKind         string                       `json:"cli_kind"`
-	CLIVersion      string                       `json:"cli_version"`
-	MaxConcurrency  int32                        `json:"max_concurrency"`
-	Capabilities    protocol.RuntimeCapabilities `json:"capabilities"`
-	BootID          uuid.UUID                    `json:"boot_id"`
-	Generation      int64                        `json:"generation"`
-	LastHeartbeatAt time.Time                    `json:"last_heartbeat_at"`
-	CreatedAt       time.Time                    `json:"created_at"`
-	UpdatedAt       time.Time                    `json:"updated_at"`
-	Online          bool                         `json:"online"`
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	OwnerUserID uuid.UUID `json:"owner_user_id"`
+	MachineID   string    `json:"machine_id"`
+	// MachineName is the name members gave the machine, or the reported name when nobody renamed it.
+	MachineName         string                       `json:"machine_name"`
+	ReportedMachineName string                       `json:"reported_machine_name"`
+	CLIKind             string                       `json:"cli_kind"`
+	CLIVersion          string                       `json:"cli_version"`
+	MaxConcurrency      int32                        `json:"max_concurrency"`
+	Capabilities        protocol.RuntimeCapabilities `json:"capabilities"`
+	BootID              uuid.UUID                    `json:"boot_id"`
+	Generation          int64                        `json:"generation"`
+	LastHeartbeatAt     time.Time                    `json:"last_heartbeat_at"`
+	CreatedAt           time.Time                    `json:"created_at"`
+	UpdatedAt           time.Time                    `json:"updated_at"`
+	Online              bool                         `json:"online"`
+	SharingMode         string                       `json:"sharing_mode"`
+	// SharedUserIDs is only filled in for viewers who manage the runtime.
+	SharedUserIDs []uuid.UUID `json:"shared_user_ids"`
 }
 
 type RegisterRuntimeInput struct {
@@ -107,11 +113,13 @@ func encodeRuntimeCapabilities(caps protocol.RuntimeCapabilities) ([]byte, error
 func runtimeResponse(row db.Runtime, now time.Time) Runtime {
 	return Runtime{
 		ID: row.ID, WorkspaceID: row.WorkspaceID, OwnerUserID: row.OwnerUserID,
-		MachineID: row.MachineID, MachineName: row.MachineName, CLIKind: row.CliKind, CLIVersion: row.CliVersion,
+		MachineID: row.MachineID, MachineName: runtimeMachineName(row), ReportedMachineName: row.MachineName,
+		CLIKind: row.CliKind, CLIVersion: row.CliVersion,
 		MaxConcurrency: row.MaxConcurrency, Capabilities: parseRuntimeCapabilities(row.Capabilities),
 		BootID: row.BootID, Generation: row.Generation,
 		LastHeartbeatAt: row.LastHeartbeatAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
-		Online: IsRuntimeOnline(now, row.LastHeartbeatAt),
+		Online:      IsRuntimeOnline(now, row.LastHeartbeatAt),
+		SharingMode: row.SharingMode, SharedUserIDs: []uuid.UUID{},
 	}
 }
 
@@ -191,6 +199,7 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 			maxGen = max(maxGen, row.Generation)
 		}
 		generation := maxGen
+		var inheriting []uuid.UUID
 		if len(rows) == 0 {
 			if in.ExpectedGeneration != nil && *in.ExpectedGeneration != 0 {
 				return ErrStaleGeneration
@@ -222,11 +231,20 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 			}
 			var row db.Runtime
 			if !exists {
-				row, err = q.CreateRuntime(ctx, db.CreateRuntimeParams{
+				params := db.CreateRuntimeParams{
 					WorkspaceID: wsID, OwnerUserID: ownerUserID, MachineID: in.MachineID, MachineName: name,
 					CliKind: entry.CLIKind, CliVersion: entry.CLIVersion, MaxConcurrency: concurrency,
 					Capabilities: capabilities, DaemonSecretHash: hash, BootID: in.BootID, Generation: generation, LastHeartbeatAt: now,
-				})
+					SharingMode: RuntimeSharingWorkspace,
+				}
+				if len(rows) > 0 {
+					// A CLI installed later takes the name and sharing members gave the machine.
+					params.SharingMode, params.CustomMachineName = rows[0].SharingMode, rows[0].CustomMachineName
+				}
+				row, err = q.CreateRuntime(ctx, params)
+				if err == nil && row.SharingMode == RuntimeSharingMembers {
+					inheriting = append(inheriting, row.ID)
+				}
 			} else {
 				row, err = q.UpdateRuntimeRegistration(ctx, db.UpdateRuntimeRegistrationParams{
 					WorkspaceID: wsID, ID: before.ID, MachineName: name, CliVersion: entry.CLIVersion,
@@ -240,6 +258,19 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 			result.Runtimes = append(result.Runtimes, runtime)
 			if exists && runtime.Generation != before.Generation {
 				replaced = append(replaced, runtime)
+			}
+		}
+		if len(inheriting) > 0 {
+			users, err := q.ListRuntimeSharedUserIDs(ctx, db.ListRuntimeSharedUserIDsParams{WorkspaceID: wsID, RuntimeID: rows[0].ID})
+			if err != nil {
+				return fmt.Errorf("list machine runtime shares: %w", err)
+			}
+			if len(users) > 0 {
+				if err := q.InsertRuntimeSharedMembers(ctx, db.InsertRuntimeSharedMembersParams{
+					WorkspaceID: wsID, CreatedAt: now, RuntimeIds: inheriting, UserIds: users,
+				}); err != nil {
+					return fmt.Errorf("share new machine runtime: %w", err)
+				}
 			}
 		}
 		if generation > maxGen {
@@ -281,18 +312,24 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 				for _, entry := range in.Runtimes {
 					statuses[entry.CLIKind] = entry.ProviderStatus
 				}
-				preferred := selectPreferredChiefRuntime(result.Runtimes, statuses)
-				bound, err := q.BindAgentRuntimeIfUnbound(ctx, db.BindAgentRuntimeIfUnboundParams{
-					WorkspaceID: wsID,
-					ID:          chief.ID,
-					RuntimeID:   pgconv.UUID(preferred.ID),
-					UpdatedAt:   now,
+				// The Chief of Staff serves every member, so it only lands on machines shared with the workspace.
+				candidates := slices.DeleteFunc(slices.Clone(result.Runtimes), func(rt Runtime) bool {
+					return rt.SharingMode != RuntimeSharingWorkspace
 				})
-				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					return fmt.Errorf("auto-bind chief of staff runtime: %w", err)
-				}
-				if err == nil {
-					boundChiefID = bound.ID
+				if len(candidates) > 0 {
+					preferred := selectPreferredChiefRuntime(candidates, statuses)
+					bound, err := q.BindAgentRuntimeIfUnbound(ctx, db.BindAgentRuntimeIfUnboundParams{
+						WorkspaceID: wsID,
+						ID:          chief.ID,
+						RuntimeID:   pgconv.UUID(preferred.ID),
+						UpdatedAt:   now,
+					})
+					if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+						return fmt.Errorf("auto-bind chief of staff runtime: %w", err)
+					}
+					if err == nil {
+						boundChiefID = bound.ID
+					}
 				}
 			}
 		}
@@ -432,6 +469,9 @@ func (s *RuntimeService) Delete(ctx context.Context, wsID, id uuid.UUID) (Delete
 		}
 		if err := q.UnbindRuntimeAgents(ctx, db.UnbindRuntimeAgentsParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(id), UpdatedAt: now}); err != nil {
 			return fmt.Errorf("unbind runtime agents: %w", err)
+		}
+		if err := q.DeleteRuntimeSharedMembers(ctx, db.DeleteRuntimeSharedMembersParams{WorkspaceID: wsID, RuntimeIds: []uuid.UUID{id}}); err != nil {
+			return fmt.Errorf("delete runtime shares: %w", err)
 		}
 		if err := q.DeleteRuntimeRateLimitsByRuntime(ctx, db.DeleteRuntimeRateLimitsByRuntimeParams{WorkspaceID: wsID, RuntimeID: id}); err != nil {
 			return fmt.Errorf("delete runtime rate limits: %w", err)

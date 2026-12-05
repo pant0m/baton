@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"baton/server/pkg/protocol"
 
@@ -14,7 +15,7 @@ import (
 
 const runtimesPath = "/api/runtimes"
 
-var runtimeColumns = []string{"ID", "MACHINE", "CLI", "STATUS", "VERSION"}
+var runtimeColumns = []string{"ID", "MACHINE", "CLI", "STATUS", "VERSION", "SHARING"}
 
 type runtimeRow struct {
 	ID          string `json:"id"`
@@ -22,6 +23,7 @@ type runtimeRow struct {
 	CLIKind     string `json:"cli_kind"`
 	Online      bool   `json:"online"`
 	CLIVersion  string `json:"cli_version"`
+	SharingMode string `json:"sharing_mode"`
 }
 
 func (row runtimeRow) status() string {
@@ -32,7 +34,7 @@ func (row runtimeRow) status() string {
 }
 
 func (row runtimeRow) cells() []string {
-	return []string{row.ID, row.MachineName, row.CLIKind, row.status(), row.CLIVersion}
+	return []string{row.ID, row.MachineName, row.CLIKind, row.status(), row.CLIVersion, row.SharingMode}
 }
 
 func (c *Client) loadRuntimeMachines(ctx context.Context) map[string]string {
@@ -53,18 +55,103 @@ func (c *Client) loadRuntimeMachines(ctx context.Context) map[string]string {
 }
 
 func runtimeCommand(deps Deps) *cobra.Command {
-	cmd := &cobra.Command{Use: "runtime", Short: "Inspect workspace runtimes"}
+	cmd := &cobra.Command{Use: "runtime", Short: "Inspect workspace runtimes and manage their machines"}
 	addOutputFlag(cmd)
-	cmd.AddCommand(runtimeListCommand(deps), runtimeModelsCommand(deps))
+	cmd.AddCommand(runtimeListCommand(deps), runtimeModelsCommand(deps), runtimeRenameCommand(deps), runtimeShareCommand(deps))
 	return cmd
 }
 
-func runtimeModelsPath(ref string) (string, error) {
-	id, err := uuid.Parse(ref)
+func runtimePath(ref string) (string, error) {
+	id, err := uuid.Parse(strings.TrimSpace(ref))
 	if err != nil || id == uuid.Nil {
 		return "", usageError("runtime ID must be a UUID")
 	}
-	return runtimesPath + "/" + id.String() + "/models", nil
+	return runtimesPath + "/" + id.String(), nil
+}
+
+func runtimeModelsPath(ref string) (string, error) {
+	path, err := runtimePath(ref)
+	if err != nil {
+		return "", err
+	}
+	return path + "/models", nil
+}
+
+// writeRuntimeMachine sends a change to the runtime's machine and prints every runtime on it.
+func writeRuntimeMachine(cmd *cobra.Command, deps Deps, method, path string, payload any) error {
+	client, err := workspaceClient(cmd, deps)
+	if err != nil {
+		return err
+	}
+	var result struct {
+		Runtimes json.RawMessage `json:"runtimes"`
+	}
+	if err := client.Do(cmd.Context(), method, path, payload, &result); err != nil {
+		return err
+	}
+	return printCollection(cmd, client, result.Runtimes, tablePrinter[runtimeRow](cmd, runtimeColumns))
+}
+
+func runtimeRenameCommand(deps Deps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "rename <runtime-id> <machine-name>",
+		Short: "Rename the machine a runtime runs on, for all of its runtimes",
+		Long: "Rename the machine a runtime runs on. The name applies to every runtime on that machine and is kept " +
+			"when the daemon registers again. Only the runtime's owner or a workspace admin can rename it.",
+		Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			path, err := runtimePath(args[0])
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(args[1]) == "" {
+				return usageError("machine name cannot be empty")
+			}
+			return writeRuntimeMachine(cmd, deps, http.MethodPatch, path, map[string]any{"machine_name": args[1]})
+		},
+	}
+}
+
+func runtimeShareCommand(deps Deps) *cobra.Command {
+	var (
+		mode    string
+		members []string
+	)
+	cmd := &cobra.Command{
+		Use:   "share <runtime-id> --mode private|members|workspace [--member <user-id>]...",
+		Short: "Choose who can use the machine a runtime runs on",
+		Long: "Choose who can bind agents to a machine and browse it: only its owner (private), the listed members " +
+			"(members), or the whole workspace. Workspace owners and admins always can. The setting applies to every " +
+			"runtime on the machine and replaces the previous member list; agents already bound stay bound.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			path, err := runtimePath(args[0])
+			if err != nil {
+				return err
+			}
+			switch mode {
+			case "private", "members", "workspace":
+			default:
+				return usageError("--mode must be private, members, or workspace")
+			}
+			if mode != "members" && len(members) > 0 {
+				return usageError("--member requires --mode members")
+			}
+			ids := make([]string, 0, len(members))
+			for _, member := range members {
+				id, err := uuid.Parse(strings.TrimSpace(member))
+				if err != nil || id == uuid.Nil {
+					return usageErrorf("--member %q must be a user UUID", member)
+				}
+				ids = append(ids, id.String())
+			}
+			payload := map[string]any{"sharing_mode": mode, "shared_user_ids": ids}
+			return writeRuntimeMachine(cmd, deps, http.MethodPut, path+"/sharing", payload)
+		},
+	}
+	cmd.Flags().StringVar(&mode, "mode", "", "Who can use the machine: private, members, or workspace (required)")
+	cmd.Flags().StringArrayVar(&members, "member", nil, "Workspace member user ID to share with; repeat for more (with --mode members)")
+	return cmd
 }
 
 func runtimeModelsCommand(deps Deps) *cobra.Command {

@@ -96,6 +96,15 @@ func (s *RuntimeService) GetMetrics(ctx context.Context, wsID, runtimeID uuid.UU
 		if err != nil {
 			return fmt.Errorf("load runtime for metrics: %w", err)
 		}
+		if viewer, ok := ViewerFromContext(ctx); ok {
+			usable, err := runtimeUsable(ctx, q, rt, viewer)
+			if err != nil {
+				return err
+			}
+			if !usable {
+				return ErrRuntimeNotShared
+			}
+		}
 
 		runtimeIDs := []uuid.UUID{rt.ID}
 		if scope == "machine" {

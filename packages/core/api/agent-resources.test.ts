@@ -13,9 +13,9 @@ const runtime = {
   last_heartbeat_at: now, online: true, ...dates,
 };
 const runtimeView = {
-  id: "runtime", workspaceId: "ws", ownerUserId: "owner", machineId: "machine", machineName: "Host",
+  id: "runtime", workspaceId: "ws", ownerUserId: "owner", machineId: "machine", machineName: "Host", reportedMachineName: "Host",
   cliKind: "pi", cliVersion: "1.6.1", maxConcurrency: 3, capabilities: { localWorktree: false, dockerSandbox: false }, bootId: "boot", generation: 2,
-  lastHeartbeatAt: now, online: true, createdAt: now, updatedAt: now,
+  lastHeartbeatAt: now, online: true, createdAt: now, updatedAt: now, sharingMode: "workspace", sharedUserIds: [],
 };
 const directory = {
   current_path: "/home", parent_path: "", home_path: "/home", truncated: false,

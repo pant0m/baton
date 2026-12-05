@@ -1162,21 +1162,23 @@ type RunUsage struct {
 }
 
 type Runtime struct {
-	ID               uuid.UUID `json:"id"`
-	WorkspaceID      uuid.UUID `json:"workspace_id"`
-	OwnerUserID      uuid.UUID `json:"owner_user_id"`
-	MachineID        string    `json:"machine_id"`
-	MachineName      string    `json:"machine_name"`
-	CliKind          string    `json:"cli_kind"`
-	CliVersion       string    `json:"cli_version"`
-	MaxConcurrency   int32     `json:"max_concurrency"`
-	DaemonSecretHash string    `json:"daemon_secret_hash"`
-	BootID           uuid.UUID `json:"boot_id"`
-	Generation       int64     `json:"generation"`
-	LastHeartbeatAt  time.Time `json:"last_heartbeat_at"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
-	Capabilities     []byte    `json:"capabilities"`
+	ID                uuid.UUID `json:"id"`
+	WorkspaceID       uuid.UUID `json:"workspace_id"`
+	OwnerUserID       uuid.UUID `json:"owner_user_id"`
+	MachineID         string    `json:"machine_id"`
+	MachineName       string    `json:"machine_name"`
+	CliKind           string    `json:"cli_kind"`
+	CliVersion        string    `json:"cli_version"`
+	MaxConcurrency    int32     `json:"max_concurrency"`
+	DaemonSecretHash  string    `json:"daemon_secret_hash"`
+	BootID            uuid.UUID `json:"boot_id"`
+	Generation        int64     `json:"generation"`
+	LastHeartbeatAt   time.Time `json:"last_heartbeat_at"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
+	Capabilities      []byte    `json:"capabilities"`
+	SharingMode       string    `json:"sharing_mode"`
+	CustomMachineName string    `json:"custom_machine_name"`
 }
 
 type RuntimeModelPricing struct {
@@ -1219,6 +1221,13 @@ type RuntimeRateLimit struct {
 	ResetsAt       pgtype.Timestamptz `json:"resets_at"`
 	Detail         string             `json:"detail"`
 	UpdatedAt      time.Time          `json:"updated_at"`
+}
+
+type RuntimeSharedMember struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	RuntimeID   uuid.UUID `json:"runtime_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type Skill struct {

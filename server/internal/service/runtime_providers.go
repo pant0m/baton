@@ -21,6 +21,9 @@ func newRuntimeProvidersCache() runtimeProvidersCache {
 
 // RuntimeProviders reports the runtime's per-provider credential readiness. It carries no credentials.
 func (s *DaemonRPCService) RuntimeProviders(ctx context.Context, wsID, runtimeID uuid.UUID, refresh bool) (protocol.ProviderStatusResponse, error) {
+	if err := s.requireRuntimeUse(ctx, wsID, runtimeID); err != nil {
+		return protocol.ProviderStatusResponse{}, err
+	}
 	return s.providers.get(ctx, s, wsID, runtimeID, refresh)
 }
 

@@ -37,6 +37,10 @@ LIMIT sqlc.arg(limit_rows);
 SELECT user_id FROM members
 WHERE workspace_id = @workspace_id AND user_id = ANY(@user_ids::uuid[]);
 
+-- name: ListShareableMemberUserIDs :many
+SELECT user_id FROM members
+WHERE workspace_id = @workspace_id AND role <> 'guest' AND user_id = ANY(@user_ids::uuid[]);
+
 -- name: LockWorkspaceMemberForUpdate :one
 SELECT * FROM members WHERE workspace_id = @workspace_id AND user_id = @user_id FOR UPDATE;
 

@@ -2,7 +2,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient } from "../api/client";
 import { invalidateWithFreshRead } from "../issues/cache";
 import { workKeys, workPrefixes } from "../workspace/work-keys";
-import type { CreateRuntimeProfileInput, UpdateRuntimeProfileInput, UpsertRuntimeRateLimitsInput } from "./schema";
+import type {
+  CreateRuntimeProfileInput, UpdateRuntimeProfileInput, UpdateRuntimeSharingInput, UpsertRuntimeRateLimitsInput,
+} from "./schema";
 
 // A forced refresh is a mutation rather than a refetch with different options: TanStack keeps the options of
 // the last fetch, so a refresh queryFn could be replayed by later invalidations. Writing the result into the
@@ -48,6 +50,27 @@ export function useDeleteRuntimeMutation(api: ApiClient, wsId: string) {
         invalidateWithFreshRead(client, { queryKey: workPrefixes.agent(wsId) }),
       ]);
     },
+  });
+}
+
+// A rename or sharing change covers every runtime on the machine, and sharing decides who may list them.
+export function useRenameRuntimeMachineMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...workKeys.runtimes(wsId), "rename"],
+    mutationFn: ({ runtimeId, machineName }: { runtimeId: string; machineName: string }) =>
+      api.renameRuntimeMachine(runtimeId, machineName, { workspaceId: wsId }),
+    onSuccess: () => invalidateWithFreshRead(client, { queryKey: workPrefixes.runtimes(wsId) }),
+  });
+}
+
+export function useUpdateRuntimeSharingMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...workKeys.runtimes(wsId), "sharing"],
+    mutationFn: ({ runtimeId, input }: { runtimeId: string; input: UpdateRuntimeSharingInput }) =>
+      api.updateRuntimeSharing(runtimeId, input, { workspaceId: wsId }),
+    onSuccess: () => invalidateWithFreshRead(client, { queryKey: workPrefixes.runtimes(wsId) }),
   });
 }
 
