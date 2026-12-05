@@ -42,7 +42,12 @@ const agentView = {
   conversationStarters: [], archivedAt: null, createdBy: "owner", createdAt: now, updatedAt: now,
 };
 const draft = { name: "Review", description: "", instructions: "Review", suggested_skill_ids: ["skill"] };
-const draftView = { name: "Review", description: "", instructions: "Review", suggestedSkillIds: ["skill"] };
+// An older daemon's draft: the builder fields fall back to their defaults.
+const draftView = {
+  name: "Review", description: "", instructions: "Review", suggestedSkillIds: ["skill"],
+  model: "", visibility: "workspace", conversationStarters: [], reply: "",
+};
+const starter = { label: "Release", prompt: "Check the next release" };
 
 const summary = {
   id: "skill", workspace_id: "ws", name: "review", description: "Review", source_kind: "github",
@@ -126,6 +131,28 @@ test.each<Endpoint>([
   } }), "POST", "/agents/generate", { runtime_id: "r", prompt: "Stricter", current_draft: {
     name: "Edited", description: "", instructions: "Review", suggested_skill_ids: ["s"],
   } }, draft, draftView],
+  [api => api.generateAgentDraft({
+    runtimeId: "r", prompt: "Add a release check",
+    currentDraft: {
+      name: "Edited", description: "", instructions: "Review", suggestedSkillIds: [], model: "auto/flash",
+      visibility: "private", conversationStarters: [starter],
+    },
+    history: [{ role: "user", text: "Draft a reviewer" }, { role: "assistant", text: "Drafted a reviewer." }],
+  }), "POST", "/agents/generate", {
+    runtime_id: "r", prompt: "Add a release check",
+    current_draft: {
+      name: "Edited", description: "", instructions: "Review", suggested_skill_ids: [], model: "auto/flash",
+      visibility: "private", conversation_starters: [starter],
+    },
+    history: [{ role: "user", text: "Draft a reviewer" }, { role: "assistant", text: "Drafted a reviewer." }],
+  }, { ...draft, model: "auto/flash", visibility: "private", conversation_starters: [starter], reply: "Added a release check." },
+  { ...draftView, model: "auto/flash", visibility: "private", conversationStarters: [starter], reply: "Added a release check." }],
+  [api => api.generateAgentDraft({
+    runtimeId: "r", prompt: "Revise", history: [],
+    currentDraft: { name: "Edited", description: "", instructions: "", suggestedSkillIds: [], visibility: "unknown" },
+  }), "POST", "/agents/generate", {
+    runtime_id: "r", prompt: "Revise", current_draft: { name: "Edited", description: "", instructions: "", suggested_skill_ids: [] },
+  }, draft, draftView],
   [api => api.listSkills(), "GET", "/skills", undefined, { skills: [summary] }, { skills: [summaryView] }],
   [api => api.getSkill("s"), "GET", "/skills/s", undefined, skill, skillView],
   [api => api.createSkill({ name: "review", description: "Review", content: "# Skill", autoBind: true, files: [fileInput] }),
@@ -248,6 +275,8 @@ test("normalizes enum and optional values while discarding write-only data", () 
     .toEqual({ defaultModel: "", models: [{ id: "custom", provider: "", modelId: "", name: "" }] });
   expect(GenerateAgentDraftSchema.parse({ ...draft, suggested_skill_ids: null }))
     .toEqual({ ...draftView, suggestedSkillIds: [] });
+  expect(GenerateAgentDraftSchema.parse({ ...draft, visibility: "team", conversation_starters: null }))
+    .toEqual({ ...draftView, visibility: "unknown" });
 });
 
 test.each([
@@ -256,6 +285,7 @@ test.each([
   [api => api.listRuntimeModels("r"), { models: [{ name: "No id" }] }],
   [api => api.listRuntimeModels("r"), { default_model: "m" }],
   [api => api.generateAgentDraft({ runtimeId: "r", prompt: "Review" }), { ...draft, suggested_skill_ids: undefined }],
+  [api => api.generateAgentDraft({ runtimeId: "r", prompt: "Review" }), { ...draft, conversation_starters: [{ label: "Release" }] }],
   ...["created", "renamed", "overwritten", "skipped", "future"].map(action =>
     [(api: ApiClient) => api.importSkillGitHub({ url: summary.source_url }), { action }] as const),
   [api => api.listRuntimes(), { runtimes: [{ ...runtime, online: "yes" }] }],

@@ -1,4 +1,4 @@
-import { AgentSchema, AgentListSchema, AgentSmokeTestResultSchema, GenerateAgentDraftSchema, agentBody } from "../../agents/schema";
+import { AgentSchema, AgentListSchema, AgentSmokeTestResultSchema, GenerateAgentDraftSchema, agentBody, generateAgentDraftBody } from "../../agents/schema";
 import { MCPServerSchema, MCPServerListSchema, MCPOAuthStartResponseSchema, parseMCPServerResponse, AgentMCPBindingSchema, AgentMCPListSchema, AgentPrivateMCPServerSchema, AgentPrivateMCPListSchema, CreateMCPServerSchema, mcpBody } from "../../mcp/schema";
 import { SkillListSchema, SkillDetailSchema, SkillFileSchema, SkillImportResultSchema, AgentSkillListSchema, AgentSkillBindingSchema, CreateSkillFieldsSchema, skillFileBody, skillUploadBody } from "../../skills/schema";
 import type { ApiClient } from "../client-contract";
@@ -30,12 +30,8 @@ export function agentSkillMCPEndpoints({ request }: RequestContext) {
     restoreAgent(id) {
       return request(() => `${agentPath(id)}/restore`, { method: "POST" }, data => AgentSchema.parse(data));
     },
-    generateAgentDraft({ runtimeId, prompt, currentDraft }) {
-      const current_draft = currentDraft && {
-        name: currentDraft.name, description: currentDraft.description, instructions: currentDraft.instructions,
-        suggested_skill_ids: currentDraft.suggestedSkillIds,
-      };
-      return request(`${agentsPath}/generate`, { method: "POST", body: { runtime_id: runtimeId, prompt, current_draft } },
+    generateAgentDraft(input) {
+      return request(`${agentsPath}/generate`, { method: "POST", body: generateAgentDraftBody(input) },
         data => GenerateAgentDraftSchema.parse(data));
     },
     smokeTestAgent(agentId, scope = {}) {
