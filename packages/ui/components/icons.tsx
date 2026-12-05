@@ -142,6 +142,17 @@ export function ArrowDownIcon() {
   return <Icon className="size-3.5 shrink-0"><path d="M12 5v14m-6-6 6 6 6-6" /></Icon>;
 }
 
+export function EyeIcon() {
+  return <Icon className="size-3.5 shrink-0">
+    <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
+    <circle cx="12" cy="12" r="2.75" />
+  </Icon>;
+}
+
+export function DownloadIcon() {
+  return <Icon className="size-3.5 shrink-0"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" /></Icon>;
+}
+
 export function SearchIcon() {
   return <Icon className="size-3.5 shrink-0">
     <circle cx="11" cy="11" r="7" />
