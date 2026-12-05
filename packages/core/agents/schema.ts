@@ -5,7 +5,7 @@ import { RunStatusSchema } from "../runs/schema";
 const timestamp = z.iso.datetime({ offset: true });
 const thinkingLevels = z.enum(["", "off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const stringList = z.array(z.string()).nullish().transform(items => items ?? []);
-const agentVisibility = ["workspace", "private"] as const;
+const agentVisibility = ["workspace", "members", "private"] as const;
 export type AgentVisibility = (typeof agentVisibility)[number];
 /** Who may read the inputs and outputs of the agent's tool calls in run logs. */
 export const agentToolDetailsVisibilities = ["everyone", "restricted"] as const;
@@ -59,6 +59,7 @@ export const AgentSchema = z.object({
   doom_loop_protection: z.boolean().nullish(),
   is_chief_of_staff: z.boolean().nullish(),
   visibility: withUnknown(agentVisibility).default("workspace"),
+  shared_user_ids: z.array(z.uuid()).nullish(),
   // Servers before tool call privacy show every reader the details.
   tool_details_visibility: withUnknown(agentToolDetailsVisibilities).default("everyone"),
   archived_at: timestamp.nullish(),
@@ -86,6 +87,7 @@ export const AgentSchema = z.object({
   doomLoopProtection: row.doom_loop_protection ?? true,
   isChiefOfStaff: row.is_chief_of_staff ?? false,
   visibility: row.visibility,
+  ...(row.shared_user_ids && { sharedUserIds: row.shared_user_ids }),
   toolDetailsVisibility: row.tool_details_visibility,
   archivedAt: row.archived_at ?? null,
   createdBy: row.created_by,
@@ -196,6 +198,7 @@ export interface UpdateAgentInput {
   maxRunCostUsd?: number | null;
   doomLoopProtection?: boolean;
   visibility?: AgentVisibility;
+  sharedUserIds?: readonly string[];
   toolDetailsVisibility?: AgentToolDetailsVisibility;
 }
 
@@ -271,6 +274,7 @@ export function agentBody(input: UpdateAgentInput & { autoBindDefaults?: boolean
     max_run_cost_usd: input.maxRunCostUsd,
     doom_loop_protection: input.doomLoopProtection,
     visibility: input.visibility,
+    shared_user_ids: input.sharedUserIds,
     tool_details_visibility: input.toolDetailsVisibility,
     auto_bind_defaults: input.autoBindDefaults,
   };

@@ -643,3 +643,21 @@ test("SquadDetailPage renders active task DAG swimlane section when orchestrated
   expect(dagSection.getByText("Wire frontend DAG view")).toBeTruthy();
   expect(dagSection.getByText(t("dagFailoverBadge", { index: 1 }))).toBeTruthy();
 });
+
+test("roster uses the server workload even when the member cannot list its runtime", async () => {
+  const issue = { id: "issue-1", identifier: "ACME-14", title: "Design review" };
+  const workloads = [
+    { online: false, active_run_count: 2, issue_count: 1, issues: [issue] },
+    { online: true, active_run_count: 0, issue_count: 0, issues: [] },
+    { online: false, active_run_count: 0, issue_count: 4, issues: [] },
+  ];
+  mountSquads(<SquadDetailPage id={activeSquad.id} />, path => {
+    if (path === "/api/squads/squad-1") return Response.json({ squad: {
+      ...activeSquad, members: activeSquad.members.map((member, index) => ({ ...member, workload: workloads[index] })),
+    } });
+  }, "member");
+  expect(await screen.findByText(t("workloadWorking", { count: 2 }))).toBeTruthy();
+  expect(screen.getByText(t("workloadIdle"))).toBeTruthy();
+  expect(screen.getByText(t("workloadIssueCount", { count: 4 }))).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Design review/u }).getAttribute("href")).toBe("/acme-inc/issues/ACME-14");
+});

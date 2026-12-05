@@ -271,11 +271,11 @@ func (s *ChatService) createChat(ctx context.Context, q *db.Queries, ws, userID 
 	if err != nil {
 		return db.Chat{}, db.Agent{}, err
 	}
-	if !canAccessAgent(agent, userID) {
-		return db.Chat{}, db.Agent{}, ErrValidation{Field: "agent_id", Message: "agent must be active in this workspace"}
+	if err := requireAgentAccess(ctx, q, agent, agentRequester(ctx, Actor{Type: ActorMember, ID: userID}), ErrValidation{Field: "agent_id", Message: "agent must be active in this workspace"}); err != nil {
+		return db.Chat{}, db.Agent{}, err
 	}
-	if agent.Visibility == AgentVisibilityPrivate && in.Visibility != ChatVisibilityPrivate {
-		return db.Chat{}, db.Agent{}, ErrValidation{Field: "visibility", Message: "conversations with a private agent must be private"}
+	if agent.Visibility != AgentVisibilityWorkspace && in.Visibility != ChatVisibilityPrivate {
+		return db.Chat{}, db.Agent{}, ErrValidation{Field: "visibility", Message: "shared conversations require a workspace-visible agent"}
 	}
 	chat, err := q.CreateChat(ctx, db.CreateChatParams{
 		WorkspaceID: ws, OwnerUserID: userID, AgentID: agent.ID, Title: title, Visibility: in.Visibility,
@@ -689,8 +689,8 @@ func (s *ChatService) Update(ctx context.Context, ws, userID, id uuid.UUID, in U
 				if err != nil {
 					return agentWriteError("lock chat agent for sharing", err)
 				}
-				if agent.Visibility == AgentVisibilityPrivate {
-					return ErrValidation{Field: "visibility", Message: "conversations with a private agent must be private"}
+				if agent.Visibility != AgentVisibilityWorkspace {
+					return ErrValidation{Field: "visibility", Message: "shared conversations require a workspace-visible agent"}
 				}
 			}
 			current.Visibility = *in.Visibility
@@ -842,8 +842,8 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 		if err != nil {
 			return agentWriteError("lock chat agent", err)
 		}
-		if !canAccessAgent(targetAgent, userID) {
-			return ErrChatForbidden
+		if err := requireAgentAccess(ctx, q, targetAgent, agentRequester(ctx, Actor{Type: ActorMember, ID: userID}), ErrChatForbidden); err != nil {
+			return err
 		}
 		if targetAgent.ArchivedAt.Valid {
 			return ErrAgentAlreadyArchived

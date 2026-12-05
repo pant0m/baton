@@ -39,8 +39,12 @@ func (s *ChatService) PinAgent(ctx context.Context, wsID, userID, agentID uuid.U
 		if err != nil {
 			return fmt.Errorf("lock pinned chat agent target: %w", err)
 		}
-		if target.ArchivedAt.Valid || !canAccessAgent(db.Agent{Visibility: target.Visibility, CreatedBy: target.CreatedBy}, userID) {
+		if target.ArchivedAt.Valid {
 			return ErrAgentNotFound
+		}
+		agent := db.Agent{WorkspaceID: wsID, ID: target.ID, Visibility: target.Visibility, CreatedBy: target.CreatedBy}
+		if err := requireAgentAccess(ctx, q, agent, userID, ErrAgentNotFound); err != nil {
+			return err
 		}
 		existing, err := q.GetChatPinnedAgent(ctx, db.GetChatPinnedAgentParams{
 			WorkspaceID: wsID, UserID: userID, AgentID: agentID,

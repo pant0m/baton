@@ -42,6 +42,8 @@ test("keeps the latest turns and drops unreadable sessions", () => {
     expect(readAgentBuilderSession(storage, scope)).toBeNull();
   }
   storage.setItem(key, JSON.stringify({ version: 1, session: { ...session, draft: { ...session.draft, visibility: "team" } } }));
+  expect(readAgentBuilderSession(storage, scope)?.draft?.visibility).toBe("private");
+  storage.setItem(key, JSON.stringify({ version: 1, session: { ...session, draft: { ...session.draft, visibility: undefined } } }));
   expect(readAgentBuilderSession(storage, scope)?.draft?.visibility).toBe("workspace");
 });
 

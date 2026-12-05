@@ -1,6 +1,6 @@
 /** The API client contract. Type-only, so endpoint modules can type against it without importing the factory. */
 import type {
-  CreateWorkspaceInviteInput, CreateWorkspaceInviteResponse, GuestProjects, Member, MemberList, PublicInvite,
+  CreateWorkspaceInviteInput, CreateWorkspaceInviteResponse, GuestProjects, Member, MemberList, MemberOverview, PublicInvite,
   WorkspaceInviteList,
 } from "../members/schema";
 import type { IssueDependencies } from "../issues/dependencies-schema";
@@ -190,7 +190,8 @@ export interface ApiClient {
   pollWeixinQR(agentId: string, sessionId: string, scope?: RequestScope): Promise<WeixinQRPoll>;
   deleteMessagingChannel(id: string, scope?: WriteScope): Promise<void>;
   searchWorkspace(input: SearchWorkspaceInput, scope?: RequestScope): Promise<SearchWorkspaceResponse>;
-  listMembers(scope?: RequestScope): Promise<MemberList>;
+  getMemberOverview(userId: string, scope?: RequestScope): Promise<MemberOverview>;
+  listMembers(scope?: RequestScope, search?: string, group?: "members" | "guests"): Promise<MemberList>;
   updateMemberRole(userId: string, role: WorkspaceRole, scope?: WriteScope): Promise<Member>;
   removeMember(userId: string, scope?: WriteScope): Promise<void>;
   getGuestProjects(userId: string, scope?: RequestScope): Promise<GuestProjects>;

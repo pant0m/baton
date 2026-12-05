@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { WorkspaceRoleSchema, WorkspaceSchema, type WorkspaceRole } from "../api/schema";
-import { timestamp, withUnknown } from "../api/work-fields";
+import { timestamp, withUnknown, WorkloadIssueSchema } from "../api/work-fields";
 
 export const MemberSchema = z.object({
   user_id: z.string(),
@@ -21,6 +21,20 @@ export const MemberSchema = z.object({
 export const MemberEnvelopeSchema = z.object({
   member: MemberSchema,
 }).transform(({ member }) => member);
+
+export const MemberOverviewSchema = z.object({
+  member: MemberSchema,
+  issues: z.array(WorkloadIssueSchema).nullish().transform(items => items ?? []),
+  agents: z.array(z.object({
+    id: z.string(),
+    name: z.string(),
+    avatar: z.string().nullish().transform(value => value ?? ""),
+    online: z.boolean(),
+    active_run_count: z.number().int().nonnegative(),
+  }).transform(({ active_run_count, ...agent }) => ({ ...agent, activeRunCount: active_run_count })))
+    .nullish().transform(items => items ?? []),
+});
+export type MemberOverview = z.infer<typeof MemberOverviewSchema>;
 
 export const MemberListSchema = z.object({ members: z.array(MemberSchema) });
 

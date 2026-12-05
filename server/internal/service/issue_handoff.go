@@ -97,7 +97,9 @@ func (t issueRunTrigger) persist(ctx context.Context, q *db.Queries, issue *db.I
 		return nil, fmt.Errorf("check dependencies before issue start: %w", err)
 	}
 	if len(counts) > 0 {
-		if err := q.SetIssueDependencyStartHeld(ctx, db.SetIssueDependencyStartHeldParams{WorkspaceID: issue.WorkspaceID, ID: issue.ID, Held: true}); err != nil {
+		first := t.enqueues[0]
+		initiator := agentRequester(ctx, Actor{Type: first.TriggeredByType, ID: first.TriggeredByID})
+		if err := q.SetIssueDependencyStartHeld(ctx, db.SetIssueDependencyStartHeldParams{WorkspaceID: issue.WorkspaceID, ID: issue.ID, Held: true, UserID: pgconv.NonNilUUID(initiator)}); err != nil {
 			return nil, fmt.Errorf("hold issue start: %w", err)
 		}
 		issue.DependencyStartHeld = true
@@ -258,7 +260,10 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 			recipient = leaderFor[candidate.ID]
 			valid = agents[recipient].ID != uuid.Nil
 		case ActorAgent:
-			valid = agents[recipient].ID != uuid.Nil && canAccessAgent(agents[recipient], agentRequester(ctx, actor))
+			valid, err = canAccessAgent(ctx, q, agents[recipient], agentRequester(ctx, actor))
+			if err != nil {
+				return out, err
+			}
 		}
 		if valid && (fromStep || fromType) {
 			setIssueAssignee(row, candidate)

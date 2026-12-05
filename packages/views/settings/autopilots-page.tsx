@@ -595,7 +595,7 @@ function AutopilotFormDialog({
     general?: string;
   }>({});
   const isRunOnly = executionMode === "run_only";
-  const workspaceAgents = agents?.filter(agent => agent.visibility !== "private");
+  const workspaceAgents = agents?.filter(agent => agent.visibility === "workspace");
 
   useEffect(() => {
     const trimmed = cronExpression.trim();

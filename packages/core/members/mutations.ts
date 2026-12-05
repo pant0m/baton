@@ -45,7 +45,7 @@ export function useUpdateMemberRoleMutation(api: ApiClient, wsId: string) {
     mutationFn: ({ userId, role }: UpdateMemberRoleInput) => api.updateMemberRole(userId, role, { workspaceId: wsId }),
     onSuccess: async () => {
       await Promise.all([
-        invalidateWithFreshRead(client, { queryKey: workKeys.members(wsId), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workKeys.members(wsId) }),
         client.invalidateQueries({ queryKey: authKeys.me }),
       ]);
     },
@@ -58,7 +58,7 @@ export function useRemoveMemberMutation(api: ApiClient, wsId: string) {
     mutationFn: (userId: string) => api.removeMember(userId, { workspaceId: wsId }),
     onSuccess: async () => {
       await Promise.all([
-        invalidateWithFreshRead(client, { queryKey: workKeys.members(wsId), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workKeys.members(wsId) }),
         client.invalidateQueries({ queryKey: authKeys.me }),
       ]);
     },
@@ -71,7 +71,7 @@ export function useSetGuestProjectsMutation(api: ApiClient, wsId: string) {
     mutationFn: ({ userId, projectIds }: SetGuestProjectsInput) => api.setGuestProjects(userId, projectIds, { workspaceId: wsId }),
     onSuccess: async (result, { userId }) => {
       client.setQueryData(workKeys.guestProjects(wsId, userId), result);
-      await invalidateWithFreshRead(client, { queryKey: workKeys.members(wsId), exact: true });
+      await invalidateWithFreshRead(client, { queryKey: workKeys.members(wsId) });
     },
   });
 }

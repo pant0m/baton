@@ -36,10 +36,11 @@ func chiefWorkflowMCPTools() []mcpToolDefinition {
 					"description":     map[string]any{"type": "string"},
 					"instructions":    map[string]any{"type": "string"},
 					"runtime_id":      map[string]any{"type": "string", "description": "Workspace runtime UUID, or 'none' to leave the agent unbound."},
-					"model":           map[string]any{"type": "string", "description": "Model ID. Omit to use the runtime's configured default."},
-					"thinking_level":  map[string]any{"type": "string"},
+					"model":                 map[string]any{"type": "string", "description": "Model ID. Omit to use the runtime's configured default."},
+					"thinking_level":        map[string]any{"type": "string"},
 					"max_concurrency":       map[string]any{"type": "integer", "minimum": 1},
-					"visibility":            map[string]any{"type": "string", "enum": []string{"workspace", "private"}, "description": "Defaults to workspace. Private restricts access to the creating member."},
+					"visibility":            map[string]any{"type": "string", "enum": []string{"workspace", "members", "private"}, "description": "Defaults to workspace."},
+					"shared_user_ids":       map[string]any{"type": "array", "items": map[string]any{"type": "string", "format": "uuid"}},
 					"conversation_starters": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"label", "prompt"}, "properties": map[string]any{"label": map[string]any{"type": "string"}, "prompt": map[string]any{"type": "string"}}, "additionalProperties": false}},
 					"workspace":             map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
 				},
@@ -99,9 +100,10 @@ func (s *mcpStdioServer) callCreateAgent(ctx context.Context, raw json.RawMessag
 		Instructions   *string `json:"instructions"`
 		RuntimeID      *string `json:"runtime_id"`
 		Model          *string `json:"model"`
-		ThinkingLevel  *string `json:"thinking_level"`
-		MaxConcurrency       *int     `json:"max_concurrency"`
-		Visibility           *string  `json:"visibility"`
+		ThinkingLevel        *string   `json:"thinking_level"`
+		MaxConcurrency       *int      `json:"max_concurrency"`
+		Visibility           *string   `json:"visibility"`
+		SharedUserIDs        *[]string `json:"shared_user_ids"`
 		ConversationStarters *[]struct {
 			Label  string `json:"label"`
 			Prompt string `json:"prompt"`
@@ -115,9 +117,12 @@ func (s *mcpStdioServer) callCreateAgent(ctx context.Context, raw json.RawMessag
 		return toolErrorResult(usageError("name is required"))
 	}
 	input := map[string]any{"name": args.Name}
+	if args.SharedUserIDs != nil {
+		input["shared_user_ids"] = *args.SharedUserIDs
+	}
 	if args.Visibility != nil {
 		if err := validateAgentVisibilityFlag(*args.Visibility); err != nil {
-			return toolErrorResult(usageError("visibility must be workspace or private"))
+			return toolErrorResult(usageError("visibility must be workspace, members, or private"))
 		}
 		input["visibility"] = *args.Visibility
 	}

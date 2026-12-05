@@ -1,7 +1,7 @@
 -- name: ListAgents :many
 SELECT * FROM agents
 WHERE workspace_id = $1 AND (archived_at IS NULL OR sqlc.arg(include_archived)::boolean)
-    AND (visibility = 'workspace' OR created_by = sqlc.arg(viewer_id)::uuid)
+    AND agent_visible_to(workspace_id, id, visibility, created_by, sqlc.arg(viewer_id)::uuid)
 ORDER BY lower(name), id;
 
 -- name: GetAgent :one
@@ -67,9 +67,9 @@ SELECT EXISTS (
     WHERE a.workspace_id = @workspace_id::uuid AND a.target_agent_id = @agent_id::uuid
         AND (
             a.visibility = 'workspace'
-            OR a.created_by <> (
+            OR (@block_other_private_actions::boolean AND a.created_by <> (
                 SELECT ag.created_by FROM agents ag WHERE ag.workspace_id = @workspace_id::uuid AND ag.id = @agent_id::uuid
-            )
+            ))
         )
     UNION ALL
     SELECT 1 FROM autopilots a
@@ -128,3 +128,25 @@ RETURNING *;
 -- name: FirstRuntimeForChiefOfStaff :one
 SELECT id FROM runtimes WHERE workspace_id = $1 AND sharing_mode = 'workspace'
 ORDER BY lower(COALESCE(NULLIF(custom_machine_name, ''), machine_name)), cli_kind, id LIMIT 1 FOR SHARE;
+
+-- name: AgentVisibleToMember :one
+SELECT agent_visible_to(@workspace_id::uuid, @agent_id::uuid, 'members', @creator_id::uuid, @viewer_id::uuid)::boolean;
+
+-- name: ListAgentSharedUserIDs :many
+SELECT user_id FROM agent_shared_members WHERE workspace_id = @workspace_id AND agent_id = @agent_id ORDER BY user_id;
+
+-- name: DeleteAgentSharedMembers :exec
+DELETE FROM agent_shared_members WHERE workspace_id = @workspace_id AND agent_id = @agent_id;
+
+-- name: InsertAgentSharedMembers :exec
+INSERT INTO agent_shared_members (workspace_id, agent_id, user_id)
+SELECT @workspace_id, @agent_id, unnest(@user_ids::uuid[]);
+
+-- name: DeleteAgentSharedMembersByUser :exec
+DELETE FROM agent_shared_members WHERE workspace_id = @workspace_id AND user_id = @user_id;
+
+-- name: ListAgentViewers :many
+SELECT m.user_id FROM members m JOIN agents a ON a.workspace_id = m.workspace_id
+WHERE m.workspace_id = @workspace_id AND a.id = @agent_id
+    AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, m.user_id)
+ORDER BY m.user_id;

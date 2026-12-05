@@ -56,7 +56,7 @@ export function AgentDetailPage({ id }: { id: string }) {
           </NavigationLink>
         )}
         <LoadFeedback queries={[agent, runtimes]} />
-        {agent.data && <AgentDetail key={agent.data.id} agent={agent.data} runtimes={runtimes.data?.runtimes} />}
+        {agent.data && !agent.isError && <AgentDetail key={agent.data.id} agent={agent.data} runtimes={runtimes.data?.runtimes} />}
       </section>
     </TeamShell>
   );
@@ -78,6 +78,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
   const creator = findMember(members.data?.members, agent.createdBy);
   const runtime = findById(runtimes, agent.runtimeId);
   const canManage = canManageAgents(workspace.role);
+  const canEdit = canManage || (workspace.role === "member" && agent.visibility === "members" && agent.sharedUserIds !== undefined);
   const canUseActions = !agent.archivedAt;
   const connectedWeixin = Boolean(
     messagingChannels.data?.channels.some(channel => channel.provider.toLowerCase() === "weixin" && channel.status === "connected"),
@@ -126,7 +127,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
     ...(canUseActions && quickChat ? [{
       id: "quick-chat", label: t("quickChatWithAgent"), onSelect: () => quickChat.openDrawer({ agentId: agent.id }),
     }] : []),
-    ...(canManage ? [{
+    ...(canEdit ? [{
       id: "settings", label: t("agentRuntimeSettings"), onSelect: () => setDialog("settings"),
     }] : []),
     {
@@ -149,6 +150,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
           <span aria-hidden="true" className="text-muted">›</span>
           <Avatar name={agent.name} kind="agent" size="xs" avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff} />
           <span aria-current="page" className="truncate text-control font-medium text-ink" title={agent.name}>{agent.name}</span>
+          {agent.visibility === "members" && <Badge tone="accent">{t("agentVisibilityMembers")}</Badge>}
           {agent.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
         </nav>
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
@@ -165,7 +167,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
               />
             </>
           )}
-          {canManage && (
+          {canEdit && (
             <IconButton aria-label={t("agentEdit")} title={t("agentEdit")} onClick={() => setDialog("edit")}>
               <SlidersIcon />
             </IconButton>
@@ -301,6 +303,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
                 </Detail>
                 <Detail label={t("agentVisibility")} inline>
                   {t(agent.visibility === "private" ? "agentVisibilityPrivate" :
+                    agent.visibility === "members" ? "agentVisibilityMembers" :
                     agent.visibility === "workspace" ? "agentVisibilityWorkspace" : "agentVisibilityUnknown")}
                 </Detail>
                 <Detail label={t("agentRuntimeProperty")} inline>
@@ -370,10 +373,10 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
       </div>
       {canUseActions && dialog === "chat" && <NewChatDialog initialAgentId={agent.id} onClose={close} />}
       {canUseActions && dialog === "assign" && <AssignIssueDialog agentId={agent.id} onClose={close} />}
-      {canManage && dialog === "settings" && (
-        <AgentSettingsDialog agent={agent} runtimes={runtimes ?? []} canManage={canManage} onClose={close} />
+      {canEdit && dialog === "settings" && (
+        <AgentSettingsDialog agent={agent} runtimes={runtimes ?? []} canManage={canManage} canEditGeneral={canEdit} onClose={close} />
       )}
-      {canManage && dialog === "edit" && <AgentForm agent={agent} runtimes={runtimes ?? []} onClose={close} />}
+      {canEdit && dialog === "edit" && <AgentForm agent={agent} runtimes={runtimes ?? []} onClose={close} />}
       {dialog === "promptHistory" && <AgentPromptHistoryDialog agent={agent} canManage={canManage} onClose={close} />}
       {canManage && (dialog === "archive" || dialog === "restore") && (
         <ConfirmDialog title={t(dialog === "archive" ? "agentConfirmArchive" : "agentConfirmRestore")}

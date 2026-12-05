@@ -72,7 +72,8 @@ function withGeneratedDraft(builder: Builder, generated: GenerateAgentDraft, tur
       description: generated.description,
       instructions: generated.instructions,
       model: generated.model,
-      visibility: generated.visibility === "unknown" ? builder.draft?.visibility ?? "workspace" : generated.visibility,
+      visibility: generated.visibility === "unknown" ? builder.draft?.visibility ?? "private" : generated.visibility,
+      ...(builder.draft?.sharedUserIds && { sharedUserIds: builder.draft.sharedUserIds }),
       conversationStarters: [...generated.conversationStarters.slice(0, room), ...unfinishedStarters],
       suggestedSkillIds: generated.suggestedSkillIds,
     },
@@ -253,6 +254,7 @@ export function GenerateAgentDialog({ runtimes, onClose, onCreated, onMoreSettin
       runtimeId: builder.runtimeId || null,
       model: draft.model.trim(),
       visibility: draft.visibility,
+      ...(draft.visibility === "members" && { sharedUserIds: draft.sharedUserIds ?? [] }),
       ...(starters.complete.length > 0 && { conversationStarters: starters.complete }),
       // The selected skills are bound below, including the defaults the member kept.
       ...(workspaceSkills && workspaceSkills.length > 0 && { autoBindDefaults: false }),
@@ -397,8 +399,9 @@ export function GenerateAgentDialog({ runtimes, onClose, onCreated, onMoreSettin
                   </Field>
                   <AgentModelField workspaceId={workspaceId} runtime={findById(runtimes, builder.runtimeId)}
                     value={draft.model} onChange={model => edit({ model })} />
-                  <AgentVisibilityField value={draft.visibility} change={({ visibility }) => {
-                    if (visibility === "workspace" || visibility === "private") edit({ visibility });
+                  <AgentVisibilityField value={draft.visibility} selected={draft.sharedUserIds ?? []} change={({ visibility, sharedUserIds }) => {
+                    if (visibility && visibility !== "unknown") edit({ visibility });
+                    if (sharedUserIds) edit({ sharedUserIds });
                   }} />
                   <Field label={t("agentInstructions")}>
                     {control => <Textarea {...control} rows={10} value={draft.instructions}

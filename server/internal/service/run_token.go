@@ -97,6 +97,11 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 		}
 		triggerUserRole = member.Role
 	}
+	if agent.Visibility == AgentVisibilityMembers {
+		if err := requireAgentAccess(ctx, s.queries, agent, triggerUserID, ErrInvalidRunToken); err != nil {
+			return RunPrincipal{}, err
+		}
+	}
 	var squadID uuid.UUID
 	var isSquadLeader bool
 	if run.SquadID.Valid && !run.IsGuest {
@@ -223,7 +228,7 @@ func fenceLockedRunWrite(ctx context.Context, q *db.Queries, locked db.Run, now 
 func checkRunWriteToken(ctx context.Context, q *db.Queries, run RunPrincipal, hash string, now func() time.Time) error {
 	// Read the token in a fresh statement after acquiring the run lock.
 	valid, err := q.CheckRunTokenForWrite(ctx, db.CheckRunTokenForWriteParams{
-		WorkspaceID: run.WorkspaceID, RunID: run.RunID, TokenHash: hash, Now: now(),
+		WorkspaceID: run.WorkspaceID, RunID: run.RunID, TokenHash: hash, ViewerID: run.TriggerUserID, Now: now(),
 	})
 	if err != nil {
 		return fmt.Errorf("recheck run token: %w", err)

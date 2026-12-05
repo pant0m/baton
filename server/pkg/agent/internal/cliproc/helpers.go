@@ -204,7 +204,7 @@ func DraftPrompt(opts agent.GenerateOptions) (string, error) {
 		"conversation_starters is an array of up to 3 objects with label and prompt strings. Each one is a concrete first task " +
 		"a member could send this agent.\n" +
 		"model is " + modelRule + ". Never invent a model ID.\n" +
-		"visibility is \"workspace\", or \"private\" only when the request asks to limit the agent to its creator.\n" +
+		"visibility is \"workspace\" by default, \"members\" for named colleagues, or \"private\" for the creator alone.\n" +
 		"reply is one to three short sentences in the language of prompt that tell the user what you drafted or changed. " +
 		"When the request is unclear, still return a complete draft and use reply to ask at most two focused questions.\n" +
 		"Never put secrets, tokens, or environment variable values in any field.\n" +

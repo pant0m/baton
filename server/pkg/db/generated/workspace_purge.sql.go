@@ -13,7 +13,13 @@ import (
 )
 
 const purgeWorkspaceAgentDetails = `-- name: PurgeWorkspaceAgentDetails :one
-WITH removed_agent_skills AS (
+WITH removed_agent_shares AS (
+    DELETE FROM agent_shared_members WHERE agent_shared_members.workspace_id = $1 AND ctid IN (
+        SELECT ctid FROM agent_shared_members WHERE agent_shared_members.workspace_id = $1
+        ORDER BY agent_id, user_id LIMIT 100 FOR UPDATE
+    )
+    RETURNING 1 AS deleted
+), removed_agent_skills AS (
     DELETE FROM agent_skills WHERE agent_skills.workspace_id = $1 AND ctid IN (
         SELECT ctid FROM agent_skills WHERE agent_skills.workspace_id = $1
         ORDER BY agent_id, skill_id LIMIT 100 FOR UPDATE
@@ -75,6 +81,8 @@ WITH removed_agent_skills AS (
     RETURNING 1 AS deleted
 )
 SELECT count(*) FROM (
+    SELECT deleted FROM removed_agent_shares
+    UNION ALL
     SELECT deleted FROM removed_agent_skills
     UNION ALL
     SELECT deleted FROM removed_skill_files

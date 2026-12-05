@@ -47,6 +47,7 @@
     "./skills/skills-page": "./skills/skills-page.tsx",
     "./squads/squad-detail-page": "./squads/squad-detail-page.tsx",
     "./squads/squads-page": "./squads/squads-page.tsx",
+    "./team/member-detail-page": "./team/member-detail-page.tsx",
     "./team/team-members-page": "./team/team-members-page.tsx",
     "./team/team-usage-page": "./team/team-usage-page.tsx"
   },

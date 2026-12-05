@@ -7,6 +7,7 @@ import { WorkspaceGuard } from "../platform/workspace-guard";
 import { mountSettings } from "../settings/settings-test-support";
 import { AuthGuard } from "../shared/auth-guard";
 import { activeAgent, archivedAgent, me, setup, workspace } from "../test-support";
+import { MemberDetailPage } from "./member-detail-page";
 import { TeamMembersPage } from "./team-members-page";
 import { TeamShell, type TeamSection } from "../shared/team-shell";
 import { TeamUsagePage } from "./team-usage-page";
@@ -244,4 +245,42 @@ describe("TeamShell", () => {
     expect(writes).toEqual([{ path: "/api/members/alice", method: "DELETE", body: undefined }]);
     expect(navigation.replace).toHaveBeenCalledWith("/onboarding");
   });
+});
+
+test("member directory filters by role and searches names and email without changing the detail link", async () => {
+  mountSettings(<TeamMembersPage />, path => path === "/api/members" ? Response.json({ members: [
+    { user_id: "alex", name: "Alex", email: "a@example.test", role: "member", created_at: timestamp },
+    { user_id: "lee", name: "Lee", email: "external@example.test", role: "guest", created_at: timestamp },
+  ] }) : respondTeam(path));
+  const lee = await screen.findByRole("link", { name: "Lee" });
+  expect(lee.getAttribute("href")).toBe(paths.member(workspace.slug, "lee"));
+  const filters = within(screen.getByRole("group", { name: t("membersFilter") }));
+  fireEvent.click(filters.getByRole("button", { name: t("membersFilterMembers") }));
+  expect(screen.queryByRole("link", { name: "Lee" })).toBeNull();
+  fireEvent.click(filters.getByRole("button", { name: t("membersFilterGuests") }));
+  expect(screen.queryByRole("link", { name: "Alex" })).toBeNull();
+  fireEvent.click(filters.getByRole("button", { name: t("membersFilterAll") }));
+  fireEvent.change(screen.getByRole("searchbox", { name: t("membersSearch") }), { target: { value: " ExTeRnAl " } });
+  expect(screen.getByRole("link", { name: "Lee" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Alex" })).toBeNull();
+  fireEvent.click(filters.getByRole("button", { name: t("membersPendingInvitesTitle") }));
+  expect(screen.queryByRole("link", { name: "Lee" })).toBeNull();
+});
+
+test("member detail links visible work and redirects guests before loading the profile", async () => {
+  const overviewPath = "/api/members/bob/overview";
+  const respond = (path: string) => path === overviewPath ? Response.json({
+    member: { user_id: "bob", name: "Bob", email: "bob@example.test", role: "member", created_at: timestamp },
+    issues: [{ id: "issue-1", identifier: "ACME-9", title: "Review release" }],
+    agents: [{ id: "reviewer", name: "Reviewer", online: true, active_run_count: 2 }],
+  }) : respondTeam(path);
+  const member = mountSettings(<MemberDetailPage userId="bob" />, respond, "member");
+  expect(await screen.findByRole("heading", { name: "Bob" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Review release/u }).getAttribute("href")).toBe(paths.issue(workspace.slug, "ACME-9"));
+  expect(screen.getByRole("link", { name: /Reviewer/u }).getAttribute("href")).toBe(paths.agent(workspace.slug, "reviewer"));
+  expect(screen.getByText(t("workloadWorking", { count: 2 }))).toBeTruthy();
+  member.unmount();
+  const guest = mountSettings(<MemberDetailPage userId="bob" />, respond, "guest");
+  expect(guest.navigation.replace).toHaveBeenCalledWith(paths.projects(workspace.slug));
+  expect(guest.fetch.mock.calls.some(([url]) => String(url).includes(overviewPath))).toBe(false);
 });

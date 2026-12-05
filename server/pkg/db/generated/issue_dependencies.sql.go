@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const countIssueDependencies = `-- name: CountIssueDependencies :one
@@ -323,24 +324,31 @@ func (q *Queries) ListReadyHeldIssues(ctx context.Context, arg ListReadyHeldIssu
 }
 
 const setIssueDependencyStartHeld = `-- name: SetIssueDependencyStartHeld :exec
-UPDATE issues SET dependency_start_held = $1
-WHERE workspace_id = $2 AND id = $3
+UPDATE issues SET dependency_start_held = $1, dependency_start_user_id = $2::uuid
+WHERE workspace_id = $3 AND id = $4
 `
 
 type SetIssueDependencyStartHeldParams struct {
-	Held        bool      `json:"held"`
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	ID          uuid.UUID `json:"id"`
+	Held        bool        `json:"held"`
+	UserID      pgtype.UUID `json:"user_id"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	ID          uuid.UUID   `json:"id"`
 }
 
 func (q *Queries) SetIssueDependencyStartHeld(ctx context.Context, arg SetIssueDependencyStartHeldParams) error {
-	_, err := q.db.Exec(ctx, setIssueDependencyStartHeld, arg.Held, arg.WorkspaceID, arg.ID)
+	_, err := q.db.Exec(ctx, setIssueDependencyStartHeld,
+		arg.Held,
+		arg.UserID,
+		arg.WorkspaceID,
+		arg.ID,
+	)
 	return err
 }
 
 const setIssueStartDeferred = `-- name: SetIssueStartDeferred :exec
 UPDATE issues SET start_deferred = $1,
-    dependency_start_held = dependency_start_held AND NOT $1
+    dependency_start_held = dependency_start_held AND NOT $1,
+    dependency_start_user_id = CASE WHEN $1 THEN NULL ELSE dependency_start_user_id END
 WHERE workspace_id = $2 AND id = $3
 `
 

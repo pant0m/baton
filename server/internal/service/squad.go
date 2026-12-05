@@ -42,9 +42,10 @@ type SquadInput struct {
 }
 
 type SquadMemberResponse struct {
-	MemberType string    `json:"member_type"`
-	MemberID   uuid.UUID `json:"member_id"`
-	Role       string    `json:"role"`
+	Workload   *SquadMemberWorkload `json:"workload,omitempty"`
+	MemberType string               `json:"member_type"`
+	MemberID   uuid.UUID            `json:"member_id"`
+	Role       string               `json:"role"`
 	Position   int32     `json:"position"`
 	IsLeader   bool      `json:"is_leader"`
 	CreatedAt  time.Time `json:"created_at"`
@@ -134,7 +135,7 @@ func (s *SquadService) Get(ctx context.Context, wsID, id uuid.UUID) (SquadRespon
 			return err
 		}
 		result = squadResponse(row, members)
-		return nil
+		return loadSquadWorkload(ctx, q, &result, s.now())
 	})
 	return result, err
 }
@@ -259,7 +260,7 @@ func (s *SquadService) Create(ctx context.Context, wsID, actorUserID uuid.UUID, 
 			return err
 		}
 		result = squadResponse(saved, roster)
-		return nil
+		return loadSquadWorkload(ctx, q, &result, now)
 	})
 	if err != nil {
 		return SquadResponse{}, err
@@ -344,7 +345,7 @@ func (s *SquadService) Update(ctx context.Context, wsID, id uuid.UUID, in SquadI
 			}
 		}
 		result = squadResponse(row, roster)
-		return nil
+		return loadSquadWorkload(ctx, q, &result, now)
 	})
 	if err != nil {
 		return SquadResponse{}, err

@@ -101,6 +101,9 @@ func departWorkspacesTx(ctx context.Context, q *db.Queries, userID uuid.UUID, ws
 		if err := q.DeleteProjectMembersByUser(ctx, db.DeleteProjectMembersByUserParams{WorkspaceID: wsID, UserID: userID}); err != nil {
 			return nil, fmt.Errorf("delete removed member's project access: %w", err)
 		}
+		if err := q.DeleteAgentSharedMembersByUser(ctx, db.DeleteAgentSharedMembersByUserParams{WorkspaceID: wsID, UserID: userID}); err != nil {
+			return nil, fmt.Errorf("delete removed member's agent shares: %w", err)
+		}
 		runtimes, err := q.DeleteRuntimeSharedMembersByUser(ctx, db.DeleteRuntimeSharedMembersByUserParams{WorkspaceID: wsID, UserID: userID})
 		if err != nil {
 			return nil, fmt.Errorf("delete removed member's runtime shares: %w", err)

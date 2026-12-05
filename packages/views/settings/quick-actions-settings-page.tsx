@@ -341,7 +341,7 @@ function QuickActionFormDialog({
   const [errors, setErrors] = useState<{ name?: string; prompt?: string; general?: string }>({});
 
   const selectableAgents = useMemo(
-    () => (visibility === "workspace" ? agents?.filter(agent => agent.visibility !== "private") : agents),
+    () => (visibility === "workspace" ? agents?.filter(agent => agent.visibility === "workspace") : agents),
     [agents, visibility],
   );
   const hasMatchingStatus = !targetStatusKey || statuses.some(status => status.key === targetStatusKey);

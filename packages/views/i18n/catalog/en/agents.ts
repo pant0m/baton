@@ -21,6 +21,7 @@ export const agentMessagesEn = {
   agentName: "Name",
   agentVisibility: "Visibility",
   agentVisibilityWorkspace: "Visible to workspace",
+  agentVisibilityMembers: "Specific members",
   agentVisibilityPrivate: "Only the creator can see this agent",
   agentVisibilityUnknown: "Unknown",
   agentToolDetailsVisibility: "Tool call details visibility",

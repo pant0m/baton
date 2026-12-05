@@ -2,7 +2,7 @@
 
 import {
   canAdministerWorkspace,
-  membersQueryOptions,
+  useMemberDirectory,
   paths,
   useCreateWorkspaceInviteMutation,
   useRemoveMemberMutation,
@@ -27,6 +27,7 @@ import {
   Field,
   Input,
   Select,
+  SegmentedControl,
   TableBody,
   TableCell,
   TableHead,
@@ -38,7 +39,7 @@ import { useState, type FormEvent } from "react";
 import { formatDateTimeShort, t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
-import { useNavigation } from "../platform/navigation";
+import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { RoleBadge, roleLabel, SettingsCard } from "../settings/settings-controls";
 import { errorDescriber, validationField } from "../shared/error-message";
@@ -58,12 +59,11 @@ export function TeamMembersPage() {
   useLanguage();
   const api = useApi();
   const { me } = useAuth();
-  const { replace } = useNavigation();
+  const { push, replace } = useNavigation();
   const workspace = useWorkspace();
   const canManage = canAdministerWorkspace(workspace.role);
   const isOwner = workspace.role === "owner";
 
-  const membersQuery = useQuery(membersQueryOptions(api, workspace.id));
   const invitesQuery = useQuery({
     ...workspaceInvitesQueryOptions(api, workspace.id),
     enabled: canManage,
@@ -73,6 +73,10 @@ export function TeamMembersPage() {
   const removeMember = useRemoveMemberMutation(api, workspace.id);
   const revokeInvite = useRevokeWorkspaceInviteMutation(api, workspace.id);
 
+  const [filter, setFilter] = useState<"all" | "members" | "guests" | "invites">("all");
+  const [search, setSearch] = useState("");
+  const { directory: membersQuery, matching } = useMemberDirectory(api, workspace.id, search,
+    filter === "members" || filter === "guests" ? filter : undefined);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [removing, setRemoving] = useState<Member>();
   const [revoking, setRevoking] = useState<WorkspaceInvite>();
@@ -83,6 +87,11 @@ export function TeamMembersPage() {
   const ownerCount = members.filter(member => member.role === "owner").length;
   const pendingInvites = (invitesQuery.data?.invites ?? []).filter(isPendingInvite);
 
+  const needle = search.trim().toLocaleLowerCase();
+  const shownMembers = (matching.data?.members ?? []).filter(member =>
+    (filter === "all" || (filter === "guests" ? member.role === "guest" : member.role !== "guest"))
+    && (member.name.toLocaleLowerCase().includes(needle) || member.email.toLocaleLowerCase().includes(needle)));
+  const shownInvites = pendingInvites.filter(invite => invite.email.toLocaleLowerCase().includes(needle));
   const memberAvatarItems = members.map(member => ({
     key: member.userId,
     name: member.name,
@@ -149,14 +158,26 @@ export function TeamMembersPage() {
           </div>
         </header>
 
-        <LoadFeedback queries={[membersQuery, ...(canManage ? [invitesQuery] : [])]} />
+        <LoadFeedback queries={[matching, ...(canManage ? [invitesQuery] : [])]} />
         {!canManage && (
           <Callout tone="info">{t("membersReadOnly")}</Callout>
         )}
         {roleError && <Callout tone="warning" role="alert">{roleError}</Callout>}
 
-        <SettingsCard title={t("membersListTitle")}>
-          {members.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3">
+          <Input type="search" className="max-w-72" aria-label={t("membersSearch")} placeholder={t("membersSearch")}
+            value={search} onChange={event => setSearch(event.currentTarget.value)} />
+          <SegmentedControl value={filter} onChange={setFilter} label={t("membersFilter")} options={[
+            { value: "all", label: t("membersFilterAll") },
+            { value: "members", label: t("membersFilterMembers") },
+            { value: "guests", label: t("membersFilterGuests") },
+            ...(canManage ? [{ value: "invites" as const, label: t("membersPendingInvitesTitle") }] : []),
+          ]} />
+        </div>
+
+        {filter !== "invites" && <SettingsCard title={t("membersListTitle")}>
+          {matching.data && shownMembers.length === 0 && <p className="text-caption text-muted">{t("runtimeSharingNoMembers")}</p>}
+          {shownMembers.length > 0 && (
             <DataTable variant="flush">
               <TableHead>
                 <TableHeaderCell>{t("memberColumnName")}</TableHeaderCell>
@@ -166,18 +187,22 @@ export function TeamMembersPage() {
                 {showActionsColumn && <TableHeaderCell align="end">{t("memberColumnActions")}</TableHeaderCell>}
               </TableHead>
               <TableBody>
-                {members.map(member => {
+                {shownMembers.map(member => {
                   const isSelf = member.userId === me.user.id;
                   const editableRole = canChangeRole(member);
                   const removable = canRemoveMember(member);
                   const updatingThis = updateRole.isPending && updateRole.variables?.userId === member.userId;
                   return (
-                    <TableRow key={member.userId}>
+                    <TableRow key={member.userId} className="cursor-pointer hover:bg-surface-subtle" onClick={event => {
+                      if (event.target instanceof Element && !event.target.closest("a, button, select, input, label, [role=button]")) {
+                        push(paths.member(workspace.slug, member.userId));
+                      }
+                    }}>
                       <TableHeaderCell scope="row" className="min-w-44">
                         <div className="flex items-center gap-3">
                           <Avatar name={member.name} kind="member" size="sm" avatar={member.avatar} seed={member.userId} />
                           <div className="flex min-w-0 flex-wrap items-center gap-2">
-                            <span className="font-medium text-ink wrap-anywhere">{member.name}</span>
+                            <NavigationLink variant="title" href={paths.member(workspace.slug, member.userId)} className="wrap-anywhere">{member.name}</NavigationLink>
                             {isSelf && <Badge tone="neutral">{t("memberSelfBadge")}</Badge>}
                           </div>
                         </div>
@@ -237,11 +262,11 @@ export function TeamMembersPage() {
               </TableBody>
             </DataTable>
           )}
-        </SettingsCard>
+        </SettingsCard>}
 
-        {canManage && (
+        {canManage && (filter === "all" || filter === "invites") && (
           <SettingsCard title={t("membersPendingInvitesTitle")} description={t("membersPendingInvitesIntro")}>
-            {pendingInvites.length === 0 ? (
+            {shownInvites.length === 0 ? (
               <p className="text-caption text-muted">{t("membersPendingInvitesEmpty")}</p>
             ) : (
               <DataTable variant="flush">
@@ -253,7 +278,7 @@ export function TeamMembersPage() {
                   <TableHeaderCell align="end">{t("memberColumnActions")}</TableHeaderCell>
                 </TableHead>
                 <TableBody>
-                  {pendingInvites.map(invite => {
+                  {shownInvites.map(invite => {
                     const targetLabel = invite.email || t("inviteGenericLink");
                     const fullUrl = createdUrls[invite.id];
                     return (

@@ -190,9 +190,10 @@ func validateFallbackRoutesAgainstPrimary(primaryRuntime pgtype.UUID, primaryMod
 }
 
 type AgentResponse struct {
-	BuiltinInstructions string          `json:"builtin_instructions,omitempty"`
-	ID                  uuid.UUID       `json:"id"`
-	WorkspaceID         uuid.UUID       `json:"workspace_id"`
+	SharedUserIDs         *[]uuid.UUID          `json:"shared_user_ids,omitempty"`
+	BuiltinInstructions   string                `json:"builtin_instructions,omitempty"`
+	ID                    uuid.UUID             `json:"id"`
+	WorkspaceID           uuid.UUID             `json:"workspace_id"`
 	RuntimeID           *uuid.UUID      `json:"runtime_id"`
 	Name                string          `json:"name"`
 	Description         string          `json:"description"`
@@ -218,9 +219,11 @@ type AgentResponse struct {
 }
 
 type AgentInput struct {
-	Name               *string            `json:"name"`
-	Description        *string            `json:"description"`
-	Avatar             *string            `json:"avatar"`
+	RequireOwnedMembersAgent bool                `json:"-"`
+	SharedUserIDs         *[]uuid.UUID           `json:"shared_user_ids"`
+	Name                  *string                `json:"name"`
+	Description           *string                `json:"description"`
+	Avatar                *string                `json:"avatar"`
 	Instructions       *string            `json:"instructions"`
 	Model              *string            `json:"model"`
 	ThinkingLevel      *string            `json:"thinking_level"`
@@ -311,15 +314,21 @@ func (s *AgentService) List(ctx context.Context, wsID uuid.UUID, includeArchived
 }
 
 func (s *AgentService) Get(ctx context.Context, wsID, id uuid.UUID) (AgentResponse, error) {
-	row, err := s.queries.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: id})
-	if err != nil {
-		return AgentResponse{}, agentWriteError("get agent", err)
-	}
-	actor, _ := ActorFromContext(ctx)
-	if !canAccessAgent(row, agentRequester(ctx, actor)) {
-		return AgentResponse{}, ErrAgentNotFound
-	}
-	return agentResponse(row)
+	var view AgentResponse
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		row, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: id})
+		if err != nil {
+			return agentWriteError("get agent", err)
+		}
+		actor, _ := ActorFromContext(ctx)
+		if err := requireAgentAccess(ctx, q, row, agentRequester(ctx, actor), ErrAgentNotFound); err != nil {
+			return err
+		}
+		view, err = agentDetailResponse(ctx, q, row)
+		return err
+	})
+	return view, err
 }
 
 func (s *AgentService) EnsureChiefOfStaff(ctx context.Context, wsID, createdBy uuid.UUID) (AgentResponse, error) {
@@ -419,6 +428,9 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 		return AgentResponse{}, err
 	}
 	return s.write(ctx, wsID, func(_ pgx.Tx, q *db.Queries) (db.Agent, error) {
+		if err := lockAgentShareRecipients(ctx, q, wsID, in.SharedUserIDs); err != nil {
+			return db.Agent{}, err
+		}
 		if len(in.EnvVars) > 0 {
 			if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
 				return db.Agent{}, fmt.Errorf("lock workspace for agent secrets: %w", err)
@@ -451,6 +463,11 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 		})
 		if err != nil {
 			return row, agentWriteError("create agent", err)
+		}
+		if in.SharedUserIDs != nil {
+			if err := replaceAgentShares(ctx, q, row, in.SharedUserIDs); err != nil {
+				return db.Agent{}, err
+			}
 		}
 		if err := recordAgentPromptRevision(ctx, q, row, nil, agentPromptOf(row),
 			revisionWrite{source: RevisionSourceCreate, author: revisionAuthor(ctx, actor), at: now}); err != nil {
@@ -514,9 +531,13 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 	if err := validateAgentInput(&in); err != nil {
 		return AgentResponse{}, err
 	}
-	var becamePrivate bool
+	var wasPublic bool
+	var revokedViewers []uuid.UUID
 	var removedPinUsers []uuid.UUID
 	view, err := s.write(ctx, wsID, func(_ pgx.Tx, q *db.Queries) (db.Agent, error) {
+		if err := lockAgentShareRecipients(ctx, q, wsID, in.SharedUserIDs); err != nil {
+			return db.Agent{}, err
+		}
 		if len(in.EnvVars) > 0 {
 			if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
 				return db.Agent{}, fmt.Errorf("lock workspace for agent secrets: %w", err)
@@ -532,27 +553,53 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 		}
 		actor, _ := ActorFromContext(ctx)
 		userID := agentRequester(ctx, actor)
-		if !canAccessAgent(row, userID) {
-			return db.Agent{}, ErrAgentNotFound
+		if run, ok := RunPrincipalFrom(ctx); ok {
+			if !run.IsChiefOfStaff || !CanAdministerWorkspace(run.TriggerUserRole) {
+				return db.Agent{}, ErrRunForbidden
+			}
+		}
+		if in.RequireOwnedMembersAgent && (row.Visibility != AgentVisibilityMembers || row.CreatedBy != userID) {
+			return db.Agent{}, ErrRunForbidden
+		}
+		if row.Visibility == AgentVisibilityMembers && row.CreatedBy != userID {
+			role, err := memberRole(ctx, q, wsID, userID)
+			if err != nil {
+				return db.Agent{}, err
+			}
+			if !CanAdministerWorkspace(role) {
+				return db.Agent{}, ErrRunForbidden
+			}
+		}
+		if err := requireAgentAccess(ctx, q, row, userID, ErrAgentNotFound); err != nil {
+			return db.Agent{}, err
 		}
 		prompt := agentPromptOf(row)
 		if err := requireRuntimesUsable(ctx, q, runtimes, agentRuntimeIDs(row)); err != nil {
 			return db.Agent{}, err
 		}
-		becamePrivate = in.Visibility != nil && *in.Visibility == AgentVisibilityPrivate && row.Visibility != AgentVisibilityPrivate
-		if becamePrivate {
+		becamePrivate := in.Visibility != nil && *in.Visibility == AgentVisibilityPrivate && row.Visibility != AgentVisibilityPrivate
+		visibilityChanged := in.Visibility != nil && *in.Visibility != row.Visibility
+		wasPublic = visibilityChanged && row.Visibility == AgentVisibilityWorkspace
+		var previousViewers []uuid.UUID
+		if row.Visibility == AgentVisibilityMembers && (visibilityChanged || in.SharedUserIDs != nil) {
+			previousViewers, err = q.ListAgentViewers(ctx, db.ListAgentViewersParams{WorkspaceID: wsID, AgentID: id})
+			if err != nil {
+				return db.Agent{}, fmt.Errorf("read previous agent audience: %w", err)
+			}
+		}
+		if becamePrivate || (wasPublic && *in.Visibility == AgentVisibilityMembers) {
 			if row.IsChiefOfStaff {
 				return db.Agent{}, ErrValidation{Field: "visibility", Message: "the Chief of Staff must be visible to the workspace"}
 			}
-			if userID != row.CreatedBy {
+			if becamePrivate && userID != row.CreatedBy {
 				return db.Agent{}, ErrRunForbidden
 			}
-			bound, err := q.AgentHasSharedBindings(ctx, db.AgentHasSharedBindingsParams{WorkspaceID: wsID, AgentID: id})
+			bound, err := q.AgentHasSharedBindings(ctx, db.AgentHasSharedBindingsParams{WorkspaceID: wsID, AgentID: id, BlockOtherPrivateActions: becamePrivate && wasPublic})
 			if err != nil {
 				return db.Agent{}, fmt.Errorf("check shared agent bindings: %w", err)
 			}
 			if bound {
-				return db.Agent{}, ErrValidation{Field: "visibility", Message: "remove shared bindings and finish active runs before making the agent private"}
+				return db.Agent{}, ErrValidation{Field: "visibility", Message: "remove shared bindings and finish active runs before restricting agent visibility"}
 			}
 		}
 		if err := applyAgentInput(&row, in); err != nil {
@@ -583,12 +630,24 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 			revisionWrite{source: RevisionSourceUpdate, author: revisionAuthor(ctx, row.CreatedBy), at: now}); err != nil {
 			return db.Agent{}, err
 		}
-		if becamePrivate {
-			removedPinUsers, err = q.DeleteChatPinnedAgentsByAgentExceptUser(ctx, db.DeleteChatPinnedAgentsByAgentExceptUserParams{
-				WorkspaceID: wsID, AgentID: id, KeepUserID: row.CreatedBy,
-			})
+		if visibilityChanged || in.SharedUserIDs != nil {
+			if err := replaceAgentShares(ctx, q, row, in.SharedUserIDs); err != nil {
+				return db.Agent{}, err
+			}
+			if len(previousViewers) > 0 && row.Visibility != AgentVisibilityWorkspace {
+				current, err := q.ListAgentViewers(ctx, db.ListAgentViewersParams{WorkspaceID: wsID, AgentID: id})
+				if err != nil {
+					return db.Agent{}, fmt.Errorf("read updated agent audience: %w", err)
+				}
+				for _, uid := range previousViewers {
+					if _, found := slices.BinarySearchFunc(current, uid, compareUUID); !found {
+						revokedViewers = append(revokedViewers, uid)
+					}
+				}
+			}
+			removedPinUsers, err = q.DeleteInaccessibleAgentPins(ctx, db.DeleteInaccessibleAgentPinsParams{WorkspaceID: wsID, AgentID: id})
 			if err != nil {
-				return db.Agent{}, fmt.Errorf("clear privatized agent's chat pins: %w", err)
+				return db.Agent{}, fmt.Errorf("clear inaccessible agent pins: %w", err)
 			}
 		}
 		if err := syncAgentSecretsTx(ctx, q, wsID, id, in.EnvVars, s.masterKey, now); err != nil {
@@ -608,10 +667,15 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 		}
 		return row, nil
 	})
-	if err == nil && becamePrivate {
+	if err == nil && wasPublic {
 		// Existing workspace clients need to discard their formerly public copy.
 		s.publishByContext(ctx, wsID, EventAgentChanged, id)
+	}
+	if err == nil {
 		actor, _ := ActorFromContext(ctx)
+		for _, uid := range revokedViewers {
+			s.publishScoped(wsID, actor, &uid, EventAgentChanged, id)
+		}
 		for _, uid := range removedPinUsers {
 			s.publishScoped(wsID, actor, &uid, EventChatPinnedAgentsChanged, nil)
 		}
@@ -644,8 +708,8 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 			return db.Agent{}, agentWriteError("lock agent for archive or restore", err)
 		}
 		actor, _ := ActorFromContext(ctx)
-		if !canAccessAgent(row, agentRequester(ctx, actor)) {
-			return db.Agent{}, ErrAgentNotFound
+		if err := requireAgentAccess(ctx, q, row, agentRequester(ctx, actor), ErrAgentNotFound); err != nil {
+			return db.Agent{}, err
 		}
 		if archive && row.ArchivedAt.Valid {
 			return db.Agent{}, ErrAgentAlreadyArchived
@@ -770,23 +834,36 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 
 func (s *AgentService) write(ctx context.Context, wsID uuid.UUID, change func(pgx.Tx, *db.Queries) (db.Agent, error)) (AgentResponse, error) {
 	var view AgentResponse
+	var viewers []uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		row, err := change(tx, s.queries.WithTx(tx))
+		q := s.queries.WithTx(tx)
+		row, err := change(tx, q)
 		if err != nil {
 			return err
 		}
-		view, err = agentResponse(row)
+		if row.Visibility == AgentVisibilityMembers {
+			viewers, err = q.ListAgentViewers(ctx, db.ListAgentViewersParams{WorkspaceID: wsID, AgentID: row.ID})
+			if err != nil {
+				return fmt.Errorf("read named agent audience: %w", err)
+			}
+		}
+		view, err = agentDetailResponse(ctx, q, row)
 		return err
 	})
 	if err != nil {
 		return AgentResponse{}, err
 	}
 	actor, _ := ActorFromContext(ctx)
-	var audience *uuid.UUID
-	if view.Visibility == AgentVisibilityPrivate {
-		audience = &view.CreatedBy
+	switch view.Visibility {
+	case AgentVisibilityPrivate:
+		s.publishScoped(wsID, actor, &view.CreatedBy, EventAgentChanged, view.ID)
+	case AgentVisibilityMembers:
+		for _, uid := range viewers {
+			s.publishScoped(wsID, actor, &uid, EventAgentChanged, view.ID)
+		}
+	default:
+		s.publish(wsID, actor, EventAgentChanged, view.ID)
 	}
-	s.publishScoped(wsID, actor, audience, EventAgentChanged, view.ID)
 	return view, nil
 }
 
@@ -874,8 +951,8 @@ func agentWriteError(action string, err error) error {
 }
 
 func validateAgentInput(in *AgentInput) error {
-	if in.Visibility != nil && *in.Visibility != AgentVisibilityWorkspace && *in.Visibility != AgentVisibilityPrivate {
-		return ErrValidation{Field: "visibility", Message: "visibility must be workspace or private"}
+	if in.Visibility != nil && *in.Visibility != AgentVisibilityWorkspace && *in.Visibility != AgentVisibilityMembers && *in.Visibility != AgentVisibilityPrivate {
+		return ErrValidation{Field: "visibility", Message: "visibility must be workspace, members, or private"}
 	}
 	if in.ToolDetailsVisibility != nil && *in.ToolDetailsVisibility != ToolDetailsEveryone && *in.ToolDetailsVisibility != ToolDetailsRestricted {
 		return ErrValidation{Field: "tool_details_visibility", Message: "tool_details_visibility must be everyone or restricted"}

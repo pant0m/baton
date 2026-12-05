@@ -20,6 +20,7 @@ export const agentMessages = {
   agentName: "名称",
   agentVisibility: "访问权限",
   agentVisibilityWorkspace: "工作区可见",
+  agentVisibilityMembers: "指定成员",
   agentVisibilityPrivate: "仅创建者可见",
   agentVisibilityUnknown: "未知",
   agentToolDetailsVisibility: "工具调用详情可见范围",

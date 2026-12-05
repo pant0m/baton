@@ -167,6 +167,13 @@ type AgentSecret struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+type AgentSharedMember struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
 type AgentSkill struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	AgentID     uuid.UUID `json:"agent_id"`
@@ -490,37 +497,38 @@ type InboxItem struct {
 }
 
 type Issue struct {
-	ID                  uuid.UUID   `json:"id"`
-	WorkspaceID         uuid.UUID   `json:"workspace_id"`
-	Number              int32       `json:"number"`
-	Title               string      `json:"title"`
-	Description         string      `json:"description"`
-	StatusKey           string      `json:"status_key"`
-	Priority            string      `json:"priority"`
-	AssigneeType        pgtype.Text `json:"assignee_type"`
-	AssigneeID          pgtype.UUID `json:"assignee_id"`
-	CreatorType         string      `json:"creator_type"`
-	CreatorID           uuid.UUID   `json:"creator_id"`
-	ProjectID           pgtype.UUID `json:"project_id"`
-	ParentID            pgtype.UUID `json:"parent_id"`
-	StartDate           pgtype.Date `json:"start_date"`
-	DueDate             pgtype.Date `json:"due_date"`
-	Position            float64     `json:"position"`
-	Revision            int32       `json:"revision"`
-	CreatedAt           time.Time   `json:"created_at"`
-	UpdatedAt           time.Time   `json:"updated_at"`
-	AcceptanceCriteria  string      `json:"acceptance_criteria"`
-	DependencyStartHeld bool        `json:"dependency_start_held"`
-	IssueTypeKey        string      `json:"issue_type_key"`
-	CustomFields        []byte      `json:"custom_fields"`
-	OwnerID             pgtype.UUID `json:"owner_id"`
-	DuplicateOfID       pgtype.UUID `json:"duplicate_of_id"`
-	ActivitySeq         int64       `json:"activity_seq"`
-	StartDeferred       bool        `json:"start_deferred"`
-	OnBehalfOfUserID    pgtype.UUID `json:"on_behalf_of_user_id"`
-	TitleRevision       int32       `json:"title_revision"`
-	DescriptionRevision int32       `json:"description_revision"`
-	PropertyValues      []byte      `json:"property_values"`
+	ID                    uuid.UUID   `json:"id"`
+	WorkspaceID           uuid.UUID   `json:"workspace_id"`
+	Number                int32       `json:"number"`
+	Title                 string      `json:"title"`
+	Description           string      `json:"description"`
+	StatusKey             string      `json:"status_key"`
+	Priority              string      `json:"priority"`
+	AssigneeType          pgtype.Text `json:"assignee_type"`
+	AssigneeID            pgtype.UUID `json:"assignee_id"`
+	CreatorType           string      `json:"creator_type"`
+	CreatorID             uuid.UUID   `json:"creator_id"`
+	ProjectID             pgtype.UUID `json:"project_id"`
+	ParentID              pgtype.UUID `json:"parent_id"`
+	StartDate             pgtype.Date `json:"start_date"`
+	DueDate               pgtype.Date `json:"due_date"`
+	Position              float64     `json:"position"`
+	Revision              int32       `json:"revision"`
+	CreatedAt             time.Time   `json:"created_at"`
+	UpdatedAt             time.Time   `json:"updated_at"`
+	AcceptanceCriteria    string      `json:"acceptance_criteria"`
+	DependencyStartHeld   bool        `json:"dependency_start_held"`
+	IssueTypeKey          string      `json:"issue_type_key"`
+	CustomFields          []byte      `json:"custom_fields"`
+	OwnerID               pgtype.UUID `json:"owner_id"`
+	DuplicateOfID         pgtype.UUID `json:"duplicate_of_id"`
+	ActivitySeq           int64       `json:"activity_seq"`
+	StartDeferred         bool        `json:"start_deferred"`
+	OnBehalfOfUserID      pgtype.UUID `json:"on_behalf_of_user_id"`
+	TitleRevision         int32       `json:"title_revision"`
+	DescriptionRevision   int32       `json:"description_revision"`
+	PropertyValues        []byte      `json:"property_values"`
+	DependencyStartUserID pgtype.UUID `json:"dependency_start_user_id"`
 }
 
 type IssueActivity struct {

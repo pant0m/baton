@@ -353,8 +353,19 @@ func (r *commentRoutingContext) loadRecipients(ctx context.Context, q *db.Querie
 	requester := agentRequester(ctx, r.actor)
 	if lock {
 		r.agents, err = lockCollaborationAgents(ctx, q, ws, agents, true)
-		maps.DeleteFunc(r.agents, func(_ uuid.UUID, agent db.Agent) bool { return !canAccessAgent(agent, requester) })
-		return err
+		if err != nil {
+			return err
+		}
+		for id, agent := range r.agents {
+			visible, err := canAccessAgent(ctx, q, agent, requester)
+			if err != nil {
+				return err
+			}
+			if !visible {
+				delete(r.agents, id)
+			}
+		}
+		return nil
 	}
 	agentRows, err := q.ListAgentsByIDs(ctx, db.ListAgentsByIDsParams{WorkspaceID: ws, Ids: agents})
 	if err != nil {
@@ -362,7 +373,11 @@ func (r *commentRoutingContext) loadRecipients(ctx context.Context, q *db.Querie
 	}
 	r.agents = make(map[uuid.UUID]db.Agent, len(agentRows))
 	for _, agent := range agentRows {
-		if !canAccessAgent(agent, requester) {
+		visible, err := canAccessAgent(ctx, q, agent, requester)
+		if err != nil {
+			return err
+		}
+		if !visible {
 			continue
 		}
 		if agent.ArchivedAt.Valid {

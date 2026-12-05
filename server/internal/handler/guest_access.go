@@ -118,6 +118,10 @@ func guestGate(next http.Handler) http.Handler {
 			if rctx := chi.RouteContext(r.Context()); rctx != nil {
 				pattern = rctx.RoutePattern()
 			}
+			if r.Method == http.MethodPost && (pattern == "/api/chats" || pattern == "/api/chats/{id}/messages") {
+				writeError(w, http.StatusForbidden, "guest_agent_forbidden", service.ErrGuestAgentForbidden.Error())
+				return
+			}
 			if !guestRoutes[r.Method+" "+pattern] {
 				writeError(w, http.StatusForbidden, "forbidden", "guests cannot use this part of the workspace")
 				return

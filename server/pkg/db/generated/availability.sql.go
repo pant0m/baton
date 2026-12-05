@@ -40,12 +40,12 @@ WITH visible_runs AS (
     SELECT r.agent_id, r.id, r.chat_id, r.status, r.created_at, r.failure_kind, r.failure_message, r.finished_at
     FROM runs r
     LEFT JOIN chats c ON c.workspace_id = r.workspace_id AND c.id = r.chat_id
-    WHERE r.workspace_id = $2
+    WHERE r.workspace_id = $3
         AND (
             r.chat_id IS NULL
             OR (c.id IS NOT NULL AND (
-                c.owner_user_id = $3::uuid
-                OR ($3::uuid IS NOT NULL AND c.visibility = 'workspace')
+                c.owner_user_id = $2::uuid
+                OR ($2::uuid IS NOT NULL AND c.visibility = 'workspace')
             ))
         )
 ), workload AS (
@@ -67,8 +67,8 @@ SELECT a.id AS agent_id,
     COALESCE(w.running, 0)::bigint AS running,
     COALESCE(w.run_count, 0)::bigint AS run_count,
     w.last_active_at,
-    COALESCE(NULLIF(rt.custom_machine_name, ''), rt.machine_name, '')::text AS machine_name,
-    COALESCE(rt.cli_kind, '')::text AS cli_kind,
+    COALESCE(NULLIF(shared.custom_machine_name, ''), shared.machine_name, '')::text AS machine_name,
+    COALESCE(shared.cli_kind, '')::text AS cli_kind,
     a.model AS configured_model,
     l.id AS last_run_id,
     l.chat_id AS last_run_chat_id,
@@ -78,17 +78,24 @@ SELECT a.id AS agent_id,
     l.finished_at AS last_run_finished_at
 FROM agents a
 LEFT JOIN runtimes rt ON rt.workspace_id = a.workspace_id AND rt.id = a.runtime_id
+LEFT JOIN runtimes shared ON shared.workspace_id = rt.workspace_id AND shared.id = rt.id AND (
+    shared.sharing_mode = 'workspace' OR shared.owner_user_id = $2::uuid
+    OR EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = shared.workspace_id
+        AND m.user_id = $2::uuid AND m.role IN ('owner', 'admin'))
+    OR (shared.sharing_mode = 'members' AND EXISTS (SELECT 1 FROM runtime_shared_members sm
+        WHERE sm.workspace_id = shared.workspace_id AND sm.runtime_id = shared.id AND sm.user_id = $2::uuid))
+)
 LEFT JOIN workload w ON w.agent_id = a.id
 LEFT JOIN latest l ON l.agent_id = a.id
-WHERE a.workspace_id = $2
-    AND (a.visibility = 'workspace' OR a.created_by = $3::uuid)
+WHERE a.workspace_id = $3
+    AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, $2::uuid)
 ORDER BY a.id
 `
 
 type ListAgentWorkloadParams struct {
 	OnlineSince time.Time   `json:"online_since"`
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
 	ChatOwner   pgtype.UUID `json:"chat_owner"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
 }
 
 type ListAgentWorkloadRow struct {
@@ -110,7 +117,7 @@ type ListAgentWorkloadRow struct {
 }
 
 func (q *Queries) ListAgentWorkload(ctx context.Context, arg ListAgentWorkloadParams) ([]ListAgentWorkloadRow, error) {
-	rows, err := q.db.Query(ctx, listAgentWorkload, arg.OnlineSince, arg.WorkspaceID, arg.ChatOwner)
+	rows, err := q.db.Query(ctx, listAgentWorkload, arg.OnlineSince, arg.ChatOwner, arg.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}

@@ -310,7 +310,10 @@ SELECT status FROM runs WHERE workspace_id = $1 AND id = $2 FOR SHARE;
 
 -- name: CheckRunTokenForWrite :one
 SELECT EXISTS (
-    SELECT 1 FROM run_tokens WHERE workspace_id = $1 AND run_id = $2 AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = run_tokens.workspace_id AND deleted_at IS NULL)
+    SELECT 1 FROM run_tokens JOIN agents a ON a.workspace_id = run_tokens.workspace_id AND a.id = run_tokens.agent_id
+    WHERE run_tokens.workspace_id = $1 AND run_tokens.run_id = $2
+        AND (a.visibility <> 'members' OR agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, @viewer_id::uuid))
+        AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = run_tokens.workspace_id AND deleted_at IS NULL)
         AND token_hash = $3 AND revoked_at IS NULL AND expires_at > sqlc.arg(now)::timestamptz
 );
 

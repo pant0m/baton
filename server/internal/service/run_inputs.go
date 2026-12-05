@@ -167,7 +167,14 @@ func fallbackChatInput(ctx context.Context, q *db.Queries, chat db.Chat, agent d
 	if err != nil {
 		return db.RunInput{}, db.Run{}, fmt.Errorf("load steered chat message for fallback: %w", err)
 	}
-	queued, err := enqueueChatMessage(ctx, q, chat, agent, msg, "followup", now, "", nil, Actor{Type: msg.AuthorType, ID: msg.AuthorID})
+	author := Actor{Type: msg.AuthorType, ID: msg.AuthorID}
+	if agent.Visibility == AgentVisibilityMembers {
+		allowed, err := canAccessAgent(ctx, q, agent, agentRequester(ctx, author))
+		if err != nil || !allowed {
+			return input, db.Run{}, err
+		}
+	}
+	queued, err := enqueueChatMessage(ctx, q, chat, agent, msg, "followup", now, "", nil, author)
 	if err != nil {
 		return db.RunInput{}, db.Run{}, err
 	}
@@ -226,8 +233,8 @@ func (s *RunService) FallbackFailedInput(ctx context.Context, ws, runID, inputID
 		if err != nil {
 			return agentWriteError("lock agent for fallback", err)
 		}
-		if !canAccessAgent(agent, actor.ID) {
-			return ErrRunNotFound
+		if err := requireAgentAccess(ctx, q, agent, agentRequester(ctx, actor), ErrRunNotFound); err != nil {
+			return err
 		}
 		if agent.ArchivedAt.Valid {
 			return ErrAgentAlreadyArchived

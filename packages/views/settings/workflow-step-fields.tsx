@@ -95,7 +95,7 @@ export function WorkflowStepFields({ step, persistedHandler, name, fixed, member
                 <option value={actorKeyOf(step.handler)} disabled>{agentName(id, agents)}</option>}
               {type === "squad" && id && !activeSquad &&
                 <option value={actorKeyOf(step.handler)} disabled>{squadName(id, squads, agents)}</option>}
-              <ActorOptions members={members} agents={agents} squads={squads} showEmail />
+              <ActorOptions members={members} agents={agents?.filter(agent => agent.visibility === "workspace")} squads={squads} showEmail />
             </Select>}
           </Field>
           {type === "member" && !fixed && step.statusKey !== "blocked" && <label className="flex items-center gap-2">

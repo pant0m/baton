@@ -1,5 +1,4 @@
-import type { WorkspaceRole } from "@baton/core";
-import { Badge, type BadgeTone, type SortableListLabels } from "@baton/ui";
+import { type SortableListLabels } from "@baton/ui";
 import type { ReactNode } from "react";
 import { errorMessage, validationField } from "../shared/error-message";
 import { t } from "../i18n";
@@ -23,16 +22,7 @@ export const sortLabels: SortableListLabels = {
   canceled: name => t("sortCanceled", { name }),
 };
 
-const roleCopy = { owner: "roleOwner", admin: "roleAdmin", member: "roleMember", guest: "roleGuest" } as const;
-const roleTones: Record<WorkspaceRole, BadgeTone> = { owner: "info", admin: "success", member: "neutral", guest: "accent" };
-
-export function roleLabel(role: WorkspaceRole): string {
-  return t(roleCopy[role]);
-}
-
-export function RoleBadge({ role }: { role: WorkspaceRole }) {
-  return <Badge tone={roleTones[role]}>{roleLabel(role)}</Badge>;
-}
+export { RoleBadge, roleLabel } from "../shared/role-badge";
 
 export function SettingsCard({ title, description, children, footer, tone = "default" }: {
   title: string;

@@ -4,7 +4,7 @@ import {
 } from "../../code-settings/schema";
 import {
   AcceptInviteResponseSchema, CreateWorkspaceInviteResponseSchema, GuestProjectsSchema, MemberEnvelopeSchema,
-  MemberListSchema, PublicInviteEnvelopeSchema, WorkspaceInviteListSchema,
+  MemberOverviewSchema, MemberListSchema, PublicInviteEnvelopeSchema, WorkspaceInviteListSchema,
 } from "../../members/schema";
 import {
   MessagingChannelListSchema, parseMessagingChannelResponse, parseWeixinQRSessionResponse,
@@ -287,8 +287,11 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
         (data) => SearchWorkspaceResponseSchema.parse(data),
       );
     },
-    listMembers(scope = {}) {
-      return request("/api/members", scope, (data, headers) => ({ ...MemberListSchema.parse(data), truncated: truncated(headers) }));
+    getMemberOverview(userId, scope = {}) {
+      return request(() => `/api/members/${encodeURIComponent(userId)}/overview`, scope, data => MemberOverviewSchema.parse(data));
+    },
+    listMembers(scope = {}, search?: string, group?: "members" | "guests") {
+      return request(withQuery("/api/members", { q: search || undefined, group }), scope, (data, headers) => ({ ...MemberListSchema.parse(data), truncated: truncated(headers) }));
     },
     updateMemberRole(userId, role, scope = {}) {
       return request(

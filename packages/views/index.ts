@@ -47,6 +47,7 @@ export { RunDetailPage } from "./runs/run-detail-page";
 export { RunComparePage } from "./runs/run-compare-page";
 export { SquadsPage } from "./squads/squads-page";
 export { SquadDetailPage } from "./squads/squad-detail-page";
+export { MemberDetailPage } from "./team/member-detail-page";
 export { TeamMembersPage } from "./team/team-members-page";
 export { TeamUsagePage } from "./team/team-usage-page";
 export { ChatsPage, ChatsWorkbench } from "./chats/chats-page";

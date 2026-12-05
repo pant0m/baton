@@ -326,8 +326,13 @@ func checkIssuePropertyActors(ctx context.Context, q *db.Queries, wsID, requeste
 		}
 		for _, id := range agents {
 			i := slices.IndexFunc(rows, func(row db.LockIssuePropertyAgentsRow) bool { return row.ID == id })
-			if i < 0 || !canAccessAgent(db.Agent{Visibility: rows[i].Visibility, CreatedBy: rows[i].CreatedBy}, requester) {
-				return ErrValidation{Field: "value", Message: fmt.Sprintf("%q: agent %s is not an active agent you can see in this workspace", name, id)}
+			denied := ErrValidation{Field: "value", Message: fmt.Sprintf("%q: agent %s is not an active agent you can see in this workspace", name, id)}
+			if i < 0 {
+				return denied
+			}
+			agent := db.Agent{WorkspaceID: wsID, ID: id, Visibility: rows[i].Visibility, CreatedBy: rows[i].CreatedBy}
+			if err := requireAgentAccess(ctx, q, agent, requester, denied); err != nil {
+				return err
 			}
 		}
 	}

@@ -146,8 +146,11 @@ func (q *Queries) CheckChatClaimDelivery(ctx context.Context, arg CheckChatClaim
 
 const checkRunTokenForWrite = `-- name: CheckRunTokenForWrite :one
 SELECT EXISTS (
-    SELECT 1 FROM run_tokens WHERE workspace_id = $1 AND run_id = $2 AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = run_tokens.workspace_id AND deleted_at IS NULL)
-        AND token_hash = $3 AND revoked_at IS NULL AND expires_at > $4::timestamptz
+    SELECT 1 FROM run_tokens JOIN agents a ON a.workspace_id = run_tokens.workspace_id AND a.id = run_tokens.agent_id
+    WHERE run_tokens.workspace_id = $1 AND run_tokens.run_id = $2
+        AND (a.visibility <> 'members' OR agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, $4::uuid))
+        AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = run_tokens.workspace_id AND deleted_at IS NULL)
+        AND token_hash = $3 AND revoked_at IS NULL AND expires_at > $5::timestamptz
 )
 `
 
@@ -155,6 +158,7 @@ type CheckRunTokenForWriteParams struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	RunID       uuid.UUID `json:"run_id"`
 	TokenHash   string    `json:"token_hash"`
+	ViewerID    uuid.UUID `json:"viewer_id"`
 	Now         time.Time `json:"now"`
 }
 
@@ -163,6 +167,7 @@ func (q *Queries) CheckRunTokenForWrite(ctx context.Context, arg CheckRunTokenFo
 		arg.WorkspaceID,
 		arg.RunID,
 		arg.TokenHash,
+		arg.ViewerID,
 		arg.Now,
 	)
 	var exists bool

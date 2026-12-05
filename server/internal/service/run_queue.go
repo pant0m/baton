@@ -29,6 +29,19 @@ func EnqueueIssueRunTx(ctx context.Context, q *db.Queries, wsID, issueID, agentI
 }
 
 func enqueueRun(ctx context.Context, q *db.Queries, params db.EnqueueRunParams) (db.Run, error) {
+	// An agent-authored handoff to a named agent retains the member who authorized the work.
+	if source, ok := RunPrincipalFrom(ctx); ok && params.TriggeredByType == ActorAgent && params.TriggeredByID == source.AgentID {
+		target, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: params.WorkspaceID, ID: params.AgentID})
+		if err != nil {
+			return db.Run{}, fmt.Errorf("read delegated run target: %w", err)
+		}
+		if target.Visibility == AgentVisibilityMembers {
+			if err := requireAgentAccess(ctx, q, target, source.TriggerUserID, ErrRunForbidden); err != nil {
+				return db.Run{}, err
+			}
+			params.TriggeredByType, params.TriggeredByID = ActorMember, source.TriggerUserID
+		}
+	}
 	row, err := q.EnqueueRun(ctx, params)
 	if err != nil {
 		return db.Run{}, fmt.Errorf("enqueue run: %w", err)

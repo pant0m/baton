@@ -136,6 +136,7 @@ export function AgentsPage() {
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <NavigationLink variant="title" className="wrap-anywhere" href={paths.agent(workspace.slug, agent.id)}>{agent.name}</NavigationLink>
+                          {agent.visibility === "members" && <Badge tone="accent">{t("agentVisibilityMembers")}</Badge>}
                           {agent.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
                           <AgentGuardrailBadges agent={agent} />
                         </div>

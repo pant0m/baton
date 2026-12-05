@@ -2275,3 +2275,45 @@ test("the settings dialog saves a changed tool call details visibility on its ow
   expect(writes).toEqual([{ path: agentPath, method: "PATCH", body: { tool_details_visibility: "everyone" } }]);
   expect(dialog.getByLabelText(t("agentToolDetailsVisibility"))).toHaveProperty("value", "everyone");
 });
+
+test("the creation wizard submits the selected workspace members and excludes guests", async () => {
+  const recipient = "b4372bd1-a9a4-4436-8e07-42a55cf032eb";
+  const { writes } = mountAgents(<AgentsPage />, (path, method) => {
+    if (path === "/api/members") return Response.json({ members: [
+      { user_id: recipient, name: "Evan", email: "evan@example.test", role: "member" },
+      { user_id: "guest", name: "Guest", email: "guest@example.test", role: "guest" },
+    ] });
+    if (path === agentsPath && method === "POST") return Response.json({ ...agent, visibility: "members", shared_user_ids: [recipient] });
+  });
+  await screen.findByText(agent.name);
+  openCreateDetails();
+  fill(t("agentName"), "Shared reviewer");
+  fireEvent.change(screen.getByLabelText(t("agentVisibility")), { target: { value: "members" } });
+  fireEvent.click(await screen.findByRole("checkbox", { name: /Evan/u }));
+  expect(screen.queryByRole("checkbox", { name: /Guest/u })).toBeNull();
+  click(t("agentCreateSubmit"));
+  await screen.findByRole("dialog", { name: t("agentCreated") });
+  expect(writes.find(write => write.path === agentsPath)?.body).toMatchObject({ visibility: "members", shared_user_ids: [recipient] });
+});
+
+test("a named agent's creator can remove a grant in General after becoming an ordinary member", async () => {
+  const recipient = "b4372bd1-a9a4-4436-8e07-42a55cf032eb";
+  let grants = [recipient];
+  const { writes } = mountAgents(<AgentDetailPage id={agent.id} />, (path, method) => {
+    if (path === agentPath) {
+      if (method === "PATCH") grants = [];
+      return Response.json({ ...agent, visibility: "members", shared_user_ids: grants });
+    }
+    if (path === "/api/members") return Response.json({ members: [
+      { user_id: recipient, name: "Evan", email: "evan@example.test", role: "member" },
+    ] });
+  }, { role: "member" });
+  await screen.findByRole("heading", { name: agent.name });
+  selectAgentAction(t("agentRuntimeSettings"));
+  const dialog = within(await screen.findByRole("dialog", { name: t("agentSettingsDialogLabel") }));
+  const evan = await dialog.findByRole("checkbox", { name: /Evan/u });
+  expect(evan).toHaveProperty("checked", true);
+  fireEvent.click(evan);
+  fireEvent.click(dialog.getByRole("button", { name: t("save") }));
+  await waitFor(() => expect(writes).toContainEqual({ method: "PATCH", path: agentPath, body: { shared_user_ids: [] } }));
+});

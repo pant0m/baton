@@ -7,7 +7,7 @@ export type WorkspaceRoute =
   | { page: "issues" | "views" | "inbox" | "myIssues" | "reviews" | "projects" | "agents" | "squads" | "skills" }
   | { page: "runtimes" | "members" | "usage" | "dashboard" | "runCompare" | "settings" }
   | { page: "issue"; issue: string }
-  | { page: "project" | "agent" | "squad" | "skill" | "run"; id: string }
+  | { page: "project" | "agent" | "squad" | "skill" | "member" | "run"; id: string }
   | { page: "chats"; id?: string }
   | { page: "docs"; docId?: string }
   | { page: "docHistory"; docId: string };
@@ -26,12 +26,12 @@ const listPages = {
   "my-issues": "myIssues",
   reviews: "reviews",
   runtimes: "runtimes",
-  members: "members",
   usage: "usage",
   dashboard: "dashboard",
 } as const;
 
 const listAndDetailPages = {
+  members: ["members", "member"],
   projects: ["projects", "project"],
   agents: ["agents", "agent"],
   squads: ["squads", "squad"],

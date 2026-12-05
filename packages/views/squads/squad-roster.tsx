@@ -1,5 +1,6 @@
 import { paths, type Agent, type Member, type Runtime, type Squad, type SquadMember } from "@baton/core";
 import { Avatar, Badge, Button, LeadBadgeIcon, SpeechIcon, StatusDot } from "@baton/ui";
+import { AgentWorkloadBadge } from "../shared/agent-workload-badge";
 import { agentName } from "../shared/actor-options";
 import { useQuickChat } from "../chats/quick-chat-context";
 import { t } from "../i18n";
@@ -126,7 +127,9 @@ function MemberCard({ item, isLeader, slug, agents, members, runtimes, membersTr
   const info = resolveMemberInfo(item, agents, members, runtimes, membersTruncated);
   const quickChat = useQuickChat();
   const chatAgent = quickChat && info.agent && !info.archived ? info.agent : undefined;
-  const dotTone = info.archived ? "warning" : info.runtimeOnline === true ? "online" : info.runtimeOnline === false ? "offline" : undefined;
+  const work = item.workload;
+  const online = item.memberType === "agent" && work ? work.online || work.activeRunCount > 0 : info.runtimeOnline;
+  const dotTone = info.archived ? "warning" : online === true ? "online" : online === false ? "offline" : undefined;
 
   return (
     <div className={`flex h-full items-start gap-3 rounded-control border p-3.5 ${
@@ -154,11 +157,21 @@ function MemberCard({ item, isLeader, slug, agents, members, runtimes, membersTr
           )}
           <Badge tone={item.memberType === "agent" ? "info" : "neutral"}>{info.typeLabel}</Badge>
           {info.runtime && <RuntimeCLIBadge cliKind={info.runtime.cliKind} />}
+          {work && (item.memberType === "agent"
+            ? <AgentWorkloadBadge online={work.online} activeRunCount={work.activeRunCount} />
+            : <Badge tone="neutral" className="tabular-nums">{t("workloadIssueCount", { count: work.issueCount })}</Badge>)}
           {info.archived && <Badge tone="warning">{t("agentArchived")}</Badge>}
         </div>
         <p className="text-caption text-muted wrap-anywhere">
           {item.role || t("squadRoleUnset")}
         </p>
+        {work && work.issues.length > 0 && <ul className="grid gap-1">
+          {work.issues.map(issue => <li key={issue.id} className="min-w-0 truncate text-caption">
+            <NavigationLink variant="title" href={paths.issue(slug, issue.identifier)} title={issue.title}>
+              <span className="mr-1 font-mono text-muted">{issue.identifier}</span> {issue.title}
+            </NavigationLink>
+          </li>)}
+        </ul>}
       </div>
       {quickChat && chatAgent && (
         <Button variant="ghost" size="sm" className="-mt-0.5 -mr-1 border border-divider bg-surface"

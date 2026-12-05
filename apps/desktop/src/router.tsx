@@ -17,6 +17,7 @@ import {
   IssuePage,
   IssuesPage,
   LoginPage,
+  MemberDetailPage,
   MyIssuesPage,
   MyReviewsPage,
   OnboardingPage,
@@ -94,6 +95,8 @@ function renderWorkspaceRoute(slug: string, rest: readonly string[], search: str
       return <SkillDetailPage id={route.id} />;
     case "runtimes":
       return <RuntimesPage />;
+    case "member":
+      return <MemberDetailPage userId={route.id} />;
     case "members":
       return <TeamMembersPage />;
     case "usage":

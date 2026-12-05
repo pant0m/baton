@@ -127,6 +127,11 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
 
   for (const { type, payload, workspace_id } of events) {
     if (workspace_id !== wsId) continue;
+    if (["agent:changed", "runtime:changed", "run:changed", "issue:created", "issue:updated", "issue:deleted",
+      "project:updated", "project:deleted", "member:changed", "workspace:changed"].includes(type)) {
+      include(workPrefixes.memberOverviews(wsId), false);
+      include(workPrefixes.squad(wsId), false);
+    }
     switch (type) {
       case "issue:created":
       case "issue:updated":
@@ -284,7 +289,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         workspaceChanged = true;
         break;
       case "member:changed":
-        include(workKeys.members(wsId));
+        include(workKeys.members(wsId), false);
         include(workPrefixes.guestProjects(wsId), false);
         // A role change or a guest's new project list changes what this reader may open.
         includeProjects();

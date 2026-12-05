@@ -39,6 +39,10 @@ test("tool call details default to everyone, keep unknown settings visible, and 
 
 test("agent visibility defaults to workspace and sends explicit private settings", () => {
   expect(AgentSchema.parse(baseAgent).visibility).toBe("workspace");
+  const shared = ["df00a9c3-bd87-46e6-9a1e-93a069c37be7"];
+  expect(AgentSchema.parse({ ...baseAgent, visibility: "members", shared_user_ids: shared })).toMatchObject({ visibility: "members", sharedUserIds: shared });
+  expect(AgentSchema.parse({ ...baseAgent, visibility: "members" }).sharedUserIds).toBeUndefined();
+  expect(AgentSchema.safeParse({ ...baseAgent, shared_user_ids: ["invalid"] }).success).toBe(false);
   expect(AgentSchema.parse({ ...baseAgent, visibility: "private" }).visibility).toBe("private");
   expect(AgentSchema.parse({ ...baseAgent, visibility: "future" }).visibility).toBe("unknown");
   expect(agentBody({ visibility: "private" }).visibility).toBe("private");

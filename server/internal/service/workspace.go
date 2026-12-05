@@ -291,8 +291,15 @@ func (s *WorkspaceService) UpdateName(ctx context.Context, wsID uuid.UUID, actor
 // tell the caller the list was truncated.
 const workspaceMembersLimit = 1000
 
-func (s *WorkspaceService) ListMembers(ctx context.Context, workspaceID uuid.UUID) ([]db.ListWorkspaceMembersRow, bool, error) {
-	rows, err := s.queries.ListWorkspaceMembers(ctx, db.ListWorkspaceMembersParams{WorkspaceID: workspaceID, LimitRows: workspaceMembersLimit + 1})
+func (s *WorkspaceService) ListMembers(ctx context.Context, workspaceID uuid.UUID, search, group string) ([]db.ListWorkspaceMembersRow, bool, error) {
+	if group != "" && group != "members" && group != "guests" {
+		return nil, false, ErrValidation{Field: "group", Message: "group must be members or guests"}
+	}
+	_, run := RunPrincipalFrom(ctx)
+	rows, err := s.queries.ListWorkspaceMembers(ctx, db.ListWorkspaceMembersParams{
+		WorkspaceID: workspaceID, LimitRows: workspaceMembersLimit + 1,
+		Search: strings.TrimSpace(search), SearchEmail: !run, MemberGroup: group,
+	})
 	if err != nil {
 		return nil, false, fmt.Errorf("list workspace members: %w", err)
 	}

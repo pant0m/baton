@@ -516,7 +516,7 @@ func newAutopilotWebhookToken() (string, error) {
 }
 
 func (s *AutopilotService) validateAutopilotConfig(
-	ctx context.Context,
+	ctx context.Context, q *db.Queries,
 	wsID uuid.UUID,
 	name, desc, executionMode string,
 	allowDefaultMode bool,
@@ -638,7 +638,7 @@ func (s *AutopilotService) validateAutopilotConfig(
 				err = ErrValidation{Field: "conditions", Message: "status_trigger.to_status_key is required"}
 				return
 			}
-			if _, stErr := s.q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: st.ToStatusKey}); stErr != nil {
+			if _, stErr := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: st.ToStatusKey}); stErr != nil {
 				if errors.Is(stErr, pgx.ErrNoRows) {
 					err = ErrValidation{Field: "conditions", Message: "status_trigger.to_status_key must be an active workspace status"}
 					return
@@ -647,7 +647,7 @@ func (s *AutopilotService) validateAutopilotConfig(
 				return
 			}
 			if st.FromStatusKey != "" {
-				if _, stErr := s.q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: st.FromStatusKey}); stErr != nil {
+				if _, stErr := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: st.FromStatusKey}); stErr != nil {
 					if errors.Is(stErr, pgx.ErrNoRows) {
 						err = ErrValidation{Field: "conditions", Message: "status_trigger.from_status_key must be an active workspace status"}
 						return
@@ -690,7 +690,7 @@ func (s *AutopilotService) validateAutopilotConfig(
 		return
 	}
 	if projectID.Valid {
-		if _, pErr := s.q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: projectID.Bytes}); pErr != nil {
+		if _, pErr := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: projectID.Bytes}); pErr != nil {
 			if errors.Is(pErr, pgx.ErrNoRows) {
 				err = ErrValidation{Field: "project_id", Message: "project must belong to this workspace"}
 				return
@@ -725,19 +725,19 @@ func (s *AutopilotService) validateAutopilotConfig(
 		}
 		switch cleanAssigneeType {
 		case ActorMember:
-			ok, mErr := isIssueMember(ctx, s.q, wsID, assigneeID.Bytes)
+			ok, mErr := isIssueMember(ctx, q, wsID, assigneeID.Bytes)
 			if mErr != nil || !ok {
 				err = ErrValidation{Field: "assignee_id", Message: "assignee must be a member of this workspace"}
 				return
 			}
 		case ActorAgent:
-			ag, aErr := s.q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: assigneeID.Bytes})
-			if aErr != nil || ag.ArchivedAt.Valid || ag.Visibility == AgentVisibilityPrivate {
+			ag, aErr := q.LockAgentForRun(ctx, db.LockAgentForRunParams{WorkspaceID: wsID, ID: assigneeID.Bytes})
+			if aErr != nil || ag.ArchivedAt.Valid || ag.Visibility != AgentVisibilityWorkspace {
 				err = ErrValidation{Field: "assignee_id", Message: "assignee must be an active workspace-visible agent"}
 				return
 			}
 		case ActorSquad:
-			sq, sErr := s.q.GetSquad(ctx, db.GetSquadParams{WorkspaceID: wsID, ID: assigneeID.Bytes})
+			sq, sErr := q.GetSquad(ctx, db.GetSquadParams{WorkspaceID: wsID, ID: assigneeID.Bytes})
 			if sErr != nil || sq.ArchivedAt.Valid {
 				err = ErrValidation{Field: "assignee_id", Message: "assignee must be an active squad in this workspace"}
 				return
@@ -791,157 +791,173 @@ func (s *AutopilotService) Create(ctx context.Context, wsID, actorID uuid.UUID, 
 	}
 	projID := pgconv.UUIDPtr(in.ProjectID)
 	assigneeID := pgconv.UUIDPtr(in.AssigneeID)
-	name, desc, mode, triggerKind, cronExpr, tz, token, filterPath, filterVal, assigneeType, titleTpl, descTpl, condBytes, nextRun, err := s.validateAutopilotConfig(
-		ctx, wsID, in.Name, in.Description, in.ExecutionMode, true, in.TriggerKind, enabled,
-		in.CronExpression, in.Timezone, in.PayloadFilterPath, in.PayloadFilterValue,
-		inConds, projID, in.AssigneeType, assigneeID, in.IssueTitleTemplate, in.IssueDescriptionTemplate, "",
-	)
-	if err != nil {
-		return AutopilotView{}, err
-	}
-	if err := ensureProjectAcceptsIssues(ctx, s.q, wsID, projID); err != nil {
-		return AutopilotView{}, err
-	}
-	row, err := s.q.CreateAutopilot(ctx, db.CreateAutopilotParams{
-		WorkspaceID:              wsID,
-		Name:                     name,
-		Description:              desc,
-		ExecutionMode:            mode,
-		TriggerKind:              triggerKind,
-		Enabled:                  enabled,
-		CronExpression:           cronExpr,
-		Timezone:                 tz,
-		WebhookToken:             token,
-		PayloadFilterPath:        filterPath,
-		PayloadFilterValue:       filterVal,
-		Conditions:               condBytes,
-		ProjectID:                projID,
-		AssigneeType:             assigneeType,
-		AssigneeID:               assigneeID,
-		IssueTitleTemplate:       titleTpl,
-		IssueDescriptionTemplate: descTpl,
-		NextRunAt:                nextRun,
-		CreatedBy:                actorID,
-		CreatedAt:                s.now(),
+	var row db.Autopilot
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		name, desc, mode, triggerKind, cronExpr, tz, token, filterPath, filterVal, assigneeType, titleTpl, descTpl, condBytes, nextRun, err := s.validateAutopilotConfig(
+			ctx, q, wsID, in.Name, in.Description, in.ExecutionMode, true, in.TriggerKind, enabled,
+			in.CronExpression, in.Timezone, in.PayloadFilterPath, in.PayloadFilterValue,
+			inConds, projID, in.AssigneeType, assigneeID, in.IssueTitleTemplate, in.IssueDescriptionTemplate, "",
+		)
+		if err != nil {
+			return err
+		}
+		if err := ensureProjectAcceptsIssues(ctx, q, wsID, projID); err != nil {
+			return err
+		}
+		row, err = q.CreateAutopilot(ctx, db.CreateAutopilotParams{
+			WorkspaceID:              wsID,
+			Name:                     name,
+			Description:              desc,
+			ExecutionMode:            mode,
+			TriggerKind:              triggerKind,
+			Enabled:                  enabled,
+			CronExpression:           cronExpr,
+			Timezone:                 tz,
+			WebhookToken:             token,
+			PayloadFilterPath:        filterPath,
+			PayloadFilterValue:       filterVal,
+			Conditions:               condBytes,
+			ProjectID:                projID,
+			AssigneeType:             assigneeType,
+			AssigneeID:               assigneeID,
+			IssueTitleTemplate:       titleTpl,
+			IssueDescriptionTemplate: descTpl,
+			NextRunAt:                nextRun,
+			CreatedBy:                actorID,
+			CreatedAt:                s.now(),
+		})
+		if err != nil {
+			return fmt.Errorf("create autopilot: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
-		return AutopilotView{}, fmt.Errorf("create autopilot: %w", err)
+		return AutopilotView{}, err
 	}
 	s.publish(wsID, Actor{Type: ActorMember, ID: actorID}, EventAutopilotChanged, row.ID)
 	return toAutopilotView(row), nil
 }
 
 func (s *AutopilotService) Update(ctx context.Context, wsID, id uuid.UUID, in UpdateAutopilotInput) (AutopilotView, error) {
-	cur, err := s.q.GetAutopilot(ctx, db.GetAutopilotParams{WorkspaceID: wsID, ID: id})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return AutopilotView{}, ErrAutopilotNotFound
-	}
-	if err != nil {
-		return AutopilotView{}, fmt.Errorf("get autopilot for update: %w", err)
-	}
-	name, desc, mode, triggerKind, enabled := cur.Name, cur.Description, cur.ExecutionMode, cur.TriggerKind, cur.Enabled
-	if mode == "" {
-		mode = AutopilotExecutionModeCreateIssue
-	}
-	cronExpr, tz := cur.CronExpression, cur.Timezone
-	filterPath, filterVal := cur.PayloadFilterPath, cur.PayloadFilterValue
-	conds := decodeAutopilotConditions(cur)
-	projID, assigneeType, assigneeID := cur.ProjectID, cur.AssigneeType, cur.AssigneeID
-	titleTpl, descTpl := cur.IssueTitleTemplate, cur.IssueDescriptionTemplate
-	runChatID := cur.RunChatID
+	var updated db.Autopilot
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		cur, err := q.LockAutopilot(ctx, db.LockAutopilotParams{WorkspaceID: wsID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrAutopilotNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("get autopilot for update: %w", err)
+		}
+		name, desc, mode, triggerKind, enabled := cur.Name, cur.Description, cur.ExecutionMode, cur.TriggerKind, cur.Enabled
+		if mode == "" {
+			mode = AutopilotExecutionModeCreateIssue
+		}
+		cronExpr, tz := cur.CronExpression, cur.Timezone
+		filterPath, filterVal := cur.PayloadFilterPath, cur.PayloadFilterValue
+		conds := decodeAutopilotConditions(cur)
+		projID, assigneeType, assigneeID := cur.ProjectID, cur.AssigneeType, cur.AssigneeID
+		titleTpl, descTpl := cur.IssueTitleTemplate, cur.IssueDescriptionTemplate
+		runChatID := cur.RunChatID
 
-	if in.Name != nil {
-		name = *in.Name
-	}
-	if in.Description != nil {
-		desc = *in.Description
-	}
-	if in.ExecutionMode != nil {
-		mode = *in.ExecutionMode
-	}
-	if in.TriggerKind != nil {
-		triggerKind = *in.TriggerKind
-	}
-	if in.Enabled != nil {
-		enabled = *in.Enabled
-	}
-	if in.CronExpression != nil {
-		cronExpr = *in.CronExpression
-	}
-	if in.Timezone != nil {
-		tz = *in.Timezone
-	}
-	if in.PayloadFilterPath != nil {
-		filterPath = *in.PayloadFilterPath
-	}
-	if in.PayloadFilterValue != nil {
-		filterVal = *in.PayloadFilterValue
-	}
-	if in.Conditions != nil {
-		conds = *in.Conditions
-	}
-	if in.ProjectID != nil {
-		projID = *in.ProjectID
-	}
-	if in.AssigneeType != nil {
-		assigneeType = *in.AssigneeType
-	}
-	if in.AssigneeID != nil {
-		assigneeID = *in.AssigneeID
-	}
-	if in.IssueTitleTemplate != nil {
-		titleTpl = *in.IssueTitleTemplate
-	}
-	if in.IssueDescriptionTemplate != nil {
-		descTpl = *in.IssueDescriptionTemplate
-	}
+		if in.Name != nil {
+			name = *in.Name
+		}
+		if in.Description != nil {
+			desc = *in.Description
+		}
+		if in.ExecutionMode != nil {
+			mode = *in.ExecutionMode
+		}
+		if in.TriggerKind != nil {
+			triggerKind = *in.TriggerKind
+		}
+		if in.Enabled != nil {
+			enabled = *in.Enabled
+		}
+		if in.CronExpression != nil {
+			cronExpr = *in.CronExpression
+		}
+		if in.Timezone != nil {
+			tz = *in.Timezone
+		}
+		if in.PayloadFilterPath != nil {
+			filterPath = *in.PayloadFilterPath
+		}
+		if in.PayloadFilterValue != nil {
+			filterVal = *in.PayloadFilterValue
+		}
+		if in.Conditions != nil {
+			conds = *in.Conditions
+		}
+		if in.ProjectID != nil {
+			projID = *in.ProjectID
+		}
+		if in.AssigneeType != nil {
+			assigneeType = *in.AssigneeType
+		}
+		if in.AssigneeID != nil {
+			assigneeID = *in.AssigneeID
+		}
+		if in.IssueTitleTemplate != nil {
+			titleTpl = *in.IssueTitleTemplate
+		}
+		if in.IssueDescriptionTemplate != nil {
+			descTpl = *in.IssueDescriptionTemplate
+		}
 
-	name, desc, mode, triggerKind, cronExpr, tz, token, filterPath, filterVal, assigneeType, titleTpl, descTpl, condBytes, nextRun, err := s.validateAutopilotConfig(
-		ctx, wsID, name, desc, mode, false, triggerKind, enabled,
-		cronExpr, tz, filterPath, filterVal,
-		conds, projID, assigneeType, assigneeID, titleTpl, descTpl, cur.WebhookToken,
-	)
+		name, desc, mode, triggerKind, cronExpr, tz, token, filterPath, filterVal, assigneeType, titleTpl, descTpl, condBytes, nextRun, err := s.validateAutopilotConfig(
+			ctx, q, wsID, name, desc, mode, false, triggerKind, enabled,
+			cronExpr, tz, filterPath, filterVal,
+			conds, projID, assigneeType, assigneeID, titleTpl, descTpl, cur.WebhookToken,
+		)
+		if err != nil {
+			return err
+		}
+		// Resuming or retargeting automation into an archived project would only produce failed runs.
+		if projID != cur.ProjectID || enabled && !cur.Enabled {
+			if err := ensureProjectAcceptsIssues(ctx, q, wsID, projID); err != nil {
+				return err
+			}
+		}
+		// Changing the target agent invalidates the previously bound dedicated chat.
+		if assigneeType != cur.AssigneeType || assigneeID != cur.AssigneeID {
+			runChatID = pgtype.UUID{}
+		}
+		updated, err = q.UpdateAutopilot(ctx, db.UpdateAutopilotParams{
+			Name:                     name,
+			Description:              desc,
+			ExecutionMode:            mode,
+			RunChatID:                runChatID,
+			TriggerKind:              triggerKind,
+			Enabled:                  enabled,
+			CronExpression:           cronExpr,
+			Timezone:                 tz,
+			WebhookToken:             token,
+			PayloadFilterPath:        filterPath,
+			PayloadFilterValue:       filterVal,
+			Conditions:               condBytes,
+			ProjectID:                projID,
+			AssigneeType:             assigneeType,
+			AssigneeID:               assigneeID,
+			IssueTitleTemplate:       titleTpl,
+			IssueDescriptionTemplate: descTpl,
+			NextRunAt:                nextRun,
+			UpdatedAt:                s.now(),
+			WorkspaceID:              wsID,
+			ID:                       id,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrAutopilotNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("update autopilot: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
 		return AutopilotView{}, err
-	}
-	// Resuming or retargeting automation into an archived project would only produce failed runs.
-	if projID != cur.ProjectID || enabled && !cur.Enabled {
-		if err := ensureProjectAcceptsIssues(ctx, s.q, wsID, projID); err != nil {
-			return AutopilotView{}, err
-		}
-	}
-	// Changing the target agent invalidates the previously bound dedicated chat.
-	if assigneeType != cur.AssigneeType || assigneeID != cur.AssigneeID {
-		runChatID = pgtype.UUID{}
-	}
-	updated, err := s.q.UpdateAutopilot(ctx, db.UpdateAutopilotParams{
-		Name:                     name,
-		Description:              desc,
-		ExecutionMode:            mode,
-		RunChatID:                runChatID,
-		TriggerKind:              triggerKind,
-		Enabled:                  enabled,
-		CronExpression:           cronExpr,
-		Timezone:                 tz,
-		WebhookToken:             token,
-		PayloadFilterPath:        filterPath,
-		PayloadFilterValue:       filterVal,
-		Conditions:               condBytes,
-		ProjectID:                projID,
-		AssigneeType:             assigneeType,
-		AssigneeID:               assigneeID,
-		IssueTitleTemplate:       titleTpl,
-		IssueDescriptionTemplate: descTpl,
-		NextRunAt:                nextRun,
-		UpdatedAt:                s.now(),
-		WorkspaceID:              wsID,
-		ID:                       id,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return AutopilotView{}, ErrAutopilotNotFound
-	}
-	if err != nil {
-		return AutopilotView{}, fmt.Errorf("update autopilot: %w", err)
 	}
 	s.publishByContext(ctx, wsID, EventAutopilotChanged, updated.ID)
 	return toAutopilotView(updated), nil
@@ -1361,7 +1377,7 @@ func (s *AutopilotService) executeRunOnlyAutopilot(
 		if agent.ArchivedAt.Valid {
 			return autopilotRunFailureError{message: "autopilot agent is archived"}
 		}
-		if agent.Visibility == AgentVisibilityPrivate || !canAccessAgent(agent, locked.CreatedBy) {
+		if agent.Visibility != AgentVisibilityWorkspace {
 			return autopilotRunFailureError{message: "autopilot agent must be workspace-visible"}
 		}
 

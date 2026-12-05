@@ -33,7 +33,7 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
   ) ?? activeAgents[0];
   const [selectedAgentId, setSelectedAgentId] = useState<string>(() => initialAgentId ?? "");
   const [title, setTitle] = useState("");
-  const [visibility, setVisibility] = useState<ChatVisibility>("private");
+  const [chosenVisibility, setVisibility] = useState<ChatVisibility>("private");
   const [validationError, setValidationError] = useState<string>();
   const [pinError, setPinError] = useState<string>();
 
@@ -42,6 +42,7 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
     ? selectedAgentId
     : selectedAgentId && selectedAgentId === initialAgentId ? "" : (preferredAgent?.id ?? "");
   const selectedAgent = activeAgents.find(agent => agent.id === resolvedAgentId);
+  const visibility = selectedAgent?.visibility === "workspace" ? chosenVisibility : "private";
   const selectedExecutor = describeChatExecutor(selectedAgent, runtimes, members, executorContext, visibility);
 
   function submit() {
@@ -177,7 +178,7 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
                         name="new-chat-visibility"
                         value={option.value}
                         checked={checked}
-                        disabled={createChat.isPending}
+                        disabled={createChat.isPending || (option.value === "workspace" && selectedAgent?.visibility !== "workspace")}
                         className="mt-1 shrink-0"
                         onChange={() => setVisibility(option.value)}
                       />

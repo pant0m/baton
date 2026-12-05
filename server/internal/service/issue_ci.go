@@ -227,7 +227,11 @@ func (s *IssueService) ReportCIStatus(ctx context.Context, wsID uuid.UUID, ref s
 			out.LimitReached = true
 			return nil
 		}
-		if targetAgent.ID == uuid.Nil || !canAccessAgent(targetAgent, agentRequester(ctx, actor)) {
+		visible, err := canAccessAgent(ctx, q, targetAgent, agentRequester(ctx, actor))
+		if err != nil {
+			return err
+		}
+		if !visible {
 			return nil
 		}
 

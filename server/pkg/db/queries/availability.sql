@@ -30,8 +30,8 @@ SELECT a.id AS agent_id,
     COALESCE(w.running, 0)::bigint AS running,
     COALESCE(w.run_count, 0)::bigint AS run_count,
     w.last_active_at,
-    COALESCE(NULLIF(rt.custom_machine_name, ''), rt.machine_name, '')::text AS machine_name,
-    COALESCE(rt.cli_kind, '')::text AS cli_kind,
+    COALESCE(NULLIF(shared.custom_machine_name, ''), shared.machine_name, '')::text AS machine_name,
+    COALESCE(shared.cli_kind, '')::text AS cli_kind,
     a.model AS configured_model,
     l.id AS last_run_id,
     l.chat_id AS last_run_chat_id,
@@ -41,10 +41,17 @@ SELECT a.id AS agent_id,
     l.finished_at AS last_run_finished_at
 FROM agents a
 LEFT JOIN runtimes rt ON rt.workspace_id = a.workspace_id AND rt.id = a.runtime_id
+LEFT JOIN runtimes shared ON shared.workspace_id = rt.workspace_id AND shared.id = rt.id AND (
+    shared.sharing_mode = 'workspace' OR shared.owner_user_id = sqlc.narg(chat_owner)::uuid
+    OR EXISTS (SELECT 1 FROM members m WHERE m.workspace_id = shared.workspace_id
+        AND m.user_id = sqlc.narg(chat_owner)::uuid AND m.role IN ('owner', 'admin'))
+    OR (shared.sharing_mode = 'members' AND EXISTS (SELECT 1 FROM runtime_shared_members sm
+        WHERE sm.workspace_id = shared.workspace_id AND sm.runtime_id = shared.id AND sm.user_id = sqlc.narg(chat_owner)::uuid))
+)
 LEFT JOIN workload w ON w.agent_id = a.id
 LEFT JOIN latest l ON l.agent_id = a.id
 WHERE a.workspace_id = @workspace_id
-    AND (a.visibility = 'workspace' OR a.created_by = sqlc.narg(chat_owner)::uuid)
+    AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, sqlc.narg(chat_owner)::uuid)
 ORDER BY a.id;
 
 -- name: ListRunWaitReasons :many
