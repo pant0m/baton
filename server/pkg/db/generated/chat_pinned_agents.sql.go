@@ -97,20 +97,36 @@ func (q *Queries) DeleteChatPinnedAgentsByAgent(ctx context.Context, arg DeleteC
 	return items, nil
 }
 
-const deleteChatPinnedAgentsByAgentExceptUser = `-- name: DeleteChatPinnedAgentsByAgentExceptUser :many
+const deleteChatPinnedAgentsByUser = `-- name: DeleteChatPinnedAgentsByUser :exec
 DELETE FROM chat_pinned_agents
-WHERE workspace_id = $1 AND agent_id = $2 AND user_id <> $3
-RETURNING user_id
+WHERE workspace_id = $1 AND user_id = $2
 `
 
-type DeleteChatPinnedAgentsByAgentExceptUserParams struct {
+type DeleteChatPinnedAgentsByUserParams struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
-	AgentID     uuid.UUID `json:"agent_id"`
-	KeepUserID  uuid.UUID `json:"keep_user_id"`
+	UserID      uuid.UUID `json:"user_id"`
 }
 
-func (q *Queries) DeleteChatPinnedAgentsByAgentExceptUser(ctx context.Context, arg DeleteChatPinnedAgentsByAgentExceptUserParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, deleteChatPinnedAgentsByAgentExceptUser, arg.WorkspaceID, arg.AgentID, arg.KeepUserID)
+func (q *Queries) DeleteChatPinnedAgentsByUser(ctx context.Context, arg DeleteChatPinnedAgentsByUserParams) error {
+	_, err := q.db.Exec(ctx, deleteChatPinnedAgentsByUser, arg.WorkspaceID, arg.UserID)
+	return err
+}
+
+const deleteInaccessibleAgentPins = `-- name: DeleteInaccessibleAgentPins :many
+DELETE FROM chat_pinned_agents p USING agents a
+WHERE p.workspace_id = $1 AND p.agent_id = $2
+    AND a.workspace_id = p.workspace_id AND a.id = p.agent_id
+    AND NOT agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, p.user_id)
+RETURNING p.user_id
+`
+
+type DeleteInaccessibleAgentPinsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+}
+
+func (q *Queries) DeleteInaccessibleAgentPins(ctx context.Context, arg DeleteInaccessibleAgentPinsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, deleteInaccessibleAgentPins, arg.WorkspaceID, arg.AgentID)
 	if err != nil {
 		return nil, err
 	}
@@ -127,21 +143,6 @@ func (q *Queries) DeleteChatPinnedAgentsByAgentExceptUser(ctx context.Context, a
 		return nil, err
 	}
 	return items, nil
-}
-
-const deleteChatPinnedAgentsByUser = `-- name: DeleteChatPinnedAgentsByUser :exec
-DELETE FROM chat_pinned_agents
-WHERE workspace_id = $1 AND user_id = $2
-`
-
-type DeleteChatPinnedAgentsByUserParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	UserID      uuid.UUID `json:"user_id"`
-}
-
-func (q *Queries) DeleteChatPinnedAgentsByUser(ctx context.Context, arg DeleteChatPinnedAgentsByUserParams) error {
-	_, err := q.db.Exec(ctx, deleteChatPinnedAgentsByUser, arg.WorkspaceID, arg.UserID)
-	return err
 }
 
 const getChatPinnedAgent = `-- name: GetChatPinnedAgent :one
@@ -171,7 +172,7 @@ func (q *Queries) GetChatPinnedAgent(ctx context.Context, arg GetChatPinnedAgent
 
 const getChatPinnedAgentWriteState = `-- name: GetChatPinnedAgentWriteState :one
 SELECT count(*) FILTER (
-           WHERE a.id IS NOT NULL AND a.archived_at IS NULL AND (a.visibility = 'workspace' OR a.created_by = $1)
+           WHERE a.id IS NOT NULL AND a.archived_at IS NULL AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, $1)
        ) AS pin_count,
        (COALESCE(max(p.position), -1) + 1)::integer AS next_position
 FROM chat_pinned_agents p
@@ -203,7 +204,7 @@ JOIN agents a ON a.workspace_id = p.workspace_id AND a.id = p.agent_id
 WHERE p.workspace_id = $1
   AND p.user_id = $2
   AND a.archived_at IS NULL
-  AND (a.visibility = 'workspace' OR a.created_by = $2)
+  AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, $2)
 ORDER BY p.position, p.created_at, p.agent_id
 `
 
@@ -244,7 +245,7 @@ JOIN agents a ON a.workspace_id = p.workspace_id AND a.id = p.agent_id
 WHERE p.workspace_id = $1
   AND p.user_id = $2
   AND a.archived_at IS NULL
-  AND (a.visibility = 'workspace' OR a.created_by = $2)
+  AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, $2)
 ORDER BY p.position, p.created_at, p.agent_id
 `
 

@@ -184,7 +184,7 @@ export function connectEditor(options: {
     mode = "live";
     update();
   }
-  live.handlers = {
+  live.setHandlers({
     onRefused: (reason) => stop(reason),
     onUnsyncedChanges: (number) => {
       if (!stopped) session.livePending = active && number > 0;
@@ -215,7 +215,7 @@ export function connectEditor(options: {
       visitors = states;
       if (active && !stopped) update();
     },
-  };
+  });
   const track = (_update: Uint8Array, origin: unknown) => {
     if (active && origin !== provider) locallyEdited = true;
   };

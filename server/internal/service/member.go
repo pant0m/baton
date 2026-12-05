@@ -57,8 +57,11 @@ func (s *WorkspaceService) UpdateMemberRole(ctx context.Context, wsID, actorID, 
 func (s *WorkspaceService) RemoveMember(ctx context.Context, wsID, actorID, userID uuid.UUID) error {
 	var departures []memberDeparture
 	err := s.changeMember(ctx, wsID, actorID, userID, "", func(q *db.Queries, _ db.Member) error {
+		if err := deleteDepartingAgentShares(ctx, q, userID, []uuid.UUID{wsID}); err != nil {
+			return err
+		}
 		var err error
-		departures, err = departWorkspacesTx(ctx, q, userID, []uuid.UUID{wsID}, s.now())
+		departures, err = departWorkspacesTx(ctx, q, userID, []uuid.UUID{wsID}, s.now(), false)
 		return err
 	})
 	if err != nil {
@@ -71,118 +74,262 @@ func (s *WorkspaceService) RemoveMember(ctx context.Context, wsID, actorID, user
 	return nil
 }
 
-// memberDeparture is what one member leaving one workspace changed, for the
-// events that follow the commit.
+// memberDeparture holds notifications until the entire departure commits.
 type memberDeparture struct {
 	workspaceID uuid.UUID
 	issues      []uuid.UUID
-	types       []uuid.UUID
-	runtimes    []uuid.UUID
+	events      []Event
 	cancelled   []archivedRun
 }
 
-// departWorkspacesTx removes userID from each workspace in wsIDs (ascending)
-// and settles what the member leaves behind. The caller holds the member's
-// members rows. Each step runs for every workspace before the next step
-// starts, so leaving several workspaces still locks tables in rank order.
-func departWorkspacesTx(ctx context.Context, q *db.Queries, userID uuid.UUID, wsIDs []uuid.UUID, now time.Time) ([]memberDeparture, error) {
+func (d *memberDeparture) changed(kind string, value any, audience *uuid.UUID) {
+	d.events = append(d.events, Event{Type: kind, Value: value, UserID: audience})
+}
+
+// The callers hold the departing membership rows before locking any workspace.
+func deleteDepartingAgentShares(ctx context.Context, q *db.Queries, userID uuid.UUID, wsIDs []uuid.UUID) error {
+	if err := q.DeleteAgentSharedMembersByUser(ctx, db.DeleteAgentSharedMembersByUserParams{WorkspaceIds: wsIDs, UserID: userID}); err != nil {
+		return fmt.Errorf("delete departing member's agent shares: %w", err)
+	}
+	return nil
+}
+
+// The caller holds all departing membership rows. Each ranked table is locked
+// in ID order across all workspaces before acquiring the next rank.
+func departWorkspacesTx(ctx context.Context, q *db.Queries, userID uuid.UUID, wsIDs []uuid.UUID, now time.Time, deleteSharedViews bool) ([]memberDeparture, error) {
 	departures := make([]memberDeparture, len(wsIDs))
+	byWorkspace := make(map[uuid.UUID]*memberDeparture, len(wsIDs))
 	for i, wsID := range wsIDs {
 		departures[i].workspaceID = wsID
+		byWorkspace[wsID] = &departures[i]
 		if _, err := q.DeleteMember(ctx, db.DeleteMemberParams{WorkspaceID: wsID, UserID: userID}); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("delete departing membership: %w", err)
 		}
-		if err := q.DeleteProjectSubscribersByUser(ctx, db.DeleteProjectSubscribersByUserParams{WorkspaceID: wsID, UserID: userID}); err != nil {
-			return nil, fmt.Errorf("delete removed member's project subscriptions: %w", err)
-		}
-		if err := q.DeleteChatPinnedAgentsByUser(ctx, db.DeleteChatPinnedAgentsByUserParams{WorkspaceID: wsID, UserID: userID}); err != nil {
-			return nil, fmt.Errorf("delete removed member's pinned chat agents: %w", err)
-		}
-		if err := q.DeleteProjectMembersByUser(ctx, db.DeleteProjectMembersByUserParams{WorkspaceID: wsID, UserID: userID}); err != nil {
-			return nil, fmt.Errorf("delete removed member's project access: %w", err)
-		}
-		runtimes, err := q.DeleteRuntimeSharedMembersByUser(ctx, db.DeleteRuntimeSharedMembersByUserParams{WorkspaceID: wsID, UserID: userID})
-		if err != nil {
-			return nil, fmt.Errorf("delete removed member's runtime shares: %w", err)
-		}
-		departures[i].runtimes = runtimes
 	}
-	// The workspace serializes owner and type-default writes with member cleanup.
 	for _, wsID := range wsIDs {
 		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
 			return nil, err
 		}
 	}
-	for i := range departures {
-		d := &departures[i]
-		issues, err := q.ClearIssueOwners(ctx, db.ClearIssueOwnersParams{
-			WorkspaceID: d.workspaceID, OwnerID: pgconv.UUID(userID), UpdatedAt: now,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("clear removed member's issue owners: %w", err)
-		}
-		reassigned, err := q.ReplaceDepartedReviewers(ctx, db.ReplaceDepartedReviewersParams{WorkspaceID: d.workspaceID, Departed: userID, UpdatedAt: now})
-		if err != nil {
-			return nil, fmt.Errorf("reassign departed reviewer: %w", err)
-		}
-		d.issues = append(issues, reassigned...)
+	if err := q.DeletePinsForDepartingUser(ctx, db.DeletePinsForDepartingUserParams{WorkspaceIds: wsIDs, UserID: userID}); err != nil {
+		return nil, fmt.Errorf("delete departing member's pins: %w", err)
 	}
-	for i := range departures {
-		d := &departures[i]
+	views, err := q.DeleteIssueViewsForDepartingUser(ctx, db.DeleteIssueViewsForDepartingUserParams{
+		WorkspaceIds: wsIDs, OwnerID: userID, IncludeShared: deleteSharedViews,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("delete departing member's saved views: %w", err)
+	}
+	for _, view := range views {
+		if view.Shared {
+			byWorkspace[view.WorkspaceID].changed(EventIssueViewChanged, view.ID, nil)
+		}
+	}
+	if err := q.DeletePrivateQuickActionsForDepartingUser(ctx, db.DeletePrivateQuickActionsForDepartingUserParams{WorkspaceIds: wsIDs, CreatedBy: userID}); err != nil {
+		return nil, fmt.Errorf("delete departing member's private actions: %w", err)
+	}
+	if err := q.DeleteDepartureIssueSubscriptions(ctx, db.DeleteDepartureIssueSubscriptionsParams{WorkspaceIds: wsIDs, UserID: userID}); err != nil {
+		return nil, fmt.Errorf("delete departing member's issue subscriptions: %w", err)
+	}
+	for _, wsID := range wsIDs {
+		if err := q.DeleteProjectSubscribersByUser(ctx, db.DeleteProjectSubscribersByUserParams{WorkspaceID: wsID, UserID: userID}); err != nil {
+			return nil, fmt.Errorf("delete departing member's project subscriptions: %w", err)
+		}
+		if err := q.DeleteChatPinnedAgentsByUser(ctx, db.DeleteChatPinnedAgentsByUserParams{WorkspaceID: wsID, UserID: userID}); err != nil {
+			return nil, fmt.Errorf("delete departing member's chat pins: %w", err)
+		}
+		if err := q.DeleteProjectMembersByUser(ctx, db.DeleteProjectMembersByUserParams{WorkspaceID: wsID, UserID: userID}); err != nil {
+			return nil, fmt.Errorf("delete departing member's project grants: %w", err)
+		}
+	}
+	paused, err := q.PauseAutopilotsForDepartingUser(ctx, db.PauseAutopilotsForDepartingUserParams{WorkspaceIds: wsIDs, CreatedBy: userID, UpdatedAt: now})
+	if err != nil {
+		return nil, fmt.Errorf("pause departing member's autopilots: %w", err)
+	}
+	for _, row := range paused {
+		byWorkspace[row.WorkspaceID].changed(EventAutopilotChanged, row.ID, nil)
+	}
+	workflows, err := q.TransferDepartingWorkflowHandlers(ctx, db.TransferDepartingWorkflowHandlersParams{WorkspaceIds: wsIDs, Departed: pgconv.UUID(userID), UpdatedAt: now})
+	if err != nil {
+		return nil, fmt.Errorf("transfer workflow handlers: %w", err)
+	}
+	for _, row := range workflows {
+		byWorkspace[row.WorkspaceID].changed(EventWorkflowChanged, row.ID, nil)
+	}
+	issues, err := q.SettleDepartingIssueOwnersAndReviewers(ctx, db.SettleDepartingIssueOwnersAndReviewersParams{WorkspaceIds: wsIDs, Departed: pgconv.UUID(userID), UpdatedAt: now})
+	if err != nil {
+		return nil, fmt.Errorf("settle issue owners and reviewers: %w", err)
+	}
+	for _, row := range issues {
+		d := byWorkspace[row.WorkspaceID]
+		d.issues = append(d.issues, row.ID)
+	}
+	for _, wsID := range wsIDs {
 		types, err := q.ClearIssueTypeAssignee(ctx, db.ClearIssueTypeAssigneeParams{
-			WorkspaceID: d.workspaceID, ActorType: pgconv.Text(ActorMember), ActorID: pgconv.UUID(userID), UpdatedAt: now,
+			WorkspaceID: wsID, ActorType: pgconv.Text(ActorMember), ActorID: pgconv.UUID(userID), UpdatedAt: now,
 		})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("clear issue type assignee: %w", err)
 		}
-		d.types = types
-	}
-	runIDs := make([][]uuid.UUID, len(departures))
-	for i := range departures {
-		d := &departures[i]
-		rows, err := q.LockUnfinishedMemberRuns(ctx, db.LockUnfinishedMemberRunsParams{WorkspaceID: d.workspaceID, TriggeredByID: userID})
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range rows {
-			audience, err := runAudience(ctx, q, row)
-			if err != nil {
-				return nil, err
-			}
-			saved, err := terminateRunTx(ctx, q, row, "cancelled", "cancelled", "trigger_member_removed", row.SessionID, "", "", "", now)
-			if err != nil {
-				return nil, err
-			}
-			d.cancelled = append(d.cancelled, archivedRun{run: saved, audience: audience})
-			runIDs[i] = append(runIDs[i], row.ID)
+		for _, id := range types {
+			byWorkspace[wsID].changed(EventIssueTypeChanged, id, nil)
 		}
 	}
-	for i, ids := range runIDs {
-		if len(ids) == 0 {
-			continue
-		}
-		if _, err := q.TerminalizePendingRunInputs(ctx, db.TerminalizePendingRunInputsParams{
-			WorkspaceID: departures[i].workspaceID, RunIds: ids, Status: "failed", FailureReason: "trigger_member_removed", UpdatedAt: now,
-		}); err != nil {
-			return nil, err
-		}
+	if err := settleDepartureExecution(ctx, q, userID, wsIDs, byWorkspace, now); err != nil {
+		return nil, err
 	}
 	return departures, nil
+}
+
+func settleDepartureExecution(ctx context.Context, q *db.Queries, userID uuid.UUID, wsIDs []uuid.UUID, byWorkspace map[uuid.UUID]*memberDeparture, now time.Time) error {
+	runtimes, err := q.FenceDepartingRuntimes(ctx, db.FenceDepartingRuntimesParams{WorkspaceIds: wsIDs, UserID: userID, UpdatedAt: now})
+	if err != nil {
+		return fmt.Errorf("disconnect departing member's runtimes: %w", err)
+	}
+	var runtimeIDs []uuid.UUID
+	for _, row := range runtimes {
+		runtimeIDs = append(runtimeIDs, row.ID)
+		byWorkspace[row.WorkspaceID].changed(EventRuntimeChanged, row.ID, nil)
+	}
+	for _, wsID := range wsIDs {
+		if err := q.DeleteRuntimeSharedMembers(ctx, db.DeleteRuntimeSharedMembersParams{WorkspaceID: wsID, RuntimeIds: runtimeIDs}); err != nil {
+			return fmt.Errorf("clear departed machine shares: %w", err)
+		}
+		shared, err := q.DeleteRuntimeSharedMembersByUser(ctx, db.DeleteRuntimeSharedMembersByUserParams{WorkspaceID: wsID, UserID: userID})
+		if err != nil {
+			return fmt.Errorf("delete departing member's runtime shares: %w", err)
+		}
+		for _, id := range shared {
+			byWorkspace[wsID].changed(EventRuntimeChanged, id, nil)
+		}
+	}
+	squads, err := q.RemoveDepartingSquadMembers(ctx, db.RemoveDepartingSquadMembersParams{WorkspaceIds: wsIDs, UserID: userID, UpdatedAt: now})
+	if err != nil {
+		return fmt.Errorf("remove departing squad member: %w", err)
+	}
+	for _, row := range squads {
+		byWorkspace[row.WorkspaceID].changed(EventSquadChanged, row.ID, nil)
+	}
+	agents, err := q.SettleDepartureAgents(ctx, db.SettleDepartureAgentsParams{WorkspaceIds: wsIDs, RuntimeIds: runtimeIDs, UserID: userID, UpdatedAt: now})
+	if err != nil {
+		return fmt.Errorf("archive private agents and detach departed runtimes: %w", err)
+	}
+	var archived, unbound []uuid.UUID
+	for _, row := range agents {
+		d := byWorkspace[row.WorkspaceID]
+		if row.Archive {
+			archived = append(archived, row.ID)
+			d.changed(EventAgentChanged, row.ID, &userID)
+			pins, err := q.DeleteChatPinnedAgentsByAgent(ctx, db.DeleteChatPinnedAgentsByAgentParams{WorkspaceID: row.WorkspaceID, AgentID: row.ID})
+			if err != nil {
+				return fmt.Errorf("clear archived agent pins: %w", err)
+			}
+			for _, uid := range pins {
+				d.changed(EventChatPinnedAgentsChanged, nil, &uid)
+			}
+		} else {
+			if row.Visibility == AgentVisibilityMembers {
+				viewers, err := q.ListAgentViewers(ctx, db.ListAgentViewersParams{WorkspaceID: row.WorkspaceID, AgentID: row.ID})
+				if err != nil {
+					return fmt.Errorf("read detached agent audience: %w", err)
+				}
+				for _, uid := range viewers {
+					d.changed(EventAgentChanged, row.ID, &uid)
+				}
+			} else {
+				d.changed(EventAgentChanged, row.ID, nil)
+			}
+			if row.Unbind {
+				unbound = append(unbound, row.ID)
+			}
+		}
+	}
+	rows, err := q.LockDepartureRuns(ctx, db.LockDepartureRunsParams{WorkspaceIds: wsIDs, UserID: userID,
+		ArchivedAgents: archived, UnboundAgents: unbound, RuntimeIds: runtimeIDs, OnlineSince: now.Add(-runtimeOnlineWindow)})
+	if err != nil {
+		return fmt.Errorf("lock departing member's affected runs: %w", err)
+	}
+	var runIDs []uuid.UUID
+	for _, row := range rows {
+		reason := "runtime_owner_removed"
+		if slices.Contains(archived, row.AgentID) {
+			reason = "agent_archived"
+		} else if row.TriggeredByType == ActorMember && row.TriggeredByID == userID {
+			reason = "trigger_member_removed"
+		}
+		audience, err := runAudience(ctx, q, row)
+		if err != nil {
+			return err
+		}
+		saved, err := terminateRunTx(ctx, q, row, "cancelled", "cancelled", reason, row.SessionID, "", "", "", now)
+		if err != nil {
+			return err
+		}
+		d := byWorkspace[row.WorkspaceID]
+		d.cancelled = append(d.cancelled, archivedRun{run: saved, audience: audience})
+		runIDs = append(runIDs, row.ID)
+	}
+	inputs, err := q.FailDepartureRunInputs(ctx, db.FailDepartureRunInputsParams{WorkspaceIds: wsIDs, RunIds: runIDs, UpdatedAt: now})
+	if err != nil {
+		return fmt.Errorf("fail affected run inputs: %w", err)
+	}
+	byRun := make(map[uuid.UUID][]db.RunInput)
+	for _, input := range inputs {
+		byRun[input.RunID] = append(byRun[input.RunID], input)
+	}
+	for _, d := range byWorkspace {
+		for i, r := range d.cancelled {
+			d.cancelled[i].inputs = byRun[r.run.ID]
+		}
+	}
+	wakeups, err := q.CancelDepartureWakeups(ctx, db.CancelDepartureWakeupsParams{WorkspaceIds: wsIDs, UserID: userID, ArchivedAgents: archived, UpdatedAt: now})
+	if err != nil {
+		return fmt.Errorf("cancel affected wakeups: %w", err)
+	}
+	for _, w := range wakeups {
+		var audience *uuid.UUID
+		if w.ChatID.Valid {
+			chat, err := q.GetChatInternal(ctx, db.GetChatInternalParams{WorkspaceID: w.WorkspaceID, ID: w.ChatID.Bytes})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("read wakeup audience: %w", err)
+			}
+			audience = chatAudience(chat)
+		}
+		byWorkspace[w.WorkspaceID].changed(EventWakeupChanged, WakeupChanged{ID: w.ID, IssueID: pgconv.PtrUUID(w.IssueID), ChatID: pgconv.PtrUUID(w.ChatID)}, audience)
+	}
+	return nil
 }
 
 func (s *WorkspaceService) publishDeparture(ctx context.Context, actor Actor, d memberDeparture) {
 	for _, r := range d.cancelled {
 		s.Runs.publishCancelled(actor, r.run, r.audience)
+		for _, input := range r.inputs {
+			s.Runs.publishRunInput(actor, r.run, input, r.audience)
+		}
 	}
-	for _, id := range d.types {
-		s.publish(d.workspaceID, actor, EventIssueTypeChanged, id)
-	}
-	for _, id := range d.runtimes {
-		s.publish(d.workspaceID, actor, EventRuntimeChanged, id)
+	for _, e := range d.events {
+		s.publishScoped(d.workspaceID, actor, e.UserID, e.Type, e.Value)
 	}
 	for batch := range slices.Chunk(d.issues, maxIndividualIssueEvents) {
 		s.publishBulkIssues(d.workspaceID, actor, nil, s.readIssueEventSnapshots(ctx, s.pool, s.queries, d.workspaceID, batch))
 	}
+}
+
+func (s *WorkspaceService) DepartureImpact(ctx context.Context, wsID, userID uuid.UUID, viewer Viewer) (db.MemberDepartureImpactRow, error) {
+	if userID != viewer.UserID && !CanAdministerWorkspace(viewer.Role) {
+		return db.MemberDepartureImpactRow{}, ErrMemberForbidden
+	}
+	result, err := s.queries.MemberDepartureImpact(ctx, db.MemberDepartureImpactParams{WorkspaceID: wsID, UserID: userID, ViewerID: viewer.UserID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return result, ErrMemberNotFound
+	}
+	if err != nil {
+		return result, fmt.Errorf("read departure impact: %w", err)
+	}
+	return result, nil
 }
 
 func (s *WorkspaceService) changeMember(ctx context.Context, wsID, actorID, userID uuid.UUID, role string, change func(*db.Queries, db.Member) error) error {
@@ -233,6 +380,18 @@ func findWorkspaceMember(members []db.Member, userID uuid.UUID) db.Member {
 		}
 	}
 	return db.Member{}
+}
+
+// Take this lock before ranked tables so a member-owned write settles on one side of departure.
+func lockActiveMember(ctx context.Context, q *db.Queries, wsID, userID uuid.UUID) error {
+	_, err := q.LockActiveMemberForShare(ctx, db.LockActiveMemberForShareParams{WorkspaceID: wsID, UserID: userID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotMember
+	}
+	if err != nil {
+		return fmt.Errorf("lock workspace membership: %w", err)
+	}
+	return nil
 }
 
 func lockWorkspaceAdmin(ctx context.Context, q *db.Queries, wsID, userID uuid.UUID) error {

@@ -300,6 +300,42 @@ func TestRuntimeSharingGuardsAgentBinding(t *testing.T) {
 	}
 }
 
+func TestWorkloadKeepsHealthWhenBoundRuntimeIsUnshared(t *testing.T) {
+	f := newSharingFixture(t)
+	ctx := t.Context()
+	agent, err := f.agents.Create(ctx, f.ws, f.machineOwner.UserID, service.AgentInput{
+		Name: new("Dispatch"), RuntimeID: new(pgconv.UUID(f.claude.ID)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(viewer service.Viewer, online, visible bool) {
+		t.Helper()
+		rows, err := f.agents.Workload(ctx, f.ws, viewer.UserID)
+		i := slices.IndexFunc(rows, func(row db.ListAgentWorkloadRow) bool { return row.AgentID == agent.ID })
+		if err != nil || i < 0 {
+			t.Fatalf("workload missing for %s: %v", viewer.UserID, err)
+		}
+		row := rows[i]
+		if row.Online != online || (row.MachineName != "") != visible || (row.CliKind != "") != visible {
+			t.Errorf("workload for %s: online=%t machine=%q cli=%q, want online=%t visible=%t",
+				viewer.UserID, row.Online, row.MachineName, row.CliKind, online, visible)
+		}
+	}
+	f.share(t, service.RuntimeSharingPrivate)
+	check(f.teammate, true, false)
+	check(f.machineOwner, true, true)
+	check(f.admin, true, true)
+	f.share(t, service.RuntimeSharingMembers, f.teammate.UserID)
+	check(f.teammate, true, true)
+	check(f.outsider, true, false)
+	if _, err := f.pool.Exec(ctx, "UPDATE runtimes SET last_heartbeat_at = $3 WHERE workspace_id = $1 AND id = $2",
+		f.ws, f.claude.ID, statusNow.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	check(f.outsider, false, false)
+}
+
 // refusingHub answers every RPC with an empty object and counts the calls that reached it.
 type refusingHub struct{ calls int }
 

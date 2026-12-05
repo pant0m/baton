@@ -114,7 +114,7 @@ export function SquadForm({ squad, agents, members, membersTruncated, inline = f
   const [savedNotice, setSavedNotice] = useState(false);
 
   const pending = create.isPending || update.isPending;
-  const activeAgents = agents.filter(agent => agent.archivedAt === null);
+  const activeAgents = agents.filter(agent => agent.archivedAt === null && agent.visibility === "workspace");
   const currentLeader = findById(agents, leaderAgentId);
   const leaderArchived = Boolean(leaderAgentId && currentLeader && currentLeader.archivedAt !== null);
 

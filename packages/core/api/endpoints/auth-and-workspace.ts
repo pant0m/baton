@@ -3,8 +3,8 @@ import {
   parseWorkspaceCodeSettingsResponse, updateWorkspaceCodeSettingsBody, WorkspaceRepositoryListSchema,
 } from "../../code-settings/schema";
 import {
-  AcceptInviteResponseSchema, CreateWorkspaceInviteResponseSchema, GuestProjectsSchema, MemberEnvelopeSchema,
-  MemberListSchema, PublicInviteEnvelopeSchema, WorkspaceInviteListSchema,
+  AcceptInviteResponseSchema, CreateWorkspaceInviteResponseSchema, DepartureImpactSchema, GuestProjectsSchema, MemberEnvelopeSchema,
+  MemberListSchema, MemberOverviewSchema, PersonalInviteListSchema, PublicInviteEnvelopeSchema, WorkspaceInviteListSchema,
 } from "../../members/schema";
 import {
   MessagingChannelListSchema, parseMessagingChannelResponse, parseWeixinQRSessionResponse,
@@ -287,8 +287,11 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
         (data) => SearchWorkspaceResponseSchema.parse(data),
       );
     },
-    listMembers(scope = {}) {
-      return request("/api/members", scope, (data, headers) => ({ ...MemberListSchema.parse(data), truncated: truncated(headers) }));
+    getMemberOverview(userId, scope = {}) {
+      return request(() => `/api/members/${encodeURIComponent(userId)}/overview`, scope, data => MemberOverviewSchema.parse(data));
+    },
+    listMembers(scope = {}, search?: string, group?: "members" | "guests") {
+      return request(withQuery("/api/members", { q: search || undefined, group }), scope, (data, headers) => ({ ...MemberListSchema.parse(data), truncated: truncated(headers) }));
     },
     updateMemberRole(userId, role, scope = {}) {
       return request(
@@ -299,6 +302,9 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
     },
     removeMember(userId, scope = {}) {
       return request(() => `/api/members/${encodeURIComponent(userId)}`, { ...scope, method: "DELETE" });
+    },
+    getDepartureImpact(userId, scope = {}) {
+      return request(() => `/api/members/${encodeURIComponent(userId)}/departure-impact`, scope, data => DepartureImpactSchema.parse(data));
     },
     getGuestProjects(userId, scope = {}) {
       return request(
@@ -353,6 +359,19 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
         { method: "POST", workspaceId: null },
         (data) => AcceptInviteResponseSchema.parse(data),
       );
+    },
+    declineInvite(token) {
+      return request(() => `/api/invites/${encodeURIComponent(token)}/decline`, { method: "POST", workspaceId: null });
+    },
+    listPersonalInvites(scope = {}) {
+      return request("/api/me/invites", { ...scope, workspaceId: null }, data => PersonalInviteListSchema.parse(data));
+    },
+    acceptPersonalInvite(id) {
+      return request(() => `/api/me/invites/${encodeURIComponent(id)}/accept`, { method: "POST", workspaceId: null },
+        data => AcceptInviteResponseSchema.parse(data));
+    },
+    declinePersonalInvite(id) {
+      return request(() => `/api/me/invites/${encodeURIComponent(id)}/decline`, { method: "POST", workspaceId: null });
     },
   } satisfies Partial<ApiClient>;
 }

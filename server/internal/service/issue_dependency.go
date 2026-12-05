@@ -342,7 +342,18 @@ func (s *RunService) releaseHeldIssue(ctx context.Context, ws, id uuid.UUID, act
 			actor = Actor{Type: issue.CreatorType, ID: issue.CreatorID}
 		}
 		trigger := actor
-		if agent := agents[agentID]; agent.Visibility == AgentVisibilityPrivate {
+		agent := agents[agentID]
+		if agent.Visibility == AgentVisibilityMembers {
+			trigger = Actor{Type: ActorMember, ID: issue.DependencyStartUserID.Bytes}
+			allowed, err := canAccessAgent(ctx, q, agent, trigger.ID)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				return setIssueStartDeferred(ctx, q, &issue, true)
+			}
+		}
+		if agent.Visibility == AgentVisibilityPrivate {
 			// The owner already authorized this assignment before it was held.
 			trigger = Actor{Type: ActorMember, ID: agent.CreatedBy}
 		}

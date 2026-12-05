@@ -21,11 +21,14 @@ func resolveSteeringAgent(ctx context.Context, q *db.Queries, wsID uuid.UUID, ac
 	unavailable := ErrValidation{Field: "steer_agent_id", Message: "no visible active agent matches this name or UUID"}
 	if id, err := uuid.Parse(ref); err == nil {
 		agent, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) || err == nil && (agent.ArchivedAt.Valid || !canAccessAgent(agent, viewer)) {
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && agent.ArchivedAt.Valid {
 			return db.Agent{}, unavailable
 		}
 		if err != nil {
 			return db.Agent{}, fmt.Errorf("read steering agent: %w", err)
+		}
+		if err := requireAgentAccess(ctx, q, agent, viewer, unavailable); err != nil {
+			return db.Agent{}, err
 		}
 		return agent, nil
 	}

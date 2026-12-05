@@ -44,12 +44,13 @@ WHERE workspace_id = @workspace_id AND blocker_id = ANY(@blocker_ids::uuid[])
 ORDER BY issue_id;
 
 -- name: SetIssueDependencyStartHeld :exec
-UPDATE issues SET dependency_start_held = @held
+UPDATE issues SET dependency_start_held = @held, dependency_start_user_id = sqlc.narg(user_id)::uuid
 WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: SetIssueStartDeferred :exec
 UPDATE issues SET start_deferred = @deferred,
-    dependency_start_held = dependency_start_held AND NOT @deferred
+    dependency_start_held = dependency_start_held AND NOT @deferred,
+    dependency_start_user_id = CASE WHEN @deferred THEN NULL ELSE dependency_start_user_id END
 WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: ListReadyHeldIssues :many

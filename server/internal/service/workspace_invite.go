@@ -21,9 +21,12 @@ import (
 const workspaceInviteTokenPrefix = "bati_"
 
 var (
-	ErrInviteNotFound      = errors.New("workspace invitation not found")
-	ErrInviteUnavailable   = errors.New("workspace invitation is no longer pending")
-	ErrInviteEmailMismatch = errors.New("workspace invitation belongs to a different email address")
+	ErrInviteNotFound       = errors.New("workspace invitation not found")
+	ErrInviteUnavailable    = errors.New("workspace invitation is no longer pending")
+	ErrInviteEmailMismatch  = errors.New("workspace invitation belongs to a different email address")
+	ErrInviteAlreadyMember  = errors.New("this user is already a workspace member. Manage their role in Team Members")
+	ErrInviteAlreadyPending = errors.New("a pending invitation already exists for this email in this workspace")
+	errInviteMemberAppeared = errors.New("invite recipient joined while acquiring member locks")
 )
 
 type CreateWorkspaceInviteInput struct {
@@ -73,6 +76,31 @@ func isInviteExhausted(acceptedAt pgtype.Timestamptz, maxUses pgtype.Int4, useCo
 	return acceptedAt.Valid || (maxUses.Valid && useCount >= maxUses.Int32)
 }
 
+func isFullMember(role string) bool {
+	return role == RoleOwner || role == RoleAdmin || role == RoleMember
+}
+
+func inviteRecipient(ctx context.Context, q *db.Queries, wsID uuid.UUID, email string) (db.GetInviteRecipientRow, error) {
+	if email == "" {
+		return db.GetInviteRecipientRow{}, nil
+	}
+	row, err := q.GetInviteRecipient(ctx, db.GetInviteRecipientParams{WorkspaceID: wsID, Email: email})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.GetInviteRecipientRow{}, nil
+	}
+	return row, err
+}
+
+func (s *WorkspaceService) publishInviteChanges(wsID, actorID, recipientID uuid.UUID, ids ...uuid.UUID) {
+	actor := Actor{Type: ActorMember, ID: actorID}
+	for _, id := range ids {
+		s.publish(wsID, actor, EventInviteChanged, id)
+	}
+	if recipientID != uuid.Nil {
+		s.publishScoped(wsID, actor, &recipientID, EventPersonalInvitesChanged, nil)
+	}
+}
+
 func (s *WorkspaceService) CreateInvite(ctx context.Context, wsID, actorID uuid.UUID, in CreateWorkspaceInviteInput) (db.ListWorkspaceInvitesRow, string, error) {
 	empty := db.ListWorkspaceInvitesRow{}
 	email := strings.TrimSpace(in.Email)
@@ -116,6 +144,7 @@ func (s *WorkspaceService) CreateInvite(ctx context.Context, wsID, actorID uuid.
 	}
 
 	var invite db.ListWorkspaceInvitesRow
+	var recipientID uuid.UUID
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if err := lockWorkspaceAdmin(ctx, q, wsID, actorID); err != nil {
@@ -128,12 +157,31 @@ func (s *WorkspaceService) CreateInvite(ctx context.Context, wsID, actorID uuid.
 				}
 				return err
 			}
+		} else if err := lockActiveInviteWorkspace(ctx, q, wsID); err != nil {
+			return err
 		}
 		inviter, err := q.GetUserByID(ctx, actorID)
 		if err != nil {
 			return err
 		}
 		now := s.statuses.now()
+		if email != "" {
+			recipient, err := inviteRecipient(ctx, q, wsID, email)
+			if err != nil {
+				return err
+			}
+			if isFullMember(recipient.Role) {
+				return ErrInviteAlreadyMember
+			}
+			recipientID = recipient.ID
+			pending, err := q.WorkspaceHasPendingEmailInvite(ctx, db.WorkspaceHasPendingEmailInviteParams{WorkspaceID: wsID, Email: email, Now: now})
+			if err != nil {
+				return err
+			}
+			if pending {
+				return ErrInviteAlreadyPending
+			}
+		}
 		row, err := q.CreateWorkspaceInvite(ctx, db.CreateWorkspaceInviteParams{
 			WorkspaceID: wsID, Email: email, Role: in.Role, TokenHash: hash, TokenPrefix: plain[:12],
 			InvitedBy: actorID, MaxUses: maxUses, ExpiresAt: now.Add(time.Duration(days) * tokenDay), CreatedAt: now,
@@ -152,7 +200,7 @@ func (s *WorkspaceService) CreateInvite(ctx context.Context, wsID, actorID uuid.
 	if err != nil {
 		return empty, "", fmt.Errorf("create workspace invite: %w", err)
 	}
-	s.publish(wsID, Actor{Type: ActorMember, ID: actorID}, EventInviteChanged, invite.ID)
+	s.publishInviteChanges(wsID, actorID, recipientID, invite.ID)
 	return invite, plain, nil
 }
 
@@ -165,28 +213,39 @@ func (s *WorkspaceService) ListInvites(ctx context.Context, wsID uuid.UUID) ([]d
 }
 
 func (s *WorkspaceService) RevokeInvite(ctx context.Context, wsID, actorID, id uuid.UUID) error {
+	var recipientID uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if err := lockWorkspaceAdmin(ctx, q, wsID, actorID); err != nil {
 			return err
 		}
-		_, err := q.RevokeWorkspaceInvite(ctx, db.RevokeWorkspaceInviteParams{
+		if err := lockActiveInviteWorkspace(ctx, q, wsID); err != nil {
+			return err
+		}
+		invite, err := q.RevokeWorkspaceInvite(ctx, db.RevokeWorkspaceInviteParams{
 			WorkspaceID: wsID, ID: id, RevokedAt: pgconv.Timestamptz(s.statuses.now()),
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrInviteNotFound
 		}
+		if err != nil {
+			return err
+		}
+		recipient, err := inviteRecipient(ctx, q, wsID, invite.Email)
+		recipientID = recipient.ID
 		return err
 	})
 	if err != nil {
 		return fmt.Errorf("revoke workspace invite: %w", err)
 	}
-	s.publish(wsID, Actor{Type: ActorMember, ID: actorID}, EventInviteChanged, id)
+	s.publishInviteChanges(wsID, actorID, recipientID, id)
 	return nil
 }
 
-func inviteStatus(now, expiresAt time.Time, accepted, revoked bool) string {
+func inviteStatus(now, expiresAt time.Time, accepted, revoked, declined bool) string {
 	switch {
+	case declined:
+		return "declined"
 	case accepted:
 		return "accepted"
 	case revoked:
@@ -214,90 +273,233 @@ func (s *WorkspaceService) GetInvite(ctx context.Context, plain string) (PublicW
 		ID: row.ID, WorkspaceID: row.WorkspaceID, WorkspaceName: row.WorkspaceName, WorkspaceSlug: row.WorkspaceSlug,
 		Email: row.Email, Role: row.Role, InviterName: row.InviterName,
 		MaxUses: pgconv.PtrInt4(row.MaxUses), UseCount: row.UseCount, ExpiresAt: row.ExpiresAt,
-		Status: inviteStatus(s.statuses.now(), row.ExpiresAt, exhausted, row.RevokedAt.Valid),
+		Status: inviteStatus(s.statuses.now(), row.ExpiresAt, exhausted, row.RevokedAt.Valid, row.DeclinedAt.Valid),
 	}, nil
 }
 
-func (s *WorkspaceService) AcceptInvite(ctx context.Context, plain string, user db.User) (db.Workspace, db.Member, error) {
-	found, err := s.GetInvite(ctx, plain)
+func (s *WorkspaceService) ListPersonalInvites(ctx context.Context, user db.User) ([]db.ListPersonalInvitesRow, error) {
+	rows, err := s.queries.ListPersonalInvites(ctx, db.ListPersonalInvitesParams{Email: user.Email, UserID: user.ID, Now: s.statuses.now()})
 	if err != nil {
-		return db.Workspace{}, db.Member{}, err
+		return nil, fmt.Errorf("list personal invites: %w", err)
 	}
+	return rows, nil
+}
+
+type inviteAddress struct {
+	token      string
+	personalID uuid.UUID
+}
+
+type lockedInvite struct {
+	db.WorkspaceInvite
+	member       db.Member
+	forRecipient bool
+	otherIDs     []uuid.UUID
+	now          time.Time
+}
+
+func lockActiveInviteWorkspace(ctx context.Context, q *db.Queries, wsID uuid.UUID) error {
+	_, err := q.LockActiveWorkspaceForShare(ctx, wsID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrInviteNotFound
+	}
+	return err
+}
+
+func (s *WorkspaceService) lockInvite(ctx context.Context, q *db.Queries, address inviteAddress, user db.User, accepting bool) (lockedInvite, error) {
+	var wsID uuid.UUID
+	id := address.personalID
+	var err error
+	if id != uuid.Nil {
+		wsID, err = q.GetPersonalInviteWorkspaceID(ctx, db.GetPersonalInviteWorkspaceIDParams{ID: id, Email: user.Email})
+	} else {
+		if !validScopedToken(address.token, workspaceInviteTokenPrefix) {
+			return lockedInvite{}, ErrInviteNotFound
+		}
+		var found db.GetWorkspaceInviteByTokenHashRow
+		found, err = q.GetWorkspaceInviteByTokenHash(ctx, auth.HashAccessToken(address.token))
+		wsID, id = found.WorkspaceID, found.ID
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return lockedInvite{}, ErrInviteNotFound
+	}
+	if err != nil {
+		return lockedInvite{}, err
+	}
+	members, err := q.LockWorkspaceMembersForUpdate(ctx, wsID)
+	if err != nil {
+		return lockedInvite{}, err
+	}
+	var result lockedInvite
+	if accepting {
+		result.member = findWorkspaceMember(members, user.ID)
+		if result.member.ID == uuid.Nil {
+			// A row inserted while the ordered scan waited may sort before one it already locked.
+			_, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: user.ID})
+			if err == nil {
+				return lockedInvite{}, errInviteMemberAppeared
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return lockedInvite{}, err
+			}
+		}
+	}
+	if err := lockActiveInviteWorkspace(ctx, q, wsID); err != nil {
+		return lockedInvite{}, err
+	}
+	// Lock legacy duplicates together with the chosen invite in ID order.
+	result.now = s.statuses.now()
+	rows, err := q.LockWorkspaceInvitesForResponse(ctx, db.LockWorkspaceInvitesForResponseParams{
+		WorkspaceID: wsID, ID: id, RecipientEmail: user.Email, IncludeOthers: accepting && !isFullMember(result.member.Role), Now: result.now,
+	})
+	if err != nil {
+		return lockedInvite{}, err
+	}
+	for _, row := range rows {
+		if row.WorkspaceInvite.ID == id {
+			result.WorkspaceInvite = row.WorkspaceInvite
+			result.forRecipient = row.ForRecipient
+		} else {
+			result.otherIDs = append(result.otherIDs, row.WorkspaceInvite.ID)
+		}
+	}
+	if result.ID == uuid.Nil || (address.personalID != uuid.Nil && !result.forRecipient) {
+		return lockedInvite{}, ErrInviteNotFound
+	}
+	return result, nil
+}
+
+func (invite lockedInvite) status() string {
+	return inviteStatus(invite.now, invite.ExpiresAt, isInviteExhausted(invite.AcceptedAt, invite.MaxUses, invite.UseCount), invite.RevokedAt.Valid, invite.DeclinedAt.Valid)
+}
+
+func (s *WorkspaceService) AcceptInvite(ctx context.Context, token string, user db.User) (db.Workspace, db.Member, error) {
+	return s.acceptInvite(ctx, inviteAddress{token: token}, user)
+}
+
+func (s *WorkspaceService) AcceptPersonalInvite(ctx context.Context, id uuid.UUID, user db.User) (db.Workspace, db.Member, error) {
+	return s.acceptInvite(ctx, inviteAddress{personalID: id}, user)
+}
+
+func (s *WorkspaceService) acceptInvite(ctx context.Context, address inviteAddress, user db.User) (db.Workspace, db.Member, error) {
 	var workspace db.Workspace
 	var member db.Member
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	var changed []uuid.UUID
+	var promoted bool
+	accept := func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if _, err := q.LockWorkspaceMembersForUpdate(ctx, found.WorkspaceID); err != nil {
-			return err
-		}
-		if _, err := q.LockActiveWorkspaceForShare(ctx, found.WorkspaceID); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrInviteNotFound
-			}
-			return fmt.Errorf("lock invite workspace: %w", err)
-		}
-		invite, err := q.LockWorkspaceInviteByTokenHash(ctx, auth.HashAccessToken(plain))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrInviteNotFound
-		}
+		invite, err := s.lockInvite(ctx, q, address, user, true)
 		if err != nil {
 			return err
-		}
-		now := s.statuses.now()
-		exhausted := isInviteExhausted(invite.AcceptedAt, invite.MaxUses, invite.UseCount)
-		if inviteStatus(now, invite.ExpiresAt, exhausted, invite.RevokedAt.Valid) != "pending" {
-			return ErrInviteUnavailable
-		}
-		if invite.Email != "" && !strings.EqualFold(invite.Email, user.Email) {
-			return ErrInviteEmailMismatch
 		}
 		workspace, err = q.GetWorkspaceByID(ctx, invite.WorkspaceID)
 		if err != nil {
 			return err
 		}
-		// A concurrent accept can insert a row while the member lock waits.
-		member, err = q.GetMember(ctx, db.GetMemberParams{WorkspaceID: workspace.ID, UserID: user.ID})
-		if errors.Is(err, pgx.ErrNoRows) {
+		member = invite.member
+		fullMember := isFullMember(member.Role)
+		status := invite.status()
+		if status != "pending" {
+			// A retry by a member can follow the last successful use of a share link.
+			if fullMember && invite.Email == "" && status == "accepted" && invite.now.Before(invite.ExpiresAt) {
+				return nil
+			}
+			return ErrInviteUnavailable
+		}
+		if invite.Email != "" && !invite.forRecipient {
+			return ErrInviteEmailMismatch
+		}
+		if fullMember {
+			return nil
+		}
+		switch {
+		case member.ID == uuid.Nil:
 			member, err = q.CreateMember(ctx, db.CreateMemberParams{WorkspaceID: workspace.ID, UserID: user.ID, Role: invite.Role})
+		case member.Role == RoleGuest && invite.Role != RoleGuest:
+			promoted = true
+			member, err = q.UpdateMemberRole(ctx, db.UpdateMemberRoleParams{WorkspaceID: workspace.ID, UserID: user.ID, Role: invite.Role})
 		}
 		if err != nil {
 			return err
 		}
-		// A guest invite adds its projects to a guest; a member keeps the access they have.
-		if invite.Role == RoleGuest && member.Role == RoleGuest && len(invite.ProjectIds) > 0 {
+		if invite.Role == RoleGuest {
 			existing, err := lockGuestProjects(ctx, q, workspace.ID, invite.ProjectIds)
-			if errors.Is(err, errGuestProjectMissing) {
-				err = nil
-			}
-			if err != nil {
+			if err != nil && !errors.Is(err, errGuestProjectMissing) {
 				return err
 			}
 			if err := q.AddMemberProjects(ctx, db.AddMemberProjectsParams{
-				WorkspaceID: workspace.ID, UserID: user.ID, AddedBy: invite.InvitedBy, CreatedAt: now, ProjectIds: existing,
+				WorkspaceID: workspace.ID, UserID: user.ID, AddedBy: invite.InvitedBy, CreatedAt: invite.now, ProjectIds: existing,
 			}); err != nil {
 				return fmt.Errorf("grant guest invite projects: %w", err)
 			}
 		}
-		nextUseCount := invite.UseCount + 1
-		var acceptedBy pgtype.UUID
-		var acceptedAt pgtype.Timestamptz
-		if invite.MaxUses.Valid && nextUseCount >= invite.MaxUses.Int32 {
-			acceptedBy = pgconv.UUID(user.ID)
-			acceptedAt = pgconv.Timestamptz(now)
+		use := db.RecordWorkspaceInviteUseParams{WorkspaceID: workspace.ID, ID: invite.ID, UseCount: invite.UseCount + 1}
+		if invite.Email != "" || (invite.MaxUses.Valid && use.UseCount >= invite.MaxUses.Int32) {
+			use.AcceptedBy = pgconv.UUID(user.ID)
+			use.AcceptedAt = pgconv.Timestamptz(invite.now)
 		}
-		_, err = q.RecordWorkspaceInviteUse(ctx, db.RecordWorkspaceInviteUseParams{
-			UseCount:   nextUseCount,
-			AcceptedBy: acceptedBy,
-			AcceptedAt: acceptedAt,
-			ID:         invite.ID,
-		})
-		return err
+		if _, err := q.RecordWorkspaceInviteUse(ctx, use); err != nil {
+			return err
+		}
+		changed = append(changed, invite.ID)
+		if isFullMember(member.Role) {
+			for _, id := range invite.otherIDs {
+				if _, err := q.RevokeWorkspaceInvite(ctx, db.RevokeWorkspaceInviteParams{WorkspaceID: workspace.ID, ID: id, RevokedAt: pgconv.Timestamptz(invite.now)}); err != nil {
+					return err
+				}
+			}
+			changed = append(changed, invite.otherIDs...)
+		}
+		return nil
+	}
+	for {
+		err := pgx.BeginFunc(ctx, s.pool, accept)
+		if errors.Is(err, errInviteMemberAppeared) {
+			continue
+		}
+		if err != nil {
+			return db.Workspace{}, db.Member{}, fmt.Errorf("accept workspace invite: %w", err)
+		}
+		break
+	}
+	if promoted && s.OnMemberAccessChanged != nil {
+		s.OnMemberAccessChanged(workspace.ID, user.ID)
+	}
+	if len(changed) > 0 {
+		s.publish(workspace.ID, Actor{Type: ActorMember, ID: user.ID}, EventMemberChanged, user.ID)
+		s.publishInviteChanges(workspace.ID, user.ID, user.ID, changed...)
+	}
+	return workspace, member, nil
+}
+
+func (s *WorkspaceService) DeclineInvite(ctx context.Context, token string, user db.User) error {
+	return s.declineInvite(ctx, inviteAddress{token: token}, user)
+}
+
+func (s *WorkspaceService) DeclinePersonalInvite(ctx context.Context, id uuid.UUID, user db.User) error {
+	return s.declineInvite(ctx, inviteAddress{personalID: id}, user)
+}
+
+func (s *WorkspaceService) declineInvite(ctx context.Context, address inviteAddress, user db.User) error {
+	var invite lockedInvite
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		var err error
+		invite, err = s.lockInvite(ctx, q, address, user, false)
+		if err != nil {
+			return err
+		}
+		if !invite.forRecipient {
+			return ErrInviteEmailMismatch
+		}
+		if invite.status() != "pending" {
+			return ErrInviteUnavailable
+		}
+		return q.DeclineWorkspaceInvite(ctx, db.DeclineWorkspaceInviteParams{WorkspaceID: invite.WorkspaceID, ID: invite.ID, DeclinedAt: pgconv.Timestamptz(invite.now)})
 	})
 	if err != nil {
-		return db.Workspace{}, db.Member{}, fmt.Errorf("accept workspace invite: %w", err)
+		return fmt.Errorf("decline workspace invite: %w", err)
 	}
-	actor := Actor{Type: ActorMember, ID: user.ID}
-	s.publish(workspace.ID, actor, EventMemberChanged, user.ID)
-	s.publish(workspace.ID, actor, EventInviteChanged, found.ID)
-	return workspace, member, nil
+	s.publishInviteChanges(invite.WorkspaceID, user.ID, user.ID, invite.ID)
+	return nil
 }

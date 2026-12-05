@@ -20,3 +20,9 @@ export const date = z.iso.date().nullable();
 export const statusUsageSchema = z.object({ status_key: z.string(), issue_count: z.number().int() })
   .transform(({ status_key, issue_count }) => ({ statusKey: status_key, issueCount: issue_count }));
 export type StatusUsage = z.infer<typeof statusUsageSchema>;
+
+export const WorkloadIssueSchema = z.object({
+  id: z.string(),
+  identifier: z.string(),
+  title: z.string(),
+});

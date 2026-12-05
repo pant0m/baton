@@ -1,9 +1,10 @@
 import { createApiClient, paths, type Workspace } from "@baton/core";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { NavigationProvider, useNavigation } from "../platform/navigation";
 import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
+import { AppShell } from "../layout/app-shell";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import { AuthGuard } from "../shared/auth-guard";
 import { me, setup, workspace } from "../test-support";
@@ -68,6 +69,7 @@ function mountInbox(tabs: {
   snoozed?: ReturnType<typeof wireItem>[];
   archived?: ReturnType<typeof wireItem>[];
   unreadCount?: number;
+  withAppShell?: boolean;
   search?: string;
   role?: Workspace["role"];
   respond?: (path: string, method: string, body: unknown) => Response | undefined;
@@ -87,6 +89,7 @@ function mountInbox(tabs: {
     const custom = tabs.respond?.(url.pathname, method, body);
     if (custom) return custom;
     if (url.pathname === "/api/reviews/mine") return Response.json({ reviews: [] });
+    if (url.pathname === "/api/inbox/count") return Response.json({ unread_count: state.unreadCount });
     if (url.pathname === "/api/inbox" && method === "GET") {
       const tab = (url.searchParams.get("tab") ?? "inbox") as "inbox" | "snoozed" | "archived";
       return Response.json({ items: state[tab], unread_count: state.unreadCount });
@@ -100,7 +103,9 @@ function mountInbox(tabs: {
   return {
     requests,
     ...setup(
-      <AuthGuard><WorkspaceGuard slug={workspace.slug}><InboxRoute /></WorkspaceGuard></AuthGuard>,
+      <AuthGuard><WorkspaceGuard slug={workspace.slug}>
+        {tabs.withAppShell ? <AppShell><InboxRoute /></AppShell> : <InboxRoute />}
+      </WorkspaceGuard></AuthGuard>,
       {
         api,
         cachedMe: tabs.role ? { ...me, workspaces: [{ ...workspace, role: tabs.role }] } : me,
@@ -109,6 +114,40 @@ function mountInbox(tabs: {
     ),
   };
 }
+
+test.each(["timer", "focus", "visibility"])("an open inbox recovers expired snoozes on %s", async trigger => {
+  vi.useFakeTimers();
+  try {
+    const start = Date.now();
+    const first = start + 5_000, second = start + 15_000;
+    const returned = wireItem({ issue_title: "Returned from snooze" });
+    mountInbox({ withAppShell: true, respond: path => {
+      const now = Date.now();
+      const count = now < first ? 7 : now < second ? 8 : 9;
+      if (path === "/api/inbox/count") return Response.json({
+        unread_count: count, next_snooze_wake_at: now < second ? new Date(now < first ? first : second).toISOString() : null,
+      });
+      if (path === "/api/inbox") return Response.json({ items: now < first ? [] : [returned], unread_count: count });
+    } });
+    const badge = (count: number) => t("inboxUnreadBadge", { count });
+    await vi.waitFor(() => expect(screen.getByText(badge(7), { selector: "h1 + span" })).toBeTruthy());
+    expect(screen.queryByText(returned.issue_title)).toBeNull();
+    if (trigger === "timer") {
+      await act(() => vi.advanceTimersByTimeAsync(first - Date.now() + 1));
+    } else {
+      vi.setSystemTime(first + 1);
+      if (trigger === "focus") fireEvent.focus(window);
+      else fireEvent(document, new Event("visibilitychange"));
+    }
+    await vi.waitFor(() => expect(screen.getByText(badge(8), { selector: "h1 + span" })).toBeTruthy());
+    expect(screen.getAllByText(returned.issue_title).length).toBeGreaterThan(0);
+    expect(screen.getByTitle(t("issues") + " · " + badge(8))).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(second - Date.now() + 1));
+    await vi.waitFor(() => expect(screen.getByText(badge(9), { selector: "h1 + span" })).toBeTruthy());
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 test("row actions reveal on hover and keyboard focus and the context menu can archive", async () => {
   const { requests } = mountInbox({ inbox: [wireItem({ read_at: now })] });

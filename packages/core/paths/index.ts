@@ -26,6 +26,7 @@ export const paths = {
   agent: (slug: string, id: string) => `/${slug}/agents/${encodeURIComponent(id)}`,
   squads: (slug: string) => `/${slug}/squads`,
   squad: (slug: string, id: string) => `/${slug}/squads/${encodeURIComponent(id)}`,
+  member: (slug: string, userId: string) => `/${slug}/members/${encodeURIComponent(userId)}`,
   members: (slug: string) => `/${slug}/members`,
   usage: (slug: string) => `/${slug}/usage`,
   chats: (slug: string) => `/${slug}/chats`,

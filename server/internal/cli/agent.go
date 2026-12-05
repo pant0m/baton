@@ -24,11 +24,12 @@ type agentRow struct {
 	Instructions         string `json:"instructions"`
 	RuntimeID            *string `json:"runtime_id"`
 	Model                string `json:"model"`
-	ThinkingLevel        string `json:"thinking_level"`
-	MaxConcurrency       int    `json:"max_concurrency"`
-	ArchivedAt           *string `json:"archived_at"`
-	Visibility            string `json:"visibility"`
-	ToolDetailsVisibility string `json:"tool_details_visibility"`
+	ThinkingLevel         string   `json:"thinking_level"`
+	MaxConcurrency        int      `json:"max_concurrency"`
+	ArchivedAt            *string  `json:"archived_at"`
+	SharedUserIDs         []string `json:"shared_user_ids"`
+	Visibility            string   `json:"visibility"`
+	ToolDetailsVisibility string   `json:"tool_details_visibility"`
 	ConversationStarters  []struct {
 		Label  string `json:"label"`
 		Prompt string `json:"prompt"`
@@ -197,11 +198,8 @@ func agentCreateCommand(deps Deps) *cobra.Command {
 				return err
 			}
 			input := map[string]any{"name": name}
-			if cmd.Flags().Changed("visibility") {
-				if err := validateAgentVisibilityFlag(visibility); err != nil {
-					return err
-				}
-				input["visibility"] = visibility
+			if err := agentAccessFlags(cmd, input, visibility); err != nil {
+				return err
 			}
 			if cmd.Flags().Changed("tool-details-visibility") {
 				if err := validateToolDetailsVisibilityFlag(toolDetailsVisibility); err != nil {
@@ -262,7 +260,8 @@ func agentCreateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&runtimeID, "runtime", "", "Runtime UUID or none")
 	cmd.Flags().StringVar(&model, "model", "", "Model identifier")
 	cmd.Flags().StringVar(&thinkingLevel, "thinking-level", "", "Thinking level (off, minimal, low, medium, high, xhigh)")
-	cmd.Flags().StringVar(&visibility, "visibility", "workspace", "Agent visibility (workspace or private)")
+	cmd.Flags().StringVar(&visibility, "visibility", "workspace", "Agent visibility (workspace, members, or private)")
+	cmd.Flags().StringSlice("shared-users", nil, "Comma-separated user UUIDs for members visibility")
 	cmd.Flags().StringVar(&toolDetailsVisibility, "tool-details-visibility", "everyone", "Tool call details visibility (everyone or restricted)")
 	cmd.Flags().IntVar(&maxConcurrency, "max-concurrency", 1, "Maximum concurrent runs for this agent")
 	cmd.Flags().StringArrayVar(&startersRaw, "starter", nil, "Conversation starter as 'Label::Prompt' (repeatable, up to 6)")
@@ -304,6 +303,9 @@ func copyAgent(ctx context.Context, client *Client, sourceID string, overrides m
 	}
 	for k, v := range overrides {
 		payload[k] = v
+	}
+	if payload["visibility"] == "members" && overrides["shared_user_ids"] == nil && src.SharedUserIDs != nil {
+		payload["shared_user_ids"] = src.SharedUserIDs
 	}
 	var createdRaw json.RawMessage
 	if err := client.Do(ctx, http.MethodPost, agentsPath, payload, &createdRaw); err != nil {
@@ -361,11 +363,8 @@ func agentCopyCommand(deps Deps) *cobra.Command {
 				return err
 			}
 			overrides := map[string]any{"name": name}
-			if cmd.Flags().Changed("visibility") {
-				if err := validateAgentVisibilityFlag(visibility); err != nil {
-					return err
-				}
-				overrides["visibility"] = visibility
+			if err := agentAccessFlags(cmd, overrides, visibility); err != nil {
+				return err
 			}
 			if cmd.Flags().Changed("tool-details-visibility") {
 				if err := validateToolDetailsVisibilityFlag(toolDetailsVisibility); err != nil {
@@ -419,7 +418,8 @@ func agentCopyCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&runtimeID, "runtime", "", "Override runtime UUID or none")
 	cmd.Flags().StringVar(&model, "model", "", "Override model identifier")
 	cmd.Flags().StringVar(&thinkingLevel, "thinking-level", "", "Override thinking level")
-	cmd.Flags().StringVar(&visibility, "visibility", "", "Override visibility (workspace or private)")
+	cmd.Flags().StringVar(&visibility, "visibility", "", "Override visibility (workspace, members, or private)")
+	cmd.Flags().StringSlice("shared-users", nil, "Comma-separated user UUIDs for members visibility")
 	cmd.Flags().StringVar(&toolDetailsVisibility, "tool-details-visibility", "", "Override tool call details visibility (everyone or restricted)")
 	cmd.Flags().IntVar(&maxConcurrency, "max-concurrency", 1, "Override maximum concurrent runs")
 	cmd.Flags().BoolVar(&copySkills, "copy-skills", true, "Copy enabled skill bindings from the source agent")
@@ -449,11 +449,8 @@ func agentUpdateCommand(deps Deps) *cobra.Command {
 				return err
 			}
 			input := map[string]any{}
-			if cmd.Flags().Changed("visibility") {
-				if err := validateAgentVisibilityFlag(visibility); err != nil {
-					return err
-				}
-				input["visibility"] = visibility
+			if err := agentAccessFlags(cmd, input, visibility); err != nil {
+				return err
 			}
 			if cmd.Flags().Changed("tool-details-visibility") {
 				if err := validateToolDetailsVisibilityFlag(toolDetailsVisibility); err != nil {
@@ -524,7 +521,8 @@ func agentUpdateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&runtimeID, "runtime", "", "Runtime UUID or none")
 	cmd.Flags().StringVar(&model, "model", "", "Model identifier")
 	cmd.Flags().StringVar(&thinkingLevel, "thinking-level", "", "Thinking level")
-	cmd.Flags().StringVar(&visibility, "visibility", "", "Agent visibility (workspace or private)")
+	cmd.Flags().StringVar(&visibility, "visibility", "", "Agent visibility (workspace, members, or private)")
+	cmd.Flags().StringSlice("shared-users", nil, "Comma-separated user UUIDs for members visibility")
 	cmd.Flags().StringVar(&toolDetailsVisibility, "tool-details-visibility", "", "Tool call details visibility (everyone or restricted)")
 	cmd.Flags().IntVar(&maxConcurrency, "max-concurrency", 1, "Maximum concurrent runs for this agent")
 	cmd.Flags().StringArrayVar(&startersRaw, "starter", nil, "Conversation starter as 'Label::Prompt' (repeatable, up to 6)")
@@ -546,9 +544,33 @@ func parseConversationStarterFlags(raw []string) ([]map[string]string, error) {
 	return out, nil
 }
 
+func agentAccessFlags(cmd *cobra.Command, input map[string]any, visibility string) error {
+	if cmd.Flags().Changed("visibility") {
+		if err := validateAgentVisibilityFlag(visibility); err != nil {
+			return err
+		}
+		input["visibility"] = visibility
+	}
+	if cmd.Flags().Changed("shared-users") {
+		users, err := cmd.Flags().GetStringSlice("shared-users")
+		if err != nil {
+			return err
+		}
+		for i, user := range users {
+			id, err := uuid.Parse(strings.TrimSpace(user))
+			if err != nil || id == uuid.Nil {
+				return usageError("--shared-users must contain user UUIDs")
+			}
+			users[i] = id.String()
+		}
+		input["shared_user_ids"] = users
+	}
+	return nil
+}
+
 func validateAgentVisibilityFlag(visibility string) error {
-	if visibility != "workspace" && visibility != "private" {
-		return usageError("--visibility must be workspace or private")
+	if visibility != "workspace" && visibility != "members" && visibility != "private" {
+		return usageError("--visibility must be workspace, members, or private")
 	}
 	return nil
 }

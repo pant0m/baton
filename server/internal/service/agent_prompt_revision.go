@@ -135,8 +135,8 @@ func visibleAgent(ctx context.Context, q *db.Queries, wsID, id uuid.UUID) (db.Ag
 		return db.Agent{}, agentWriteError("get agent", err)
 	}
 	actor, _ := ActorFromContext(ctx)
-	if !canAccessAgent(row, agentRequester(ctx, actor)) {
-		return db.Agent{}, ErrAgentNotFound
+	if err := requireAgentAccess(ctx, q, row, agentRequester(ctx, actor), ErrAgentNotFound); err != nil {
+		return db.Agent{}, err
 	}
 	return row, nil
 }
@@ -203,8 +203,8 @@ func (s *AgentService) RollbackPrompt(ctx context.Context, wsID, id uuid.UUID, r
 			return db.Agent{}, agentWriteError("lock agent for prompt rollback", err)
 		}
 		actor, _ := ActorFromContext(ctx)
-		if !canAccessAgent(row, agentRequester(ctx, actor)) {
-			return db.Agent{}, ErrAgentNotFound
+		if err := requireAgentAccess(ctx, q, row, agentRequester(ctx, actor), ErrAgentNotFound); err != nil {
+			return db.Agent{}, err
 		}
 		target, err := q.GetAgentPromptRevision(ctx, db.GetAgentPromptRevisionParams{WorkspaceID: wsID, AgentID: id, Revision: revision})
 		if errors.Is(err, pgx.ErrNoRows) {

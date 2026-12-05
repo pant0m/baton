@@ -279,6 +279,10 @@ func TestGuestForbiddenSurfaces(t *testing.T) {
 		{"POST", "/api/agents", `{"name":"Nope"}`},
 		{"PATCH", "/api/agents/" + f.agent, `{"name":"Nope"}`},
 		{"POST", "/api/squads", `{}`},
+		{"GET", "/api/squads", ""},
+		{"GET", "/api/squads/" + uuid.NewString(), ""},
+		{"GET", "/api/agents/" + f.agent, ""},
+		{"GET", "/api/agents/" + f.agent + "/skills", ""},
 		{"GET", "/api/runtimes", ""},
 		{"GET", "/api/autopilots", ""},
 		{"GET", "/api/skills", ""},
@@ -304,19 +308,60 @@ func TestGuestForbiddenSurfaces(t *testing.T) {
 			t.Errorf("%s %s = %d %s, want 403", tc.method, tc.path, resp.StatusCode, body)
 		}
 	}
-	agents := collaborationFields(t, f.guest, "GET", "/api/agents", "", 200)
-	found := false
+}
+
+func TestGuestDirectoryFollowsProjectGrants(t *testing.T) {
+	f := newGuestFixture(t)
+	otherAgent := createAgent(t, f.projectFixture, `{"name":"Internal builder"}`)
+	f.create(t, fmt.Sprintf(`{"title":"Internal","project_id":%q,"assignee":{"type":"agent","id":%q}}`, f.hidden, otherAgent))
+	visible, _ := f.create(t, fmt.Sprintf(`{"title":"Client issue","project_id":%q,"assignee":{"type":"agent","id":%q}}`, f.shared, f.agent))
+	runAgent := createAgent(t, f.projectFixture, `{"name":"Past runner"}`)
+	testutil.InsertRun(t, f.server.Pool, testutil.SeedRun{
+		WorkspaceID: f.ws, AgentID: uuid.MustParse(runAgent), IssueID: uuid.MustParse(strings.TrimPrefix(visible, "/")), CreatedAt: time.Now(),
+	})
+	agents := collaborationFields(t, f.guest, "GET", "/api/agents?include_archived=true", "", 200)
+	if got := listIDs(t, agents["agents"]); !slices.Equal(got, sortedIDs(f.agent, runAgent)) {
+		t.Errorf("guest agent identities = %v", got)
+	}
 	for _, row := range attachmentRows(t, agents["agents"]) {
-		found = found || fieldID(t, row["id"]) == f.agent
 		issueField(t, row, "instructions", `""`)
 		issueField(t, row, "runtime_id", "null")
 	}
-	if !found {
-		t.Fatalf("guest agent list = %s", agents["agents"])
+	_, hiddenGuest := f.member(t, f.ws, "elsewhere@example.com", "guest")
+	_, partner := f.member(t, f.ws, "partner@example.com", "guest")
+	_, full := f.member(t, f.ws, "teammate@example.com", "member")
+	for _, grant := range []struct {
+		id      uuid.UUID
+		project string
+	}{{hiddenGuest, f.hidden}, {partner, f.shared}} {
+		collaborationFields(t, f.projectFixture, "PUT", "/api/members/"+grant.id.String()+"/projects",
+			fmt.Sprintf(`{"project_ids":[%q]}`, grant.project), 200)
 	}
-	agent := collaborationFields(t, f.guest, "GET", "/api/agents/"+f.agent, "", 200)
-	issueField(t, agent, "name", `"Builder"`)
-	issueField(t, agent, "instructions", `""`)
+	var ids []string
+	listed := collaborationFields(t, f.guest, "GET", "/api/members", "", 200)
+	for _, row := range attachmentRows(t, listed["members"]) {
+		ids = append(ids, fieldID(t, row["user_id"]))
+	}
+	if slices.Contains(ids, hiddenGuest.String()) || !slices.Contains(ids, partner.String()) ||
+		!slices.Contains(ids, full.String()) || !slices.Contains(ids, f.guestID.String()) {
+		t.Errorf("guest-visible members = %v", ids)
+	}
+}
+
+func TestProjectLeadMustBeTransferredBeforeRemoval(t *testing.T) {
+	f := newIssueFixture(t)
+	lead, leadID := f.member(t, f.ws, "lead@example.com", "member")
+	project, _ := f.projectFixture.create(t, fmt.Sprintf(`{"name":"Private","visibility":"private","lead":{"type":"member","id":%q}}`, leadID))
+	path := "/api/projects" + project
+	for _, actor := range []projectFixture{lead, f.projectFixture} {
+		resp, body := collaborationRequest(t, actor, "DELETE", path+"/members/"+leadID.String(), "")
+		assertStatusError(t, resp, body, http.StatusConflict, "project_lead_active", "")
+	}
+	collaborationFields(t, f.projectFixture, "PATCH", path, `{"lead":null}`, 200)
+	resp, body := collaborationRequest(t, f.projectFixture, "DELETE", path+"/members/"+leadID.String(), "")
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("remove former lead = %d %s", resp.StatusCode, body)
+	}
 }
 
 func TestGuestRunsHideMachineDetails(t *testing.T) {
@@ -403,6 +448,34 @@ func TestGuestProjectGrantsAndPromotion(t *testing.T) {
 	collaborationFields(t, f.guest, "GET", "/api/chats", "", 200)
 	resp, body = collaborationRequest(t, admin, "GET", path, "")
 	assertStatusError(t, resp, body, 409, "member_not_guest", "")
+}
+
+func TestDepartureImpactPermissionsAndCounts(t *testing.T) {
+	f := newGuestFixture(t)
+	_, target := f.member(t, f.ws, "departing@example.com", "member")
+	admin, _ := f.member(t, f.ws, "admin@example.com", "admin")
+	other, _ := f.member(t, f.ws, "other@example.com", "member")
+	rt := testutil.InsertRuntime(t, f.server.Pool, f.ws, target, time.Now())
+	testutil.InsertAgent(t, f.server.Pool, f.ws, target, rt, "Workspace agent", false)
+	private := testutil.InsertAgent(t, f.server.Pool, f.ws, target, rt, "Personal agent", false)
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE agents SET visibility='private' WHERE workspace_id=$1 AND id=$2", f.ws, private); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/members/" + target.String() + "/departure-impact"
+	for _, actor := range []projectFixture{f.projectFixture, admin} {
+		got := collaborationFields(t, actor, "GET", path, "", 200)
+		issueField(t, got, "runtimes", "1")
+		issueField(t, got, "workspace_agents", "1")
+		issueField(t, got, "private_agents", "1")
+	}
+	for _, actor := range []projectFixture{other, f.guest} {
+		resp, body := collaborationRequest(t, actor, "GET", path, "")
+		assertStatusError(t, resp, body, 403, "forbidden", "")
+	}
+	self := collaborationFields(t, f.guest, "GET", "/api/members/"+f.guestID.String()+"/departure-impact", "", 200)
+	for _, key := range []string{"autopilots", "workflows", "pending_reviews", "squads", "private_agents", "runtimes", "workspace_agents"} {
+		issueField(t, self, key, "0")
+	}
 }
 
 func TestRemovedGuestLosesProjectAccess(t *testing.T) {

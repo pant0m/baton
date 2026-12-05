@@ -17,6 +17,28 @@ beforeAll(() => {
   });
 });
 
+test("guests can leave from the workspace menu without opening the directory", async () => {
+  const removeMember = vi.fn().mockResolvedValue(undefined);
+  const { navigation } = setup(<AuthGuard><WorkspaceGuard slug={workspace.slug}><AppShell>content</AppShell></WorkspaceGuard></AuthGuard>, {
+    cachedMe: { ...me, workspaces: [{ ...workspace, role: "guest" }] },
+    api: {
+      listPins: vi.fn().mockResolvedValue({ pins: [] }), removeMember,
+      getMe: vi.fn().mockResolvedValue({ ...me, workspaces: [] }),
+      getDepartureImpact: vi.fn().mockResolvedValue({
+        autopilots: 0, workflows: 0, pendingReviews: 0, squads: 0, privateAgents: 0, runtimes: 0, workspaceAgents: 0,
+      }),
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: t("workspaceSwitchMenu") }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: t("memberLeaveWorkspace") }));
+  const dialog = await screen.findByRole("dialog", { name: t("memberConfirmLeaveWorkspace") });
+  const submit = within(dialog).getByRole<HTMLButtonElement>("button", { name: t("memberConfirmLeaveWorkspace") });
+  await waitFor(() => expect(submit.disabled).toBe(false));
+  fireEvent.click(submit);
+  await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith(paths.onboarding()));
+  expect(removeMember).toHaveBeenCalledWith(me.user.id, { workspaceId: workspace.id });
+});
+
 test("auth guard redirects to /login with next when me returns 401", async () => {
   const { navigation } = setup(<AuthGuard>content</AuthGuard>, {
     api: { getMe: vi.fn().mockRejectedValue(new ApiError("private", { status: 401, code: "unauthorized" })) },
@@ -96,6 +118,35 @@ test("workspace guard sets and clears the current workspace", async () => {
   expect(store.getState().slug).toBe(workspace.slug);
   unmount();
   expect(getCurrentWorkspaceId()).toBeNull();
+});
+
+test.each([true, false])("an open tab leaves a departed workspace (has next workspace: %s)", async hasNext => {
+  const next = { ...workspace, id: "next", slug: "next" };
+  const { client, navigation } = setup(<AuthGuard><WorkspaceGuard slug={workspace.slug}>content</WorkspaceGuard></AuthGuard>, {
+    cachedMe: me, navigation: { pathname: paths.issues(workspace.slug) },
+  });
+  await screen.findByText("content");
+  act(() => { client.setQueryData(["me"], { ...me, workspaces: hasNext ? [next] : [] }); });
+  await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith(hasNext ? "/next" : "/onboarding"));
+  expect(screen.queryByText("content")).toBeNull();
+});
+
+test("a forbidden workspace query rechecks membership before redirecting", async () => {
+  const getMe = vi.fn().mockResolvedValue(me);
+  const { client, navigation } = setup(<AuthGuard><WorkspaceGuard slug={workspace.slug}>content</WorkspaceGuard></AuthGuard>, {
+    cachedMe: me, api: { getMe }, navigation: { pathname: paths.issues(workspace.slug) },
+  });
+  await screen.findByText("content");
+  const forbiddenRead = () => client.fetchQuery({
+    queryKey: ["ws", workspace.id, "members"],
+    queryFn: () => Promise.reject(new ApiError("forbidden", { status: 403, code: "forbidden" })), retry: false,
+  });
+  await act(async () => { await expect(forbiddenRead()).rejects.toMatchObject({ status: 403 }); });
+  await waitFor(() => expect(getMe).toHaveBeenCalled());
+  expect(navigation.replace).not.toHaveBeenCalled();
+  getMe.mockResolvedValue({ ...me, workspaces: [] });
+  await act(async () => { await expect(forbiddenRead()).rejects.toMatchObject({ status: 403 }); });
+  await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/onboarding"));
 });
 
 test("workspace guard shows not-found for an unknown slug", async () => {
@@ -213,7 +264,7 @@ test("issues is active across task, inbox, review, and view routes and combines 
       navigation: { pathname },
       api: {
         listPins: vi.fn().mockResolvedValue({ pins: [] }),
-        listInbox: vi.fn().mockResolvedValue({ items: [], unreadCount: 4 }),
+        getInboxCount: vi.fn().mockResolvedValue({ unreadCount: 4, nextSnoozeWakeAt: null }),
         listMyReviews: vi.fn().mockResolvedValue({
           reviews: [{ id: "rev-1", issueId: "iss-1", identifier: "ACM-1", title: "Need check", round: 1 }],
         }),

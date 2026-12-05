@@ -17,6 +17,7 @@ import {
   IssuePage,
   IssuesPage,
   LoginPage,
+  MemberDetailPage,
   MyIssuesPage,
   MyReviewsPage,
   OnboardingPage,
@@ -37,7 +38,7 @@ import {
   WorkspaceGuard,
 } from "@baton/views";
 import { useEffect, type ReactNode } from "react";
-import { DesktopRealtime } from "./realtime";
+import { DesktopPersonalRealtime, DesktopRealtime } from "./realtime";
 import { decodeSegment, workspaceRouteOf } from "./routes";
 
 function WorkspaceHomeRedirect({ slug }: { slug: string }) {
@@ -94,6 +95,8 @@ function renderWorkspaceRoute(slug: string, rest: readonly string[], search: str
       return <SkillDetailPage id={route.id} />;
     case "runtimes":
       return <RuntimesPage />;
+    case "member":
+      return <MemberDetailPage userId={route.id} />;
     case "members":
       return <TeamMembersPage />;
     case "usage":
@@ -143,13 +146,13 @@ export function DesktopRouter() {
   if (normalized === "/onboarding") {
     return (
       <AuthGuard>
-        <OnboardingPage />
+        <DesktopPersonalRealtime><OnboardingPage /></DesktopPersonalRealtime>
       </AuthGuard>
     );
   }
 
   const segments = normalized.slice(1).split("/");
-  if (segments[0] === "invite" && segments[1] && segments.length === 2) {
+  if (segments.length === 2 && segments[1] && (segments[0] === "invite" || (segments[0] === "invites" && segments[1].startsWith("bati_")))) {
     return <InviteAcceptPage token={decodeSegment(segments[1])} />;
   }
   const rawSlug = segments[0];

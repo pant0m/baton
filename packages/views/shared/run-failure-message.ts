@@ -2,6 +2,8 @@ import { t } from "../i18n";
 
 export function runFailureMessage(message: string) {
   switch (message) {
+    case "runtime_owner_removed": return t("runRuntimeOwnerRemoved");
+    case "agent_archived": return t("recipientAgentArchived");
     case "trigger_member_removed": return t("runTriggerMemberRemoved");
     case "Issue was closed before the run started": return t("runCancelledIssueClosed");
     case "Issue was reassigned before the run started": return t("runCancelledIssueReassigned");

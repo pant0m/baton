@@ -6,7 +6,6 @@ import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { useAuth } from "../platform/auth-context";
 import { runtimeStatusLabel } from "../shared/runtime-display";
 import { AgentExecutionFields, AgentIdentityFields, agentInput, useAgentFields } from "./agent-fields";
 import { useSaveScope } from "./agent-save";
@@ -18,7 +17,6 @@ export function AgentForm({ agent, runtimes, onClose }: {
   onClose: () => void;
 }) {
   const api = useApi();
-  const { me } = useAuth();
   const { id: workspaceId } = useWorkspace();
   const client = useQueryClient();
   const { values, change, nextId } = useAgentFields({ agent, runtimes });
@@ -47,6 +45,7 @@ export function AgentForm({ agent, runtimes, onClose }: {
       const saved = await api.updateAgent(agent.id, {
         name: input.name === agent.name ? undefined : input.name,
         visibility: input.visibility === agent.visibility ? undefined : input.visibility,
+        sharedUserIds: JSON.stringify(input.sharedUserIds) === JSON.stringify(agent.sharedUserIds) ? undefined : input.sharedUserIds,
         toolDetailsVisibility: values.toolDetailsVisibility === agent.toolDetailsVisibility || values.toolDetailsVisibility === "unknown"
           ? undefined : values.toolDetailsVisibility,
         avatar: values.avatar === agent.avatar ? undefined : values.avatar,
@@ -79,7 +78,7 @@ export function AgentForm({ agent, runtimes, onClose }: {
         <DialogBody>
           <fieldset disabled={pending} className="grid min-w-0 gap-4">
             <AgentIdentityFields values={values} change={change} agentId={agent.id} isChiefOfStaff={agent.isChiefOfStaff}
-              visibilityLocked={agent.createdBy !== me.user.id} />
+              creatorId={agent.createdBy} />
             <Field label={t("agentRuntime")}>
               {control => <Select {...control} value={values.runtimeId} onChange={event => change({ runtimeId: event.target.value })}>
                 <option value="">{t("agentNoRuntime")}</option>

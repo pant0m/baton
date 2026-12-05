@@ -26,13 +26,14 @@ export function actorLabel(
 export function assigneeActivityText({ actor, from, to, reason }: {
   actor: string;
   from: string;
-  to: string;
+  to: string | null;
   reason?: string;
 }) {
   if (reason === "squad_archived") {
-    return t("issueActivityAssigneeSquadArchived", { actor, from, to });
+    return to === null ? t("issueActivityAssigneeSquadArchivedUnassigned", { actor, from })
+      : t("issueActivityAssigneeSquadArchived", { actor, from, to });
   }
-  return t("issueActivityAssignee", { actor, from, to });
+  return t("issueActivityAssignee", { actor, from, to: to ?? t("issueUnassigned") });
 }
 
 export function issueCreationText(

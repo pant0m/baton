@@ -308,7 +308,7 @@ func (s *DaemonRPCService) GenerateAgent(ctx context.Context, wsID, runtimeID uu
 	}
 	out.SuggestedSkillIDs = ids
 	out.Model = s.resolveDraftModel(ctx, wsID, runtimeID, out.Model, current.Model, models)
-	if out.Visibility != AgentVisibilityWorkspace && out.Visibility != AgentVisibilityPrivate {
+	if out.Visibility != AgentVisibilityWorkspace && out.Visibility != AgentVisibilityMembers && out.Visibility != AgentVisibilityPrivate {
 		out.Visibility = current.Visibility
 	}
 	out.ConversationStarters = resolveDraftStarters(out.ConversationStarters, current.ConversationStarters)
@@ -415,8 +415,8 @@ func validateCurrentDraft(draft *protocol.AgentDraft) error {
 	if err := validateAgentInput(&in); err != nil {
 		return currentDraftError(err)
 	}
-	if draft.Visibility != "" && draft.Visibility != AgentVisibilityWorkspace && draft.Visibility != AgentVisibilityPrivate {
-		return ErrValidation{Field: "current_draft.visibility", Message: "visibility must be workspace or private"}
+	if draft.Visibility != "" && draft.Visibility != AgentVisibilityWorkspace && draft.Visibility != AgentVisibilityMembers && draft.Visibility != AgentVisibilityPrivate {
+		return ErrValidation{Field: "current_draft.visibility", Message: "visibility must be workspace, members, or private"}
 	}
 	if len(draft.ConversationStarters) > maxDraftConversationStarters {
 		return ErrValidation{Field: "current_draft.conversation_starters", Message: fmt.Sprintf("at most %d conversation starters are allowed", maxDraftConversationStarters)}

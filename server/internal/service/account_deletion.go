@@ -196,11 +196,9 @@ type DeleteAccountInput struct {
 // accountDeletion is what the deletion transaction changed, for the events
 // that follow its commit.
 type accountDeletion struct {
-	userID           uuid.UUID
-	deleted          []uuid.UUID
-	departures       []memberDeparture
-	sharedViews      []db.DeleteIssueViewsForDepartingUserRow
-	pausedAutopilots []db.PauseAutopilotsForDepartingUserRow
+	userID     uuid.UUID
+	deleted    []uuid.UUID
+	departures []memberDeparture
 }
 
 // DeleteAccount verifies the deletion code and, in one transaction, deletes the
@@ -238,6 +236,9 @@ func (s *AccountService) DeleteAccount(ctx context.Context, userID uuid.UUID, in
 		if err != nil {
 			return fmt.Errorf("lock account memberships: %w", err)
 		}
+		if err := deleteDepartingAgentShares(ctx, q, userID, held); err != nil {
+			return err
+		}
 		locked, err := q.LockAccountDeletionWorkspaces(ctx, sortedUniqueIDs(held))
 		if err != nil {
 			return fmt.Errorf("lock account workspaces: %w", err)
@@ -264,10 +265,7 @@ func (s *AccountService) DeleteAccount(ctx context.Context, userID uuid.UUID, in
 			}
 		}
 		if leave := accountDeletionWorkspaceIDs(plan.WorkspacesToLeave); len(leave) > 0 {
-			if err := s.clearPersonalWorkspaceState(ctx, q, &out, leave, now); err != nil {
-				return err
-			}
-			if out.departures, err = departWorkspacesTx(ctx, q, userID, leave, now); err != nil {
+			if out.departures, err = departWorkspacesTx(ctx, q, userID, leave, now, true); err != nil {
 				return fmt.Errorf("leave workspaces: %w", err)
 			}
 		}
@@ -306,32 +304,6 @@ func (s *AccountService) redeemAccountDeletionCode(ctx context.Context, q *db.Qu
 		return false, fmt.Errorf("count account deletion code attempt: %w", err)
 	}
 	return false, nil
-}
-
-// clearPersonalWorkspaceState removes what only the departing account used in
-// the workspaces it leaves, and pauses the autopilots it created there.
-func (s *AccountService) clearPersonalWorkspaceState(ctx context.Context, q *db.Queries, out *accountDeletion, leave []uuid.UUID, now time.Time) error {
-	userID := out.userID
-	if err := q.DeletePinsForDepartingUser(ctx, db.DeletePinsForDepartingUserParams{WorkspaceIds: leave, UserID: userID}); err != nil {
-		return fmt.Errorf("delete departing account pins: %w", err)
-	}
-	views, err := q.DeleteIssueViewsForDepartingUser(ctx, db.DeleteIssueViewsForDepartingUserParams{WorkspaceIds: leave, OwnerID: userID})
-	if err != nil {
-		return fmt.Errorf("delete departing account saved views: %w", err)
-	}
-	out.sharedViews = slices.DeleteFunc(views, func(view db.DeleteIssueViewsForDepartingUserRow) bool { return !view.Shared })
-	if err := q.DeletePrivateQuickActionsForDepartingUser(ctx, db.DeletePrivateQuickActionsForDepartingUserParams{
-		WorkspaceIds: leave, CreatedBy: userID,
-	}); err != nil {
-		return fmt.Errorf("delete departing account private quick actions: %w", err)
-	}
-	out.pausedAutopilots, err = q.PauseAutopilotsForDepartingUser(ctx, db.PauseAutopilotsForDepartingUserParams{
-		WorkspaceIds: leave, CreatedBy: userID, UpdatedAt: now,
-	})
-	if err != nil {
-		return fmt.Errorf("pause departing account autopilots: %w", err)
-	}
-	return nil
 }
 
 // tombstoneAccount keeps the account row as the author of what it wrote, frees
@@ -376,10 +348,5 @@ func (s *WorkspaceService) afterAccountDeletion(ctx context.Context, out account
 		s.publish(departure.workspaceID, actor, EventMemberChanged, out.userID)
 		s.publishDeparture(ctx, actor, departure)
 	}
-	for _, view := range out.sharedViews {
-		s.publish(view.WorkspaceID, actor, EventIssueViewChanged, view.ID)
-	}
-	for _, autopilot := range out.pausedAutopilots {
-		s.publish(autopilot.WorkspaceID, actor, EventAutopilotChanged, autopilot.ID)
-	}
+
 }

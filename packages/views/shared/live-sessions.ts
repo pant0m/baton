@@ -65,6 +65,13 @@ export function isVisitor(value: unknown): value is LiveVisitor {
   );
 }
 
+function liveVisitors(states: Iterable<Record<string, unknown>>): LiveVisitor[] {
+  const visitors = new Map<string, LiveVisitor>();
+  for (const state of states)
+    if (isVisitor(state.user)) visitors.set(state.user.id, state.user);
+  return [...visitors.values()];
+}
+
 function ticketIdentity(ticket: string): LiveVisitor | undefined {
   try {
     const payload = ticket
@@ -141,7 +148,7 @@ function releaseSocket(url: string) {
 export class LiveSession {
   readonly document = new Doc();
   readonly provider: SessionProvider;
-  handlers: LiveHandlers = {};
+  private handlers: LiveHandlers = {};
   bound = false;
   ended = false;
   identity?: LiveVisitor;
@@ -197,12 +204,8 @@ export class LiveSession {
           this.handlers.onAuthenticationFailed(reason);
         else this.destroy();
       },
-      onAwarenessChange: ({ states }: { states: Record<string, unknown>[] }) => {
-        const visitors = new Map<string, LiveVisitor>();
-        for (const state of states)
-          if (isVisitor(state.user)) visitors.set(state.user.id, state.user);
-        this.handlers.onAwarenessChange?.([...visitors.values()]);
-      },
+      onAwarenessChange: ({ states }: { states: Record<string, unknown>[] }) =>
+        this.handlers.onAwarenessChange?.(liveVisitors(states)),
     };
     this.provider = shared
       ? new SessionProvider({
@@ -215,6 +218,12 @@ export class LiveSession {
 
   get key() {
     return this.url + "\n" + liveKey(this.scope);
+  }
+
+  setHandlers(handlers: LiveHandlers) {
+    this.handlers = handlers;
+    // A stationary peer may already be present before the view attaches.
+    handlers.onAwarenessChange?.(liveVisitors(this.provider.awareness?.getStates().values() ?? []));
   }
 
   /** Publishes our identity to the other people in the session. */
@@ -321,7 +330,7 @@ export function openLiveSession(options: {
 
 /** Leaves a session; a healthy one stays connected for a while. */
 export function releaseLiveSession(session: LiveSession, keepWarm: boolean) {
-  session.handlers = {};
+  session.setHandlers({});
   session.bound = false;
   session.provider.composing = () => false;
   if (

@@ -42,7 +42,7 @@ test("AppShell renders Dashboard primary nav link, G+O chord, and KeyboardShortc
       navigation: { pathname: paths.issues(workspace.slug) },
       api: {
         listPins: vi.fn().mockResolvedValue({ pins: [] }),
-        listInbox: vi.fn().mockResolvedValue({ items: [], unreadCount: 0 }),
+        getInboxCount: vi.fn().mockResolvedValue({ unreadCount: 0, nextSnoozeWakeAt: null }),
         listMyReviews: vi.fn().mockResolvedValue({ reviews: [] }),
       },
     },

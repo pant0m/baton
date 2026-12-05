@@ -184,6 +184,36 @@ func (q *Queries) ListQuickActions(ctx context.Context, arg ListQuickActionsPara
 	return items, nil
 }
 
+const lockQuickAction = `-- name: LockQuickAction :one
+SELECT id, workspace_id, name, description, prompt, target_agent_id, target_squad_id, target_status_key, use_count, created_by, created_at, updated_at, visibility FROM quick_actions WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+`
+
+type LockQuickActionParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) LockQuickAction(ctx context.Context, arg LockQuickActionParams) (QuickAction, error) {
+	row := q.db.QueryRow(ctx, lockQuickAction, arg.WorkspaceID, arg.ID)
+	var i QuickAction
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Name,
+		&i.Description,
+		&i.Prompt,
+		&i.TargetAgentID,
+		&i.TargetSquadID,
+		&i.TargetStatusKey,
+		&i.UseCount,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Visibility,
+	)
+	return i, err
+}
+
 const updateQuickAction = `-- name: UpdateQuickAction :one
 UPDATE quick_actions
 SET name = $1, description = $2, prompt = $3,

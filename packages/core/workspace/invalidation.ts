@@ -1,5 +1,6 @@
-import type { QueryClient, QueryFilters, QueryKey } from "@tanstack/react-query";
+import { matchQuery, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 import type { Agent } from "../agents/schema";
+import { ApiError } from "../api/errors";
 import type { Me } from "../api/schema";
 import { authKeys } from "../auth/queries";
 import type { CommentList } from "../comments/schema";
@@ -8,7 +9,7 @@ import type { SavedIssueView, SavedIssueViewList } from "../issue-views/schema";
 import type { IssueDetail } from "../issues/schema";
 import { notificationKeys } from "../notifications/queries";
 import { tokenKeys } from "./tokens";
-import { workKeys, workPrefixes } from "./work-keys";
+import { workKeys, workPrefixes, workspaceKey } from "./work-keys";
 
 /**
  * Cache rules for writes that views perform outside a `@baton/core` mutation hook (for example, to keep write-only
@@ -31,6 +32,40 @@ export function refreshExactQuery(client: QueryClient, queryKey: QueryKey): Prom
 
 export function setCachedMe(client: QueryClient, me: Me): void {
   client.setQueryData(authKeys.me, me);
+}
+
+export function clearWorkspaceCache(client: QueryClient, wsId: string): void {
+  client.removeQueries({ queryKey: workspaceKey(wsId) });
+}
+
+export async function forgetWorkspaceMembership(client: QueryClient, wsId: string): Promise<void> {
+  await client.cancelQueries({ queryKey: authKeys.me, exact: true });
+  client.setQueryData<Me>(authKeys.me, me => me && {
+    ...me, workspaces: me.workspaces.filter(ws => ws.id !== wsId),
+  });
+  clearWorkspaceCache(client, wsId);
+  void client.invalidateQueries({ queryKey: authKeys.me, exact: true });
+}
+
+export function watchWorkspaceAccess(client: QueryClient, wsId: string): () => void {
+  // Resource permissions also return 403. Only a fresh session can establish that membership ended.
+  const recheck = (error: unknown) => {
+    if (error instanceof ApiError && error.status === 403) {
+      void client.invalidateQueries({ queryKey: authKeys.me, exact: true }, { cancelRefetch: false });
+    }
+  };
+  const stopQueries = client.getQueryCache().subscribe(event => {
+    if (event.type === "updated" && event.action.type === "error" && matchQuery({ queryKey: workspaceKey(wsId) }, event.query)) {
+      recheck(event.action.error);
+    }
+  });
+  const stopMutations = client.getMutationCache().subscribe(event => {
+    if (event.type === "updated" && event.action.type === "error") recheck(event.action.error);
+  });
+  return () => {
+    stopQueries();
+    stopMutations();
+  };
 }
 
 export function invalidateAccessTokens(client: QueryClient): Promise<void> {

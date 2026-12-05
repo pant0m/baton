@@ -72,7 +72,6 @@ import { isLocalSkillMatchingCli, LocalSkillSourceBadge } from "../skills/local-
 import {
   AgentToolDetailsVisibilityField, AgentVisibilityField, agentInput, useAgentFields, type AgentFieldValues, type ChangeAgentFields,
 } from "./agent-fields";
-import { useAuth } from "../platform/auth-context";
 import { AgentModelField } from "./agent-model-field";
 import { AgentPromptHistoryDialog } from "./agent-prompt-history";
 import { useSaveScope } from "./agent-save";
@@ -285,12 +284,14 @@ export function AgentSettingsDialog({
   runtimes,
   initialTab = "general",
   canManage,
+  canEditGeneral = canManage,
   onClose,
 }: {
   agent: Agent;
   runtimes: readonly Runtime[];
   initialTab?: AgentSettingsTab;
   canManage: boolean;
+  canEditGeneral?: boolean;
   onClose: () => void;
 }) {
   const api = useApi();
@@ -300,6 +301,7 @@ export function AgentSettingsDialog({
   const liveRuntimes = runtimesQuery.data?.runtimes ?? runtimes;
   const updateAgent = useUpdateAgentMutation(api, workspace.id);
   const [activeTab, setActiveTab] = useState<AgentSettingsTab>(initialTab);
+  const canEditTab = activeTab === "general" ? canEditGeneral : canManage;
   const { values, change, nextId } = useAgentFields({ agent, runtimes: liveRuntimes });
   const [savedBaseline, setSavedBaseline] = useState(agent);
   const failoverCounter = useRef(0);
@@ -321,6 +323,7 @@ export function AgentSettingsDialog({
 
   const dirtyGeneral = values.name !== savedBaseline.name
     || values.visibility !== savedBaseline.visibility
+    || (values.visibility === "members" && JSON.stringify(values.sharedUserIds) !== JSON.stringify(savedBaseline.sharedUserIds ?? []))
     || values.toolDetailsVisibility !== savedBaseline.toolDetailsVisibility
     || values.avatar !== savedBaseline.avatar
     || values.description !== savedBaseline.description
@@ -350,7 +353,7 @@ export function AgentSettingsDialog({
     ...(dirtyEnv ? (["env"] as const) : []),
     ...(dirtyArgs ? (["args"] as const) : []),
   ]);
-  const hasUnsavedChanges = canManage && dirtyTabSet.size > 0;
+  const hasUnsavedChanges = canEditGeneral && dirtyTabSet.size > 0;
   const firstDirtyTab: AgentSettingsTab = dirtyGeneral
     ? "general"
     : dirtyGuardrails
@@ -389,7 +392,7 @@ export function AgentSettingsDialog({
   async function saveAgentConfig(event: FormEvent) {
     event.preventDefault();
     const scope = current();
-    if (!canManage || pending || !isCurrent(scope)) return;
+    if (!canEditTab || pending || !isCurrent(scope)) return;
     const result = agentInput(values);
     if ("error" in result) {
       setSaveError(result.error);
@@ -408,6 +411,7 @@ export function AgentSettingsDialog({
       const saved = await api.updateAgent(agent.id, {
         name: input.name === agent.name ? undefined : input.name,
         visibility: input.visibility === agent.visibility ? undefined : input.visibility,
+        sharedUserIds: JSON.stringify(input.sharedUserIds) === JSON.stringify(agent.sharedUserIds) ? undefined : input.sharedUserIds,
         toolDetailsVisibility: values.toolDetailsVisibility === agent.toolDetailsVisibility || values.toolDetailsVisibility === "unknown"
           ? undefined : values.toolDetailsVisibility,
         avatar: values.avatar === agent.avatar ? undefined : values.avatar,
@@ -429,6 +433,7 @@ export function AgentSettingsDialog({
       change({
         name: saved.name,
         visibility: saved.visibility,
+        sharedUserIds: saved.sharedUserIds ?? [],
         toolDetailsVisibility: saved.toolDetailsVisibility,
         avatar: saved.avatar,
         description: saved.description,
@@ -502,7 +507,7 @@ export function AgentSettingsDialog({
                 {SETTINGS_TABS.filter(tab => tab.group === group.key).map(tab => {
                   const TabIcon = tab.icon;
                   const active = tab.key === activeTab;
-                  const dirty = canManage && dirtyTabSet.has(tab.key);
+                  const dirty = (tab.key === "general" ? canEditGeneral : canManage) && dirtyTabSet.has(tab.key);
                   return (
                     <li key={tab.key}>
                       <button
@@ -596,7 +601,7 @@ export function AgentSettingsDialog({
 
           {isFormTab && (
             <form className="grid max-w-2xl gap-5" onSubmit={event => { void saveAgentConfig(event); }}>
-              <fieldset disabled={pending || !canManage} className="grid min-w-0 gap-4">
+              <fieldset disabled={pending || !canEditTab} className="grid min-w-0 gap-4">
                 {activeTab === "general" && (
                   <GeneralSettingsSection
                     agent={agent}
@@ -624,7 +629,7 @@ export function AgentSettingsDialog({
                 )}
               </fieldset>
               {saveError && <Callout tone="warning" role="alert">{saveError}</Callout>}
-              {canManage && (
+              {canEditTab && (
                 <div className="flex flex-wrap items-center gap-3 border-t border-divider pt-4">
                   <Button type="submit" loading={pending}>{t("save")}</Button>
                   {savedNotice && (
@@ -701,7 +706,6 @@ function GeneralSettingsSection({
   onOpenPromptHistory: () => void;
 }) {
   const selectedRuntime = findById(runtimes, values.runtimeId);
-  const { me } = useAuth();
 
   return (
     <>
@@ -723,7 +727,7 @@ function GeneralSettingsSection({
           />
         )}
       </Field>
-      <AgentVisibilityField value={values.visibility} change={change} disabled={agent.isChiefOfStaff || agent.createdBy !== me.user.id} />
+      <AgentVisibilityField value={values.visibility} selected={values.sharedUserIds} creatorId={agent.createdBy} change={change} disabled={agent.isChiefOfStaff} />
       <AgentToolDetailsVisibilityField value={values.toolDetailsVisibility} change={change} />
       <Field label={t("agentDescription")}>
         {control => (

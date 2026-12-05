@@ -215,7 +215,8 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 					"model":                 map[string]any{"type": "string"},
 					"thinking_level":        map[string]any{"type": "string"},
 					"max_concurrency":       map[string]any{"type": "integer", "minimum": 1},
-					"visibility":            map[string]any{"type": "string", "enum": []string{"workspace", "private"}},
+					"visibility":            map[string]any{"type": "string", "enum": []string{"workspace", "members", "private"}},
+					"shared_user_ids":       map[string]any{"type": "array", "items": map[string]any{"type": "string", "format": "uuid"}},
 					"conversation_starters": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"label", "prompt"}, "properties": map[string]any{"label": map[string]any{"type": "string"}, "prompt": map[string]any{"type": "string"}}, "additionalProperties": false}},
 					"workspace":             wsProp,
 				},
@@ -1014,7 +1015,8 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 					"model":           map[string]any{"type": "string"},
 					"thinking_level":  map[string]any{"type": "string"},
 					"max_concurrency": map[string]any{"type": "integer", "minimum": 1},
-					"visibility":      map[string]any{"type": "string", "enum": []string{"workspace", "private"}},
+					"visibility":      map[string]any{"type": "string", "enum": []string{"workspace", "members", "private"}},
+					"shared_user_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string", "format": "uuid"}},
 					"copy_skills":     map[string]any{"type": "boolean", "description": "Defaults to true."},
 					"workspace":       wsProp,
 				},
@@ -2200,11 +2202,12 @@ func (s *mcpStdioServer) callCopyAgent(ctx context.Context, raw json.RawMessage)
 		Instructions   *string `json:"instructions"`
 		RuntimeID      *string `json:"runtime_id"`
 		Model          *string `json:"model"`
-		ThinkingLevel  *string `json:"thinking_level"`
-		MaxConcurrency *int    `json:"max_concurrency"`
-		Visibility     *string `json:"visibility"`
-		CopySkills     *bool   `json:"copy_skills"`
-		Workspace      string  `json:"workspace"`
+		ThinkingLevel  *string   `json:"thinking_level"`
+		MaxConcurrency *int      `json:"max_concurrency"`
+		Visibility     *string   `json:"visibility"`
+		SharedUserIDs  *[]string `json:"shared_user_ids"`
+		CopySkills     *bool     `json:"copy_skills"`
+		Workspace      string    `json:"workspace"`
 	}
 	if err := decodeToolArgs(raw, &args); err != nil {
 		return toolErrorResult(err)
@@ -2213,9 +2216,12 @@ func (s *mcpStdioServer) callCopyAgent(ctx context.Context, raw json.RawMessage)
 		return toolErrorResult(usageError("source_agent_id and name are required"))
 	}
 	overrides := map[string]any{"name": args.Name}
+	if args.SharedUserIDs != nil {
+		overrides["shared_user_ids"] = *args.SharedUserIDs
+	}
 	if args.Visibility != nil {
 		if err := validateAgentVisibilityFlag(*args.Visibility); err != nil {
-			return toolErrorResult(usageError("visibility must be workspace or private"))
+			return toolErrorResult(usageError("visibility must be workspace, members, or private"))
 		}
 		overrides["visibility"] = *args.Visibility
 	}

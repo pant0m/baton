@@ -684,6 +684,29 @@ test("date segments stay local until blur and Escape restores the stored date", 
   expect(writes).toHaveLength(1);
 });
 
+test("the timeline resolves squad reassignments and names the lead of an archived squad", async () => {
+  const squad = (id: string) => ({ type: "squad", id });
+  const activity = (id: string, details: object) => ({
+    id, issue_id: parent.id, actor, action: "assignee_changed", details, created_at: date,
+  });
+  mount({ respond: ({ path }) => {
+    if (path === "/api/squads") return Response.json({ squads: ["Primary", "Relief"].map(name => ({
+      id: name.toLowerCase(), workspace_id: workspace.id, name, mode: "leader_dispatch",
+      leader_agent_id: activeAgent.id, created_by: aliceId, created_at: date, updated_at: date,
+    })) });
+    if (path === endpoint + "/activities") return Response.json({ activities: [
+      activity(fileId, { from: squad("primary"), to: squad("relief") }),
+      activity(newFileId, { from: squad("archived"), to: { type: "agent", id: "former-lead" },
+        from_name: "Dispatch", to_name: "Runner", reason: "squad_archived" }),
+      activity(aliceId, { from: squad("retired"), to: null, from_name: "Triage", reason: "squad_archived" }),
+    ] });
+  } });
+  const timeline = within(await screen.findByRole("region", { name: t("issueActivityHeading") }));
+  expect(await timeline.findByText(t("issueActivityAssignee", { actor: aliceName, from: "Primary", to: "Relief" }))).toBeTruthy();
+  expect(timeline.getByText(/Dispatch.*原队长.*Runner/u)).toBeTruthy();
+  expect(timeline.getByText(/归档.*Triage.*未指派/u)).toBeTruthy();
+});
+
 test.each([
   { role: "member", creator: { type: "member", id: "different" }, allowed: false },
   { role: "member", creator: { type: "agent", id: me.user.id }, allowed: false },

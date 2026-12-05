@@ -3,9 +3,7 @@
 import {
   canAdministerWorkspace,
   membersQueryOptions,
-  paths,
   useCreateWorkspaceInviteMutation,
-  useRemoveMemberMutation,
   useRevokeWorkspaceInviteMutation,
   useUpdateMemberRoleMutation,
   workspaceInvitesQueryOptions,
@@ -38,58 +36,23 @@ import { useState, type FormEvent } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
-import { useNavigation } from "../platform/navigation";
+import { MemberDepartureDialog } from "../shared/member-departure-dialog";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorDescriber, validationField } from "../shared/error-message";
+import { PendingInvitesTable } from "../shared/pending-invites-table";
 import { LoadFeedback } from "../shared/load-feedback";
 import { GuestInviteProjectsField, GuestProjectsCell } from "../shared/guest-access";
 import { RoleBadge, roleLabel, SettingsCard } from "./settings-controls";
 
 const memberErrorMessage = errorDescriber({
   last_owner: "errorLastOwner",
+  already_member: "inviteAlreadyMemberError",
+  invite_already_pending: "inviteAlreadyPendingError",
 });
-
-interface Phase5InviteFields {
-  maxUses?: number | null;
-  useCount?: number;
-  max_uses?: number | null;
-  use_count?: number;
-}
-
-interface Phase5CreateWorkspaceInviteInput {
-  email?: string;
-  role: Exclude<WorkspaceRole, "owner">;
-  expiresInDays?: number;
-  maxUses?: number;
-  projectIds?: readonly string[];
-}
-
-function getInviteMaxUses(invite: WorkspaceInvite): number | null {
-  const ext = invite as WorkspaceInvite & Phase5InviteFields;
-  const raw = ext.maxUses !== undefined ? ext.maxUses : ext.max_uses;
-  return raw == null || raw <= 0 ? null : raw;
-}
-
-function getInviteUseCount(invite: WorkspaceInvite): number {
-  const ext = invite as WorkspaceInvite & Phase5InviteFields;
-  return ext.useCount ?? ext.use_count ?? 0;
-}
-
-function isPendingInvite(invite: WorkspaceInvite): boolean {
-  const maxUses = getInviteMaxUses(invite);
-  const useCount = getInviteUseCount(invite);
-  return (
-    invite.revokedAt === null
-    && Date.parse(invite.expiresAt) > Date.now()
-    && invite.acceptedAt === null
-    && (maxUses == null || useCount < maxUses)
-  );
-}
 
 export function MembersSettingsPage() {
   const api = useApi();
   const { me } = useAuth();
-  const { replace } = useNavigation();
   const workspace = useWorkspace();
   const canManage = canAdministerWorkspace(workspace.role);
   const isOwner = workspace.role === "owner";
@@ -101,7 +64,6 @@ export function MembersSettingsPage() {
   });
 
   const updateRole = useUpdateMemberRoleMutation(api, workspace.id);
-  const removeMember = useRemoveMemberMutation(api, workspace.id);
   const revokeInvite = useRevokeWorkspaceInviteMutation(api, workspace.id);
 
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -112,7 +74,6 @@ export function MembersSettingsPage() {
 
   const members = membersQuery.data?.members ?? [];
   const ownerCount = members.filter(member => member.role === "owner").length;
-  const pendingInvites = (invitesQuery.data?.invites ?? []).filter(isPendingInvite);
 
   function canChangeRole(target: Member): boolean {
     if (!canManage) return false;
@@ -237,10 +198,7 @@ export function MembersSettingsPage() {
                             size="sm"
                             aria-label={isSelf ? t("memberLeaveWorkspace") : t("memberRemoveNamed", { name: member.name })}
                             className="text-danger-ink! hover:bg-danger-surface!"
-                            onClick={() => {
-                              removeMember.reset();
-                              setRemoving(member);
-                            }}
+                            onClick={() => setRemoving(member)}
                           >
                             {t(isSelf ? "memberLeaveWorkspace" : "memberRemove")}
                           </Button>
@@ -257,71 +215,8 @@ export function MembersSettingsPage() {
 
       {canManage && (
         <SettingsCard title={t("membersPendingInvitesTitle")} description={t("membersPendingInvitesIntro")}>
-          {pendingInvites.length === 0 ? (
-            <p className="text-caption text-muted">{t("membersPendingInvitesEmpty")}</p>
-          ) : (
-            <DataTable>
-              <TableHead>
-                <TableHeaderCell>{t("inviteTargetLabel")}</TableHeaderCell>
-                <TableHeaderCell>{t("memberColumnRole")}</TableHeaderCell>
-                <TableHeaderCell>{t("inviteUsesColumn")}</TableHeaderCell>
-                <TableHeaderCell>{t("invitePrefix")}</TableHeaderCell>
-                <TableHeaderCell>{t("inviteExpiresAt")}</TableHeaderCell>
-                <TableHeaderCell>{t("memberColumnActions")}</TableHeaderCell>
-              </TableHead>
-              <TableBody>
-                {pendingInvites.map(invite => {
-                  const targetLabel = invite.email || t("inviteGenericLink");
-                  const fullUrl = createdUrls[invite.id];
-                  const maxUses = getInviteMaxUses(invite);
-                  const useCount = getInviteUseCount(invite);
-                  return (
-                    <TableRow key={invite.id}>
-                      <TableHeaderCell scope="row" className="wrap-anywhere">
-                        <span className="font-medium text-ink">{targetLabel}</span>
-                      </TableHeaderCell>
-                      <TableCell><RoleBadge role={invite.role} /></TableCell>
-                      <TableCell className="whitespace-nowrap text-caption tabular-nums text-muted">
-                        {`${useCount} / ${maxUses ?? "∞"}`}
-                      </TableCell>
-                      <TableCell>
-                        <code className="text-caption text-muted">{invite.tokenPrefix}</code>
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-caption tabular-nums text-muted">
-                        <time dateTime={invite.expiresAt}>{formatDateTimeShort(invite.expiresAt)}</time>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {fullUrl && (
-                            <CopyButton
-                              variant="secondary"
-                              size="sm"
-                              value={fullUrl}
-                              copyLabel={t("inviteCopyLink")}
-                              copiedLabel={t("inviteLinkCopied")}
-                              failedLabel={t("inviteLinkCopyFailed")}
-                            />
-                          )}
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            aria-label={t("inviteRevokeNamed", { target: targetLabel })}
-                            className="text-danger-ink! hover:bg-danger-surface!"
-                            onClick={() => {
-                              revokeInvite.reset();
-                              setRevoking(invite);
-                            }}
-                          >
-                            {t("inviteRevoke")}
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </DataTable>
-          )}
+          <PendingInvitesTable invites={invitesQuery.data?.invites ?? []} createdUrls={createdUrls}
+            onRevoke={invite => { revokeInvite.reset(); setRevoking(invite); }} />
         </SettingsCard>
       )}
 
@@ -335,36 +230,7 @@ export function MembersSettingsPage() {
         />
       )}
 
-      {removing && (() => {
-        const leavingSelf = removing.userId === me.user.id;
-        return (
-          <ConfirmDialog
-            title={t(leavingSelf ? "memberConfirmLeaveWorkspace" : "memberConfirmRemove")}
-            cancelLabel={t("cancel")}
-            pending={removeMember.isPending}
-            error={removeMember.isError ? memberErrorMessage(removeMember.error) : undefined}
-            onClose={() => {
-              removeMember.reset();
-              setRemoving(undefined);
-            }}
-            onConfirm={() => {
-              void removeMember.mutateAsync(removing.userId).then(() => {
-                setRemoving(undefined);
-                if (leavingSelf) {
-                  const nextWorkspace = me.workspaces.find(item => item.id !== workspace.id);
-                  replace(nextWorkspace ? paths.workspace(nextWorkspace.slug) : paths.onboarding());
-                }
-              }).catch(() => undefined);
-            }}
-          >
-            <p className="text-muted">
-              {leavingSelf
-                ? t("memberLeaveWorkspaceWarning", { workspace: workspace.name })
-                : t("memberRemoveWarning", { name: removing.name })}
-            </p>
-          </ConfirmDialog>
-        );
-      })()}
+      {removing && <MemberDepartureDialog member={removing} onClose={() => setRemoving(undefined)} />}
 
       {revoking && (
         <ConfirmDialog
@@ -416,11 +282,8 @@ function InviteMemberDialog({ workspaceId, onCreated, onClose }: {
     }
     const guestProjects = role === "guest" ? { projectIds } : {};
     try {
-      const submitInvite = createInvite.mutateAsync as (
-        input: Phase5CreateWorkspaceInviteInput,
-      ) => Promise<CreateWorkspaceInviteResponse>;
       const result = mode === "link"
-        ? await submitInvite({ role, maxUses, expiresInDays, ...guestProjects })
+        ? await createInvite.mutateAsync({ role, maxUses, expiresInDays, ...guestProjects })
         : await createInvite.mutateAsync({ email: email.trim() || undefined, role, ...guestProjects });
       setCreated(result);
       onCreated(result);

@@ -14,7 +14,7 @@ import { NavigationLink, useNavigation } from "../platform/navigation";
 import { RuntimeCLIBadge, RuntimeStatus, useRuntimes } from "../shared/runtime-display";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
-import { canManageAgents } from "../shared/agent-display";
+import { agentRuntimeStatus, canManageAgents } from "../shared/agent-display";
 import { useAgentWorkload } from "../shared/agent-workload";
 import { useAgentBuilderStorage } from "./agent-builder-storage";
 import { AgentGuardrailBadges } from "./agent-fields";
@@ -117,12 +117,8 @@ export function AgentsPage() {
             {agents.map(agent => {
               const boundRuntime = agent.runtimeId ? runtimeById.get(agent.runtimeId) : undefined;
               const workload = workloadByAgentId.get(agent.id);
-              const isBusy = Boolean(boundRuntime?.online && (workload?.running ?? 0) > 0);
-              const dotTone = agent.archivedAt
-                ? "offline"
-                : boundRuntime?.online
-                  ? (isBusy ? "busy" : "online")
-                  : "offline";
+              const runtimeStatus = agentRuntimeStatus(agent, boundRuntime, workload);
+              const dotTone = agent.archivedAt ? "offline" : runtimeStatus;
               const runCount = workload?.runCount ?? 0;
               const lastActiveAt = workload?.lastActiveAt ?? null;
 
@@ -132,10 +128,11 @@ export function AgentsPage() {
                     <div className="flex items-start gap-3">
                       <Avatar name={agent.name} kind="agent" size="sm" className="mt-0.5"
                         avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff}
-                        badge={<StatusDot tone={dotTone} pulse={dotTone === "busy"} />} />
+                        badge={dotTone && <StatusDot tone={dotTone} pulse={dotTone === "busy"} />} />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <NavigationLink variant="title" className="wrap-anywhere" href={paths.agent(workspace.slug, agent.id)}>{agent.name}</NavigationLink>
+                          {agent.visibility === "members" && <Badge tone="accent">{t("agentVisibilityMembers")}</Badge>}
                           {agent.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
                           <AgentGuardrailBadges agent={agent} />
                         </div>
@@ -147,9 +144,9 @@ export function AgentsPage() {
                     {!agent.runtimeId ? (
                       <span className="text-caption text-muted">{t("agentNoRuntime")}</span>
                     ) : runtimes === undefined ? (
-                      <code className="text-caption wrap-anywhere">{agent.runtimeId}</code>
-                    ) : !boundRuntime ? (
                       <span className="text-caption text-muted">{t("agentRuntimeUnavailable")}</span>
+                    ) : !boundRuntime ? (
+                      <span className="text-caption text-muted">{t("agentRuntimeNotShared")}</span>
                     ) : (
                       <div className="flex flex-wrap items-center gap-2">
                         <RuntimeCLIBadge cliKind={boundRuntime.cliKind} />
@@ -187,15 +184,15 @@ export function AgentsPage() {
                     {agent.maxConcurrency}
                   </TableCell>
                   <TableCell className="whitespace-nowrap">
-                    {runtimes === undefined ? (
+                    {runtimeStatus === undefined ? (
                       <span className="text-muted">—</span>
-                    ) : isBusy ? (
+                    ) : runtimeStatus === "busy" ? (
                       <Badge tone="info">
                         <StatusDot tone="busy" pulse />
                         {t("agentStatusOnlineRunning")}
                       </Badge>
                     ) : (
-                      <RuntimeStatus online={Boolean(boundRuntime?.online)} />
+                      <RuntimeStatus online={runtimeStatus === "online"} />
                     )}
                   </TableCell>
                 </TableRow>

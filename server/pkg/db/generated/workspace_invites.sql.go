@@ -19,7 +19,7 @@ INSERT INTO workspace_invites (
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, 0, $8, $9, $10::uuid[]
 )
-RETURNING id, workspace_id, email, role, token_hash, token_prefix, invited_by, expires_at, accepted_by, accepted_at, revoked_at, created_at, max_uses, use_count, project_ids
+RETURNING id, workspace_id, email, role, token_hash, token_prefix, invited_by, expires_at, accepted_by, accepted_at, revoked_at, created_at, max_uses, use_count, project_ids, declined_at
 `
 
 type CreateWorkspaceInviteParams struct {
@@ -65,8 +65,66 @@ func (q *Queries) CreateWorkspaceInvite(ctx context.Context, arg CreateWorkspace
 		&i.MaxUses,
 		&i.UseCount,
 		&i.ProjectIds,
+		&i.DeclinedAt,
 	)
 	return i, err
+}
+
+const declineWorkspaceInvite = `-- name: DeclineWorkspaceInvite :exec
+UPDATE workspace_invites SET declined_at = $1
+WHERE workspace_id = $2 AND id = $3
+`
+
+type DeclineWorkspaceInviteParams struct {
+	DeclinedAt  pgtype.Timestamptz `json:"declined_at"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	ID          uuid.UUID          `json:"id"`
+}
+
+func (q *Queries) DeclineWorkspaceInvite(ctx context.Context, arg DeclineWorkspaceInviteParams) error {
+	_, err := q.db.Exec(ctx, declineWorkspaceInvite, arg.DeclinedAt, arg.WorkspaceID, arg.ID)
+	return err
+}
+
+const getInviteRecipient = `-- name: GetInviteRecipient :one
+SELECT u.id, COALESCE(m.role, '') AS role
+FROM users u
+LEFT JOIN members m ON m.user_id = u.id AND m.workspace_id = $1
+WHERE lower(u.email) = lower($2::text)
+`
+
+type GetInviteRecipientParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Email       string    `json:"email"`
+}
+
+type GetInviteRecipientRow struct {
+	ID   uuid.UUID `json:"id"`
+	Role string    `json:"role"`
+}
+
+func (q *Queries) GetInviteRecipient(ctx context.Context, arg GetInviteRecipientParams) (GetInviteRecipientRow, error) {
+	row := q.db.QueryRow(ctx, getInviteRecipient, arg.WorkspaceID, arg.Email)
+	var i GetInviteRecipientRow
+	err := row.Scan(&i.ID, &i.Role)
+	return i, err
+}
+
+const getPersonalInviteWorkspaceID = `-- name: GetPersonalInviteWorkspaceID :one
+SELECT workspace_id FROM workspace_invites
+WHERE id = $1 AND email <> '' AND lower(email) = lower($2::text)
+`
+
+type GetPersonalInviteWorkspaceIDParams struct {
+	ID    uuid.UUID `json:"id"`
+	Email string    `json:"email"`
+}
+
+func (q *Queries) GetPersonalInviteWorkspaceID(ctx context.Context, arg GetPersonalInviteWorkspaceIDParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getPersonalInviteWorkspaceID, arg.ID, arg.Email)
+	var workspace_id uuid.UUID
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
 }
 
 const getWorkspaceInviteByTokenHash = `-- name: GetWorkspaceInviteByTokenHash :one
@@ -76,7 +134,7 @@ SELECT
     w.name AS workspace_name,
     w.slug AS workspace_slug,
     i.max_uses, i.use_count,
-    i.expires_at, i.accepted_by, i.accepted_at, i.revoked_at, i.created_at
+    i.expires_at, i.accepted_by, i.accepted_at, i.revoked_at, i.declined_at, i.created_at
 FROM workspace_invites i
 JOIN workspaces w ON w.id = i.workspace_id AND w.deleted_at IS NULL
 LEFT JOIN users u ON u.id = i.invited_by
@@ -99,6 +157,7 @@ type GetWorkspaceInviteByTokenHashRow struct {
 	AcceptedBy    pgtype.UUID        `json:"accepted_by"`
 	AcceptedAt    pgtype.Timestamptz `json:"accepted_at"`
 	RevokedAt     pgtype.Timestamptz `json:"revoked_at"`
+	DeclinedAt    pgtype.Timestamptz `json:"declined_at"`
 	CreatedAt     time.Time          `json:"created_at"`
 }
 
@@ -121,6 +180,7 @@ func (q *Queries) GetWorkspaceInviteByTokenHash(ctx context.Context, tokenHash s
 		&i.AcceptedBy,
 		&i.AcceptedAt,
 		&i.RevokedAt,
+		&i.DeclinedAt,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -133,6 +193,7 @@ SELECT EXISTS(
         AND email <> ''
         AND accepted_at IS NULL
         AND revoked_at IS NULL
+        AND declined_at IS NULL
         AND expires_at > $2
         AND (max_uses IS NULL OR use_count < max_uses)
 )::boolean
@@ -150,12 +211,79 @@ func (q *Queries) HasPendingWorkspaceInviteForEmail(ctx context.Context, arg Has
 	return column_1, err
 }
 
+const listPersonalInvites = `-- name: ListPersonalInvites :many
+SELECT i.id, i.workspace_id, w.name AS workspace_name, w.slug AS workspace_slug, i.email, i.role,
+       COALESCE(u.name, '') AS inviter_name, cardinality(i.project_ids)::int AS project_count,
+       i.expires_at, i.created_at
+FROM workspace_invites i
+JOIN workspaces w ON w.id = i.workspace_id AND w.deleted_at IS NULL
+LEFT JOIN users u ON u.id = i.invited_by
+WHERE i.email <> '' AND lower(i.email) = lower($1::text)
+  AND i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.declined_at IS NULL AND i.expires_at > $2
+  AND (i.max_uses IS NULL OR i.use_count < i.max_uses)
+  AND NOT EXISTS (
+      SELECT 1 FROM members m WHERE m.workspace_id = i.workspace_id AND m.user_id = $3
+      AND m.role IN ('owner', 'admin', 'member')
+  )
+ORDER BY i.created_at DESC, i.id DESC
+`
+
+type ListPersonalInvitesParams struct {
+	Email  string    `json:"email"`
+	Now    time.Time `json:"now"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+type ListPersonalInvitesRow struct {
+	ID            uuid.UUID `json:"id"`
+	WorkspaceID   uuid.UUID `json:"workspace_id"`
+	WorkspaceName string    `json:"workspace_name"`
+	WorkspaceSlug string    `json:"workspace_slug"`
+	Email         string    `json:"email"`
+	Role          string    `json:"role"`
+	InviterName   string    `json:"inviter_name"`
+	ProjectCount  int32     `json:"project_count"`
+	ExpiresAt     time.Time `json:"expires_at"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+func (q *Queries) ListPersonalInvites(ctx context.Context, arg ListPersonalInvitesParams) ([]ListPersonalInvitesRow, error) {
+	rows, err := q.db.Query(ctx, listPersonalInvites, arg.Email, arg.Now, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPersonalInvitesRow{}
+	for rows.Next() {
+		var i ListPersonalInvitesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.WorkspaceName,
+			&i.WorkspaceSlug,
+			&i.Email,
+			&i.Role,
+			&i.InviterName,
+			&i.ProjectCount,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkspaceInvites = `-- name: ListWorkspaceInvites :many
 SELECT
     i.id, i.workspace_id, i.email, i.role, i.token_prefix, i.invited_by,
     COALESCE(u.name, '') AS inviter_name,
     i.max_uses, i.use_count,
-    i.expires_at, i.accepted_by, i.accepted_at, i.revoked_at, i.created_at, i.project_ids
+    i.expires_at, i.accepted_by, i.accepted_at, i.revoked_at, i.declined_at, i.created_at, i.project_ids
 FROM workspace_invites i
 LEFT JOIN users u ON u.id = i.invited_by
 WHERE i.workspace_id = $1
@@ -182,6 +310,7 @@ type ListWorkspaceInvitesRow struct {
 	AcceptedBy  pgtype.UUID        `json:"accepted_by"`
 	AcceptedAt  pgtype.Timestamptz `json:"accepted_at"`
 	RevokedAt   pgtype.Timestamptz `json:"revoked_at"`
+	DeclinedAt  pgtype.Timestamptz `json:"declined_at"`
 	CreatedAt   time.Time          `json:"created_at"`
 	ProjectIds  []uuid.UUID        `json:"project_ids"`
 }
@@ -209,6 +338,7 @@ func (q *Queries) ListWorkspaceInvites(ctx context.Context, arg ListWorkspaceInv
 			&i.AcceptedBy,
 			&i.AcceptedAt,
 			&i.RevokedAt,
+			&i.DeclinedAt,
 			&i.CreatedAt,
 			&i.ProjectIds,
 		); err != nil {
@@ -222,33 +352,73 @@ func (q *Queries) ListWorkspaceInvites(ctx context.Context, arg ListWorkspaceInv
 	return items, nil
 }
 
-const lockWorkspaceInviteByTokenHash = `-- name: LockWorkspaceInviteByTokenHash :one
-SELECT id, workspace_id, email, role, token_hash, token_prefix, invited_by, expires_at, accepted_by, accepted_at, revoked_at, created_at, max_uses, use_count, project_ids FROM workspace_invites
-WHERE token_hash = $1 AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = workspace_invites.workspace_id AND deleted_at IS NULL)
+const lockWorkspaceInvitesForResponse = `-- name: LockWorkspaceInvitesForResponse :many
+SELECT i.id, i.workspace_id, i.email, i.role, i.token_hash, i.token_prefix, i.invited_by, i.expires_at, i.accepted_by, i.accepted_at, i.revoked_at, i.created_at, i.max_uses, i.use_count, i.project_ids, i.declined_at, (i.email <> '' AND lower(i.email) = lower($1::text))::boolean AS for_recipient
+FROM workspace_invites i
+WHERE i.workspace_id = $2 AND (i.id = $3 OR (
+    $4::boolean AND i.email <> '' AND lower(i.email) = lower($1::text)
+    AND i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.declined_at IS NULL AND i.expires_at > $5
+    AND (i.max_uses IS NULL OR i.use_count < i.max_uses)
+))
+ORDER BY i.id
 FOR UPDATE
 `
 
-func (q *Queries) LockWorkspaceInviteByTokenHash(ctx context.Context, tokenHash string) (WorkspaceInvite, error) {
-	row := q.db.QueryRow(ctx, lockWorkspaceInviteByTokenHash, tokenHash)
-	var i WorkspaceInvite
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.Email,
-		&i.Role,
-		&i.TokenHash,
-		&i.TokenPrefix,
-		&i.InvitedBy,
-		&i.ExpiresAt,
-		&i.AcceptedBy,
-		&i.AcceptedAt,
-		&i.RevokedAt,
-		&i.CreatedAt,
-		&i.MaxUses,
-		&i.UseCount,
-		&i.ProjectIds,
+type LockWorkspaceInvitesForResponseParams struct {
+	RecipientEmail string    `json:"recipient_email"`
+	WorkspaceID    uuid.UUID `json:"workspace_id"`
+	ID             uuid.UUID `json:"id"`
+	IncludeOthers  bool      `json:"include_others"`
+	Now            time.Time `json:"now"`
+}
+
+type LockWorkspaceInvitesForResponseRow struct {
+	WorkspaceInvite WorkspaceInvite `json:"workspace_invite"`
+	ForRecipient    bool            `json:"for_recipient"`
+}
+
+func (q *Queries) LockWorkspaceInvitesForResponse(ctx context.Context, arg LockWorkspaceInvitesForResponseParams) ([]LockWorkspaceInvitesForResponseRow, error) {
+	rows, err := q.db.Query(ctx, lockWorkspaceInvitesForResponse,
+		arg.RecipientEmail,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.IncludeOthers,
+		arg.Now,
 	)
-	return i, err
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockWorkspaceInvitesForResponseRow{}
+	for rows.Next() {
+		var i LockWorkspaceInvitesForResponseRow
+		if err := rows.Scan(
+			&i.WorkspaceInvite.ID,
+			&i.WorkspaceInvite.WorkspaceID,
+			&i.WorkspaceInvite.Email,
+			&i.WorkspaceInvite.Role,
+			&i.WorkspaceInvite.TokenHash,
+			&i.WorkspaceInvite.TokenPrefix,
+			&i.WorkspaceInvite.InvitedBy,
+			&i.WorkspaceInvite.ExpiresAt,
+			&i.WorkspaceInvite.AcceptedBy,
+			&i.WorkspaceInvite.AcceptedAt,
+			&i.WorkspaceInvite.RevokedAt,
+			&i.WorkspaceInvite.CreatedAt,
+			&i.WorkspaceInvite.MaxUses,
+			&i.WorkspaceInvite.UseCount,
+			&i.WorkspaceInvite.ProjectIds,
+			&i.WorkspaceInvite.DeclinedAt,
+			&i.ForRecipient,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const recordWorkspaceInviteUse = `-- name: RecordWorkspaceInviteUse :one
@@ -256,15 +426,16 @@ UPDATE workspace_invites
 SET use_count = $1,
     accepted_by = $2,
     accepted_at = $3
-WHERE id = $4 AND revoked_at IS NULL
-RETURNING id, workspace_id, email, role, token_hash, token_prefix, invited_by, expires_at, accepted_by, accepted_at, revoked_at, created_at, max_uses, use_count, project_ids
+WHERE workspace_id = $4 AND id = $5 AND revoked_at IS NULL AND declined_at IS NULL
+RETURNING id, workspace_id, email, role, token_hash, token_prefix, invited_by, expires_at, accepted_by, accepted_at, revoked_at, created_at, max_uses, use_count, project_ids, declined_at
 `
 
 type RecordWorkspaceInviteUseParams struct {
-	UseCount   int32              `json:"use_count"`
-	AcceptedBy pgtype.UUID        `json:"accepted_by"`
-	AcceptedAt pgtype.Timestamptz `json:"accepted_at"`
-	ID         uuid.UUID          `json:"id"`
+	UseCount    int32              `json:"use_count"`
+	AcceptedBy  pgtype.UUID        `json:"accepted_by"`
+	AcceptedAt  pgtype.Timestamptz `json:"accepted_at"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	ID          uuid.UUID          `json:"id"`
 }
 
 func (q *Queries) RecordWorkspaceInviteUse(ctx context.Context, arg RecordWorkspaceInviteUseParams) (WorkspaceInvite, error) {
@@ -272,6 +443,7 @@ func (q *Queries) RecordWorkspaceInviteUse(ctx context.Context, arg RecordWorksp
 		arg.UseCount,
 		arg.AcceptedBy,
 		arg.AcceptedAt,
+		arg.WorkspaceID,
 		arg.ID,
 	)
 	var i WorkspaceInvite
@@ -291,6 +463,7 @@ func (q *Queries) RecordWorkspaceInviteUse(ctx context.Context, arg RecordWorksp
 		&i.MaxUses,
 		&i.UseCount,
 		&i.ProjectIds,
+		&i.DeclinedAt,
 	)
 	return i, err
 }
@@ -298,8 +471,8 @@ func (q *Queries) RecordWorkspaceInviteUse(ctx context.Context, arg RecordWorksp
 const revokeWorkspaceInvite = `-- name: RevokeWorkspaceInvite :one
 UPDATE workspace_invites
 SET revoked_at = $1
-WHERE workspace_id = $2 AND id = $3 AND revoked_at IS NULL AND accepted_at IS NULL
-RETURNING id, workspace_id, email, role, token_hash, token_prefix, invited_by, expires_at, accepted_by, accepted_at, revoked_at, created_at, max_uses, use_count, project_ids
+WHERE workspace_id = $2 AND id = $3 AND revoked_at IS NULL AND accepted_at IS NULL AND declined_at IS NULL
+RETURNING id, workspace_id, email, role, token_hash, token_prefix, invited_by, expires_at, accepted_by, accepted_at, revoked_at, created_at, max_uses, use_count, project_ids, declined_at
 `
 
 type RevokeWorkspaceInviteParams struct {
@@ -327,6 +500,29 @@ func (q *Queries) RevokeWorkspaceInvite(ctx context.Context, arg RevokeWorkspace
 		&i.MaxUses,
 		&i.UseCount,
 		&i.ProjectIds,
+		&i.DeclinedAt,
 	)
 	return i, err
+}
+
+const workspaceHasPendingEmailInvite = `-- name: WorkspaceHasPendingEmailInvite :one
+SELECT EXISTS (
+    SELECT 1 FROM workspace_invites
+    WHERE workspace_id = $1 AND email <> '' AND lower(email) = lower($2::text)
+      AND accepted_at IS NULL AND revoked_at IS NULL AND declined_at IS NULL AND expires_at > $3
+      AND (max_uses IS NULL OR use_count < max_uses)
+)::boolean
+`
+
+type WorkspaceHasPendingEmailInviteParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Email       string    `json:"email"`
+	Now         time.Time `json:"now"`
+}
+
+func (q *Queries) WorkspaceHasPendingEmailInvite(ctx context.Context, arg WorkspaceHasPendingEmailInviteParams) (bool, error) {
+	row := q.db.QueryRow(ctx, workspaceHasPendingEmailInvite, arg.WorkspaceID, arg.Email, arg.Now)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }

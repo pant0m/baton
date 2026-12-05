@@ -13,3 +13,10 @@ export function inboxQueryOptions(api: ApiClient, workspaceId: string, tab: Inbo
     queryFn: ({ signal }) => fetchInbox(api, tab, { workspaceId, signal }),
   });
 }
+
+export function inboxCountQueryOptions(api: ApiClient, workspaceId: string) {
+  return queryOptions({
+    queryKey: workKeys.inboxCount(workspaceId),
+    queryFn: ({ signal }) => api.getInboxCount({ workspaceId, signal }),
+  });
+}

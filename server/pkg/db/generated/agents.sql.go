@@ -35,9 +35,9 @@ SELECT EXISTS (
     WHERE a.workspace_id = $1::uuid AND a.target_agent_id = $2::uuid
         AND (
             a.visibility = 'workspace'
-            OR a.created_by <> (
+            OR ($3::boolean AND a.created_by <> (
                 SELECT ag.created_by FROM agents ag WHERE ag.workspace_id = $1::uuid AND ag.id = $2::uuid
-            )
+            ))
         )
     UNION ALL
     SELECT 1 FROM autopilots a
@@ -53,15 +53,39 @@ SELECT EXISTS (
 `
 
 type AgentHasSharedBindingsParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	AgentID     uuid.UUID `json:"agent_id"`
+	WorkspaceID              uuid.UUID `json:"workspace_id"`
+	AgentID                  uuid.UUID `json:"agent_id"`
+	BlockOtherPrivateActions bool      `json:"block_other_private_actions"`
 }
 
 func (q *Queries) AgentHasSharedBindings(ctx context.Context, arg AgentHasSharedBindingsParams) (bool, error) {
-	row := q.db.QueryRow(ctx, agentHasSharedBindings, arg.WorkspaceID, arg.AgentID)
+	row := q.db.QueryRow(ctx, agentHasSharedBindings, arg.WorkspaceID, arg.AgentID, arg.BlockOtherPrivateActions)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const agentVisibleToMember = `-- name: AgentVisibleToMember :one
+SELECT agent_visible_to($1::uuid, $2::uuid, 'members', $3::uuid, $4::uuid)::boolean
+`
+
+type AgentVisibleToMemberParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+	CreatorID   uuid.UUID `json:"creator_id"`
+	ViewerID    uuid.UUID `json:"viewer_id"`
+}
+
+func (q *Queries) AgentVisibleToMember(ctx context.Context, arg AgentVisibleToMemberParams) (bool, error) {
+	row := q.db.QueryRow(ctx, agentVisibleToMember,
+		arg.WorkspaceID,
+		arg.AgentID,
+		arg.CreatorID,
+		arg.ViewerID,
+	)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const bindAgentRuntimeIfUnbound = `-- name: BindAgentRuntimeIfUnbound :one
@@ -256,6 +280,34 @@ func (q *Queries) CreateChiefOfStaffAgent(ctx context.Context, arg CreateChiefOf
 	return i, err
 }
 
+const deleteAgentSharedMembers = `-- name: DeleteAgentSharedMembers :exec
+DELETE FROM agent_shared_members WHERE workspace_id = $1 AND agent_id = $2
+`
+
+type DeleteAgentSharedMembersParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+}
+
+func (q *Queries) DeleteAgentSharedMembers(ctx context.Context, arg DeleteAgentSharedMembersParams) error {
+	_, err := q.db.Exec(ctx, deleteAgentSharedMembers, arg.WorkspaceID, arg.AgentID)
+	return err
+}
+
+const deleteAgentSharedMembersByUser = `-- name: DeleteAgentSharedMembersByUser :exec
+DELETE FROM agent_shared_members WHERE workspace_id = ANY($1::uuid[]) AND user_id = $2
+`
+
+type DeleteAgentSharedMembersByUserParams struct {
+	WorkspaceIds []uuid.UUID `json:"workspace_ids"`
+	UserID       uuid.UUID   `json:"user_id"`
+}
+
+func (q *Queries) DeleteAgentSharedMembersByUser(ctx context.Context, arg DeleteAgentSharedMembersByUserParams) error {
+	_, err := q.db.Exec(ctx, deleteAgentSharedMembersByUser, arg.WorkspaceIds, arg.UserID)
+	return err
+}
+
 const firstRuntimeForChiefOfStaff = `-- name: FirstRuntimeForChiefOfStaff :one
 SELECT id FROM runtimes WHERE workspace_id = $1 AND sharing_mode = 'workspace'
 ORDER BY lower(COALESCE(NULLIF(custom_machine_name, ''), machine_name)), cli_kind, id LIMIT 1 FOR SHARE
@@ -385,10 +437,87 @@ func (q *Queries) GetWorkspaceChiefOfStaffAny(ctx context.Context, workspaceID u
 	return i, err
 }
 
+const insertAgentSharedMembers = `-- name: InsertAgentSharedMembers :exec
+INSERT INTO agent_shared_members (workspace_id, agent_id, user_id)
+SELECT $1, $2, unnest($3::uuid[])
+`
+
+type InsertAgentSharedMembersParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	AgentID     uuid.UUID   `json:"agent_id"`
+	UserIds     []uuid.UUID `json:"user_ids"`
+}
+
+func (q *Queries) InsertAgentSharedMembers(ctx context.Context, arg InsertAgentSharedMembersParams) error {
+	_, err := q.db.Exec(ctx, insertAgentSharedMembers, arg.WorkspaceID, arg.AgentID, arg.UserIds)
+	return err
+}
+
+const listAgentSharedUserIDs = `-- name: ListAgentSharedUserIDs :many
+SELECT user_id FROM agent_shared_members WHERE workspace_id = $1 AND agent_id = $2 ORDER BY user_id
+`
+
+type ListAgentSharedUserIDsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+}
+
+func (q *Queries) ListAgentSharedUserIDs(ctx context.Context, arg ListAgentSharedUserIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listAgentSharedUserIDs, arg.WorkspaceID, arg.AgentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentViewers = `-- name: ListAgentViewers :many
+SELECT m.user_id FROM members m JOIN agents a ON a.workspace_id = m.workspace_id
+WHERE m.workspace_id = $1 AND a.id = $2
+    AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, m.user_id)
+ORDER BY m.user_id
+`
+
+type ListAgentViewersParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+}
+
+func (q *Queries) ListAgentViewers(ctx context.Context, arg ListAgentViewersParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listAgentViewers, arg.WorkspaceID, arg.AgentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgents = `-- name: ListAgents :many
 SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes, visibility, conversation_starters, tool_details_visibility FROM agents
 WHERE workspace_id = $1 AND (archived_at IS NULL OR $2::boolean)
-    AND (visibility = 'workspace' OR created_by = $3::uuid)
+    AND agent_visible_to(workspace_id, id, visibility, created_by, $3::uuid)
 ORDER BY lower(name), id
 `
 
@@ -486,6 +615,77 @@ func (q *Queries) ListAgentsByIDs(ctx context.Context, arg ListAgentsByIDsParams
 			&i.Visibility,
 			&i.ConversationStarters,
 			&i.ToolDetailsVisibility,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGuestProjectAgents = `-- name: ListGuestProjectAgents :many
+WITH granted AS MATERIALIZED (
+    SELECT pm.project_id FROM project_members pm WHERE pm.workspace_id = $1 AND pm.user_id = $3
+), visible_issues AS MATERIALIZED (
+    SELECT i.id, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id FROM issues i
+    WHERE i.workspace_id = $1 AND i.project_id IN (SELECT project_id FROM granted)
+), visible_docs AS MATERIALIZED (
+    SELECT d.id, d.created_by_type, d.created_by_id, d.updated_by_type, d.updated_by_id FROM docs d
+    WHERE d.workspace_id = $1 AND d.project_id IN (SELECT project_id FROM granted)
+), referenced AS (
+    SELECT assignee_id AS agent_id FROM visible_issues WHERE assignee_type = 'agent'
+    UNION ALL SELECT creator_id FROM visible_issues WHERE creator_type = 'agent'
+    UNION ALL SELECT r.agent_id FROM runs r WHERE r.workspace_id = $1 AND r.issue_id IN (SELECT id FROM visible_issues)
+    UNION ALL SELECT c.author_id FROM comments c WHERE c.workspace_id = $1 AND c.author_type = 'agent' AND c.deleted_at IS NULL
+        AND c.issue_id IN (SELECT id FROM visible_issues)
+    UNION ALL SELECT p.lead_id FROM projects p WHERE p.workspace_id = $1 AND p.lead_type = 'agent' AND p.id IN (SELECT project_id FROM granted)
+    UNION ALL SELECT created_by_id FROM visible_docs WHERE created_by_type = 'agent'
+    UNION ALL SELECT updated_by_id FROM visible_docs WHERE updated_by_type = 'agent'
+    UNION ALL SELECT dc.author_id FROM doc_comments dc WHERE dc.workspace_id = $1 AND dc.author_type = 'agent' AND dc.doc_id IN (SELECT id FROM visible_docs)
+    UNION ALL SELECT c.agent_id FROM chats c WHERE c.workspace_id = $1 AND c.doc_thread_id IS NOT NULL AND c.doc_id IN (SELECT id FROM visible_docs)
+)
+SELECT a.id, a.workspace_id, a.name, a.avatar, a.archived_at, a.created_at, a.updated_at FROM agents a
+WHERE a.workspace_id = $1 AND a.visibility = 'workspace' AND (a.archived_at IS NULL OR $2::boolean)
+    AND a.id IN (SELECT agent_id FROM referenced)
+ORDER BY lower(a.name), a.id
+`
+
+type ListGuestProjectAgentsParams struct {
+	WorkspaceID     uuid.UUID `json:"workspace_id"`
+	IncludeArchived bool      `json:"include_archived"`
+	UserID          uuid.UUID `json:"user_id"`
+}
+
+type ListGuestProjectAgentsRow struct {
+	ID          uuid.UUID          `json:"id"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	Name        string             `json:"name"`
+	Avatar      string             `json:"avatar"`
+	ArchivedAt  pgtype.Timestamptz `json:"archived_at"`
+	CreatedAt   time.Time          `json:"created_at"`
+	UpdatedAt   time.Time          `json:"updated_at"`
+}
+
+func (q *Queries) ListGuestProjectAgents(ctx context.Context, arg ListGuestProjectAgentsParams) ([]ListGuestProjectAgentsRow, error) {
+	rows, err := q.db.Query(ctx, listGuestProjectAgents, arg.WorkspaceID, arg.IncludeArchived, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGuestProjectAgentsRow{}
+	for rows.Next() {
+		var i ListGuestProjectAgentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Name,
+			&i.Avatar,
+			&i.ArchivedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

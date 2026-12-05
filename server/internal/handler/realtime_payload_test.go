@@ -66,6 +66,7 @@ func realtimePayloadCases() map[string]realtimePayloadCase {
 		service.EventWorkspaceChanged:        {value: id},
 		service.EventMemberChanged:           {value: id},
 		service.EventInviteChanged:           {value: id},
+		service.EventPersonalInvitesChanged:  {anyValue: true, private: true},
 		service.EventIssueViewChanged:        {value: id},
 		service.EventInboxChanged:            {anyValue: true},
 		service.EventIssuePRChanged:          {value: id},
@@ -221,7 +222,7 @@ func TestRealtimePayloadRequiresAudienceForPrivateEvents(t *testing.T) {
 		if c.private {
 			privateTypes = append(privateTypes, eventType)
 			if err == nil || payload != nil {
-				t.Errorf("%s: encoded a chat-scoped event without an audience: %v", eventType, payload)
+				t.Errorf("%s: encoded a private event without an audience: %v", eventType, payload)
 			}
 			event.UserID = &owner
 			if _, err := realtimePayload(event); err != nil {
@@ -235,12 +236,13 @@ func TestRealtimePayloadRequiresAudienceForPrivateEvents(t *testing.T) {
 	want := []string{
 		service.EventChatChanged, service.EventChatDeleted, service.EventChatMessageChanged, service.EventChatViewChanged, service.EventChatPinnedAgentsChanged,
 		service.EventDocChanged, service.EventDocDeleted, service.EventDocCommentChanged,
+		service.EventPersonalInvitesChanged,
 		service.EventRunChanged, service.EventRunEventCreated, service.EventRunInputChanged,
 		service.EventWakeupChanged,
 	}
 	slices.Sort(want)
 	if !slices.Equal(privateTypes, want) {
-		t.Fatalf("chat-scoped events = %v, want %v", privateTypes, want)
+		t.Fatalf("private events = %v, want %v", privateTypes, want)
 	}
 }
 

@@ -9,7 +9,11 @@ import (
 
 // Keep task disclosure checks inside the SQL statement, before ordering and limiting.
 func TestTaskDisclosureUsesMemberVisibleIssues(t *testing.T) {
-	for file, names := range map[string][]string{"inbox.sql": {"CreateInboxItem", "ListInboxItems", "ListArchivedInboxItems", "ListSnoozedInboxItems", "CountUnreadInboxItems", "GetInboxItemEnriched"}, "issue_reviews.sql": {"ListMyPendingReviews", "ReplaceDepartedReviewers"}} {
+	for file, names := range map[string][]string{
+		"inbox.sql":            {"CreateInboxItem", "ListInboxItems", "ListArchivedInboxItems", "ListSnoozedInboxItems", "GetInboxCount", "GetInboxItemEnriched"},
+		"issue_reviews.sql":    {"ListMyPendingReviews"},
+		"member_departure.sql": {"SettleDepartingIssueOwnersAndReviewers"},
+	} {
 		raw, err := os.ReadFile("../pkg/db/queries/" + file)
 		if err != nil {
 			t.Fatal(err)

@@ -44,13 +44,13 @@ FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id AND ws.deleted_at IS NULL
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN agents creator ON creator.workspace_id = iss.workspace_id AND creator.id = iss.creator_id
-    AND iss.on_behalf_of_user_id IS NOT NULL AND (creator.visibility = 'workspace' OR creator.created_by = i.user_id)
+    AND iss.on_behalf_of_user_id IS NOT NULL AND agent_visible_to(creator.workspace_id, creator.id, creator.visibility, creator.created_by, i.user_id)
 LEFT JOIN users requester ON requester.id = iss.on_behalf_of_user_id
 LEFT JOIN issue_subscribers subscriber ON subscriber.workspace_id = i.workspace_id
     AND subscriber.issue_id = i.issue_id AND subscriber.user_id = i.user_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
 LEFT JOIN agents a ON i.actor_type = 'agent' AND a.workspace_id = i.workspace_id AND a.id = i.actor_id
-    AND (a.visibility = 'workspace' OR a.created_by = i.user_id)
+    AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, i.user_id)
 LEFT JOIN squads s ON i.actor_type = 'squad' AND s.workspace_id = i.workspace_id AND s.id = i.actor_id
 WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
  WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
@@ -91,13 +91,13 @@ FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id AND ws.deleted_at IS NULL
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN agents creator ON creator.workspace_id = iss.workspace_id AND creator.id = iss.creator_id
-    AND iss.on_behalf_of_user_id IS NOT NULL AND (creator.visibility = 'workspace' OR creator.created_by = i.user_id)
+    AND iss.on_behalf_of_user_id IS NOT NULL AND agent_visible_to(creator.workspace_id, creator.id, creator.visibility, creator.created_by, i.user_id)
 LEFT JOIN users requester ON requester.id = iss.on_behalf_of_user_id
 LEFT JOIN issue_subscribers subscriber ON subscriber.workspace_id = i.workspace_id
     AND subscriber.issue_id = i.issue_id AND subscriber.user_id = i.user_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
 LEFT JOIN agents a ON i.actor_type = 'agent' AND a.workspace_id = i.workspace_id AND a.id = i.actor_id
-    AND (a.visibility = 'workspace' OR a.created_by = i.user_id)
+    AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, i.user_id)
 LEFT JOIN squads s ON i.actor_type = 'squad' AND s.workspace_id = i.workspace_id AND s.id = i.actor_id
 WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
  WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
@@ -138,13 +138,13 @@ FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id AND ws.deleted_at IS NULL
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN agents creator ON creator.workspace_id = iss.workspace_id AND creator.id = iss.creator_id
-    AND iss.on_behalf_of_user_id IS NOT NULL AND (creator.visibility = 'workspace' OR creator.created_by = i.user_id)
+    AND iss.on_behalf_of_user_id IS NOT NULL AND agent_visible_to(creator.workspace_id, creator.id, creator.visibility, creator.created_by, i.user_id)
 LEFT JOIN users requester ON requester.id = iss.on_behalf_of_user_id
 LEFT JOIN issue_subscribers subscriber ON subscriber.workspace_id = i.workspace_id
     AND subscriber.issue_id = i.issue_id AND subscriber.user_id = i.user_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
 LEFT JOIN agents a ON i.actor_type = 'agent' AND a.workspace_id = i.workspace_id AND a.id = i.actor_id
-    AND (a.visibility = 'workspace' OR a.created_by = i.user_id)
+    AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, i.user_id)
 LEFT JOIN squads s ON i.actor_type = 'squad' AND s.workspace_id = i.workspace_id AND s.id = i.actor_id
 WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
  WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
@@ -154,16 +154,19 @@ WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXIST
 ORDER BY i.archived_at DESC, i.id DESC
 LIMIT @page_size;
 
--- name: CountUnreadInboxItems :one
-SELECT count(*)::bigint
-FROM visible_inbox_items i
-WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
- WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
- AND i.workspace_id = @workspace_id
-    AND i.user_id = @user_id
-    AND i.read_at IS NULL
-    AND i.archived_at IS NULL
-    AND (i.snoozed_until IS NULL OR i.snoozed_until <= @now);
+-- name: GetInboxCount :one
+WITH visible AS (
+    SELECT i.read_at, i.snoozed_until
+    FROM visible_inbox_items i
+    WHERE i.workspace_id = @workspace_id AND i.user_id = @user_id AND i.archived_at IS NULL
+        AND (i.read_at IS NULL OR i.snoozed_until > @now)
+        AND (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (
+            SELECT 1 FROM doc_readers dr
+            WHERE dr.workspace_id = i.workspace_id AND dr.user_id = i.user_id AND dr.doc_id::text = i.details->>'doc_id'
+        ))
+)
+SELECT (SELECT count(*) FROM visible WHERE read_at IS NULL AND (snoozed_until IS NULL OR snoozed_until <= @now))::bigint AS unread_count,
+    (SELECT snoozed_until FROM visible WHERE snoozed_until > @now ORDER BY snoozed_until LIMIT 1) AS next_snooze_wake_at;
 
 -- name: GetInboxItemEnriched :one
 SELECT
@@ -195,13 +198,13 @@ FROM visible_inbox_items i
 JOIN workspaces ws ON ws.id = i.workspace_id AND ws.deleted_at IS NULL
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN agents creator ON creator.workspace_id = iss.workspace_id AND creator.id = iss.creator_id
-    AND iss.on_behalf_of_user_id IS NOT NULL AND (creator.visibility = 'workspace' OR creator.created_by = i.user_id)
+    AND iss.on_behalf_of_user_id IS NOT NULL AND agent_visible_to(creator.workspace_id, creator.id, creator.visibility, creator.created_by, i.user_id)
 LEFT JOIN users requester ON requester.id = iss.on_behalf_of_user_id
 LEFT JOIN issue_subscribers subscriber ON subscriber.workspace_id = i.workspace_id
     AND subscriber.issue_id = i.issue_id AND subscriber.user_id = i.user_id
 LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
 LEFT JOIN agents a ON i.actor_type = 'agent' AND a.workspace_id = i.workspace_id AND a.id = i.actor_id
-    AND (a.visibility = 'workspace' OR a.created_by = i.user_id)
+    AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, i.user_id)
 LEFT JOIN squads s ON i.actor_type = 'squad' AND s.workspace_id = i.workspace_id AND s.id = i.actor_id
 WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
  WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))

@@ -50,6 +50,11 @@ type InboxListResult struct {
 	UnreadCount int64           `json:"unread_count"`
 }
 
+type InboxCount struct {
+	UnreadCount      int64      `json:"unread_count"`
+	NextSnoozeWakeAt *time.Time `json:"next_snooze_wake_at"`
+}
+
 type CreateInboxItemInput struct {
 	WorkspaceID       uuid.UUID
 	UserID            uuid.UUID
@@ -314,11 +319,11 @@ func (s *InboxService) List(ctx context.Context, wsID, userID uuid.UUID, tab str
 				items = append(items, toInboxItemView(enrichedInboxFields(r)))
 			}
 		}
-		unread, err := q.CountUnreadInboxItems(ctx, db.CountUnreadInboxItemsParams{WorkspaceID: wsID, UserID: userID, Now: nowTS})
+		count, err := q.GetInboxCount(ctx, db.GetInboxCountParams{WorkspaceID: wsID, UserID: userID, Now: nowTS})
 		if err != nil {
 			return fmt.Errorf("count unread inbox items: %w", err)
 		}
-		out = InboxListResult{Items: items, UnreadCount: unread}
+		out = InboxListResult{Items: items, UnreadCount: count.UnreadCount}
 		return nil
 	})
 	return out, err
@@ -351,17 +356,12 @@ func (s *InboxService) mutateItem(ctx context.Context, wsID, userID, id uuid.UUI
 	return item, err
 }
 
-func (s *InboxService) CountUnread(ctx context.Context, wsID, userID uuid.UUID) (int64, error) {
-	nowTS := pgconv.Timestamptz(s.now())
-	unread, err := s.q.CountUnreadInboxItems(ctx, db.CountUnreadInboxItemsParams{
-		WorkspaceID: wsID,
-		UserID:      userID,
-		Now:         nowTS,
-	})
+func (s *InboxService) Count(ctx context.Context, wsID, userID uuid.UUID) (InboxCount, error) {
+	row, err := s.q.GetInboxCount(ctx, db.GetInboxCountParams{WorkspaceID: wsID, UserID: userID, Now: pgconv.Timestamptz(s.now())})
 	if err != nil {
-		return 0, fmt.Errorf("count unread inbox items: %w", err)
+		return InboxCount{}, fmt.Errorf("count unread inbox items: %w", err)
 	}
-	return unread, nil
+	return InboxCount{UnreadCount: row.UnreadCount, NextSnoozeWakeAt: pgconv.PtrTimestamptz(row.NextSnoozeWakeAt)}, nil
 }
 
 func (s *InboxService) MarkRead(ctx context.Context, wsID, userID, id uuid.UUID) (InboxItemView, error) {

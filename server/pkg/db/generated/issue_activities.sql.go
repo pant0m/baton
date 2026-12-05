@@ -28,13 +28,34 @@ func (q *Queries) DeleteIssueActivities(ctx context.Context, arg DeleteIssueActi
 }
 
 const insertIssueActivities = `-- name: InsertIssueActivities :exec
+WITH changes AS (
+    SELECT entry->>'action' AS action, entry->'details' AS details, ordinal
+    FROM jsonb_array_elements($7::jsonb) WITH ORDINALITY AS change(entry, ordinal)
+), named_assignees AS (
+    SELECT c.ordinal, c.details || jsonb_object_agg(side.field || '_name', person.name) AS details
+    FROM changes c
+    CROSS JOIN LATERAL (VALUES ('from', c.details->'from'), ('to', c.details->'to')) AS side(field, assignee)
+    CROSS JOIN LATERAL (
+        SELECT u.name FROM members m JOIN users u ON u.id = m.user_id
+        WHERE side.assignee->>'type' = 'member' AND m.workspace_id = $5 AND m.user_id = (side.assignee->>'id')::uuid
+        UNION ALL
+        SELECT a.name FROM agents a
+        WHERE side.assignee->>'type' = 'agent' AND a.workspace_id = $5 AND a.id = (side.assignee->>'id')::uuid
+        UNION ALL
+        SELECT s.name FROM squads s
+        WHERE side.assignee->>'type' = 'squad' AND s.workspace_id = $5 AND s.id = (side.assignee->>'id')::uuid
+    ) person
+    WHERE c.action = 'assignee_changed'
+    GROUP BY c.ordinal, c.details
+)
 INSERT INTO issue_activities (workspace_id, issue_id, actor_type, actor_id, action, details, created_at, source_wakeup_id)
-SELECT i.workspace_id, i.id, $1, $2, change.entry->>'action', change.entry->'details', $3,
+SELECT i.workspace_id, i.id, $1, $2, c.action, COALESCE(n.details, c.details), $3,
     (SELECT r.wakeup_id FROM runs r WHERE r.workspace_id = i.workspace_id AND r.id = $4::uuid)
 FROM issues i
-CROSS JOIN jsonb_array_elements($5::jsonb) WITH ORDINALITY AS change(entry, ordinal)
-WHERE i.workspace_id = $6 AND i.id = ANY($7::uuid[])
-ORDER BY i.id, change.ordinal
+CROSS JOIN changes c
+LEFT JOIN named_assignees n ON n.ordinal = c.ordinal
+WHERE i.workspace_id = $5 AND i.id = ANY($6::uuid[])
+ORDER BY i.id, c.ordinal
 `
 
 type InsertIssueActivitiesParams struct {
@@ -42,9 +63,9 @@ type InsertIssueActivitiesParams struct {
 	ActorID     uuid.UUID   `json:"actor_id"`
 	CreatedAt   time.Time   `json:"created_at"`
 	SourceRunID pgtype.UUID `json:"source_run_id"`
-	Changes     []byte      `json:"changes"`
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
 	IssueIds    []uuid.UUID `json:"issue_ids"`
+	Changes     []byte      `json:"changes"`
 }
 
 func (q *Queries) InsertIssueActivities(ctx context.Context, arg InsertIssueActivitiesParams) error {
@@ -53,9 +74,9 @@ func (q *Queries) InsertIssueActivities(ctx context.Context, arg InsertIssueActi
 		arg.ActorID,
 		arg.CreatedAt,
 		arg.SourceRunID,
-		arg.Changes,
 		arg.WorkspaceID,
 		arg.IssueIds,
+		arg.Changes,
 	)
 	return err
 }
@@ -187,4 +208,49 @@ func (q *Queries) RecordRunPendingSources(ctx context.Context, arg RecordRunPend
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const redactedAssigneeActivityDetails = `-- name: RedactedAssigneeActivityDetails :many
+SELECT activity.id, (activity.details - array_agg(side.field || '_name'))::jsonb AS details
+FROM issue_activities activity
+CROSS JOIN (VALUES ('from'), ('to')) AS side(field)
+WHERE activity.workspace_id = $1 AND activity.id = ANY($2::bigint[]) AND activity.action = 'assignee_changed'
+    AND activity.details ? (side.field || '_name') AND activity.details->side.field->>'type' = 'agent'
+    AND NOT EXISTS (
+        SELECT 1 FROM agents a
+        WHERE a.workspace_id = activity.workspace_id AND a.id = (activity.details->side.field->>'id')::uuid
+            AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, $3::uuid)
+    )
+GROUP BY activity.id
+`
+
+type RedactedAssigneeActivityDetailsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Ids         []int64   `json:"ids"`
+	ViewerID    uuid.UUID `json:"viewer_id"`
+}
+
+type RedactedAssigneeActivityDetailsRow struct {
+	ID      int64  `json:"id"`
+	Details []byte `json:"details"`
+}
+
+func (q *Queries) RedactedAssigneeActivityDetails(ctx context.Context, arg RedactedAssigneeActivityDetailsParams) ([]RedactedAssigneeActivityDetailsRow, error) {
+	rows, err := q.db.Query(ctx, redactedAssigneeActivityDetails, arg.WorkspaceID, arg.Ids, arg.ViewerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RedactedAssigneeActivityDetailsRow{}
+	for rows.Next() {
+		var i RedactedAssigneeActivityDetailsRow
+		if err := rows.Scan(&i.ID, &i.Details); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

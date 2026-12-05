@@ -7,6 +7,9 @@ import { AgentEnvFields, type EnvRow } from "../shared/agent-env-fields";
 import { AvatarPicker } from "../shared/avatar-picker";
 import { AgentModelField } from "./agent-model-field";
 import { splitConversationStarters } from "./agent-draft-fields";
+import { SharedMemberPicker } from "../shared/shared-member-picker";
+import { useAuth } from "../platform/auth-context";
+import { useWorkspace } from "../platform/workspace-guard";
 import { findById } from "../shared/actor-directory";
 
 const encoder = new TextEncoder();
@@ -15,6 +18,7 @@ const maxArgs = 32;
 export type AgentFieldValues = {
   name: string;
   visibility?: Agent["visibility"];
+  sharedUserIds: string[];
   toolDetailsVisibility: Agent["toolDetailsVisibility"];
   avatar: string;
   description: string;
@@ -57,6 +61,7 @@ export function useAgentFields({ agent, draft, draftRuntimeId, runtimes }: {
   const [values, setValues] = useState<AgentFieldValues>(() => ({
     name: agent?.name ?? draft?.name ?? "",
     visibility: agent?.visibility ?? draft?.visibility,
+    sharedUserIds: agent?.sharedUserIds ?? draft?.sharedUserIds ?? [],
     toolDetailsVisibility: agent?.toolDetailsVisibility ?? "everyone",
     avatar: agent?.avatar ?? "",
     description: agent?.description ?? draft?.description ?? "",
@@ -109,6 +114,7 @@ export function agentInput(values: AgentFieldValues): { input: CreateAgentInput 
   return { input: {
     name,
     ...(values.visibility && values.visibility !== "unknown" && { visibility: values.visibility }),
+    ...(values.visibility === "members" && { sharedUserIds: values.sharedUserIds }),
     ...(values.toolDetailsVisibility === "restricted" && { toolDetailsVisibility: values.toolDetailsVisibility }),
     ...(values.avatar !== "" && { avatar: values.avatar }),
     description: values.description,
@@ -160,13 +166,13 @@ export function AgentIdentityFields({
   change,
   agentId,
   isChiefOfStaff = false,
-  visibilityLocked = false,
+  creatorId,
 }: {
   values: AgentFieldValues;
   change: ChangeAgentFields;
   agentId?: string;
   isChiefOfStaff?: boolean;
-  visibilityLocked?: boolean;
+  creatorId?: string;
 }) {
   return <>
     <AvatarPicker
@@ -180,7 +186,7 @@ export function AgentIdentityFields({
     <Field label={t("agentName")}>
       {control => <Input {...control} autoFocus required value={values.name} onChange={event => change({ name: event.target.value })} />}
     </Field>
-    <AgentVisibilityField value={values.visibility} change={change} disabled={isChiefOfStaff || visibilityLocked} />
+    <AgentVisibilityField value={values.visibility} selected={values.sharedUserIds} creatorId={creatorId} change={change} disabled={isChiefOfStaff} />
     <AgentToolDetailsVisibilityField value={values.toolDetailsVisibility} change={change} />
     <Field label={t("agentDescription")}>
       {control => <Textarea {...control} value={values.description} onChange={event => change({ description: event.target.value })} />}
@@ -192,19 +198,31 @@ export function AgentIdentityFields({
   </>;
 }
 
-export function AgentVisibilityField({ value, change, disabled }: {
+export function AgentVisibilityField({ value, selected, change, creatorId, disabled }: {
   value: AgentFieldValues["visibility"];
+  selected: readonly string[];
   change: ChangeAgentFields;
+  creatorId?: string;
   disabled?: boolean;
 }) {
-  return <Field label={t("agentVisibility")}>
-    {control => <Select {...control} disabled={disabled} value={value ?? "workspace"}
-      onChange={event => change({ visibility: event.target.value === "private" ? "private" : "workspace" })}>
-      {value === "unknown" && <option value="unknown" disabled>{t("agentVisibilityUnknown")}</option>}
-      <option value="workspace">{t("agentVisibilityWorkspace")}</option>
-      <option value="private">{t("agentVisibilityPrivate")}</option>
-    </Select>}
-  </Field>;
+  const workspace = useWorkspace();
+  const { me } = useAuth();
+  return <>
+    <Field label={t("agentVisibility")}>
+      {control => <Select {...control} disabled={disabled} value={value ?? "workspace"}
+        onChange={event => {
+          const visibility = event.currentTarget.value;
+          if (visibility === "members" || visibility === "workspace" || visibility === "private") change({ visibility });
+        }}>
+        {value === "unknown" && <option value="unknown" disabled>{t("agentVisibilityUnknown")}</option>}
+        <option value="workspace">{t("agentVisibilityWorkspace")}</option>
+        <option value="members">{t("agentVisibilityMembers")}</option>
+        <option value="private" disabled={Boolean(creatorId && creatorId !== me.user.id)}>{t("agentVisibilityPrivate")}</option>
+      </Select>}
+    </Field>
+    {value === "members" && <SharedMemberPicker workspaceId={workspace.id} ownerId={creatorId ?? me.user.id}
+      disabled={disabled} selected={selected} onChange={sharedUserIds => change({ sharedUserIds })} />}
+  </>;
 }
 
 export function AgentToolDetailsVisibilityField({ value, change }: {

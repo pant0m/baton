@@ -30,7 +30,7 @@ export function SquadDetailPage({ id }: { id: string }) {
   useLanguage();
   const workspace = useWorkspace();
   const api = useApi();
-  const squad = useQuery(squadQueryOptions(api, workspace.id, id));
+  const squad = useQuery({ ...squadQueryOptions(api, workspace.id, id), refetchInterval: 30_000 });
   const agents = useWorkspaceAgents();
   const members = useQuery(membersQueryOptions(api, workspace.id));
   const runtimes = useRuntimes();
@@ -81,7 +81,9 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
   const leaderActive = leader ? leader.archivedAt === null : true;
   const leaderDisplay = agentName(squad.leaderAgentId, agents);
   const leaderRuntime = leader?.runtimeId ? findById(runtimes, leader.runtimeId) : undefined;
-  const leaderDotTone = !leaderActive ? "warning" : leaderRuntime?.online ? "online" : "offline";
+  const leaderWork = squad.members.find(member => member.memberType === "agent" && member.memberId === squad.leaderAgentId)?.workload;
+  const leaderOnline = leaderWork ? leaderWork.online || leaderWork.activeRunCount > 0 : leaderRuntime?.online;
+  const leaderDotTone = !leaderActive ? "warning" : leaderOnline ? "online" : "offline";
   const modeDesc = squadModeDescription(squad.mode);
   const modeOutcomes = squadModeHandoffOutcomes(squad.mode);
 

@@ -436,3 +436,29 @@ func TestSetupAndDaemonAllWorkspacesCLI(t *testing.T) {
 		}
 	})
 }
+
+func TestAgentNamedUsersCLI(t *testing.T) {
+	agent, first, second := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	ids := `["` + first + `","` + second + `"]`
+	source := `{"id":"` + agent + `","name":"Source","visibility":"members","shared_user_ids":` + ids + `}`
+	get := expectedRequest{method: "GET", path: "/api/agents/" + agent, response: source}
+	issueTestServer(t,
+		expectedRequest{method: "POST", path: "/api/agents", body: `{"name":"Source","shared_user_ids":` + ids + `,"visibility":"members"}`, status: 201, response: source},
+		expectedRequest{method: "PATCH", path: "/api/agents/" + agent, body: `{"shared_user_ids":[]}`, response: source},
+		get, expectedRequest{method: "POST", path: "/api/agents", body: `{"name":"Copy","shared_user_ids":` + ids + `,"visibility":"members"}`, status: 201, response: source},
+		get, expectedRequest{method: "POST", path: "/api/agents", body: `{"name":"Other","shared_user_ids":["` + second + `"],"visibility":"members"}`, status: 201, response: source},
+		get, expectedRequest{method: "POST", path: "/api/agents", body: `{"name":"Private","visibility":"private"}`, status: 201, response: source},
+	)
+	for _, args := range [][]string{
+		{"agent", "create", "--name", "Source", "--visibility", "members", "--shared-users", first + "," + second},
+		{"agent", "update", agent, "--shared-users="},
+		{"agent", "copy", agent, "--name", "Copy", "--copy-skills=false"},
+		{"agent", "copy", agent, "--name", "Other", "--shared-users", second, "--copy-skills=false"},
+		{"agent", "copy", agent, "--name", "Private", "--visibility", "private", "--copy-skills=false"},
+	} {
+		if _, stderr, err := runIssueCLI(t, "", append(args, "--output", "json")...); err != nil {
+			t.Fatalf("%v: %s %v", args, stderr, err)
+		}
+	}
+	expectCLIError(t, "--shared-users must contain user UUIDs", "agent", "update", agent, "--shared-users", "invalid")
+}

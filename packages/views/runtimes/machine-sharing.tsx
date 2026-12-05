@@ -1,19 +1,18 @@
 "use client";
 
 import {
-  membersQueryOptions, useRenameRuntimeMachineMutation, useUpdateRuntimeSharingMutation,
+  useRenameRuntimeMachineMutation, useUpdateRuntimeSharingMutation,
   type Runtime, type RuntimeSharingMode,
 } from "@baton/core";
 import {
-  Avatar, Badge, Button, Callout, Checkbox, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, SegmentedControl,
+  Badge, Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, SegmentedControl,
 } from "@baton/ui";
-import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage, validationField } from "../shared/error-message";
-import { LoadFeedback } from "../shared/load-feedback";
+import { SharedMemberPicker } from "../shared/shared-member-picker";
 
 /** The machine's sharing. Only people who manage the machine receive its member list, so others see no count. */
 export function RuntimeSharingBadge({ mode, memberCount }: { mode: Runtime["sharingMode"]; memberCount?: number }) {
@@ -88,27 +87,10 @@ export function RuntimeSharingDialog({ machine, onClose }: { machine: Runtime; o
   const api = useApi();
   const workspace = useWorkspace();
   const update = useUpdateRuntimeSharingMutation(api, workspace.id);
-  const membersQuery = useQuery({ ...membersQueryOptions(api, workspace.id), retry: false });
   // An unrecognized mode starts from the narrowest choice, so saving never widens access by accident.
   const [mode, setMode] = useState<RuntimeSharingMode>(machine.sharingMode === "unknown" ? "private" : machine.sharingMode);
-  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set(machine.sharedUserIds));
-  const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState<readonly string[]>(machine.sharedUserIds);
   const [error, setError] = useState<string>();
-  const needle = search.trim().toLocaleLowerCase();
-  const candidates = (membersQuery.data?.members ?? []).filter(member => member.userId !== machine.ownerUserId && member.role !== "guest");
-  const shown = needle
-    ? candidates.filter(member => member.name.toLocaleLowerCase().includes(needle) || member.email.toLocaleLowerCase().includes(needle))
-    : candidates;
-
-  function toggle(userId: string, checked: boolean) {
-    setSelected(current => {
-      const next = new Set(current);
-      if (checked) next.add(userId);
-      else next.delete(userId);
-      return next;
-    });
-  }
-
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (update.isPending) return;
@@ -143,35 +125,8 @@ export function RuntimeSharingDialog({ machine, onClose }: { machine: Runtime; o
               <p className="text-caption text-muted">{t("runtimeSharingHint")}</p>
             </div>
             {mode === "members" && (
-              <fieldset className="grid min-w-0 gap-2">
-                <legend className="sr-only">{t("runtimeSharingMembers")}</legend>
-                <Input
-                  type="search"
-                  aria-label={t("runtimeSharingSearch")}
-                  placeholder={t("runtimeSharingSearch")}
-                  value={search}
-                  onChange={event => setSearch(event.currentTarget.value)}
-                />
-                <LoadFeedback queries={[membersQuery]} />
-                {membersQuery.data && (shown.length ? (
-                  <ul className="grid divide-y divide-divider rounded-control border border-divider">
-                    {shown.map(member => (
-                      <li key={member.userId}>
-                        <label className="flex min-w-0 cursor-pointer items-center gap-2 px-3 py-2 hover:bg-surface-subtle">
-                          <Checkbox
-                            checked={selected.has(member.userId)}
-                            disabled={update.isPending}
-                            onChange={event => toggle(member.userId, event.currentTarget.checked)}
-                          />
-                          <Avatar kind="member" size="xs" name={member.name} avatar={member.avatar} seed={member.userId} />
-                          <span className="min-w-0 truncate font-medium">{member.name}</span>
-                          <span className="min-w-0 truncate text-caption text-muted">{member.email}</span>
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
-                ) : <p className="text-caption text-muted">{t("runtimeSharingNoMembers")}</p>)}
-              </fieldset>
+              <SharedMemberPicker workspaceId={workspace.id} ownerId={machine.ownerUserId}
+                selected={selected} onChange={setSelected} disabled={update.isPending} />
             )}
           </div>
         </DialogBody>

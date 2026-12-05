@@ -165,7 +165,7 @@ func validateQuickActionFields(ctx context.Context, q *db.Queries, wsID, actorID
 		return "", "", "", "", ErrValidation{Field: "target_squad_id", Message: "cannot target both an agent and a squad"}
 	}
 	if agentID.Valid {
-		agent, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: agentID.Bytes})
+		agent, err := q.LockAgentForRun(ctx, db.LockAgentForRunParams{WorkspaceID: wsID, ID: agentID.Bytes})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && agent.ArchivedAt.Valid) {
 			return "", "", "", "", ErrValidation{Field: "target_agent_id", Message: "target_agent_id must be an active agent in this workspace"}
 		}
@@ -173,11 +173,11 @@ func validateQuickActionFields(ctx context.Context, q *db.Queries, wsID, actorID
 			return "", "", "", "", fmt.Errorf("check quick action target agent: %w", err)
 		}
 		if visibility == QuickActionVisibilityWorkspace {
-			if agent.Visibility == AgentVisibilityPrivate {
+			if agent.Visibility != AgentVisibilityWorkspace {
 				return "", "", "", "", ErrValidation{Field: "target_agent_id", Message: "target_agent_id must be an active workspace-visible agent"}
 			}
-		} else if !canAccessAgent(agent, actorID) {
-			return "", "", "", "", ErrValidation{Field: "target_agent_id", Message: "target_agent_id must be an active agent you can access"}
+		} else if err := requireAgentAccess(ctx, q, agent, actorID, ErrValidation{Field: "target_agent_id", Message: "target_agent_id must be an active agent you can access"}); err != nil {
+			return "", "", "", "", err
 		}
 	}
 	if squadID.Valid {
@@ -239,24 +239,38 @@ func (s *QuickActionService) Create(ctx context.Context, wsID, actorID uuid.UUID
 	}
 	agentID := pgconv.UUIDPtr(in.TargetAgentID)
 	squadID := pgconv.UUIDPtr(in.TargetSquadID)
-	name, desc, prompt, statusKey, err := validateQuickActionFields(ctx, s.q, wsID, actorID, visibility, in.Name, in.Description, in.Prompt, agentID, squadID, in.TargetStatusKey)
+	var row db.QuickAction
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		if err := lockActiveMember(ctx, q, wsID, actorID); err != nil {
+			return err
+		}
+		name, desc, prompt, statusKey, err := validateQuickActionFields(ctx, q, wsID, actorID, visibility, in.Name, in.Description, in.Prompt, agentID, squadID, in.TargetStatusKey)
+		if err != nil {
+			return err
+		}
+		row, err = q.CreateQuickAction(ctx, db.CreateQuickActionParams{
+			WorkspaceID:     wsID,
+			Name:            name,
+			Description:     desc,
+			Prompt:          prompt,
+			TargetAgentID:   agentID,
+			TargetSquadID:   squadID,
+			TargetStatusKey: statusKey,
+			Visibility:      visibility,
+			CreatedBy:       actorID,
+			CreatedAt:       s.now(),
+		})
+		if err != nil {
+			return fmt.Errorf("create quick action: %w", err)
+		}
+		return nil
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return QuickActionView{}, ErrNotMember
+	}
 	if err != nil {
 		return QuickActionView{}, err
-	}
-	row, err := s.q.CreateQuickAction(ctx, db.CreateQuickActionParams{
-		WorkspaceID:     wsID,
-		Name:            name,
-		Description:     desc,
-		Prompt:          prompt,
-		TargetAgentID:   agentID,
-		TargetSquadID:   squadID,
-		TargetStatusKey: statusKey,
-		Visibility:      visibility,
-		CreatedBy:       actorID,
-		CreatedAt:       s.now(),
-	})
-	if err != nil {
-		return QuickActionView{}, fmt.Errorf("create quick action: %w", err)
 	}
 	s.publishQuickActionChange(wsID, actorID, row.ID, visibility == QuickActionVisibilityWorkspace)
 	return toQuickActionView(row), nil
@@ -266,69 +280,78 @@ func (s *QuickActionService) Update(ctx context.Context, wsID, id, actorID uuid.
 	if actorID == uuid.Nil {
 		return QuickActionView{}, ErrQuickActionForbidden
 	}
-	existing, err := s.q.GetQuickAction(ctx, db.GetQuickActionParams{WorkspaceID: wsID, ID: id})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return QuickActionView{}, ErrQuickActionNotFound
-	}
-	if err != nil {
-		return QuickActionView{}, fmt.Errorf("get quick action: %w", err)
-	}
-	if existing.Visibility == QuickActionVisibilityPrivate && existing.CreatedBy != actorID {
-		return QuickActionView{}, ErrQuickActionNotFound
-	}
-	visibility := existing.Visibility
-	if in.Visibility != nil {
-		visibility, err = validateQuickActionVisibility(*in.Visibility, false)
-		if err != nil {
-			return QuickActionView{}, err
+	var workspaceWide bool
+	var updated db.QuickAction
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		existing, err := q.LockQuickAction(ctx, db.LockQuickActionParams{WorkspaceID: wsID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrQuickActionNotFound
 		}
-	}
-	if (existing.Visibility == QuickActionVisibilityWorkspace || visibility == QuickActionVisibilityWorkspace) && !CanAdministerWorkspace(actorRole) {
-		return QuickActionView{}, ErrQuickActionForbidden
-	}
-	name, desc, prompt, statusKey := existing.Name, existing.Description, existing.Prompt, existing.TargetStatusKey
-	agentID, squadID := existing.TargetAgentID, existing.TargetSquadID
-	if in.Name != nil {
-		name = *in.Name
-	}
-	if in.Description != nil {
-		desc = *in.Description
-	}
-	if in.Prompt != nil {
-		prompt = *in.Prompt
-	}
-	if in.TargetAgentID != nil {
-		agentID = *in.TargetAgentID
-	}
-	if in.TargetSquadID != nil {
-		squadID = *in.TargetSquadID
-	}
-	if in.TargetStatusKey != nil {
-		statusKey = *in.TargetStatusKey
-	}
-	name, desc, prompt, statusKey, err = validateQuickActionFields(ctx, s.q, wsID, actorID, visibility, name, desc, prompt, agentID, squadID, statusKey)
+		if err != nil {
+			return fmt.Errorf("get quick action: %w", err)
+		}
+		if existing.Visibility == QuickActionVisibilityPrivate && existing.CreatedBy != actorID {
+			return ErrQuickActionNotFound
+		}
+		visibility := existing.Visibility
+		if in.Visibility != nil {
+			visibility, err = validateQuickActionVisibility(*in.Visibility, false)
+			if err != nil {
+				return err
+			}
+		}
+		if (existing.Visibility == QuickActionVisibilityWorkspace || visibility == QuickActionVisibilityWorkspace) && !CanAdministerWorkspace(actorRole) {
+			return ErrQuickActionForbidden
+		}
+		name, desc, prompt, statusKey := existing.Name, existing.Description, existing.Prompt, existing.TargetStatusKey
+		agentID, squadID := existing.TargetAgentID, existing.TargetSquadID
+		if in.Name != nil {
+			name = *in.Name
+		}
+		if in.Description != nil {
+			desc = *in.Description
+		}
+		if in.Prompt != nil {
+			prompt = *in.Prompt
+		}
+		if in.TargetAgentID != nil {
+			agentID = *in.TargetAgentID
+		}
+		if in.TargetSquadID != nil {
+			squadID = *in.TargetSquadID
+		}
+		if in.TargetStatusKey != nil {
+			statusKey = *in.TargetStatusKey
+		}
+		name, desc, prompt, statusKey, err = validateQuickActionFields(ctx, q, wsID, actorID, visibility, name, desc, prompt, agentID, squadID, statusKey)
+		if err != nil {
+			return err
+		}
+		updated, err = q.UpdateQuickAction(ctx, db.UpdateQuickActionParams{
+			Name:            name,
+			Description:     desc,
+			Prompt:          prompt,
+			TargetAgentID:   agentID,
+			TargetSquadID:   squadID,
+			TargetStatusKey: statusKey,
+			Visibility:      visibility,
+			UpdatedAt:       s.now(),
+			WorkspaceID:     wsID,
+			ID:              id,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrQuickActionNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("update quick action: %w", err)
+		}
+		workspaceWide = existing.Visibility == QuickActionVisibilityWorkspace || visibility == QuickActionVisibilityWorkspace
+		return nil
+	})
 	if err != nil {
 		return QuickActionView{}, err
 	}
-	updated, err := s.q.UpdateQuickAction(ctx, db.UpdateQuickActionParams{
-		Name:            name,
-		Description:     desc,
-		Prompt:          prompt,
-		TargetAgentID:   agentID,
-		TargetSquadID:   squadID,
-		TargetStatusKey: statusKey,
-		Visibility:      visibility,
-		UpdatedAt:       s.now(),
-		WorkspaceID:     wsID,
-		ID:              id,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return QuickActionView{}, ErrQuickActionNotFound
-	}
-	if err != nil {
-		return QuickActionView{}, fmt.Errorf("update quick action: %w", err)
-	}
-	workspaceWide := existing.Visibility == QuickActionVisibilityWorkspace || visibility == QuickActionVisibilityWorkspace
 	s.publishQuickActionChange(wsID, actorID, updated.ID, workspaceWide)
 	return toQuickActionView(updated), nil
 }
@@ -386,11 +409,18 @@ func (s *QuickActionService) Run(ctx context.Context, wsID uuid.UUID, issueRef s
 	body := qa.Prompt
 	switch {
 	case qa.TargetAgentID.Valid:
-		label := "Agent"
-		if agent, err := s.q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: qa.TargetAgentID.Bytes}); err == nil {
-			label = safeMentionLabel(agent.Name)
+		unavailable := ErrValidation{Field: "target_agent_id", Message: "the target agent is no longer available"}
+		agent, err := s.q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: qa.TargetAgentID.Bytes})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && agent.ArchivedAt.Valid) {
+			return RunQuickActionResult{}, unavailable
 		}
-		body = fmt.Sprintf("[@%s](mention://agent/%s)\n\n%s", label, uuid.UUID(qa.TargetAgentID.Bytes).String(), qa.Prompt)
+		if err != nil {
+			return RunQuickActionResult{}, fmt.Errorf("read quick action target: %w", err)
+		}
+		if err := requireAgentAccess(ctx, s.q, agent, agentRequester(ctx, actor), unavailable); err != nil {
+			return RunQuickActionResult{}, err
+		}
+		body = fmt.Sprintf("[@%s](mention://agent/%s)\n\n%s", safeMentionLabel(agent.Name), uuid.UUID(qa.TargetAgentID.Bytes).String(), qa.Prompt)
 	case qa.TargetSquadID.Valid:
 		label := "Squad"
 		if squad, err := s.q.GetSquad(ctx, db.GetSquadParams{WorkspaceID: wsID, ID: qa.TargetSquadID.Bytes}); err == nil {

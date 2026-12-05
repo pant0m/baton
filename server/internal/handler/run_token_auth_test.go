@@ -333,9 +333,11 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 		"GET": {"/health", f.projectPath + "/workflow-preview", resources, "/api/pins", "/api/skills", skill,
 			"/api/mcp-servers", "/api/runtimes", run + "/events", run + "/usage", run + "/inputs",
 			"/api/tokens", "/api/me", "/api/workspace", "/api/workspaces", "/api/realtime",
+			"/api/me/invites", "/api/realtime?scope=personal",
 			agent + "/skills", agent + "/mcp-servers", agent + "/private-mcp-servers",
 			skill + "/revisions", skill + "/revisions/1", agent + "/prompt-revisions", agent + "/prompt-revisions/1"},
 		"POST": {"/api/projects", resources, "/api/pins", "/api/statuses", "/api/workflows",
+			"/api/me/invites/" + id + "/accept", "/api/me/invites/" + id + "/decline", "/api/invites/token/decline",
 			"/api/agents", agent + "/archive", agent + "/restore", "/api/skills", "/api/skills/import/upload",
 			"/api/skills/import/github", skill + "/refresh", "/api/mcp-servers", agent + "/private-mcp-servers",
 			skill + "/revisions/1/rollback", agent + "/prompt-revisions/1/rollback",
@@ -376,7 +378,7 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 	}
 	// A run may attach its own uploads, so empty attachment lists are accepted.
 	for path, input := range map[string]string{
-		"/api/issues":           `{"title":"x","description_attachment_ids":[]}`,
+		"/api/issues":             `{"title":"x","description_attachment_ids":[]}`,
 		f.issuePath + "/comments": `{"body":"x","attachment_ids":[]}`,
 	} {
 		resp, body := f.runRequest(t, "POST", path, input)

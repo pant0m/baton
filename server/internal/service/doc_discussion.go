@@ -104,6 +104,7 @@ func prepareDiscussionTurns(ctx context.Context, q *db.Queries, doc db.Doc, root
 		return nil, nil, err
 	}
 	prompt := fmt.Sprintf("Workspace document %q (ID %s, revision %d).\nRead the current document using baton doc get %s, then read the discussion using baton doc comment list %s --thread %s. Use baton doc edit for local changes or baton doc update for a full rewrite. Your final reply will be posted in this discussion. If a document command is missing, upgrade the Baton CLI.\n\nQuoted passage (may have changed):\n%s\n\n[%q (member) | new comment]\n%s", doc.Title, doc.ID, doc.Revision, doc.ID, doc.ID, root.ID, discussionQuote(root.AnchorQuote), author, discussionQuote(comment.Body))
+	requester := agentRequester(ctx, Actor{Type: comment.AuthorType, ID: comment.AuthorID})
 	var turns []discussionTurn
 	var unavailable []uuid.UUID
 	for _, id := range ids {
@@ -114,7 +115,11 @@ func prepareDiscussionTurns(ctx context.Context, q *db.Queries, doc db.Doc, root
 		if err != nil {
 			return nil, nil, err
 		}
-		if !canAccessAgent(ag, comment.AuthorID) {
+		visible, err := canAccessAgent(ctx, q, ag, requester)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !visible {
 			continue
 		}
 		if ag.ArchivedAt.Valid || !ag.RuntimeID.Valid {
@@ -151,7 +156,11 @@ func prepareDiscussionTurns(ctx context.Context, q *db.Queries, doc db.Doc, root
 	}
 	for i := range turns {
 		turn := &turns[i]
-		if !canAccessAgent(turn.agent, comment.AuthorID) {
+		visible, err := canAccessAgent(ctx, q, turn.agent, requester)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !visible {
 			continue
 		}
 		if turn.agent.ArchivedAt.Valid || !turn.agent.RuntimeID.Valid {

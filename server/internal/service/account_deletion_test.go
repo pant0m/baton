@@ -406,12 +406,15 @@ func TestDeleteAccountLeavesWorkspacesKeepsAuthoredWorkAndFreesTheEmail(t *testi
 	}
 	runtimeID := testutil.InsertRuntime(t, f.pool, team, alice, f.clock.Now())
 	agentID := testutil.InsertAgent(t, f.pool, team, alice, runtimeID, "Helper", false)
+	sharedAgent := testutil.InsertAgent(t, f.pool, other, bob, uuid.Nil, "Shared helper", false)
 	var runID uuid.UUID
 	for _, step := range []struct {
 		sql  string
 		args []any
 	}{
 		{`UPDATE issues SET owner_id = $2 WHERE id = $1`, []any{issue.ID, alice}},
+		{`UPDATE agents SET visibility = 'members' WHERE workspace_id = $1 AND id = $2`, []any{other, sharedAgent}},
+		{`INSERT INTO agent_shared_members (workspace_id, agent_id, user_id) VALUES ($1, $2, $3)`, []any{other, sharedAgent, alice}},
 		{`INSERT INTO pins (workspace_id, user_id, item_type, item_id, position, created_at)
 			VALUES ($1, $2, 'issue', $3, 0, now()), ($1, $4, 'issue', $3, 0, now())`, []any{team, alice, issue.ID, bob}},
 		{`INSERT INTO issue_views (workspace_id, owner_id, name, layout, filters, shared, created_at, updated_at)
@@ -485,6 +488,7 @@ func TestDeleteAccountLeavesWorkspacesKeepsAuthoredWorkAndFreesTheEmail(t *testi
 		{"paused autopilots", `SELECT count(*) FROM autopilots WHERE created_by = $1 AND NOT enabled AND next_run_at IS NULL`, []any{alice}, 1},
 		{"other autopilots", `SELECT count(*) FROM autopilots WHERE created_by = $1 AND enabled`, []any{bob}, 1},
 		{"project subscriptions", `SELECT count(*) FROM project_subscribers WHERE user_id = $1`, []any{alice}, 0},
+		{"agent grants", `SELECT count(*) FROM agent_shared_members WHERE workspace_id = $1 AND agent_id = $2 AND user_id = $3`, []any{other, sharedAgent, alice}, 0},
 		{"pinned chat agents", `SELECT count(*) FROM chat_pinned_agents WHERE user_id = $1`, []any{alice}, 0},
 		{"cancelled member run", `SELECT count(*) FROM runs WHERE id = $1 AND status = 'cancelled'`, []any{runID}, 1},
 		{"sessions", `SELECT count(*) FROM user_sessions WHERE user_id = $1`, []any{alice}, 0},

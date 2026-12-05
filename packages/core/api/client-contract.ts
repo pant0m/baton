@@ -1,6 +1,6 @@
 /** The API client contract. Type-only, so endpoint modules can type against it without importing the factory. */
 import type {
-  CreateWorkspaceInviteInput, CreateWorkspaceInviteResponse, GuestProjects, Member, MemberList, PublicInvite,
+  CreateWorkspaceInviteInput, CreateWorkspaceInviteResponse, DepartureImpact, GuestProjects, Member, MemberList, MemberOverview, PersonalInvite, PublicInvite,
   WorkspaceInviteList,
 } from "../members/schema";
 import type { IssueDependencies } from "../issues/dependencies-schema";
@@ -61,7 +61,7 @@ import type {
   MessagingChannel, MessagingChannelList, MessagingChannelProvider, UpsertMessagingChannelInput, WeixinQRPoll, WeixinQRSession,
 } from "../messaging-channels/schema";
 import type { SearchWorkspaceInput, SearchWorkspaceResponse } from "../search/schema";
-import type { InboxList, InboxTab } from "../inbox/schema";
+import type { InboxCount, InboxList, InboxTab } from "../inbox/schema";
 import type {
   AgentPlugin, AgentPluginList, CreatePluginInput, GitPluginPreview, InstallGitPluginInput, InstallPluginTemplateInput,
   Plugin, PluginCatalog, PluginList, PreviewGitPluginInput, SyncGitPluginOptions, UpdatePluginInput,
@@ -190,9 +190,11 @@ export interface ApiClient {
   pollWeixinQR(agentId: string, sessionId: string, scope?: RequestScope): Promise<WeixinQRPoll>;
   deleteMessagingChannel(id: string, scope?: WriteScope): Promise<void>;
   searchWorkspace(input: SearchWorkspaceInput, scope?: RequestScope): Promise<SearchWorkspaceResponse>;
-  listMembers(scope?: RequestScope): Promise<MemberList>;
+  getMemberOverview(userId: string, scope?: RequestScope): Promise<MemberOverview>;
+  listMembers(scope?: RequestScope, search?: string, group?: "members" | "guests"): Promise<MemberList>;
   updateMemberRole(userId: string, role: WorkspaceRole, scope?: WriteScope): Promise<Member>;
   removeMember(userId: string, scope?: WriteScope): Promise<void>;
+  getDepartureImpact(userId: string, scope?: RequestScope): Promise<DepartureImpact>;
   getGuestProjects(userId: string, scope?: RequestScope): Promise<GuestProjects>;
   setGuestProjects(userId: string, projectIds: readonly string[], scope?: WriteScope): Promise<GuestProjects>;
   listWorkspaceInvites(scope?: RequestScope): Promise<WorkspaceInviteList>;
@@ -200,6 +202,10 @@ export interface ApiClient {
   revokeWorkspaceInvite(id: string, scope?: WriteScope): Promise<void>;
   getPublicInvite(token: string, scope?: RequestScope): Promise<PublicInvite>;
   acceptInvite(token: string): Promise<Workspace>;
+  declineInvite(token: string): Promise<void>;
+  listPersonalInvites(scope?: RequestScope): Promise<PersonalInvite[]>;
+  acceptPersonalInvite(id: string): Promise<Workspace>;
+  declinePersonalInvite(id: string): Promise<void>;
   listStatuses(scope?: RequestScope): Promise<{ statuses: Status[] }>;
   createStatus(input: CreateStatusInput): Promise<Status>;
   updateStatus(key: string, input: UpdateStatusInput): Promise<Status>;
@@ -462,6 +468,7 @@ export interface ApiClient {
   updateIssueView(id: string, input: UpdateSavedIssueViewInput): Promise<SavedIssueView>;
   deleteIssueView(id: string): Promise<void>;
   listInbox(tab?: InboxTab, scope?: RequestScope): Promise<InboxList>;
+  getInboxCount(scope?: RequestScope): Promise<InboxCount>;
   markInboxRead(id: string, scope?: WriteScope): Promise<void>;
   markInboxUnread(id: string, scope?: WriteScope): Promise<void>;
   markAllInboxRead(scope?: WriteScope): Promise<void>;

@@ -705,6 +705,8 @@ test("run details identify the issue holding the directory lock", async () => {
 });
 
 test.each([
+  ["runtime_owner_removed", "运行时所有者已离开工作区"],
+  ["agent_archived", "接收任务的智能体已归档"],
   ["Issue was closed before the run started", "运行开始前，任务已关闭"],
   ["Issue was reassigned before the run started", "运行开始前，任务已重新指派"],
 ])("localizes queued run cancellation reason %s", (message, localized) => {

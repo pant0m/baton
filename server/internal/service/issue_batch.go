@@ -210,11 +210,14 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 				}
 			case ActorAgent:
 				ag, err := s.queries.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: *in.AssigneeID})
-				if errors.Is(err, pgx.ErrNoRows) || (err == nil && (ag.ArchivedAt.Valid || !canAccessAgent(ag, agentRequester(ctx, actor)))) {
+				if errors.Is(err, pgx.ErrNoRows) || (err == nil && ag.ArchivedAt.Valid) {
 					return IssueInput{}, nil, ErrValidation{Field: "assignee_id", Message: "assignee agent must be active in this workspace"}
 				}
 				if err != nil {
 					return IssueInput{}, nil, fmt.Errorf("read batch assignee agent: %w", err)
+				}
+				if err := requireAgentAccess(ctx, s.queries, ag, agentRequester(ctx, actor), ErrValidation{Field: "assignee_id", Message: "assignee agent must be active in this workspace"}); err != nil {
+					return IssueInput{}, nil, err
 				}
 			case ActorSquad:
 				sq, err := s.queries.GetSquad(ctx, db.GetSquadParams{WorkspaceID: wsID, ID: *in.AssigneeID})

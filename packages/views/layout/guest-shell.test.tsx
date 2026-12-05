@@ -1,5 +1,5 @@
 import { paths } from "@baton/core";
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { AuthGuard } from "../shared/auth-guard";
@@ -28,6 +28,17 @@ test("a guest's shell keeps their projects' work and leaves out members' tools",
   expect(getChatSummary).not.toHaveBeenCalled();
   expect(listMyReviews).not.toHaveBeenCalled();
 });
+
+test.each(["agents", "agents/runner", "squads", "runtimes", "chats", "skills", "settings/members", "settings/autopilots"])(
+  "a guest opening %s is redirected before the page mounts", async section => {
+    const { navigation } = setup(<AuthGuard><WorkspaceGuard slug={workspace.slug}>restricted page</WorkspaceGuard></AuthGuard>, {
+      cachedMe: { ...me, workspaces: [{ ...workspace, role: "guest" }] },
+      navigation: { pathname: `/${workspace.slug}/${section}` },
+    });
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith(paths.issues(workspace.slug)));
+    expect(screen.queryByText("restricted page")).toBeNull();
+  },
+);
 
 test("a guest's settings hold their own preferences only", () => {
   expect(getSettingsSections(false, true).map(section => section.key)).toEqual(["profile", "appearance", "notifications", "tokens"]);

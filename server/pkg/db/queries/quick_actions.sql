@@ -11,6 +11,9 @@ ORDER BY created_at ASC, id ASC;
 SELECT * FROM quick_actions
 WHERE workspace_id = $1 AND id = $2;
 
+-- name: LockQuickAction :one
+SELECT * FROM quick_actions WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
+
 -- name: CreateQuickAction :one
 INSERT INTO quick_actions (
     workspace_id, name, description, prompt, target_agent_id, target_squad_id, target_status_key,

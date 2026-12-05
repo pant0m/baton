@@ -1,7 +1,9 @@
 import { hashKey, matchQuery, type Query, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 import { z } from "zod";
+import type { Me } from "../api/schema";
 import { authKeys } from "../auth/queries";
 import { CommentSchema } from "../comments/schema";
+import { inviteKeys } from "../members/queries";
 import { patchInboxIssueTitle } from "../inbox/cache";
 import { cachedIssue, invalidateWithFreshRead, issueDetailFilter, removeUnobservedQueries } from "../issues/cache";
 import { deferIssueListInvalidation } from "../issues/move";
@@ -45,6 +47,12 @@ const wakeupChangeSchema = z.object({
   chat_id: z.string().nullish(),
 });
 
+const guestIdentityEvents = new Set([
+  "project:created", "project:updated", "project:deleted", "issue:created", "issue:updated", "issue:deleted",
+  "run:changed", "comment:created", "comment:updated", "comment:deleted",
+  "doc:access_changed", "doc:changed", "doc:deleted", "doc_comment:changed",
+]);
+
 const pendingLogRefresh = new WeakSet<Query>();
 
 function refreshRunEvents(client: QueryClient, queryKey: QueryKey) {
@@ -72,7 +80,25 @@ function refreshRunEvents(client: QueryClient, queryKey: QueryKey) {
   });
 }
 
-export function applyRealtimeEvents(client: QueryClient, wsId: string, events: readonly RealtimeEvent[]): void {
+export function refreshPersonalInvites(client: QueryClient): Promise<void> {
+  return invalidateWithFreshRead(client, { queryKey: inviteKeys.personal });
+}
+
+function applyPersonalEvents(client: QueryClient, events: readonly RealtimeEvent[]): void {
+  for (const { type } of events) {
+    switch (type) {
+      case "personal_invites:changed":
+        void refreshPersonalInvites(client);
+        void invalidateWithFreshRead(client, { queryKey: authKeys.me, exact: true });
+        return;
+    }
+  }
+}
+
+export function applyRealtimeEvents(client: QueryClient, wsId: string | null, events: readonly RealtimeEvent[]): void {
+  applyPersonalEvents(client, events);
+  if (wsId === null) return;
+  const guest = client.getQueryData<Me>(authKeys.me)?.workspaces?.some(ws => ws.id === wsId && ws.role === "guest");
   const byKey = new Map<string, QueryFilters>();
   const logKeys = new Map<string, QueryKey>();
   const purgedRuns = new Set<string>();
@@ -127,6 +153,12 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
 
   for (const { type, payload, workspace_id } of events) {
     if (workspace_id !== wsId) continue;
+    if (guest && guestIdentityEvents.has(type)) include(workPrefixes.agents(wsId), false);
+    if (["agent:changed", "runtime:changed", "run:changed", "issue:created", "issue:updated", "issue:deleted",
+      "project:updated", "project:deleted", "member:changed", "workspace:changed"].includes(type)) {
+      include(workPrefixes.memberOverviews(wsId), false);
+      include(workPrefixes.squad(wsId), false);
+    }
     switch (type) {
       case "issue:created":
       case "issue:updated":
@@ -284,7 +316,8 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
         workspaceChanged = true;
         break;
       case "member:changed":
-        include(workKeys.members(wsId));
+        include(workKeys.members(wsId), false);
+        include(workPrefixes.agents(wsId), false);
         include(workPrefixes.guestProjects(wsId), false);
         // A role change or a guest's new project list changes what this reader may open.
         includeProjects();
@@ -727,7 +760,14 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string, events: r
   }
 }
 
-export function resyncAfterReconnect(client: QueryClient, wsId: string): Promise<void> {
+export async function resyncAfterReconnect(client: QueryClient, wsId: string | null, { sessionChecked = false } = {}): Promise<void> {
+  const reads = [refreshPersonalInvites(client)];
+  if (!sessionChecked) reads.push(invalidateWithFreshRead(client, { queryKey: authKeys.me, exact: true }));
+  if (wsId !== null) reads.push(resyncWorkspace(client, wsId));
+  await Promise.all(reads);
+}
+
+function resyncWorkspace(client: QueryClient, wsId: string): Promise<void> {
   const lists = { queryKey: workPrefixes.issues(wsId) };
   const deferred = deferIssueListInvalidation(client, wsId, lists);
   return invalidateWithFreshRead(client, {

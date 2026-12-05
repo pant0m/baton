@@ -146,8 +146,11 @@ func (q *Queries) CheckChatClaimDelivery(ctx context.Context, arg CheckChatClaim
 
 const checkRunTokenForWrite = `-- name: CheckRunTokenForWrite :one
 SELECT EXISTS (
-    SELECT 1 FROM run_tokens WHERE workspace_id = $1 AND run_id = $2 AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = run_tokens.workspace_id AND deleted_at IS NULL)
-        AND token_hash = $3 AND revoked_at IS NULL AND expires_at > $4::timestamptz
+    SELECT 1 FROM run_tokens JOIN agents a ON a.workspace_id = run_tokens.workspace_id AND a.id = run_tokens.agent_id
+    WHERE run_tokens.workspace_id = $1 AND run_tokens.run_id = $2
+        AND (a.visibility <> 'members' OR agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, $4::uuid))
+        AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = run_tokens.workspace_id AND deleted_at IS NULL)
+        AND token_hash = $3 AND revoked_at IS NULL AND expires_at > $5::timestamptz
 )
 `
 
@@ -155,6 +158,7 @@ type CheckRunTokenForWriteParams struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	RunID       uuid.UUID `json:"run_id"`
 	TokenHash   string    `json:"token_hash"`
+	ViewerID    uuid.UUID `json:"viewer_id"`
 	Now         time.Time `json:"now"`
 }
 
@@ -163,6 +167,7 @@ func (q *Queries) CheckRunTokenForWrite(ctx context.Context, arg CheckRunTokenFo
 		arg.WorkspaceID,
 		arg.RunID,
 		arg.TokenHash,
+		arg.ViewerID,
 		arg.Now,
 	)
 	var exists bool
@@ -3516,90 +3521,6 @@ type LockUnfinishedIssueRunsParams struct {
 
 func (q *Queries) LockUnfinishedIssueRuns(ctx context.Context, arg LockUnfinishedIssueRunsParams) ([]Run, error) {
 	rows, err := q.db.Query(ctx, lockUnfinishedIssueRuns, arg.WorkspaceID, arg.IssueID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Run{}
-	for rows.Next() {
-		var i Run
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.IssueID,
-			&i.AgentID,
-			&i.RuntimeID,
-			&i.TriggerKind,
-			&i.TriggeredByType,
-			&i.TriggeredByID,
-			&i.Status,
-			&i.Attempt,
-			&i.RetryOfRunID,
-			&i.Generation,
-			&i.FailureKind,
-			&i.FailureMessage,
-			&i.SessionID,
-			&i.ClaimedAt,
-			&i.StartedAt,
-			&i.FinishedAt,
-			&i.LastHeartbeatAt,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.AckedSeq,
-			&i.ChatID,
-			&i.ChatTurnSeq,
-			&i.SquadID,
-			&i.IsGuest,
-			&i.WorkflowStep,
-			&i.TriggerContext,
-			&i.RunMode,
-			&i.Steerable,
-			&i.BranchName,
-			&i.LeftoverRef,
-			&i.ContextReceipt,
-			&i.FirstDeliveryAt,
-			&i.DeliveryTrackingEnabled,
-			&i.DirectoryWaitBlockerID,
-			&i.PrUrl,
-			&i.VerificationResults,
-			&i.RouteIndex,
-			&i.RoutedFromRunID,
-			&i.RouteReason,
-			&i.EffectiveModel,
-			&i.EffectiveThinkingLevel,
-			&i.ContextSeq,
-			&i.ContinuationSummary,
-			&i.ContinuationFreshSession,
-			&i.ContinuationHop,
-			&i.WakeupID,
-			&i.SilentCheckinAt,
-			&i.SilentCheckinNote,
-			&i.TranscriptPurgedAt,
-			&i.TranscriptPurgedBy,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const lockUnfinishedMemberRuns = `-- name: LockUnfinishedMemberRuns :many
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note, transcript_purged_at, transcript_purged_by FROM runs WHERE workspace_id = $1 AND triggered_by_type='member'
- AND triggered_by_id = $2 AND status IN ('queued','claimed','running')
-ORDER BY id FOR UPDATE
-`
-
-type LockUnfinishedMemberRunsParams struct {
-	WorkspaceID   uuid.UUID `json:"workspace_id"`
-	TriggeredByID uuid.UUID `json:"triggered_by_id"`
-}
-
-func (q *Queries) LockUnfinishedMemberRuns(ctx context.Context, arg LockUnfinishedMemberRunsParams) ([]Run, error) {
-	rows, err := q.db.Query(ctx, lockUnfinishedMemberRuns, arg.WorkspaceID, arg.TriggeredByID)
 	if err != nil {
 		return nil, err
 	}

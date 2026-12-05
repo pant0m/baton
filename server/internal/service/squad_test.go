@@ -329,13 +329,16 @@ func TestSquadArchiveTransfersReferencesAndFencesRuns(t *testing.T) {
 			var details struct {
 				From, To *service.Actor
 				Reason   service.IssueActivityReason
+				FromName string `json:"from_name"`
+				ToName   string `json:"to_name"`
 			}
 			wantFrom := service.Actor{Type: "squad", ID: squad.ID}
 			wantTo := service.Actor{Type: "agent", ID: f.agent}
 			activity := activities[i]
 			if err := json.Unmarshal(activity.Details, &details); err != nil || details.Reason != service.IssueActivityReasonSquadArchived ||
 				details.From == nil || *details.From != wantFrom || (details.To != nil) != active ||
-				active && *details.To != wantTo || activity.ActorID != f.owner || activity.ActorType != "member" {
+				active && *details.To != wantTo || details.FromName != squad.Name || active && details.ToName != "Runner" ||
+				!active && details.ToName != "" || activity.ActorID != f.owner || activity.ActorType != "member" {
 				t.Fatalf("archival activity = %s, %v", activity.Details, err)
 			}
 			wantEvents := []string{service.EventSquadChanged, service.EventWorkflowChanged, service.EventIssueUpdated, service.EventActivityCreated, service.EventRunChanged, service.EventRunInputChanged, service.EventRunInputChanged, service.EventRunChanged}

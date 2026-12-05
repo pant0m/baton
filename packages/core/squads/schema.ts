@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { timestamp, withUnknown } from "../api/work-fields";
+import { timestamp, withUnknown, WorkloadIssueSchema } from "../api/work-fields";
 
 export const squadModes = ["leader_dispatch", "direct_handoff", "parallel_review", "maker_checker"] as const;
 const squadMemberTypes = ["agent", "member"] as const;
@@ -23,6 +23,13 @@ export const SquadMemberTypeSchema = withUnknown(squadMemberTypes);
 export const SquadHandoffOutcomeSchema = withUnknown(squadHandoffOutcomes);
 
 export const SquadMemberSchema = z.object({
+  workload: z.object({
+    online: z.boolean(),
+    active_run_count: z.number().int().nonnegative(),
+    issue_count: z.number().int().nonnegative(),
+    issues: z.array(WorkloadIssueSchema).nullish().transform(items => items ?? []),
+  }).transform(({ online, active_run_count, issue_count, issues }) =>
+    ({ online, activeRunCount: active_run_count, issueCount: issue_count, issues })).nullish(),
   member_type: SquadMemberTypeSchema,
   member_id: z.string(),
   role: z.string().default(""),
@@ -30,6 +37,7 @@ export const SquadMemberSchema = z.object({
   is_leader: z.boolean().default(false),
   created_at: timestamp.nullish(),
 }).transform(row => ({
+  ...(row.workload && { workload: row.workload }),
   memberType: row.member_type,
   memberId: row.member_id,
   role: row.role,

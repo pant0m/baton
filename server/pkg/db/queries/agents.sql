@@ -1,8 +1,34 @@
 -- name: ListAgents :many
 SELECT * FROM agents
 WHERE workspace_id = $1 AND (archived_at IS NULL OR sqlc.arg(include_archived)::boolean)
-    AND (visibility = 'workspace' OR created_by = sqlc.arg(viewer_id)::uuid)
+    AND agent_visible_to(workspace_id, id, visibility, created_by, sqlc.arg(viewer_id)::uuid)
 ORDER BY lower(name), id;
+
+-- name: ListGuestProjectAgents :many
+WITH granted AS MATERIALIZED (
+    SELECT pm.project_id FROM project_members pm WHERE pm.workspace_id = @workspace_id AND pm.user_id = @user_id
+), visible_issues AS MATERIALIZED (
+    SELECT i.id, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id FROM issues i
+    WHERE i.workspace_id = @workspace_id AND i.project_id IN (SELECT project_id FROM granted)
+), visible_docs AS MATERIALIZED (
+    SELECT d.id, d.created_by_type, d.created_by_id, d.updated_by_type, d.updated_by_id FROM docs d
+    WHERE d.workspace_id = @workspace_id AND d.project_id IN (SELECT project_id FROM granted)
+), referenced AS (
+    SELECT assignee_id AS agent_id FROM visible_issues WHERE assignee_type = 'agent'
+    UNION ALL SELECT creator_id FROM visible_issues WHERE creator_type = 'agent'
+    UNION ALL SELECT r.agent_id FROM runs r WHERE r.workspace_id = @workspace_id AND r.issue_id IN (SELECT id FROM visible_issues)
+    UNION ALL SELECT c.author_id FROM comments c WHERE c.workspace_id = @workspace_id AND c.author_type = 'agent' AND c.deleted_at IS NULL
+        AND c.issue_id IN (SELECT id FROM visible_issues)
+    UNION ALL SELECT p.lead_id FROM projects p WHERE p.workspace_id = @workspace_id AND p.lead_type = 'agent' AND p.id IN (SELECT project_id FROM granted)
+    UNION ALL SELECT created_by_id FROM visible_docs WHERE created_by_type = 'agent'
+    UNION ALL SELECT updated_by_id FROM visible_docs WHERE updated_by_type = 'agent'
+    UNION ALL SELECT dc.author_id FROM doc_comments dc WHERE dc.workspace_id = @workspace_id AND dc.author_type = 'agent' AND dc.doc_id IN (SELECT id FROM visible_docs)
+    UNION ALL SELECT c.agent_id FROM chats c WHERE c.workspace_id = @workspace_id AND c.doc_thread_id IS NOT NULL AND c.doc_id IN (SELECT id FROM visible_docs)
+)
+SELECT a.id, a.workspace_id, a.name, a.avatar, a.archived_at, a.created_at, a.updated_at FROM agents a
+WHERE a.workspace_id = @workspace_id AND a.visibility = 'workspace' AND (a.archived_at IS NULL OR @include_archived::boolean)
+    AND a.id IN (SELECT agent_id FROM referenced)
+ORDER BY lower(a.name), a.id;
 
 -- name: GetAgent :one
 SELECT * FROM agents WHERE workspace_id = $1 AND id = $2;
@@ -67,9 +93,9 @@ SELECT EXISTS (
     WHERE a.workspace_id = @workspace_id::uuid AND a.target_agent_id = @agent_id::uuid
         AND (
             a.visibility = 'workspace'
-            OR a.created_by <> (
+            OR (@block_other_private_actions::boolean AND a.created_by <> (
                 SELECT ag.created_by FROM agents ag WHERE ag.workspace_id = @workspace_id::uuid AND ag.id = @agent_id::uuid
-            )
+            ))
         )
     UNION ALL
     SELECT 1 FROM autopilots a
@@ -128,3 +154,25 @@ RETURNING *;
 -- name: FirstRuntimeForChiefOfStaff :one
 SELECT id FROM runtimes WHERE workspace_id = $1 AND sharing_mode = 'workspace'
 ORDER BY lower(COALESCE(NULLIF(custom_machine_name, ''), machine_name)), cli_kind, id LIMIT 1 FOR SHARE;
+
+-- name: AgentVisibleToMember :one
+SELECT agent_visible_to(@workspace_id::uuid, @agent_id::uuid, 'members', @creator_id::uuid, @viewer_id::uuid)::boolean;
+
+-- name: ListAgentSharedUserIDs :many
+SELECT user_id FROM agent_shared_members WHERE workspace_id = @workspace_id AND agent_id = @agent_id ORDER BY user_id;
+
+-- name: DeleteAgentSharedMembers :exec
+DELETE FROM agent_shared_members WHERE workspace_id = @workspace_id AND agent_id = @agent_id;
+
+-- name: InsertAgentSharedMembers :exec
+INSERT INTO agent_shared_members (workspace_id, agent_id, user_id)
+SELECT @workspace_id, @agent_id, unnest(@user_ids::uuid[]);
+
+-- name: DeleteAgentSharedMembersByUser :exec
+DELETE FROM agent_shared_members WHERE workspace_id = ANY(@workspace_ids::uuid[]) AND user_id = @user_id;
+
+-- name: ListAgentViewers :many
+SELECT m.user_id FROM members m JOIN agents a ON a.workspace_id = m.workspace_id
+WHERE m.workspace_id = @workspace_id AND a.id = @agent_id
+    AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, m.user_id)
+ORDER BY m.user_id;

@@ -18,7 +18,8 @@ export function useWorkspaceAgents(enabled = true) {
 export function useWorkspaceSquads(enabled = true) {
   const api = useApi();
   const { id } = useWorkspace();
-  return useQuery({ ...squadsQueryOptions(api, id, { includeArchived: true }), enabled });
+  const guest = useIsGuest();
+  return useQuery({ ...squadsQueryOptions(api, id, { includeArchived: true }), enabled: enabled && !guest });
 }
 
 /** The agents or squads a member may hand work to; a guest hands work to people only. */

@@ -29,11 +29,6 @@ func (h *Handler) listSquads(w http.ResponseWriter, r *http.Request) {
 	if rows == nil {
 		rows = []service.SquadResponse{}
 	}
-	if requestIsGuest(r) {
-		for i := range rows {
-			rows[i] = guestSquad(rows[i])
-		}
-	}
 	writeJSON(w, http.StatusOK, struct {
 		Squads []service.SquadResponse `json:"squads"`
 	}{rows})
@@ -49,9 +44,6 @@ func (h *Handler) getSquad(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.collaborationError(w, "get squad", err)
 		return
-	}
-	if requestIsGuest(r) {
-		row = guestSquad(row)
 	}
 	writeJSON(w, http.StatusOK, squadEnvelope{row})
 }

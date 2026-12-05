@@ -711,6 +711,7 @@ func (h *Handler) writeProjectError(w http.ResponseWriter, action string, err er
 	h.writeServiceError(w, action, err,
 		notFoundError(service.ErrProjectNotFound),
 		notFoundError(service.ErrProjectMemberNotFound),
+		conflictError(service.ErrProjectLeadActive, "project_lead_active"),
 		notFoundError(service.ErrProjectResourceNotFound),
 		notFoundError(service.ErrProjectFolderNotFound),
 		forbiddenError(service.ErrProjectForbidden),

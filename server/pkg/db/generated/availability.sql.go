@@ -60,6 +60,18 @@ WITH visible_runs AS (
     SELECT DISTINCT ON (r.agent_id) r.agent_id, r.id, r.chat_id, r.status, r.failure_kind, r.failure_message, r.finished_at
     FROM visible_runs r
     ORDER BY r.agent_id, r.created_at DESC, r.id DESC
+), visible_runtimes AS (
+    SELECT rt.workspace_id, rt.id, rt.machine_name, rt.custom_machine_name, rt.cli_kind
+    FROM runtimes rt
+    WHERE rt.workspace_id = $2 AND (
+        rt.sharing_mode = 'workspace' OR rt.owner_user_id = $3::uuid OR EXISTS (
+            SELECT 1 FROM members m WHERE m.workspace_id = rt.workspace_id
+                AND m.user_id = $3::uuid AND m.role IN ('owner', 'admin')
+        ) OR (rt.sharing_mode = 'members' AND EXISTS (
+            SELECT 1 FROM runtime_shared_members m WHERE m.workspace_id = rt.workspace_id
+                AND m.runtime_id = rt.id AND m.user_id = $3::uuid
+        ))
+    )
 )
 SELECT a.id AS agent_id,
     COALESCE(rt.last_heartbeat_at >= $1::timestamptz, false)::boolean AS online,
@@ -67,8 +79,8 @@ SELECT a.id AS agent_id,
     COALESCE(w.running, 0)::bigint AS running,
     COALESCE(w.run_count, 0)::bigint AS run_count,
     w.last_active_at,
-    COALESCE(NULLIF(rt.custom_machine_name, ''), rt.machine_name, '')::text AS machine_name,
-    COALESCE(rt.cli_kind, '')::text AS cli_kind,
+    COALESCE(NULLIF(vr.custom_machine_name, ''), vr.machine_name, '')::text AS machine_name,
+    COALESCE(vr.cli_kind, '')::text AS cli_kind,
     a.model AS configured_model,
     l.id AS last_run_id,
     l.chat_id AS last_run_chat_id,
@@ -78,10 +90,11 @@ SELECT a.id AS agent_id,
     l.finished_at AS last_run_finished_at
 FROM agents a
 LEFT JOIN runtimes rt ON rt.workspace_id = a.workspace_id AND rt.id = a.runtime_id
+LEFT JOIN visible_runtimes vr ON vr.workspace_id = a.workspace_id AND vr.id = a.runtime_id
 LEFT JOIN workload w ON w.agent_id = a.id
 LEFT JOIN latest l ON l.agent_id = a.id
 WHERE a.workspace_id = $2
-    AND (a.visibility = 'workspace' OR a.created_by = $3::uuid)
+    AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, $3::uuid)
 ORDER BY a.id
 `
 

@@ -157,9 +157,10 @@ func toMemberResponse(row db.ListWorkspaceMembersRow) memberResponse {
 
 func (h *Handler) listMembers(w http.ResponseWriter, r *http.Request) {
 	workspace, _, _ := middleware.WorkspaceFrom(r.Context())
-	rows, truncated, err := h.workspaces.ListMembers(r.Context(), workspace.ID)
+	query := r.URL.Query()
+	rows, truncated, err := h.workspaces.ListMembers(r.Context(), workspace.ID, query.Get("q"), query.Get("group"))
 	if err != nil {
-		h.internalError(w, "list workspace members", err)
+		h.writeServiceError(w, "list workspace members", err)
 		return
 	}
 	out := make([]memberResponse, 0, len(rows))
@@ -173,6 +174,21 @@ func (h *Handler) listMembers(w http.ResponseWriter, r *http.Request) {
 	writeTruncatedJSON(w, http.StatusOK, truncated, struct {
 		Members []memberResponse `json:"members"`
 	}{Members: out})
+}
+
+func (h *Handler) getMemberOverview(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "user_id")
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	overview, err := h.workspaces.MemberOverview(r.Context(), ws.ID, id)
+	if err != nil {
+		h.writeServiceError(w, "get member overview", err, notFoundError(service.ErrMemberNotFound), forbiddenError(service.ErrMemberForbidden))
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(w, http.StatusOK, overview)
 }
 
 func (h *Handler) updateWorkspaceMember(w http.ResponseWriter, r *http.Request) {
@@ -195,6 +211,20 @@ func (h *Handler) updateWorkspaceMember(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, struct {
 		Member memberResponse `json:"member"`
 	}{toMemberResponse(result)})
+}
+
+func (h *Handler) memberDepartureImpact(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "user_id")
+	if !ok {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	impact, err := h.workspaces.DepartureImpact(r.Context(), ws.ID, id, service.Viewer{UserID: member.UserID, Role: member.Role})
+	if err != nil {
+		h.writeMemberChangeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, impact)
 }
 
 func (h *Handler) removeWorkspaceMember(w http.ResponseWriter, r *http.Request) {

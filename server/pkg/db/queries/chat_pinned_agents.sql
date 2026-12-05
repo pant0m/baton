@@ -5,7 +5,7 @@ JOIN agents a ON a.workspace_id = p.workspace_id AND a.id = p.agent_id
 WHERE p.workspace_id = @workspace_id
   AND p.user_id = @user_id
   AND a.archived_at IS NULL
-  AND (a.visibility = 'workspace' OR a.created_by = @user_id)
+  AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, @user_id)
 ORDER BY p.position, p.created_at, p.agent_id;
 
 -- name: LockChatPinAgentTarget :one
@@ -21,7 +21,7 @@ WHERE workspace_id = @workspace_id AND user_id = @user_id AND agent_id = @agent_
 
 -- name: GetChatPinnedAgentWriteState :one
 SELECT count(*) FILTER (
-           WHERE a.id IS NOT NULL AND a.archived_at IS NULL AND (a.visibility = 'workspace' OR a.created_by = @user_id)
+           WHERE a.id IS NOT NULL AND a.archived_at IS NULL AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, @user_id)
        ) AS pin_count,
        (COALESCE(max(p.position), -1) + 1)::integer AS next_position
 FROM chat_pinned_agents p
@@ -45,7 +45,7 @@ JOIN agents a ON a.workspace_id = p.workspace_id AND a.id = p.agent_id
 WHERE p.workspace_id = @workspace_id
   AND p.user_id = @user_id
   AND a.archived_at IS NULL
-  AND (a.visibility = 'workspace' OR a.created_by = @user_id)
+  AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, @user_id)
 ORDER BY p.position, p.created_at, p.agent_id;
 
 -- name: ReorderChatPinnedAgents :execrows
@@ -61,10 +61,12 @@ DELETE FROM chat_pinned_agents
 WHERE workspace_id = @workspace_id AND agent_id = @agent_id
 RETURNING user_id;
 
--- name: DeleteChatPinnedAgentsByAgentExceptUser :many
-DELETE FROM chat_pinned_agents
-WHERE workspace_id = @workspace_id AND agent_id = @agent_id AND user_id <> @keep_user_id
-RETURNING user_id;
+-- name: DeleteInaccessibleAgentPins :many
+DELETE FROM chat_pinned_agents p USING agents a
+WHERE p.workspace_id = @workspace_id AND p.agent_id = @agent_id
+    AND a.workspace_id = p.workspace_id AND a.id = p.agent_id
+    AND NOT agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, p.user_id)
+RETURNING p.user_id;
 
 -- name: DeleteChatPinnedAgentsByUser :exec
 DELETE FROM chat_pinned_agents

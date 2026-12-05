@@ -127,7 +127,79 @@ func TestExplicitAssigneeChangeProducesItsOwnActivity(t *testing.T) {
 	row := f.write(t, "PATCH", path, fmt.Sprintf(`{"status_key":"in_review","assignee":{"type":"member","id":"%s"}}`, target), 200)
 	f.assertActivities(t, path, issue, string(issue["creator"]), string(row["updated_at"]),
 		expectedActivity{"status_changed", `{"from":"todo","to":"in_review"}`},
-		expectedActivity{"assignee_changed", fmt.Sprintf(`{"from":{"type":"member","id":"%s"},"to":{"type":"member","id":"%s"}}`, source, target)})
+		expectedActivity{"assignee_changed", fmt.Sprintf(`{"from":{"type":"member","id":"%s"},"to":{"type":"member","id":"%s"},"from_name":"issue-handler","to_name":"issue-reviewer"}`, source, target)})
+}
+
+func TestPrivateAssigneeNamesFollowViewerAccess(t *testing.T) {
+	f := newIssueFixture(t)
+	member, _ := f.member(t, f.ws, "activity-reader@example.test", "member")
+	project, fields := f.projectFixture.create(t, `{"name":"Dispatch"}`)
+	path, _ := f.create(t, fmt.Sprintf(`{"title":"Review","project_id":%s}`, fields["id"]))
+	agent := createAgent(t, f.projectFixture, `{"name":"Private reviewer","visibility":"private"}`)
+	f.write(t, "PATCH", path, fmt.Sprintf(`{"assignee":{"type":"agent","id":"%s"}}`, agent), http.StatusOK)
+	f.write(t, "PATCH", path, `{"assignee":null}`, http.StatusOK)
+	for _, api := range []string{"/api/issues" + path + "/activities", "/api/projects" + project + "/activities"} {
+		for _, viewer := range []struct {
+			fixture projectFixture
+			want    string
+		}{{f.projectFixture, "Private reviewer"}, {member, ""}} {
+			result := collaborationFields(t, viewer.fixture, http.MethodGet, api, "", http.StatusOK)
+			var rows []struct {
+				Action  string
+				Details struct {
+					From, To *struct{ ID string }
+					FromName string `json:"from_name"`
+					ToName   string `json:"to_name"`
+				}
+			}
+			if err := json.Unmarshal(result["activities"], &rows); err != nil {
+				t.Fatal(err)
+			}
+			checked := 0
+			for _, row := range rows {
+				d := row.Details
+				if row.Action != "assignee_changed" {
+					continue
+				}
+				if d.From != nil && d.From.ID == agent {
+					checked++
+					if d.FromName != viewer.want {
+						t.Errorf("%s from_name = %q, want %q", api, d.FromName, viewer.want)
+					}
+				}
+				if d.To != nil && d.To.ID == agent {
+					checked++
+					if d.ToName != viewer.want {
+						t.Errorf("%s to_name = %q, want %q", api, d.ToName, viewer.want)
+					}
+				}
+			}
+			if checked != 2 {
+				t.Fatalf("%s returned %d matching assignee changes", api, checked)
+			}
+		}
+	}
+}
+
+func TestNamedAssigneeActivityUsesCurrentGrants(t *testing.T) {
+	f := newIssueFixture(t)
+	listed, listedID := f.member(t, f.ws, "activity-recipient@example.test", "member")
+	other, _ := f.member(t, f.ws, "activity-colleague@example.test", "member")
+	path, _ := f.create(t, `{"title":"Review"}`)
+	agent := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"Named reviewer","visibility":"members","shared_user_ids":[%q]}`, listedID))
+	f.write(t, "PATCH", path, fmt.Sprintf(`{"assignee":{"type":"agent","id":%q}}`, agent), http.StatusOK)
+	f.write(t, "PATCH", path, `{"assignee":null}`, http.StatusOK)
+	check := func(reader projectFixture, count int) {
+		t.Helper()
+		fields := collaborationFields(t, reader, http.MethodGet, "/api/issues"+path+"/activities", "", http.StatusOK)
+		if got := strings.Count(string(fields["activities"]), `"Named reviewer"`); got != count {
+			t.Errorf("visible assignee names = %d, want %d", got, count)
+		}
+	}
+	check(listed, 2)
+	check(other, 0)
+	collaborationFields(t, f.projectFixture, "PATCH", "/api/agents/"+agent, `{"shared_user_ids":[]}`, http.StatusOK)
+	check(listed, 0)
 }
 
 func TestHandoffToCurrentAssigneeWritesOnlyStatusChange(t *testing.T) {

@@ -6,13 +6,15 @@ import {
 } from "@baton/core";
 import { Badge, Button, Callout, Checkbox, Field, Input, LogoutIcon } from "@baton/ui";
 import { useId, useState, type FormEvent } from "react";
-import { t, useLanguage } from "../i18n";
+import { formatDateTimeShort, t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
 import { useLastWorkspace } from "../platform/last-workspace";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useOnboardingGuide } from "../platform/onboarding-guide";
 import { errorMessage } from "../shared/error-message";
+import { RetryCallout } from "../shared/load-feedback";
+import { personalInviteRole, usePersonalInvites } from "../shared/personal-invites";
 import { createStarterIssues } from "./starter-issues";
 
 const journeyStages = [
@@ -33,6 +35,7 @@ type FormErrors = Partial<Record<FormField | "form", string>>;
 
 function WorkspaceForm({ user, workspaces }: { user: User; workspaces: readonly Workspace[] }) {
   const api = useApi();
+  const invitations = usePersonalInvites(user.id);
   const { logout } = useAuth();
   const lastWorkspace = useLastWorkspace();
   const { reset } = useOnboardingGuide();
@@ -119,6 +122,35 @@ function WorkspaceForm({ user, workspaces }: { user: User; workspaces: readonly 
         </div>
       </header>
       {logout.isError && <Callout tone="warning" role="alert">{errorMessage(logout.error)}</Callout>}
+
+      {(invitations.invites.length > 0 || invitations.query.isError || invitations.error) && (
+        <section aria-label={t("personalInvitesTitle")} className="grid gap-3 rounded-panel border border-divider bg-surface px-5 py-4">
+          <h2 className="text-heading font-semibold">{t("personalInvitesTitle")}</h2>
+          {invitations.query.isError && <RetryCallout message={errorMessage(invitations.query.error)} retrying={invitations.query.isFetching}
+            onRetry={() => { void invitations.query.refetch(); }} />}
+          {invitations.error && <Callout tone="warning" role="alert">{invitations.error}</Callout>}
+          <ul className="divide-y divide-divider">
+            {invitations.invites.map(invite => (
+              <li key={invite.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
+                <div className="grid min-w-0 gap-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium wrap-anywhere">{invite.workspaceName}</span>
+                    <Badge tone="neutral">{personalInviteRole(invite)}</Badge>
+                  </div>
+                  {invite.inviterName && <span className="text-caption text-muted">{t("inviteInvitedBy", { inviter: invite.inviterName })}</span>}
+                  <time dateTime={invite.expiresAt} className="text-caption tabular-nums text-muted">
+                    {t("inviteExpiresLabel", { time: formatDateTimeShort(invite.expiresAt) })}
+                  </time>
+                </div>
+                <div role="group" aria-label={invite.workspaceName} className="flex gap-2">
+                  <Button variant="secondary" size="sm" disabled={invitations.busy} onClick={() => void invitations.accept(invite.id)}>{t("inviteAccept")}</Button>
+                  <Button variant="ghost" size="sm" disabled={invitations.busy} onClick={() => invitations.decline(invite.id)}>{t("inviteDecline")}</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         <div className="grid gap-4 rounded-panel border border-divider bg-surface-subtle/50 p-6">

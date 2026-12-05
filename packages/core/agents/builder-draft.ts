@@ -25,7 +25,8 @@ const savedDraftSchema = z.object({
   description: z.string(),
   instructions: z.string(),
   model: z.string(),
-  visibility: z.enum(["workspace", "private"]).catch("workspace"),
+  visibility: z.enum(["workspace", "members", "private"]).default("workspace").catch("private"),
+  sharedUserIds: z.array(z.uuid()).optional(),
   conversationStarters: z.array(starterSchema),
   /** Skills the latest reply suggested. */
   suggestedSkillIds: z.array(z.string()),

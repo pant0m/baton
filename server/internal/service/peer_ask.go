@@ -321,8 +321,8 @@ func (s *PeerAskService) Ask(ctx context.Context, wsID uuid.UUID, ref string, in
 		if err != nil {
 			return fmt.Errorf("read target agent for peer ask: %w", err)
 		}
-		if !canAccessAgent(targetPreview, principal.TriggerUserID) {
-			return ErrValidation{Field: "target_agent_id", Message: "target agent must belong to this workspace"}
+		if err := requireAgentAccess(ctx, q, targetPreview, principal.TriggerUserID, ErrValidation{Field: "target_agent_id", Message: "target agent must belong to this workspace"}); err != nil {
+			return err
 		}
 		if targetPreview.ArchivedAt.Valid {
 			return ErrAgentAlreadyArchived
@@ -420,8 +420,8 @@ func (s *PeerAskService) Ask(ctx context.Context, wsID uuid.UUID, ref string, in
 				if aErr != nil {
 					return fmt.Errorf("lock target agent: %w", aErr)
 				}
-				if !canAccessAgent(a, principal.TriggerUserID) {
-					return ErrValidation{Field: "target_agent_id", Message: "target agent must belong to this workspace"}
+				if err := requireAgentAccess(ctx, q, a, principal.TriggerUserID, ErrValidation{Field: "target_agent_id", Message: "target agent must belong to this workspace"}); err != nil {
+					return err
 				}
 				if a.ArchivedAt.Valid {
 					return ErrAgentAlreadyArchived
@@ -1408,6 +1408,21 @@ func (s *RunService) WakePeerAskers(ctx context.Context, wsID, issueID uuid.UUID
 			}
 
 			asker, hasAsker := lockedAgents[ask.AskerAgentID]
+			var origin Actor
+			if hasAsker && asker.Visibility == AgentVisibilityMembers {
+				source, err := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: ask.AskerRunID})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return fmt.Errorf("read peer ask initiator: %w", err)
+				}
+				origin = Actor{Type: source.TriggeredByType, ID: source.TriggeredByID}
+				hasAsker = origin.Type == ActorMember
+				if hasAsker {
+					hasAsker, err = canAccessAgent(ctx, q, asker, origin.ID)
+					if err != nil {
+						return err
+					}
+				}
+			}
 			if !hasAsker || asker.ArchivedAt.Valid || !asker.RuntimeID.Valid {
 				skipped, mErr := q.MarkPeerAskWakeComplete(ctx, db.MarkPeerAskWakeCompleteParams{
 					WorkspaceID:    wsID,
@@ -1462,6 +1477,9 @@ func (s *RunService) WakePeerAskers(ctx context.Context, wsID, issueID uuid.UUID
 			}
 
 			actor := Actor{Type: inputAuthorType, ID: inputAuthorID}
+			if origin.ID == uuid.Nil {
+				origin = actor
+			}
 			resumeRun, hasQueued := queuedByAgent[asker.ID]
 			if !hasQueued {
 				triggerCtx, mErr := json.Marshal(peerReplyTriggerContext{PeerAskID: ask.ID})
@@ -1476,8 +1494,8 @@ func (s *RunService) WakePeerAskers(ctx context.Context, wsID, issueID uuid.UUID
 					AgentID:         asker.ID,
 					RuntimeID:       asker.RuntimeID,
 					TriggerKind:     "peer_reply",
-					TriggeredByType: inputAuthorType,
-					TriggeredByID:   inputAuthorID,
+					TriggeredByType: origin.Type,
+					TriggeredByID:   origin.ID,
 					TriggerContext:  triggerCtx,
 					RunMode:         "rpc",
 					Attempt:         1,

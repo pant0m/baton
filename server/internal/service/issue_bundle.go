@@ -350,8 +350,8 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 		if assignee != nil {
 			switch assignee.Type {
 			case ActorAgent:
-				if agents[assignee.ID].ID == uuid.Nil {
-					return ErrValidation{Field: "assignee_id", Message: "assignee agent must be active in this workspace"}
+				if err := requireAgentAccess(ctx, q, agents[assignee.ID], agentRequester(ctx, actor), ErrValidation{Field: "assignee_id", Message: "assignee agent must be active in this workspace"}); err != nil {
+					return err
 				}
 			case ActorSquad:
 				sq, ok := squadByID[assignee.ID]

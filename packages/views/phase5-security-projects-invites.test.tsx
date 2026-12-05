@@ -8,6 +8,7 @@ import { WorkspaceGuard } from "./platform/workspace-guard";
 import { ProjectPage } from "./projects/project-page";
 import { ProjectsPage } from "./projects/projects-page";
 import { MembersSettingsPage } from "./settings/members-settings-page";
+import { TeamMembersPage } from "./team/team-members-page";
 import { SecuritySettingsPage } from "./settings/security-settings-page";
 import { settingsViewOf } from "./settings/settings-dialog";
 import { SETTINGS_SECTIONS } from "./settings/settings-sections";
@@ -258,6 +259,9 @@ test("ProjectsPage, ProjectForm, ProjectPage, and ProjectMembersDialog manage pr
 
   const membersDialog = await screen.findByRole("dialog", { name: t("projectManageAccess") });
   expect(await within(membersDialog).findByText("alice@example.test")).toBeTruthy();
+  const leadRemove = within(membersDialog).getByRole("button", { name: t("projectMemberRemoveNamed", { name: "Alice" }) });
+  expect(leadRemove).toHaveProperty("disabled", true);
+  expect(within(membersDialog).getByText(t("projectLeadRemovalHint"))).toBeTruthy();
   expect(listProjectMembers).toHaveBeenCalledWith(currentProject.id, expect.objectContaining({ workspaceId: workspace.id }));
 
   // Add Bob as project lead.
@@ -301,6 +305,7 @@ test("MembersSettingsPage and InviteAcceptPage support shareable maxUses links a
       acceptedBy: null,
       acceptedAt: null,
       revokedAt: null,
+      declinedAt: null,
       createdAt: now,
       projectIds: [],
       maxUses: 5,
@@ -318,6 +323,7 @@ test("MembersSettingsPage and InviteAcceptPage support shareable maxUses links a
       acceptedBy: null,
       acceptedAt: null,
       revokedAt: null,
+      declinedAt: null,
       createdAt: now,
       projectIds: [],
       maxUses: 5,
@@ -343,6 +349,7 @@ test("MembersSettingsPage and InviteAcceptPage support shareable maxUses links a
       acceptedBy: null,
       acceptedAt: null,
       revokedAt: null,
+      declinedAt: null,
       createdAt: now,
       projectIds: [],
       maxUses: input.maxUses === 0 ? null : input.maxUses ?? null,
@@ -405,6 +412,17 @@ test("MembersSettingsPage and InviteAcceptPage support shareable maxUses links a
   fireEvent.click(await within(unlimitedDialog).findByRole("button", { name: t("close") }));
   expect(await screen.findByText("0 / ∞")).toBeTruthy();
   membersMount.unmount();
+
+  const declined = { ...invites[0]!, id: "declined", email: "declined@example.test", declinedAt: now };
+  const teamMount = mountWithRole(<TeamMembersPage />, "owner", {
+    listMembers: vi.fn().mockResolvedValue({ members: [] }),
+    listWorkspaceInvites: vi.fn().mockResolvedValue({ invites: [...invites, declined], truncated: false }),
+  });
+  expect(await screen.findByRole("columnheader", { name: t("inviteUsesColumn") })).toBeTruthy();
+  expect(screen.getByText("2 / 5")).toBeTruthy();
+  expect(screen.getByText("0 / ∞")).toBeTruthy();
+  expect(screen.queryByText(declined.email)).toBeNull();
+  teamMount.unmount();
 
   // InviteAcceptPage displays subtle usage badge when maxUses > 1 or useCount > 0.
   const multiUsePublicInvite: PublicInvite & { maxUses?: number | null; useCount?: number } = {

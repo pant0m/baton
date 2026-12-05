@@ -24,8 +24,9 @@ import (
 func (h *Handler) upgradeRealtime(w http.ResponseWriter, r *http.Request) {
 	user, _ := middleware.UserFrom(r.Context())
 	query, queryErr := url.ParseQuery(r.URL.RawQuery)
-	wsID, err := uuid.Parse(query.Get("workspace_id"))
-	if queryErr != nil || err != nil || len(query["workspace_id"]) != 1 {
+	personal := len(query["scope"]) == 1 && query.Get("scope") == "personal" && !query.Has("workspace_id")
+	wsID, parseErr := uuid.Parse(query.Get("workspace_id"))
+	if queryErr != nil || (!personal && (query.Has("scope") || parseErr != nil || len(query["workspace_id"]) != 1)) {
 		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
@@ -51,18 +52,20 @@ func (h *Handler) upgradeRealtime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer con.Release()
-	_, member, err := h.workspaces.GetForMember(r.Context(), wsID, user.ID)
-	switch {
-	case errors.Is(err, service.ErrNotMember):
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
-		return
-	case err != nil:
-		h.deps.Logger.Error("load realtime workspace membership", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal", "internal error")
-		return
-	}
-	if member.Role != service.RoleGuest {
-		con.SetRestricted(false)
+	if !personal {
+		_, member, err := h.workspaces.GetForMember(r.Context(), wsID, user.ID)
+		switch {
+		case errors.Is(err, service.ErrNotMember):
+			writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+			return
+		case err != nil:
+			h.deps.Logger.Error("load realtime workspace membership", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal", "internal error")
+			return
+		}
+		if member.Role != service.RoleGuest {
+			con.SetRestricted(false)
+		}
 	}
 	// A revoke during the first auth check can precede reservation.
 	// After reservation, DisconnectUser can find the connection.
@@ -280,6 +283,10 @@ func (p realtimePublisher) publishWire(event service.Event) {
 		p.logger.Error("encode realtime event", "type", event.Type, "error", err)
 		return
 	}
+	if wire.Type == service.EventPersonalInvitesChanged {
+		p.hub.PublishUser(*wire.UserID, frame)
+		return
+	}
 	p.hub.Publish(wire.WorkspaceID, wire.UserID, frame)
 	if wire.UserID == nil {
 		p.publishToGuests(event, wire)
@@ -406,6 +413,11 @@ func realtimePayload(event service.Event) (any, error) {
 		return nil, fmt.Errorf("realtime event %q: missing chat audience", event.Type)
 	}
 	switch event.Type {
+	case service.EventPersonalInvitesChanged:
+		if event.UserID == nil {
+			return nil, fmt.Errorf("personal invites event missing recipient")
+		}
+		return struct{}{}, nil
 	case service.EventIssueCreated, service.EventIssueUpdated:
 		return mapRealtimeValue(event, toIssueDetailResponse)
 	case service.EventCommentCreated, service.EventCommentUpdated:

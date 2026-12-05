@@ -14,7 +14,7 @@ import {
   type RealtimeWebSocket,
 } from "@baton/core";
 import {
-  RealtimeProvider,
+  PersonalRealtimeProvider, RealtimeProvider,
   useApi,
   useAuth,
   useDesktopBridge,
@@ -91,14 +91,19 @@ const notificationCopy: DesktopNotificationCopy = {
   commentMentionBody: (excerpt, fallbackTitle) => excerpt || fallbackTitle,
 };
 
-function getRealtimeUrl(workspaceId: string): string {
+function getRealtimeUrl(workspaceId: string | null): string {
   const origin = window.location.origin;
   const wsOrigin = origin.startsWith("https://")
     ? `wss://${origin.slice("https://".length)}`
     : origin.startsWith("http://")
       ? `ws://${origin.slice("http://".length)}`
       : `ws://${window.location.host}`;
-  return `${wsOrigin}/api/realtime?workspace_id=${encodeURIComponent(workspaceId)}`;
+  const query = workspaceId === null ? "scope=personal" : `workspace_id=${encodeURIComponent(workspaceId)}`;
+  return `${wsOrigin}/api/realtime?${query}`;
+}
+
+export function DesktopPersonalRealtime({ children }: { children: ReactNode }) {
+  return <PersonalRealtimeProvider getUrl={() => getRealtimeUrl(null)}>{children}</PersonalRealtimeProvider>;
 }
 
 function resolveActivePathname(routerPathname: string): string {

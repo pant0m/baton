@@ -629,15 +629,6 @@ WHERE i.workspace_id = @workspace_id
     AND i.status_key = ANY(@status_keys::text[])
 ORDER BY i.position, i.created_at DESC, i.id;
 
--- name: ClearIssueOwners :many
-WITH locked AS MATERIALIZED (
-    SELECT i.id FROM issues i WHERE i.workspace_id = @workspace_id AND i.owner_id = @owner_id
-    ORDER BY i.id FOR UPDATE
-)
-UPDATE issues i SET owner_id = NULL, updated_at = @updated_at
-WHERE i.workspace_id = @workspace_id AND i.id IN (SELECT locked.id FROM locked)
-RETURNING i.id;
-
 -- name: SetWorkflowRemapIssuePositions :exec
 UPDATE issues i SET status_key = @status_key, position = (@positions::double precision[])[moved.slot], updated_at = @updated_at
 FROM unnest(@issue_ids::uuid[]) WITH ORDINALITY AS moved(id, slot)

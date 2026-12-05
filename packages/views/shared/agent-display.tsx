@@ -1,4 +1,4 @@
-import type { Agent, Runtime, ThinkingLevel } from "@baton/core";
+import type { Agent, AgentWorkload, Runtime, ThinkingLevel } from "@baton/core";
 import { t, type MessageKey } from "../i18n";
 import { RuntimeCLIBadge, RuntimeStatus } from "./runtime-display";
 import { findById } from "./actor-directory";
@@ -25,6 +25,13 @@ export function canManageAgents(role: string) {
   return role === "owner" || role === "admin";
 }
 
+export function agentRuntimeStatus(agent: Agent, runtime?: Runtime, workload?: AgentWorkload, hasActiveRun = false) {
+  const online = agent.runtimeId ? runtime?.online ?? workload?.online : false;
+  if (online === undefined) return;
+  if (!online) return "offline";
+  return hasActiveRun || workload?.running ? "busy" : "online";
+}
+
 /** `cli` adds the engine badge: `kind` for dense lists, `full` to include the reported version. */
 export function AgentRuntime({ runtimeId, runtimes, cli }: {
   runtimeId: Agent["runtimeId"];
@@ -32,9 +39,9 @@ export function AgentRuntime({ runtimeId, runtimes, cli }: {
   cli?: "kind" | "full";
 }) {
   if (!runtimeId) return <span className="text-muted">{t("agentNoRuntime")}</span>;
-  if (runtimes === undefined) return <code className="wrap-anywhere">{runtimeId}</code>;
+  if (runtimes === undefined) return <span className="text-muted">{t("agentRuntimeUnavailable")}</span>;
   const runtime = findById(runtimes, runtimeId);
-  if (!runtime) return <span className="text-muted">{t("agentRuntimeUnavailable")}</span>;
+  if (!runtime) return <span className="text-muted">{t("agentRuntimeNotShared")}</span>;
   return (
     <span className="flex flex-wrap items-center gap-2">
       <span className="wrap-anywhere">{runtime.machineName}</span>

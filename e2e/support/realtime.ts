@@ -6,7 +6,8 @@ export async function observeRealtime(page: Page) {
   const endpointHosts = new Map<string, string>();
   cdp.on("Network.webSocketCreated", ({ requestId, url }) => {
     const endpoint = new URL(url);
-    if (endpoint.pathname === "/api/realtime") {
+    // Onboarding opens a personal socket before the workspace connection.
+    if (endpoint.pathname === "/api/realtime" && endpoint.searchParams.has("workspace_id")) {
       endpointHosts.set(requestId, endpoint.host);
     }
   });

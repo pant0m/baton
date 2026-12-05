@@ -310,7 +310,10 @@ SELECT status FROM runs WHERE workspace_id = $1 AND id = $2 FOR SHARE;
 
 -- name: CheckRunTokenForWrite :one
 SELECT EXISTS (
-    SELECT 1 FROM run_tokens WHERE workspace_id = $1 AND run_id = $2 AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = run_tokens.workspace_id AND deleted_at IS NULL)
+    SELECT 1 FROM run_tokens JOIN agents a ON a.workspace_id = run_tokens.workspace_id AND a.id = run_tokens.agent_id
+    WHERE run_tokens.workspace_id = $1 AND run_tokens.run_id = $2
+        AND (a.visibility <> 'members' OR agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, @viewer_id::uuid))
+        AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = run_tokens.workspace_id AND deleted_at IS NULL)
         AND token_hash = $3 AND revoked_at IS NULL AND expires_at > sqlc.arg(now)::timestamptz
 );
 
@@ -506,11 +509,6 @@ SELECT run_id, sum(cost_usd)::double precision AS cost_usd
 FROM run_usage
 WHERE workspace_id = @workspace_id AND run_id = ANY(@run_ids::uuid[]) AND cost_usd IS NOT NULL
 GROUP BY run_id;
-
--- name: LockUnfinishedMemberRuns :many
-SELECT * FROM runs WHERE workspace_id = @workspace_id AND triggered_by_type='member'
- AND triggered_by_id = @triggered_by_id AND status IN ('queued','claimed','running')
-ORDER BY id FOR UPDATE;
 
 -- name: CheckChatClaimDelivery :one
 SELECT (r.status = 'claimed' AND r.runtime_id = @runtime_id AND r.generation = @generation

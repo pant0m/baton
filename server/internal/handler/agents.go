@@ -21,12 +21,13 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 		MaxRunTokens       json.RawMessage `json:"max_run_tokens"`
 		MaxRunCostUSD      json.RawMessage `json:"max_run_cost_usd"`
 		DoomLoopProtection json.RawMessage `json:"doom_loop_protection"`
-		AutoBindDefaults   json.RawMessage `json:"auto_bind_defaults"`
+		AutoBindDefaults        json.RawMessage `json:"auto_bind_defaults"`
 		FallbackRoutes          json.RawMessage `json:"fallback_routes"`
 		ConversationStartersRaw json.RawMessage `json:"conversation_starters"`
+		SharedUsers             json.RawMessage `json:"shared_user_ids"`
 		Visibility              json.RawMessage `json:"visibility"`
 		ToolDetailsVisibility   json.RawMessage `json:"tool_details_visibility"`
-		EnvVarsRaw         json.RawMessage `json:"env_vars"`
+		EnvVarsRaw              json.RawMessage `json:"env_vars"`
 		CustomArgsRaw      json.RawMessage `json:"custom_args"`
 	}
 	if !h.decodeJSONLimit(w, r, &in, 128<<10, func(err error) {
@@ -128,10 +129,18 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 		}
 		in.AgentInput.ConversationStarters = &starters
 	}
+	if in.SharedUsers != nil {
+		var ids []uuid.UUID
+		if err := json.Unmarshal(in.SharedUsers, &ids); err != nil || ids == nil {
+			writeValidationError(w, "shared_user_ids", "expected an array of user UUIDs")
+			return service.AgentInput{}, false
+		}
+		in.AgentInput.SharedUserIDs = &ids
+	}
 	if in.Visibility != nil {
 		var visibility *string
 		if err := json.Unmarshal(in.Visibility, &visibility); err != nil || visibility == nil {
-			writeValidationError(w, "visibility", "expected workspace or private")
+			writeValidationError(w, "visibility", "expected workspace, members, or private")
 			return service.AgentInput{}, false
 		}
 		in.AgentInput.Visibility = visibility
@@ -197,6 +206,7 @@ type agentDisplay struct {
 // runs (so Chief can inspect or copy an agent) while still withholding env vars,
 // custom CLI args, and fallback routing internals.
 type chiefAgentDetail struct {
+	SharedUserIDs *[]uuid.UUID `json:"shared_user_ids,omitempty"`
 	agentDisplay
 	Instructions         string                        `json:"instructions"`
 	BuiltinInstructions  string                        `json:"builtin_instructions,omitempty"`
@@ -213,6 +223,7 @@ func displayChiefAgentDetail(agent service.AgentResponse, runtimeOnline bool) ch
 		starters = []service.ConversationStarter{}
 	}
 	return chiefAgentDetail{
+		SharedUserIDs:        agent.SharedUserIDs,
 		agentDisplay:         displayAgent(agent, true, runtimeOnline),
 		Instructions:         agent.Instructions,
 		BuiltinInstructions:  agent.BuiltinInstructions,
@@ -272,11 +283,6 @@ func (h *Handler) listAgents(w http.ResponseWriter, r *http.Request) {
 		}{Agents: display})
 		return
 	}
-	if requestIsGuest(r) {
-		for i := range rows {
-			rows[i] = guestAgent(rows[i])
-		}
-	}
 	writeJSON(w, http.StatusOK, struct {
 		Agents []service.AgentResponse `json:"agents"`
 	}{Agents: rows})
@@ -306,9 +312,6 @@ func (h *Handler) getAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, displayAgent(agent, false, online))
 		return
-	}
-	if requestIsGuest(r) {
-		agent = guestAgent(agent)
 	}
 	writeJSON(w, http.StatusOK, agent)
 }
@@ -361,7 +364,9 @@ func (h *Handler) updateAgent(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	_, role := actorUserAndRole(r.Context(), member)
+	in.RequireOwnedMembersAgent = !service.CanAdministerWorkspace(role)
 	agent, err := h.agents.Update(r.Context(), ws.ID, id, in)
 	if err != nil {
 		h.writeAgentError(w, "update agent", err)

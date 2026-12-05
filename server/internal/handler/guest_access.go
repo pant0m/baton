@@ -18,9 +18,6 @@ var guestRoutes = map[string]bool{
 	"GET /api/workspace":      true,
 	"GET /api/members":        true,
 	"GET /api/agents":         true,
-	"GET /api/agents/{id}":    true,
-	"GET /api/squads":         true,
-	"GET /api/squads/{id}":    true,
 	"GET /api/statuses":       true,
 	"GET /api/labels":         true,
 	"GET /api/workflows":      true,
@@ -30,6 +27,7 @@ var guestRoutes = map[string]bool{
 	"GET /api/search":           true,
 	// Leaving the workspace.
 	"DELETE /api/members/{user_id}": true,
+	"GET /api/members/{user_id}/departure-impact": true,
 
 	"GET /api/inbox":                         true,
 	"GET /api/inbox/count":                   true,
@@ -118,6 +116,10 @@ func guestGate(next http.Handler) http.Handler {
 			if rctx := chi.RouteContext(r.Context()); rctx != nil {
 				pattern = rctx.RoutePattern()
 			}
+			if r.Method == http.MethodPost && (pattern == "/api/chats" || pattern == "/api/chats/{id}/messages") {
+				writeError(w, http.StatusForbidden, "guest_agent_forbidden", service.ErrGuestAgentForbidden.Error())
+				return
+			}
 			if !guestRoutes[r.Method+" "+pattern] {
 				writeError(w, http.StatusForbidden, "forbidden", "guests cannot use this part of the workspace")
 				return
@@ -131,30 +133,6 @@ func guestGate(next http.Handler) http.Handler {
 func requestIsGuest(r *http.Request) bool {
 	_, member, _ := middleware.WorkspaceFrom(r.Context())
 	return member.Role == service.RoleGuest
-}
-
-// guestAgent keeps what a guest needs to show an agent as an assignee or
-// author, and drops its configuration.
-func guestAgent(agent service.AgentResponse) service.AgentResponse {
-	return service.AgentResponse{
-		ID: agent.ID, WorkspaceID: agent.WorkspaceID, Name: agent.Name, Description: agent.Description, Avatar: agent.Avatar,
-		EnvVarKeys: []string{}, CustomArgs: []string{}, FallbackRoutes: []service.FallbackRoute{},
-		ConversationStarters: []service.ConversationStarter{}, IsChiefOfStaff: agent.IsChiefOfStaff, Visibility: agent.Visibility,
-		ToolDetailsVisibility: service.ToolDetailsEveryone,
-		ArchivedAt:            agent.ArchivedAt, CreatedBy: agent.CreatedBy, CreatedAt: agent.CreatedAt, UpdatedAt: agent.UpdatedAt,
-	}
-}
-
-// guestSquad keeps a squad's name and roster and drops its instructions.
-func guestSquad(squad service.SquadResponse) service.SquadResponse {
-	squad.Instructions = ""
-	members := make([]service.SquadMemberResponse, len(squad.Members))
-	for i, member := range squad.Members {
-		member.Role = ""
-		members[i] = member
-	}
-	squad.Members = members
-	return squad
 }
 
 // guestRun keeps a run's status and timing for a guest and drops the details

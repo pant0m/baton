@@ -27,6 +27,7 @@ var (
 	errSkipRunCandidate              = errors.New("run candidate no longer eligible")
 	errRuntimeFull                   = errors.New("runtime at capacity")
 	errTriggerMemberRemoved          = errors.New("trigger_member_removed")
+	errClaimAgentAccessRevoked       = errors.New("agent_access_revoked")
 	errClaimDocRevoked               = errors.New("triggering member no longer has access to the document discussion")
 	errClaimEnded                    = errors.New("claim ended before bundle assembly")
 	errClaimBindingChanged           = errors.New("agent binding changed before bundle assembly")
@@ -125,7 +126,7 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 				// An undelivered claim needs compensation even if the request disconnected.
 				recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 				defer cancel()
-				if errors.Is(err, errTriggerMemberRemoved) {
+				if errors.Is(err, errTriggerMemberRemoved) || errors.Is(err, errClaimAgentAccessRevoked) {
 					if failErr := s.failUndeliveredClaim(recovery, actor, claim, err.Error(), err.Error()); failErr != nil {
 						return nil, failErr
 					}
@@ -621,6 +622,14 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		agent, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: claim.AgentID})
 		if err != nil {
 			return agentWriteError("read execution agent", err)
+		}
+		if agent.Visibility == AgentVisibilityMembers {
+			if row.TriggeredByType != ActorMember {
+				return errClaimAgentAccessRevoked
+			}
+			if err := requireAgentAccess(ctx, q, agent, row.TriggeredByID, errClaimAgentAccessRevoked); err != nil {
+				return err
+			}
 		}
 		if agent.ArchivedAt.Valid {
 			return errClaimBindingChanged

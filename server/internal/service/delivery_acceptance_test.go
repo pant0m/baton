@@ -153,7 +153,7 @@ func testDeliveryReturn(t *testing.T, early, reuse bool, retry func(*runFixture,
 	if err := ws.RemoveMember(ctx, f.ws, f.owner, reviewer); err != nil {
 		t.Fatal(err)
 	}
-	queue, err := f.issues.MyReviews(service.WithMemberActor(ctx, creator), f.ws, creator)
+	queue, err := f.issues.MyReviews(ctx, f.ws, f.owner)
 	if err != nil || len(queue) != 1 || queue[0].ID != rounds[0].ID {
 		t.Fatalf("replacement queue = %v, %v", queue, err)
 	}

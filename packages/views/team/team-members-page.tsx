@@ -2,10 +2,9 @@
 
 import {
   canAdministerWorkspace,
-  membersQueryOptions,
+  useMemberDirectory,
   paths,
   useCreateWorkspaceInviteMutation,
-  useRemoveMemberMutation,
   useRevokeWorkspaceInviteMutation,
   useUpdateMemberRoleMutation,
   workspaceInvitesQueryOptions,
@@ -27,6 +26,7 @@ import {
   Field,
   Input,
   Select,
+  SegmentedControl,
   TableBody,
   TableCell,
   TableHead,
@@ -38,41 +38,43 @@ import { useState, type FormEvent } from "react";
 import { formatDateTimeShort, t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
-import { useNavigation } from "../platform/navigation";
+import { NavigationLink, useNavigation } from "../platform/navigation";
+import { MemberDepartureDialog } from "../shared/member-departure-dialog";
 import { useWorkspace } from "../platform/workspace-guard";
 import { RoleBadge, roleLabel, SettingsCard } from "../settings/settings-controls";
 import { errorDescriber, validationField } from "../shared/error-message";
 import { GuestInviteProjectsField, GuestProjectsCell } from "../shared/guest-access";
+import { PendingInvitesTable } from "../shared/pending-invites-table";
 import { LoadFeedback } from "../shared/load-feedback";
 import { TeamShell } from "../shared/team-shell";
 
 const memberErrorMessage = errorDescriber({
   last_owner: "errorLastOwner",
+  already_member: "inviteAlreadyMemberError",
+  invite_already_pending: "inviteAlreadyPendingError",
 });
-
-function isPendingInvite(invite: WorkspaceInvite): boolean {
-  return invite.acceptedAt === null && invite.revokedAt === null && Date.parse(invite.expiresAt) > Date.now();
-}
 
 export function TeamMembersPage() {
   useLanguage();
   const api = useApi();
   const { me } = useAuth();
-  const { replace } = useNavigation();
+  const { push } = useNavigation();
   const workspace = useWorkspace();
   const canManage = canAdministerWorkspace(workspace.role);
   const isOwner = workspace.role === "owner";
 
-  const membersQuery = useQuery(membersQueryOptions(api, workspace.id));
   const invitesQuery = useQuery({
     ...workspaceInvitesQueryOptions(api, workspace.id),
     enabled: canManage,
   });
 
   const updateRole = useUpdateMemberRoleMutation(api, workspace.id);
-  const removeMember = useRemoveMemberMutation(api, workspace.id);
   const revokeInvite = useRevokeWorkspaceInviteMutation(api, workspace.id);
 
+  const [filter, setFilter] = useState<"all" | "members" | "guests" | "invites">("all");
+  const [search, setSearch] = useState("");
+  const { directory: membersQuery, matching } = useMemberDirectory(api, workspace.id, search,
+    filter === "members" || filter === "guests" ? filter : undefined);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [removing, setRemoving] = useState<Member>();
   const [revoking, setRevoking] = useState<WorkspaceInvite>();
@@ -81,8 +83,12 @@ export function TeamMembersPage() {
 
   const members = membersQuery.data?.members ?? [];
   const ownerCount = members.filter(member => member.role === "owner").length;
-  const pendingInvites = (invitesQuery.data?.invites ?? []).filter(isPendingInvite);
 
+  const needle = search.trim().toLocaleLowerCase();
+  const shownMembers = (matching.data?.members ?? []).filter(member =>
+    (filter === "all" || (filter === "guests" ? member.role === "guest" : member.role !== "guest"))
+    && (member.name.toLocaleLowerCase().includes(needle) || member.email.toLocaleLowerCase().includes(needle)));
+  const shownInvites = (invitesQuery.data?.invites ?? []).filter(invite => invite.email.toLocaleLowerCase().includes(needle));
   const memberAvatarItems = members.map(member => ({
     key: member.userId,
     name: member.name,
@@ -149,14 +155,26 @@ export function TeamMembersPage() {
           </div>
         </header>
 
-        <LoadFeedback queries={[membersQuery, ...(canManage ? [invitesQuery] : [])]} />
+        <LoadFeedback queries={[matching, ...(canManage ? [invitesQuery] : [])]} />
         {!canManage && (
           <Callout tone="info">{t("membersReadOnly")}</Callout>
         )}
         {roleError && <Callout tone="warning" role="alert">{roleError}</Callout>}
 
-        <SettingsCard title={t("membersListTitle")}>
-          {members.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3">
+          <Input type="search" className="max-w-72" aria-label={t("membersSearch")} placeholder={t("membersSearch")}
+            value={search} onChange={event => setSearch(event.currentTarget.value)} />
+          <SegmentedControl value={filter} onChange={setFilter} label={t("membersFilter")} options={[
+            { value: "all", label: t("membersFilterAll") },
+            { value: "members", label: t("membersFilterMembers") },
+            { value: "guests", label: t("membersFilterGuests") },
+            ...(canManage ? [{ value: "invites" as const, label: t("membersPendingInvitesTitle") }] : []),
+          ]} />
+        </div>
+
+        {filter !== "invites" && <SettingsCard title={t("membersListTitle")}>
+          {matching.data && shownMembers.length === 0 && <p className="text-caption text-muted">{t("runtimeSharingNoMembers")}</p>}
+          {shownMembers.length > 0 && (
             <DataTable variant="flush">
               <TableHead>
                 <TableHeaderCell>{t("memberColumnName")}</TableHeaderCell>
@@ -166,18 +184,22 @@ export function TeamMembersPage() {
                 {showActionsColumn && <TableHeaderCell align="end">{t("memberColumnActions")}</TableHeaderCell>}
               </TableHead>
               <TableBody>
-                {members.map(member => {
+                {shownMembers.map(member => {
                   const isSelf = member.userId === me.user.id;
                   const editableRole = canChangeRole(member);
                   const removable = canRemoveMember(member);
                   const updatingThis = updateRole.isPending && updateRole.variables?.userId === member.userId;
                   return (
-                    <TableRow key={member.userId}>
+                    <TableRow key={member.userId} className="cursor-pointer hover:bg-surface-subtle" onClick={event => {
+                      if (event.target instanceof Element && !event.target.closest("a, button, select, input, label, [role=button]")) {
+                        push(paths.member(workspace.slug, member.userId));
+                      }
+                    }}>
                       <TableHeaderCell scope="row" className="min-w-44">
                         <div className="flex items-center gap-3">
                           <Avatar name={member.name} kind="member" size="sm" avatar={member.avatar} seed={member.userId} />
                           <div className="flex min-w-0 flex-wrap items-center gap-2">
-                            <span className="font-medium text-ink wrap-anywhere">{member.name}</span>
+                            <NavigationLink variant="title" href={paths.member(workspace.slug, member.userId)} className="wrap-anywhere">{member.name}</NavigationLink>
                             {isSelf && <Badge tone="neutral">{t("memberSelfBadge")}</Badge>}
                           </div>
                         </div>
@@ -221,10 +243,7 @@ export function TeamMembersPage() {
                               size="sm"
                               aria-label={isSelf ? t("memberLeaveWorkspace") : t("memberRemoveNamed", { name: member.name })}
                               className="text-danger-ink! hover:bg-danger-surface!"
-                              onClick={() => {
-                                removeMember.reset();
-                                setRemoving(member);
-                              }}
+                              onClick={() => setRemoving(member)}
                             >
                               {t(isSelf ? "memberLeaveWorkspace" : "memberRemove")}
                             </Button>
@@ -237,69 +256,12 @@ export function TeamMembersPage() {
               </TableBody>
             </DataTable>
           )}
-        </SettingsCard>
+        </SettingsCard>}
 
-        {canManage && (
+        {canManage && (filter === "all" || filter === "invites") && (
           <SettingsCard title={t("membersPendingInvitesTitle")} description={t("membersPendingInvitesIntro")}>
-            {pendingInvites.length === 0 ? (
-              <p className="text-caption text-muted">{t("membersPendingInvitesEmpty")}</p>
-            ) : (
-              <DataTable variant="flush">
-                <TableHead>
-                  <TableHeaderCell>{t("inviteTargetLabel")}</TableHeaderCell>
-                  <TableHeaderCell>{t("memberColumnRole")}</TableHeaderCell>
-                  <TableHeaderCell>{t("invitePrefix")}</TableHeaderCell>
-                  <TableHeaderCell>{t("inviteExpiresAt")}</TableHeaderCell>
-                  <TableHeaderCell align="end">{t("memberColumnActions")}</TableHeaderCell>
-                </TableHead>
-                <TableBody>
-                  {pendingInvites.map(invite => {
-                    const targetLabel = invite.email || t("inviteGenericLink");
-                    const fullUrl = createdUrls[invite.id];
-                    return (
-                      <TableRow key={invite.id}>
-                        <TableHeaderCell scope="row" className="wrap-anywhere">
-                          <span className="font-medium text-ink">{targetLabel}</span>
-                        </TableHeaderCell>
-                        <TableCell><RoleBadge role={invite.role} /></TableCell>
-                        <TableCell>
-                          <code className="text-caption text-muted">{invite.tokenPrefix}</code>
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap text-caption tabular-nums text-muted">
-                          <time dateTime={invite.expiresAt}>{formatDateTimeShort(invite.expiresAt)}</time>
-                        </TableCell>
-                        <TableCell align="end" className="whitespace-nowrap">
-                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                            {fullUrl && (
-                              <CopyButton
-                                variant="secondary"
-                                size="sm"
-                                value={fullUrl}
-                                copyLabel={t("inviteCopyLink")}
-                                copiedLabel={t("inviteLinkCopied")}
-                                failedLabel={t("inviteLinkCopyFailed")}
-                              />
-                            )}
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              aria-label={t("inviteRevokeNamed", { target: targetLabel })}
-                              className="text-danger-ink! hover:bg-danger-surface!"
-                              onClick={() => {
-                                revokeInvite.reset();
-                                setRevoking(invite);
-                              }}
-                            >
-                              {t("inviteRevoke")}
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </DataTable>
-            )}
+            <PendingInvitesTable invites={shownInvites} createdUrls={createdUrls}
+              onRevoke={invite => { revokeInvite.reset(); setRevoking(invite); }} />
           </SettingsCard>
         )}
 
@@ -313,36 +275,7 @@ export function TeamMembersPage() {
           />
         )}
 
-        {removing && (() => {
-          const leavingSelf = removing.userId === me.user.id;
-          return (
-            <ConfirmDialog
-              title={t(leavingSelf ? "memberConfirmLeaveWorkspace" : "memberConfirmRemove")}
-              cancelLabel={t("cancel")}
-              pending={removeMember.isPending}
-              error={removeMember.isError ? memberErrorMessage(removeMember.error) : undefined}
-              onClose={() => {
-                removeMember.reset();
-                setRemoving(undefined);
-              }}
-              onConfirm={() => {
-                void removeMember.mutateAsync(removing.userId).then(() => {
-                  setRemoving(undefined);
-                  if (leavingSelf) {
-                    const nextWorkspace = me.workspaces.find(item => item.id !== workspace.id);
-                    replace(nextWorkspace ? paths.workspace(nextWorkspace.slug) : paths.onboarding());
-                  }
-                }).catch(() => undefined);
-              }}
-            >
-              <p className="text-muted">
-                {leavingSelf
-                  ? t("memberLeaveWorkspaceWarning", { workspace: workspace.name })
-                  : t("memberRemoveWarning", { name: removing.name })}
-              </p>
-            </ConfirmDialog>
-          );
-        })()}
+        {removing && <MemberDepartureDialog member={removing} onClose={() => setRemoving(undefined)} />}
 
         {revoking && (
           <ConfirmDialog

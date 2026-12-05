@@ -597,7 +597,7 @@ function IssueTypeFormDialog({
                         {squadName(decodedAssignee.id, squads, agents)}
                       </option>
                     )}
-                    <ActorOptions members={members} agents={agents} squads={squads} />
+                    <ActorOptions members={members} agents={agents?.filter(agent => agent.visibility === "workspace")} squads={squads} />
                   </Select>
                 )}
               </Field>
