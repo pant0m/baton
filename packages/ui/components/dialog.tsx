@@ -26,13 +26,15 @@ export function useModalDialog({ onClose, busy = false }: { onClose: () => void;
 
   return {
     ref,
+    // React passes a nested dialog's cancel and close on to the dialogs around it; each answers only its own.
     onCancel: (event: SyntheticEvent<HTMLDialogElement>) => {
+      if (event.target !== event.currentTarget) return;
       event.preventDefault();
       if (!busy) onClose();
     },
     onClose: (event: SyntheticEvent<HTMLDialogElement>) => {
       const dialog = event.currentTarget;
-      if (dialog.open) return;
+      if (event.target !== dialog || dialog.open) return;
       if (busy) dialog.showModal();
       else onClose();
     },
