@@ -96,6 +96,13 @@ test("a guest works only in the projects they were invited to and never involves
     await guestPage.goto(`/${owner.slug}/docs`);
     await expect(guestPage.getByText("Portal handbook").first()).toBeVisible();
     await expect(guestPage.getByText("Company wiki")).toHaveCount(0);
+    // A guest's new document lands in their project.
+    const newDoc = guestPage.waitForResponse(response => new URL(response.url()).pathname === "/api/docs" && response.request().method() === "POST");
+    await guestPage.getByRole("button", { name: t("docsCreateMenu"), exact: true }).click();
+    await guestPage.getByRole("menuitem", { name: t("docsNewDoc"), exact: true }).click();
+    const createdDoc = await newDoc;
+    expect(createdDoc.status()).toBe(201);
+    expect((await createdDoc.json() as { project_id: string | null }).project_id).toBe(portal.id);
     await guestPage.goto(`/${owner.slug}/inbox`);
     await expect(guestPage.getByRole("navigation", { name: t("tasksNav"), exact: true })).toBeVisible();
     expect(forbidden, "guest pages request only what a guest may read").toEqual([]);

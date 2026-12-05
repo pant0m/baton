@@ -39,7 +39,7 @@ export function GuestProjectPicker({ projects, selected, onChange, disabled, err
   }
 
   return (
-    <fieldset className="grid min-w-0 gap-2" aria-describedby={error ? errorId : undefined} aria-invalid={error ? true : undefined}>
+    <fieldset className="grid min-w-0 gap-2" aria-describedby={error ? errorId : undefined}>
       <legend id={legend} className="mb-1.5 font-medium">{t("guestProjectsLabel")}</legend>
       {projects.length > 8 && (
         <Input type="search" aria-label={t("guestProjectsFilter")} placeholder={t("guestProjectsFilter")}
