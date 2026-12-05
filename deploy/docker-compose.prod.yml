@@ -69,12 +69,20 @@ services:
       context: ..
       dockerfile: Dockerfile
       target: collab
-    restart: on-failure
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    env_file:
+      - path: .env.prod
+        required: false
     environment:
-      BATON_COLLAB_SECRET: ${BATON_COLLAB_SECRET:-}
       BATON_COLLAB_INTERNAL_URL: http://server:8082
       BATON_COLLAB_HOST: 0.0.0.0
+      BATON_COLLAB_PORT: "8081"
       BATON_COLLAB_STATE_DIR: /app/state
+    expose:
+      - "8081"
     volumes:
       - baton_collab_state:/app/state
 
