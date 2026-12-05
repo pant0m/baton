@@ -89,8 +89,13 @@ func (h *rpcHandler) handle(ctx context.Context, req protocol.RPCRequestPayload)
 		if !rpcParams(req.Params, &in) || strings.TrimSpace(in.Prompt) == "" {
 			return rpcFailure("invalid_request", "a generation prompt is required")
 		}
+		models := in.AvailableModels
+		if len(models) == 0 {
+			models = h.localModelIDs(ctx)
+		}
 		out, err := h.adapter.GenerateDraft(ctx, agent.GenerateOptions{
-			Prompt: in.Prompt, ExistingSkills: in.ExistingSkills, CurrentDraft: in.CurrentDraft, LocalUserConfigDir: h.cfg.LocalUserConfigDir, Timeout: 55 * time.Second,
+			Prompt: in.Prompt, ExistingSkills: in.ExistingSkills, CurrentDraft: in.CurrentDraft, History: in.History,
+			AvailableModels: models, LocalUserConfigDir: h.cfg.LocalUserConfigDir, Timeout: 55 * time.Second,
 		})
 		if err != nil {
 			h.logError(fmt.Errorf("agent.generate: %w", err))
@@ -156,6 +161,23 @@ func (h *rpcHandler) handle(ctx context.Context, req protocol.RPCRequestPayload)
 	default:
 		return rpcFailure("unknown_method", "unsupported daemon RPC")
 	}
+}
+
+// localModelIDs lists this adapter's models for a draft request that arrived without any. A failure only
+// means the draft keeps its current model.
+func (h *rpcHandler) localModelIDs(ctx context.Context) []string {
+	out, err := h.adapter.ListModels(ctx, agent.ListModelsOptions{LocalUserConfigDir: h.cfg.LocalUserConfigDir, Timeout: 10 * time.Second})
+	if err != nil {
+		h.logError(fmt.Errorf("agent.generate: list models: %w", err))
+		return nil
+	}
+	ids := make([]string, 0, len(out.Models))
+	for _, model := range out.Models {
+		if id := strings.TrimSpace(model.ID); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 func (h *rpcHandler) environmentManager() *EnvironmentManager {

@@ -113,6 +113,20 @@ func TestRPCPayloadRoundTrip(t *testing.T) {
 		"name":"Reviewer","description":"Reviews code","instructions":"Read the diff",
 		"suggested_skill_ids":["00000000-0000-4000-8000-000000000001"]
 	}`)
+	checkJSONRoundTrip[GenerateAgentRequest](t, `{
+		"prompt":"Add a release checklist","existing_skills":[],
+		"current_draft":{"name":"Reviewer","description":"","instructions":"Read the diff","suggested_skill_ids":[],
+			"model":"anthropic/opus","visibility":"private",
+			"conversation_starters":[{"label":"Review","prompt":"Review the open pull request"}]},
+		"history":[{"role":"user","text":"Draft a reviewer"},{"role":"assistant","text":"Drafted a reviewer."}],
+		"available_models":["anthropic/opus","anthropic/haiku"]
+	}`)
+	checkJSONRoundTrip[GenerateAgentResponse](t, `{
+		"name":"Reviewer","description":"Reviews code","instructions":"Read the diff","suggested_skill_ids":[],
+		"model":"anthropic/opus","visibility":"workspace",
+		"conversation_starters":[{"label":"Review","prompt":"Review the open pull request"}],
+		"reply":"Added a release checklist."
+	}`)
 }
 
 func TestExecutionBundleRoundTrip(t *testing.T) {

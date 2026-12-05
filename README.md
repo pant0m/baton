@@ -45,6 +45,10 @@ Ask the Chief of Staff to take a piece of work from assignment through acceptanc
   - A single `baton daemon` probes and registers `pi`, `claude`, `codex`, `grok`, and `praisonai` (`praisonai-code`) concurrently as distinct runtimes.
   - **Offline & Local LLM Support via `PraisonAI`**: Pair `praisonai-code` with local model servers (`Ollama`, `vLLM`, `LM Studio`) for air-gapped or zero-API-cost agent execution alongside cloud coding CLIs.
   - **Zero server-side model API keys**: Baton never stores or proxies your LLM provider credentials; agents execute using the local CLI logins, local model servers, and environment on each worker machine.
+- **Conversational Agent Builder**
+  - Describe an agent in a chat, or start from a role preset, and refine it over several messages. Press `Enter` to send and `Shift+Enter` for a new line. Each reply says what changed or asks a focused question.
+  - The draft beside the chat stays editable: name, description, model, visibility, instructions, up to three conversation starters, and the skills to bind. The next message revises the draft as you left it and carries the recent conversation. Models come only from the selected runtime's model list.
+  - The selected runtime drafts the agent with its own CLI on its machine. An unfinished draft is kept in the browser per member and workspace, and reopening the builder offers to resume or discard it. **Create agent** creates the agent, binds the chosen skills, and opens it. **More settings** continues in the full creation wizard with the runtime, model, visibility, starters, and skill choices carried over.
 - **IDE Integration via Built-in MCP Server (`baton mcp`)**
   - Expose your Baton workspace (issues, status transitions, review deliveries, comments, agents, squads, and projects) directly to any MCP-compatible IDE or assistant via `baton mcp serve`.
   - One-command setup with `baton mcp connect <cursor|claude-desktop|claude-code|vscode|windsurf>`.

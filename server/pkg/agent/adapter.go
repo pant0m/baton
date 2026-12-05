@@ -148,6 +148,8 @@ type GenerateOptions struct {
 	Prompt             string
 	ExistingSkills     []protocol.SkillCatalogHint
 	CurrentDraft       *protocol.AgentDraft
+	History            []protocol.AgentBuilderTurn
+	AvailableModels    []string
 	LocalUserConfigDir string
 	Model              string
 	Timeout            time.Duration

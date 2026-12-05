@@ -95,25 +95,51 @@ type SkillCatalogHint struct {
 	Description string    `json:"description"`
 }
 
+// AgentBuilderTurn is one earlier message of a draft conversation. Role is "user" or "assistant".
+type AgentBuilderTurn struct {
+	Role string `json:"role"`
+	Text string `json:"text"`
+}
+
+type AgentConversationStarter struct {
+	Label  string `json:"label"`
+	Prompt string `json:"prompt"`
+}
+
+// The fields added after the first release are optional on the wire: older daemons ignore them in
+// requests and leave them out of responses.
 type GenerateAgentRequest struct {
 	Prompt         string             `json:"prompt"`
 	ExistingSkills []SkillCatalogHint `json:"existing_skills"`
 	// CurrentDraft is set when the prompt asks to revise an earlier draft, including the user's manual edits.
 	CurrentDraft *AgentDraft `json:"current_draft,omitempty"`
+	// History holds the conversation before Prompt, oldest first.
+	History []AgentBuilderTurn `json:"history,omitempty"`
+	// AvailableModels lists the runtime's model IDs a draft may choose from. When the server sends none,
+	// the daemon lists its own.
+	AvailableModels []string `json:"available_models,omitempty"`
 }
 
 type AgentDraft struct {
-	Name              string      `json:"name"`
-	Description       string      `json:"description"`
-	Instructions      string      `json:"instructions"`
-	SuggestedSkillIDs []uuid.UUID `json:"suggested_skill_ids"`
+	Name                 string                     `json:"name"`
+	Description          string                     `json:"description"`
+	Instructions         string                     `json:"instructions"`
+	SuggestedSkillIDs    []uuid.UUID                `json:"suggested_skill_ids"`
+	Model                string                     `json:"model,omitempty"`
+	Visibility           string                     `json:"visibility,omitempty"`
+	ConversationStarters []AgentConversationStarter `json:"conversation_starters,omitempty"`
 }
 
 type GenerateAgentResponse struct {
-	Name              string      `json:"name"`
-	Description       string      `json:"description"`
-	Instructions      string      `json:"instructions"`
-	SuggestedSkillIDs []uuid.UUID `json:"suggested_skill_ids"`
+	Name                 string                     `json:"name"`
+	Description          string                     `json:"description"`
+	Instructions         string                     `json:"instructions"`
+	SuggestedSkillIDs    []uuid.UUID                `json:"suggested_skill_ids"`
+	Model                string                     `json:"model,omitempty"`
+	Visibility           string                     `json:"visibility,omitempty"`
+	ConversationStarters []AgentConversationStarter `json:"conversation_starters,omitempty"`
+	// Reply tells the user what changed in the draft, or asks a clarifying question.
+	Reply string `json:"reply,omitempty"`
 }
 
 type RuntimeModel struct {

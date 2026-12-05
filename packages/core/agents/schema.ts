@@ -89,12 +89,21 @@ export const AgentSchema = z.object({
 
 export const AgentListSchema = z.object({ agents: z.array(AgentSchema) });
 
+// Servers and daemons that predate the conversational builder send only the first four fields.
 export const GenerateAgentDraftSchema = z.object({
   name: z.string(),
   description: z.string(),
   instructions: z.string(),
   suggested_skill_ids: z.array(z.string()).nullable().transform(ids => ids ?? []),
-}).transform(({ suggested_skill_ids, ...draft }) => ({ ...draft, suggestedSkillIds: suggested_skill_ids }));
+  model: z.string().default(""),
+  visibility: withUnknown(agentVisibility).default("workspace"),
+  conversation_starters: z.array(AgentConversationStarterSchema).nullish().transform(items => items ?? []),
+  reply: z.string().default(""),
+}).transform(({ suggested_skill_ids, conversation_starters, ...draft }) => ({
+  ...draft,
+  suggestedSkillIds: suggested_skill_ids,
+  conversationStarters: conversation_starters,
+}));
 
 export type FallbackRouteError = z.infer<typeof FallbackRouteErrorSchema>;
 export type KnownFallbackRouteError = (typeof fallbackRouteErrors)[number];
@@ -140,11 +149,48 @@ export interface CreateAgentInput extends UpdateAgentInput {
   autoBindDefaults?: boolean;
 }
 
+export type AgentBuilderRole = "user" | "assistant";
+
+export interface AgentBuilderTurn {
+  role: AgentBuilderRole;
+  text: string;
+}
+
+/** A draft as the builder edits it. `suggestedSkillIds` holds the skills chosen for binding. */
+export interface AgentDraftInput {
+  name: string;
+  description: string;
+  instructions: string;
+  suggestedSkillIds: readonly string[];
+  model?: string;
+  visibility?: AgentVisibility | "unknown";
+  conversationStarters?: readonly AgentConversationStarter[];
+}
+
 export interface GenerateAgentDraftInput {
   runtimeId: string;
   prompt: string;
   /** The draft to revise, including manual edits; omitted for the first generation. */
-  currentDraft?: GenerateAgentDraft;
+  currentDraft?: AgentDraftInput;
+  /** Earlier messages of the conversation, oldest first. */
+  history?: readonly AgentBuilderTurn[];
+}
+
+export function generateAgentDraftBody({ runtimeId, prompt, currentDraft, history }: GenerateAgentDraftInput) {
+  return {
+    runtime_id: runtimeId,
+    prompt,
+    current_draft: currentDraft && {
+      name: currentDraft.name,
+      description: currentDraft.description,
+      instructions: currentDraft.instructions,
+      suggested_skill_ids: currentDraft.suggestedSkillIds,
+      model: currentDraft.model,
+      visibility: currentDraft.visibility === "unknown" ? undefined : currentDraft.visibility,
+      conversation_starters: currentDraft.conversationStarters?.map(({ label, prompt }) => ({ label, prompt })),
+    },
+    history: history?.length ? history.map(({ role, text }) => ({ role, text })) : undefined,
+  };
 }
 
 export function agentBody(input: UpdateAgentInput & { autoBindDefaults?: boolean }) {

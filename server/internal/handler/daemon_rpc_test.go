@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,17 @@ func answerDaemonRPC(t *testing.T, conn *websocket.Conn, id string, payload any)
 		t.Fatal(err)
 	}
 	sendDaemonMessage(t, conn, protocol.TypeRPCResponse, id, protocol.RPCResponsePayload{OK: true, Result: result})
+}
+
+// answerDraftModels answers the model list request a draft sends while the runtime's models are not cached.
+func answerDraftModels(t *testing.T, conn *websocket.Conn, ids ...string) {
+	t.Helper()
+	id, _ := readDaemonRPC(t, conn, protocol.RPCListModels)
+	models := make([]protocol.RuntimeModel, len(ids))
+	for i, model := range ids {
+		models[i] = protocol.RuntimeModel{ID: model, Provider: "test", ModelID: model, Name: model}
+	}
+	answerDaemonRPC(t, conn, id, protocol.ListModelsResponse{Models: models})
 }
 
 func TestDaemonRPCBrowseScanAndErrors(t *testing.T) {
@@ -295,11 +307,17 @@ func TestDaemonRPCGenerateFiltersSkillSuggestions(t *testing.T) {
 		assertStatusError(t, resp, body, 400, "validation", "prompt")
 	}
 	get := startDaemonHTTP(t, admin, "POST", path, genBody("  Draft an agent  "))
+	answerDraftModels(t, conn)
 	id, params := readDaemonRPC(t, conn, protocol.RPCGenerateAgent)
 	var req protocol.GenerateAgentRequest
 	if json.Unmarshal(params, &req) != nil || req.Prompt != "Draft an agent" || len(req.ExistingSkills) != 200 ||
 		req.ExistingSkills[0].Name != "skill-001" || req.ExistingSkills[199].Name != "skill-200" {
 		t.Fatalf("bad draft request: prompt=%q skills=%d", req.Prompt, len(req.ExistingSkills))
+	}
+	for _, key := range []string{"history", "available_models", "current_draft"} {
+		if strings.Contains(string(params), `"`+key+`"`) {
+			t.Fatalf("first draft request carries %s: %s", key, params)
+		}
 	}
 	allowed := req.ExistingSkills[0].ID
 	answerDaemonRPC(t, conn, id, protocol.GenerateAgentResponse{
@@ -312,6 +330,13 @@ func TestDaemonRPCGenerateFiltersSkillSuggestions(t *testing.T) {
 	issueField(t, data, "name", `"Reviewer"`)
 	issueField(t, data, "description", `"Review"`)
 	issueField(t, data, "instructions", `"Find errors"`)
+	// A daemon that predates the conversational fields gets the defaults.
+	issueField(t, data, "visibility", `"workspace"`)
+	for _, key := range []string{"reply", "model", "conversation_starters"} {
+		if _, ok := data[key]; ok {
+			t.Fatalf("an older daemon's draft gained %s: %s", key, body)
+		}
+	}
 
 	for _, draft := range []protocol.GenerateAgentResponse{
 		{Name: strings.Repeat("你", 81)},
@@ -356,6 +381,7 @@ func TestDaemonRPCGenerateRevisesCurrentDraft(t *testing.T) {
 
 	get := startDaemonHTTP(t, admin, "POST", path, body(fmt.Sprintf(
 		`{"name":" Edited name ","description":"","instructions":"Check releases","suggested_skill_ids":[%q,%q]}`, skill, uuid.New())))
+	answerDraftModels(t, conn)
 	id, params := readDaemonRPC(t, conn, protocol.RPCGenerateAgent)
 	var req protocol.GenerateAgentRequest
 	if json.Unmarshal(params, &req) != nil || req.Prompt != "Make it stricter" || req.CurrentDraft == nil ||
@@ -380,4 +406,165 @@ func TestDaemonRPCGenerateRevisesCurrentDraft(t *testing.T) {
 	answerDaemonRPC(t, conn, id, protocol.GenerateAgentResponse{Name: "Reviewer", Description: "d", Instructions: "i", SuggestedSkillIDs: []uuid.UUID{}})
 	resp, out = get()
 	projectFields(t, resp, out, 200)
+}
+
+func TestDaemonRPCGenerateConversationalDraft(t *testing.T) {
+	f := newProjectFixture(t)
+	admin, _ := f.member(t, f.ws, "rpc-builder@example.test", "admin")
+	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
+	rt := registerTestDaemon(t, f, token.Token, testDaemonRegistration())
+	conn := openDaemon(t, f, token.Token, rt)
+	const path = "/api/agents/generate"
+
+	// The first message passes the runtime's models. The server keeps a listed model and the first three
+	// valid starters.
+	get := startDaemonHTTP(t, admin, "POST", path, fmt.Sprintf(`{"runtime_id":%q,"prompt":"Draft a release reviewer"}`, rt.ID))
+	answerDraftModels(t, conn, "test/opus", "test/haiku")
+	id, params := readDaemonRPC(t, conn, protocol.RPCGenerateAgent)
+	var req protocol.GenerateAgentRequest
+	if json.Unmarshal(params, &req) != nil || !slices.Equal(req.AvailableModels, []string{"test/opus", "test/haiku"}) ||
+		req.History != nil || req.CurrentDraft != nil {
+		t.Fatalf("bad first request: %s", params)
+	}
+	answerDaemonRPC(t, conn, id, protocol.GenerateAgentResponse{
+		Name: "Release reviewer", Description: "Reviews releases", Instructions: "Check the notes", SuggestedSkillIDs: []uuid.UUID{},
+		Model: "test/haiku", Visibility: "private", Reply: "  Drafted a release reviewer.\x07\n  ",
+		ConversationStarters: []protocol.AgentConversationStarter{
+			{Label: " Notes ", Prompt: " Check the release notes "}, {Label: "Empty", Prompt: " "},
+			{Label: strings.Repeat("长", 81), Prompt: "Label too long"}, {Label: "Tag", Prompt: "Tag the release"},
+			{Label: "Diff", Prompt: "Review the diff"}, {Label: "Fourth", Prompt: "Over the limit"},
+		},
+	})
+	resp, body := get()
+	data := projectFields(t, resp, body, 200)
+	issueField(t, data, "model", `"test/haiku"`)
+	issueField(t, data, "visibility", `"private"`)
+	issueField(t, data, "reply", `"Drafted a release reviewer."`)
+	issueField(t, data, "conversation_starters",
+		`[{"label":"Notes","prompt":"Check the release notes"},{"label":"Tag","prompt":"Tag the release"},{"label":"Diff","prompt":"Review the diff"}]`)
+
+	// A revision carries the conversation and the edited draft, beyond the default body limit. A daemon that
+	// predates the new fields leaves them out, so the hand-typed model, visibility and starters stay.
+	history := make([]protocol.AgentBuilderTurn, 12)
+	for i := range history {
+		history[i] = protocol.AgentBuilderTurn{Role: []string{"user", "assistant"}[i%2], Text: strings.Repeat("你", 4000)}
+	}
+	history[0].Text = "  Draft a release reviewer  "
+	revision, err := json.Marshal(map[string]any{
+		"runtime_id": rt.ID, "prompt": "Make it stricter", "history": history,
+		"current_draft": map[string]any{
+			"name": "Release reviewer", "description": "", "instructions": strings.Repeat("a", 30000), "suggested_skill_ids": []string{},
+			"model": " custom/hand-typed ", "visibility": "private",
+			"conversation_starters": []map[string]string{{"label": " Notes ", "prompt": " Check the release notes "}},
+		},
+	})
+	if err != nil || len(revision) <= 64<<10 {
+		t.Fatalf("the revision must exceed the default body limit: %d %v", len(revision), err)
+	}
+	get = startDaemonHTTP(t, admin, "POST", path, string(revision))
+	id, params = readDaemonRPC(t, conn, protocol.RPCGenerateAgent)
+	req = protocol.GenerateAgentRequest{}
+	if json.Unmarshal(params, &req) != nil || len(req.History) != 12 ||
+		req.History[0] != (protocol.AgentBuilderTurn{Role: "user", Text: "Draft a release reviewer"}) || req.History[1].Role != "assistant" ||
+		req.CurrentDraft == nil || req.CurrentDraft.Model != "custom/hand-typed" || req.CurrentDraft.Visibility != "private" ||
+		!slices.Equal(req.CurrentDraft.ConversationStarters, []protocol.AgentConversationStarter{{Label: "Notes", Prompt: "Check the release notes"}}) ||
+		!slices.Equal(req.AvailableModels, []string{"test/opus", "test/haiku"}) {
+		t.Fatalf("bad revision request: history=%d models=%v", len(req.History), req.AvailableModels)
+	}
+	sendDaemonMessage(t, conn, protocol.TypeRPCResponse, id, protocol.RPCResponsePayload{OK: true, Result: json.RawMessage(
+		`{"name":"Release reviewer","description":"Strict","instructions":"Check strictly","suggested_skill_ids":[]}`)})
+	resp, body = get()
+	data = projectFields(t, resp, body, 200)
+	issueField(t, data, "model", `"custom/hand-typed"`)
+	issueField(t, data, "visibility", `"private"`)
+	issueField(t, data, "conversation_starters", `[{"label":"Notes","prompt":"Check the release notes"}]`)
+	if _, ok := data["reply"]; ok {
+		t.Fatalf("an older daemon's revision gained a reply: %s", body)
+	}
+
+	// An invented model, an unknown visibility and invalid starters keep the current draft's values.
+	get = startDaemonHTTP(t, admin, "POST", path, fmt.Sprintf(`{"runtime_id":%q,"prompt":"Use a faster model","current_draft":`+
+		`{"name":"Release reviewer","description":"","instructions":"Check","suggested_skill_ids":[],"model":"test/opus","visibility":"private"}}`, rt.ID))
+	id, _ = readDaemonRPC(t, conn, protocol.RPCGenerateAgent)
+	answerDaemonRPC(t, conn, id, protocol.GenerateAgentResponse{
+		Name: "Release reviewer", Description: "Fast", Instructions: "Check", SuggestedSkillIDs: []uuid.UUID{},
+		Model: "made-up/model", Visibility: "team", ConversationStarters: []protocol.AgentConversationStarter{{Prompt: "No label"}},
+	})
+	resp, body = get()
+	data = projectFields(t, resp, body, 200)
+	issueField(t, data, "model", `"test/opus"`)
+	issueField(t, data, "visibility", `"private"`)
+	if _, ok := data["conversation_starters"]; ok {
+		t.Fatalf("invalid starters leaked: %s", body)
+	}
+}
+
+func TestDaemonRPCGenerateChecksModelsAfterAColdList(t *testing.T) {
+	f := newProjectFixture(t)
+	admin, _ := f.member(t, f.ws, "rpc-builder-models@example.test", "admin")
+	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
+	rt := registerTestDaemon(t, f, token.Token, testDaemonRegistration())
+	conn := openDaemon(t, f, token.Token, rt)
+	body := fmt.Sprintf(`{"runtime_id":%q,"prompt":"Draft a reviewer"}`, rt.ID)
+	draft := protocol.GenerateAgentResponse{Name: "Reviewer", Description: "Reviews", Instructions: "Check", SuggestedSkillIDs: []uuid.UUID{}}
+
+	// Without a model list the daemon lists its own models, and the server checks the choice once the list loads.
+	get := startDaemonHTTP(t, admin, "POST", "/api/agents/generate", body)
+	id, _ := readDaemonRPC(t, conn, protocol.RPCListModels)
+	sendDaemonMessage(t, conn, protocol.TypeRPCResponse, id, protocol.RPCResponsePayload{
+		Error: &protocol.RPCError{Code: "list_models_failed", Message: "not ready"},
+	})
+	id, params := readDaemonRPC(t, conn, protocol.RPCGenerateAgent)
+	if strings.Contains(string(params), "available_models") {
+		t.Fatalf("an unavailable model list was sent: %s", params)
+	}
+	draft.Model = "test/local"
+	answerDaemonRPC(t, conn, id, draft)
+	answerDraftModels(t, conn, "test/local")
+	resp, out := get()
+	issueField(t, projectFields(t, resp, out, 200), "model", `"test/local"`)
+
+	get = startDaemonHTTP(t, admin, "POST", "/api/agents/generate", body)
+	id, _ = readDaemonRPC(t, conn, protocol.RPCGenerateAgent)
+	draft.Model = "test/unlisted"
+	answerDaemonRPC(t, conn, id, draft)
+	resp, out = get()
+	if data := projectFields(t, resp, out, 200); data["model"] != nil {
+		t.Fatalf("an unlisted model was accepted: %s", out)
+	}
+}
+
+func TestDaemonRPCGenerateValidatesConversationInput(t *testing.T) {
+	f := newProjectFixture(t)
+	admin, _ := f.member(t, f.ws, "rpc-builder-validation@example.test", "admin")
+	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
+	rt := registerTestDaemon(t, f, token.Token, testDaemonRegistration())
+	withHistory := func(count int, role, text string) string {
+		turns := make([]protocol.AgentBuilderTurn, count)
+		for i := range turns {
+			turns[i] = protocol.AgentBuilderTurn{Role: role, Text: text}
+		}
+		raw, _ := json.Marshal(map[string]any{"runtime_id": rt.ID, "prompt": "Revise", "history": turns})
+		return string(raw)
+	}
+	withDraft := func(extra string) string {
+		return fmt.Sprintf(`{"runtime_id":%q,"prompt":"Revise","current_draft":{"name":"Reviewer","description":"",`+
+			`"instructions":"","suggested_skill_ids":[]%s}}`, rt.ID, extra)
+	}
+	for _, tc := range []struct{ body, field string }{
+		{withHistory(13, "user", "Hi"), "history"},
+		{withHistory(1, "system", "Hi"), "history"},
+		{withHistory(1, "user", "  "), "history"},
+		{withHistory(1, "assistant", strings.Repeat("你", 4001)), "history"},
+		{withDraft(`,"visibility":"team"`), "current_draft.visibility"},
+		{withDraft(fmt.Sprintf(`,"model":%q`, strings.Repeat("m", 129))), "current_draft.model"},
+		{withDraft(`,"model":"bad\u0007model"`), "current_draft.model"},
+		{withDraft(`,"conversation_starters":[{"label":"a","prompt":"a"},{"label":"b","prompt":"b"},` +
+			`{"label":"c","prompt":"c"},{"label":"d","prompt":"d"}]`), "current_draft.conversation_starters"},
+		{withDraft(`,"conversation_starters":[{"label":" ","prompt":"a"}]`), "current_draft.conversation_starters"},
+		{withDraft(`,"reply":"Drafted"`), ""},
+	} {
+		resp, body := skillRequest(t, admin, "POST", "/api/agents/generate", tc.body)
+		assertStatusError(t, resp, body, 400, "validation", tc.field)
+	}
 }

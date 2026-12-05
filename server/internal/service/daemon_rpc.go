@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -184,13 +185,40 @@ func (s *DaemonRPCService) ImportRuntimeSkill(ctx context.Context, wsID, actorID
 	return s.skills.ImportBundle(ctx, wsID, actorID, bundle, policy)
 }
 
-// GenerateAgent asks the runtime for a new draft, or for a revision of current when it is not nil.
-func (s *DaemonRPCService) GenerateAgent(ctx context.Context, wsID, runtimeID uuid.UUID, prompt string, current *protocol.AgentDraft) (protocol.GenerateAgentResponse, error) {
-	if strings.TrimSpace(prompt) == "" || utf8.RuneCountInString(prompt) > 8000 {
+const (
+	maxDraftPromptRunes          = 8000
+	maxDraftHistoryTurns         = 12
+	maxDraftHistoryRunes         = 4000
+	maxDraftConversationStarters = 3
+	maxDraftReplyRunes           = 2000
+	maxDraftModelChoices         = 200
+	// draftModelsWait bounds how long a draft waits for a runtime whose model list is not cached yet.
+	draftModelsWait = 10 * time.Second
+)
+
+// GenerateAgentInput is one message of a draft conversation.
+type GenerateAgentInput struct {
+	Prompt string
+	// CurrentDraft is the draft as it stands in the editor, including manual edits. It is nil for the first message.
+	CurrentDraft *protocol.AgentDraft
+	// History holds the earlier messages, oldest first.
+	History []protocol.AgentBuilderTurn
+}
+
+// GenerateAgent asks the runtime for a new draft, or for a revision of in.CurrentDraft when it is set.
+// The daemon's name, description and instructions must be valid. Its other fields are sanitized: a model must
+// come from the runtime's model list, and an empty or invalid model, visibility or starter list keeps the current
+// draft's value, so neither a model's slip nor an older daemon that omits these fields clears a manual choice.
+func (s *DaemonRPCService) GenerateAgent(ctx context.Context, wsID, runtimeID uuid.UUID, in GenerateAgentInput) (protocol.GenerateAgentResponse, error) {
+	if strings.TrimSpace(in.Prompt) == "" || utf8.RuneCountInString(in.Prompt) > maxDraftPromptRunes {
 		return protocol.GenerateAgentResponse{}, ErrValidation{Field: "prompt", Message: "expected 1 to 8000 characters"}
 	}
-	if current != nil {
-		if err := validateCurrentDraft(current); err != nil {
+	history, err := validateDraftHistory(in.History)
+	if err != nil {
+		return protocol.GenerateAgentResponse{}, err
+	}
+	if in.CurrentDraft != nil {
+		if err := validateCurrentDraft(in.CurrentDraft); err != nil {
 			return protocol.GenerateAgentResponse{}, err
 		}
 	}
@@ -198,17 +226,18 @@ func (s *DaemonRPCService) GenerateAgent(ctx context.Context, wsID, runtimeID uu
 	if err != nil {
 		return protocol.GenerateAgentResponse{}, fmt.Errorf("list skills for agent draft: %w", err)
 	}
-	req := protocol.GenerateAgentRequest{Prompt: strings.TrimSpace(prompt), ExistingSkills: make([]protocol.SkillCatalogHint, 0, len(rows))}
+	req := protocol.GenerateAgentRequest{Prompt: strings.TrimSpace(in.Prompt), ExistingSkills: make([]protocol.SkillCatalogHint, 0, len(rows)), History: history}
 	allowed := make(map[uuid.UUID]struct{}, len(rows))
 	for _, row := range rows {
 		req.ExistingSkills = append(req.ExistingSkills, protocol.SkillCatalogHint{ID: row.ID, Name: row.Name, Description: row.Description})
 		allowed[row.ID] = struct{}{}
 	}
-	if current != nil {
-		draft := *current
-		draft.SuggestedSkillIDs = make([]uuid.UUID, 0, min(len(current.SuggestedSkillIDs), len(rows)))
-		seen := make(map[uuid.UUID]struct{}, len(current.SuggestedSkillIDs))
-		for _, id := range current.SuggestedSkillIDs {
+	current := protocol.AgentDraft{Visibility: AgentVisibilityWorkspace}
+	if in.CurrentDraft != nil {
+		draft := *in.CurrentDraft
+		draft.SuggestedSkillIDs = make([]uuid.UUID, 0, min(len(in.CurrentDraft.SuggestedSkillIDs), len(rows)))
+		seen := make(map[uuid.UUID]struct{}, len(in.CurrentDraft.SuggestedSkillIDs))
+		for _, id := range in.CurrentDraft.SuggestedSkillIDs {
 			if _, ok := allowed[id]; !ok {
 				continue
 			}
@@ -218,7 +247,13 @@ func (s *DaemonRPCService) GenerateAgent(ctx context.Context, wsID, runtimeID uu
 			}
 		}
 		req.CurrentDraft = &draft
+		current = draft
+		if current.Visibility == "" {
+			current.Visibility = AgentVisibilityWorkspace
+		}
 	}
+	models := s.draftModelIDs(ctx, wsID, runtimeID)
+	req.AvailableModels = models[:min(len(models), maxDraftModelChoices)]
 	out, err := callDaemon[protocol.GenerateAgentResponse](ctx, s, wsID, runtimeID, protocol.RPCGenerateAgent, req, 90*time.Second)
 	if err != nil {
 		return out, err
@@ -238,24 +273,140 @@ func (s *DaemonRPCService) GenerateAgent(ctx context.Context, wsID, runtimeID uu
 		}
 	}
 	out.SuggestedSkillIDs = ids
+	out.Model = s.resolveDraftModel(ctx, wsID, runtimeID, out.Model, current.Model, models)
+	if out.Visibility != AgentVisibilityWorkspace && out.Visibility != AgentVisibilityPrivate {
+		out.Visibility = current.Visibility
+	}
+	out.ConversationStarters = resolveDraftStarters(out.ConversationStarters, current.ConversationStarters)
+	out.Reply = sanitizeDraftReply(out.Reply)
 	return out, nil
 }
 
-// validateCurrentDraft applies the agent field limits to a draft under revision. Its fields may be empty
+// draftModelIDs reads the runtime's model IDs through the shared models cache, waiting a bounded time when
+// nothing is cached. It returns nil when the list is unavailable.
+func (s *DaemonRPCService) draftModelIDs(ctx context.Context, wsID, runtimeID uuid.UUID) []string {
+	ctx, cancel := context.WithTimeout(ctx, draftModelsWait)
+	defer cancel()
+	out, err := s.RuntimeModels(ctx, wsID, runtimeID, false)
+	if err != nil {
+		return nil
+	}
+	ids := make([]string, 0, len(out.Models))
+	for _, model := range out.Models {
+		ids = append(ids, model.ID)
+	}
+	return ids
+}
+
+// resolveDraftModel accepts a proposed model only when the runtime lists it. Anything else keeps the current
+// draft's model, which the user may have typed by hand.
+func (s *DaemonRPCService) resolveDraftModel(ctx context.Context, wsID, runtimeID uuid.UUID, proposed, current string, known []string) string {
+	proposed = strings.TrimSpace(proposed)
+	if proposed == "" || proposed == current {
+		return current
+	}
+	if err := validateAgentInput(&AgentInput{Model: &proposed}); err != nil {
+		return current
+	}
+	if known == nil {
+		// The list was not cached before the call. The probe that lookup started has usually finished by now.
+		known = s.draftModelIDs(ctx, wsID, runtimeID)
+	}
+	if slices.Contains(known, proposed) {
+		return proposed
+	}
+	return current
+}
+
+// resolveDraftStarters keeps the first valid starters the daemon returned. When none are valid, the current
+// draft's starters stay.
+func resolveDraftStarters(proposed, current []protocol.AgentConversationStarter) []protocol.AgentConversationStarter {
+	starters := make([]protocol.AgentConversationStarter, 0, maxDraftConversationStarters)
+	for _, starter := range proposed {
+		if len(starters) == maxDraftConversationStarters {
+			break
+		}
+		normalized, err := validateConversationStarters([]ConversationStarter{ConversationStarter(starter)})
+		if err == nil {
+			starters = append(starters, protocol.AgentConversationStarter(normalized[0]))
+		}
+	}
+	if len(starters) == 0 {
+		return current
+	}
+	return starters
+}
+
+// sanitizeDraftReply removes control characters other than line breaks and tabs and shortens a long reply.
+func sanitizeDraftReply(reply string) string {
+	reply = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, reply))
+	if utf8.RuneCountInString(reply) > maxDraftReplyRunes {
+		reply = strings.TrimSpace(string([]rune(reply)[:maxDraftReplyRunes]))
+	}
+	return reply
+}
+
+func validateDraftHistory(history []protocol.AgentBuilderTurn) ([]protocol.AgentBuilderTurn, error) {
+	if len(history) > maxDraftHistoryTurns {
+		return nil, ErrValidation{Field: "history", Message: fmt.Sprintf("at most %d earlier messages are allowed", maxDraftHistoryTurns)}
+	}
+	turns := make([]protocol.AgentBuilderTurn, 0, len(history))
+	for _, turn := range history {
+		if turn.Role != "user" && turn.Role != "assistant" {
+			return nil, ErrValidation{Field: "history", Message: "each message role must be user or assistant"}
+		}
+		text := strings.TrimSpace(turn.Text)
+		if text == "" || utf8.RuneCountInString(text) > maxDraftHistoryRunes {
+			return nil, ErrValidation{Field: "history", Message: fmt.Sprintf("each message must be 1 to %d characters", maxDraftHistoryRunes)}
+		}
+		turns = append(turns, protocol.AgentBuilderTurn{Role: turn.Role, Text: text})
+	}
+	return turns, nil
+}
+
+// validateCurrentDraft applies the agent field limits to a draft under revision. Its text fields may be empty
 // because the user can clear them before asking for a revision.
 func validateCurrentDraft(draft *protocol.AgentDraft) error {
 	if strings.ContainsFunc(draft.Name, unicode.IsControl) || utf8.RuneCountInString(strings.TrimSpace(draft.Name)) > maxDisplayNameRunes {
 		return ErrValidation{Field: "current_draft.name", Message: fmt.Sprintf("name must be at most %d characters and contain no control characters", maxDisplayNameRunes)}
 	}
 	draft.Name = strings.TrimSpace(draft.Name)
-	in := AgentInput{Description: &draft.Description, Instructions: &draft.Instructions}
+	draft.Model = strings.TrimSpace(draft.Model)
+	in := AgentInput{Description: &draft.Description, Instructions: &draft.Instructions, Model: &draft.Model}
 	if err := validateAgentInput(&in); err != nil {
-		var invalid ErrValidation
-		if errors.As(err, &invalid) {
-			invalid.Field = "current_draft." + invalid.Field
-			return invalid
-		}
-		return err
+		return currentDraftError(err)
+	}
+	if draft.Visibility != "" && draft.Visibility != AgentVisibilityWorkspace && draft.Visibility != AgentVisibilityPrivate {
+		return ErrValidation{Field: "current_draft.visibility", Message: "visibility must be workspace or private"}
+	}
+	if len(draft.ConversationStarters) > maxDraftConversationStarters {
+		return ErrValidation{Field: "current_draft.conversation_starters", Message: fmt.Sprintf("at most %d conversation starters are allowed", maxDraftConversationStarters)}
+	}
+	starters := make([]ConversationStarter, len(draft.ConversationStarters))
+	for i, starter := range draft.ConversationStarters {
+		starters[i] = ConversationStarter(starter)
+	}
+	normalized, err := validateConversationStarters(starters)
+	if err != nil {
+		return currentDraftError(err)
+	}
+	draft.ConversationStarters = make([]protocol.AgentConversationStarter, len(normalized))
+	for i, starter := range normalized {
+		draft.ConversationStarters[i] = protocol.AgentConversationStarter(starter)
 	}
 	return nil
+}
+
+func currentDraftError(err error) error {
+	var invalid ErrValidation
+	if errors.As(err, &invalid) {
+		invalid.Field = "current_draft." + invalid.Field
+		return invalid
+	}
+	return err
 }
