@@ -27,8 +27,9 @@ type agentRow struct {
 	ThinkingLevel        string `json:"thinking_level"`
 	MaxConcurrency       int    `json:"max_concurrency"`
 	ArchivedAt           *string `json:"archived_at"`
-	Visibility           string `json:"visibility"`
-	ConversationStarters []struct {
+	Visibility            string `json:"visibility"`
+	ToolDetailsVisibility string `json:"tool_details_visibility"`
+	ConversationStarters  []struct {
 		Label  string `json:"label"`
 		Prompt string `json:"prompt"`
 	} `json:"conversation_starters"`
@@ -180,10 +181,11 @@ func agentCreateCommand(deps Deps) *cobra.Command {
 		description    string
 		runtimeID      string
 		model          string
-		thinkingLevel  string
-		maxConcurrency int
-		visibility     string
-		startersRaw    []string
+		thinkingLevel         string
+		maxConcurrency        int
+		visibility            string
+		toolDetailsVisibility string
+		startersRaw           []string
 	)
 	cmd := &cobra.Command{
 		Use:   "create --name <name>",
@@ -200,6 +202,12 @@ func agentCreateCommand(deps Deps) *cobra.Command {
 					return err
 				}
 				input["visibility"] = visibility
+			}
+			if cmd.Flags().Changed("tool-details-visibility") {
+				if err := validateToolDetailsVisibilityFlag(toolDetailsVisibility); err != nil {
+					return err
+				}
+				input["tool_details_visibility"] = toolDetailsVisibility
 			}
 			if cmd.Flags().Changed("description") {
 				input["description"] = description
@@ -255,6 +263,7 @@ func agentCreateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&model, "model", "", "Model identifier")
 	cmd.Flags().StringVar(&thinkingLevel, "thinking-level", "", "Thinking level (off, minimal, low, medium, high, xhigh)")
 	cmd.Flags().StringVar(&visibility, "visibility", "workspace", "Agent visibility (workspace or private)")
+	cmd.Flags().StringVar(&toolDetailsVisibility, "tool-details-visibility", "everyone", "Tool call details visibility (everyone or restricted)")
 	cmd.Flags().IntVar(&maxConcurrency, "max-concurrency", 1, "Maximum concurrent runs for this agent")
 	cmd.Flags().StringArrayVar(&startersRaw, "starter", nil, "Conversation starter as 'Label::Prompt' (repeatable, up to 6)")
 	return cmd
@@ -286,6 +295,9 @@ func copyAgent(ctx context.Context, client *Client, sourceID string, overrides m
 	}
 	if src.Visibility != "" {
 		payload["visibility"] = src.Visibility
+	}
+	if src.ToolDetailsVisibility != "" {
+		payload["tool_details_visibility"] = src.ToolDetailsVisibility
 	}
 	if len(src.ConversationStarters) > 0 {
 		payload["conversation_starters"] = src.ConversationStarters
@@ -333,10 +345,11 @@ func agentCopyCommand(deps Deps) *cobra.Command {
 		description    string
 		runtimeID      string
 		model          string
-		thinkingLevel  string
-		maxConcurrency int
-		visibility     string
-		copySkills     bool
+		thinkingLevel         string
+		maxConcurrency        int
+		visibility            string
+		toolDetailsVisibility string
+		copySkills            bool
 	)
 	cmd := &cobra.Command{
 		Use:   "copy <source-id> --name <name>",
@@ -353,6 +366,12 @@ func agentCopyCommand(deps Deps) *cobra.Command {
 					return err
 				}
 				overrides["visibility"] = visibility
+			}
+			if cmd.Flags().Changed("tool-details-visibility") {
+				if err := validateToolDetailsVisibilityFlag(toolDetailsVisibility); err != nil {
+					return err
+				}
+				overrides["tool_details_visibility"] = toolDetailsVisibility
 			}
 			if cmd.Flags().Changed("description") {
 				overrides["description"] = description
@@ -401,6 +420,7 @@ func agentCopyCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&model, "model", "", "Override model identifier")
 	cmd.Flags().StringVar(&thinkingLevel, "thinking-level", "", "Override thinking level")
 	cmd.Flags().StringVar(&visibility, "visibility", "", "Override visibility (workspace or private)")
+	cmd.Flags().StringVar(&toolDetailsVisibility, "tool-details-visibility", "", "Override tool call details visibility (everyone or restricted)")
 	cmd.Flags().IntVar(&maxConcurrency, "max-concurrency", 1, "Override maximum concurrent runs")
 	cmd.Flags().BoolVar(&copySkills, "copy-skills", true, "Copy enabled skill bindings from the source agent")
 	return cmd
@@ -412,11 +432,12 @@ func agentUpdateCommand(deps Deps) *cobra.Command {
 		description    string
 		runtimeID      string
 		model          string
-		thinkingLevel  string
-		maxConcurrency int
-		visibility     string
-		startersRaw    []string
-		clearStarters  bool
+		thinkingLevel         string
+		maxConcurrency        int
+		visibility            string
+		toolDetailsVisibility string
+		startersRaw           []string
+		clearStarters         bool
 	)
 	cmd := &cobra.Command{
 		Use:   "update <id>",
@@ -433,6 +454,12 @@ func agentUpdateCommand(deps Deps) *cobra.Command {
 					return err
 				}
 				input["visibility"] = visibility
+			}
+			if cmd.Flags().Changed("tool-details-visibility") {
+				if err := validateToolDetailsVisibilityFlag(toolDetailsVisibility); err != nil {
+					return err
+				}
+				input["tool_details_visibility"] = toolDetailsVisibility
 			}
 			if cmd.Flags().Changed("name") {
 				input["name"] = name
@@ -498,6 +525,7 @@ func agentUpdateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&model, "model", "", "Model identifier")
 	cmd.Flags().StringVar(&thinkingLevel, "thinking-level", "", "Thinking level")
 	cmd.Flags().StringVar(&visibility, "visibility", "", "Agent visibility (workspace or private)")
+	cmd.Flags().StringVar(&toolDetailsVisibility, "tool-details-visibility", "", "Tool call details visibility (everyone or restricted)")
 	cmd.Flags().IntVar(&maxConcurrency, "max-concurrency", 1, "Maximum concurrent runs for this agent")
 	cmd.Flags().StringArrayVar(&startersRaw, "starter", nil, "Conversation starter as 'Label::Prompt' (repeatable, up to 6)")
 	cmd.Flags().BoolVar(&clearStarters, "clear-starters", false, "Clear custom conversation starters")
@@ -521,6 +549,13 @@ func parseConversationStarterFlags(raw []string) ([]map[string]string, error) {
 func validateAgentVisibilityFlag(visibility string) error {
 	if visibility != "workspace" && visibility != "private" {
 		return usageError("--visibility must be workspace or private")
+	}
+	return nil
+}
+
+func validateToolDetailsVisibilityFlag(visibility string) error {
+	if visibility != "everyone" && visibility != "restricted" {
+		return usageError("--tool-details-visibility must be everyone or restricted")
 	}
 	return nil
 }

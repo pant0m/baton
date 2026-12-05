@@ -217,7 +217,7 @@ func TestChiefExpandedCLIAndMCPCommands(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/issues/batch":
 			_, _ = w.Write([]byte(`{"updated_ids":["` + issue1ID + `","` + issue2ID + `"],"deleted_ids":[],"skipped":[]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/agents/"+srcAgentID:
-			_, _ = w.Write([]byte(`{"id":"` + srcAgentID + `","name":"Reviewer","description":"Reviews code","instructions":"Check tests","model":"gpt-5","thinking_level":"high","max_concurrency":2,"visibility":"workspace","conversation_starters":[{"label":"Review PR","prompt":"Review latest PR"}]}`))
+			_, _ = w.Write([]byte(`{"id":"` + srcAgentID + `","name":"Reviewer","description":"Reviews code","instructions":"Check tests","model":"gpt-5","thinking_level":"high","max_concurrency":2,"visibility":"workspace","tool_details_visibility":"restricted","conversation_starters":[{"label":"Review PR","prompt":"Review latest PR"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/agents":
 			_, _ = w.Write([]byte(`{"id":"` + newAgentID + `","name":"Reviewer Copy","description":"Reviews code","model":"gpt-5"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/agents/"+srcAgentID+"/skills":
@@ -294,6 +294,15 @@ func TestChiefExpandedCLIAndMCPCommands(t *testing.T) {
 	}
 	if out := runCLI("agent", "copy", srcAgentID, "--name", "Reviewer Copy", "--output", "json"); !strings.Contains(out, newAgentID) {
 		t.Fatalf("agent copy = %s", out)
+	}
+	copiedRestricted := false
+	for _, c := range calls {
+		if c.method == http.MethodPost && c.path == "/api/agents" && strings.Contains(c.body, `"tool_details_visibility":"restricted"`) {
+			copiedRestricted = true
+		}
+	}
+	if !copiedRestricted {
+		t.Fatalf("agent copy did not preserve restricted tool_details_visibility: %+v", calls)
 	}
 	if out := runCLI("project", "activities", projID, "--output", "json"); !strings.Contains(out, `"status_changed"`) {
 		t.Fatalf("project activities = %s", out)
