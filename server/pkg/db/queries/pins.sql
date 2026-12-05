@@ -5,6 +5,10 @@ FROM pins pin
 LEFT JOIN issues i ON pin.item_type = 'issue' AND i.workspace_id = pin.workspace_id AND i.id = pin.item_id
 LEFT JOIN projects p ON pin.item_type = 'project' AND p.workspace_id = pin.workspace_id AND p.id = pin.item_id
 WHERE pin.workspace_id = $1 AND pin.user_id = $2 AND (i.id IS NOT NULL OR p.id IS NOT NULL)
+    -- A guest's pins follow the projects they can still open.
+    AND (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = pin.workspace_id AND gm.user_id = pin.user_id AND gm.role = 'guest')
+        OR EXISTS (SELECT 1 FROM member_visible_issues v WHERE v.workspace_id = pin.workspace_id AND v.issue_id = i.id AND v.user_id = pin.user_id)
+        OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.workspace_id = pin.workspace_id AND pm.project_id = p.id AND pm.user_id = pin.user_id))
 ORDER BY pin.position, pin.created_at, pin.id;
 
 -- name: LockPinIssueTarget :one

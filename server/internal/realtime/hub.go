@@ -31,6 +31,16 @@ func NewHub() *Hub {
 
 // Reserve counts pending upgrades toward the cap, including concurrent handshakes.
 func (h *Hub) Reserve(workspaceID, userID uuid.UUID) (*Connection, error) {
+	return h.reserve(workspaceID, userID, false)
+}
+
+// ReserveRestricted reserves a connection that receives only targeted frames
+// and PublishRestricted frames until SetRestricted(false) lifts the limit.
+func (h *Hub) ReserveRestricted(workspaceID, userID uuid.UUID) (*Connection, error) {
+	return h.reserve(workspaceID, userID, true)
+}
+
+func (h *Hub) reserve(workspaceID, userID uuid.UUID, restricted bool) (*Connection, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -49,7 +59,7 @@ func (h *Hub) Reserve(workspaceID, userID uuid.UUID) (*Connection, error) {
 		connections = make(map[*Connection]struct{})
 		users[userID] = connections
 	}
-	c := &Connection{hub: h, workspaceID: workspaceID, userID: userID, send: make(chan []byte, queueSize), done: make(chan struct{})}
+	c := &Connection{hub: h, workspaceID: workspaceID, userID: userID, restricted: restricted, send: make(chan []byte, queueSize), done: make(chan struct{})}
 	connections[c] = struct{}{}
 	return c, nil
 }
@@ -71,7 +81,8 @@ func (h *Hub) ConnectedUserIDs(workspaceID uuid.UUID) []uuid.UUID {
 	return out
 }
 
-// Publish shares an immutable frame and does no socket I/O.
+// Publish shares an immutable frame and does no socket I/O. A frame without
+// a user skips restricted connections; see PublishRestricted.
 func (h *Hub) Publish(workspaceID uuid.UUID, userID *uuid.UUID, frame []byte) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -80,7 +91,23 @@ func (h *Hub) Publish(workspaceID uuid.UUID, userID *uuid.UUID, frame []byte) {
 			continue
 		}
 		for c := range connections {
+			if userID == nil && c.restricted {
+				continue
+			}
 			c.enqueue(frame)
+		}
+	}
+}
+
+// PublishRestricted shares a workspace-wide frame with restricted connections only.
+func (h *Hub) PublishRestricted(workspaceID uuid.UUID, frame []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, connections := range h.workspaces[workspaceID] {
+		for c := range connections {
+			if c.restricted {
+				c.enqueue(frame)
+			}
 		}
 	}
 }

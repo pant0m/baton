@@ -88,10 +88,10 @@ SELECT
      JOIN projects p ON p.workspace_id = s.workspace_id AND p.id = s.project_id
      WHERE s.workspace_id = $1 AND s.project_id = $2
          AND (
-             m.role = 'owner'
-             OR p.visibility = 'workspace'
-             OR (p.creator_type = 'member' AND p.creator_id = s.user_id)
-             OR COALESCE(p.lead_type = 'member' AND p.lead_id = s.user_id, FALSE)
+             (m.role <> 'guest' AND (m.role = 'owner'
+                 OR p.visibility = 'workspace'
+                 OR (p.creator_type = 'member' AND p.creator_id = s.user_id)
+                 OR COALESCE(p.lead_type = 'member' AND p.lead_id = s.user_id, FALSE)))
              OR EXISTS (
                  SELECT 1 FROM project_members pm
                  WHERE pm.workspace_id = s.workspace_id AND pm.project_id = s.project_id AND pm.user_id = s.user_id
@@ -195,10 +195,10 @@ JOIN members m ON m.workspace_id = s.workspace_id AND m.user_id = s.user_id
 JOIN projects p ON p.workspace_id = s.workspace_id AND p.id = s.project_id
 WHERE s.workspace_id = $1 AND s.project_id = $2
     AND (
-        m.role = 'owner'
-        OR p.visibility = 'workspace'
-        OR (p.creator_type = 'member' AND p.creator_id = s.user_id)
-        OR COALESCE(p.lead_type = 'member' AND p.lead_id = s.user_id, FALSE)
+        (m.role <> 'guest' AND (m.role = 'owner'
+            OR p.visibility = 'workspace'
+            OR (p.creator_type = 'member' AND p.creator_id = s.user_id)
+            OR COALESCE(p.lead_type = 'member' AND p.lead_id = s.user_id, FALSE)))
         OR EXISTS (
             SELECT 1 FROM project_members pm
             WHERE pm.workspace_id = s.workspace_id AND pm.project_id = s.project_id AND pm.user_id = s.user_id

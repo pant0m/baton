@@ -191,6 +191,9 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 	} else if mayTrigger && entered && !creating && before.StatusKey == "backlog" && row.AssigneeID.Valid {
 		candidate = &Actor{Type: row.AssigneeType.String, ID: row.AssigneeID.Bytes}
 	}
+	if err := checkGuestHandoff(ctx, actor, candidate); err != nil {
+		return out, err
+	}
 	var squadIDs, agentIDs []uuid.UUID
 	if candidate != nil {
 		switch candidate.Type {

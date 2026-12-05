@@ -4,14 +4,14 @@ FROM issues i
 WHERE i.workspace_id = @workspace_id
     AND (
         NOT @filter_viewer::boolean
-        OR i.project_id IS NULL
+        OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
         OR EXISTS (
             SELECT 1 FROM projects p
             WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
                 AND (
-                    p.visibility = 'workspace'
+                    (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
                     OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
-                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
                     OR EXISTS (
                         SELECT 1 FROM project_members pm
                         WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
@@ -40,14 +40,14 @@ WHERE c.workspace_id = @workspace_id
     AND c.deleted_at IS NULL
     AND (
         NOT @filter_viewer::boolean
-        OR i.project_id IS NULL
+        OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
         OR EXISTS (
             SELECT 1 FROM projects p
             WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
                 AND (
-                    p.visibility = 'workspace'
+                    (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
                     OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
-                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
                     OR EXISTS (
                         SELECT 1 FROM project_members pm
                         WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
@@ -69,14 +69,14 @@ WHERE d.workspace_id = @workspace_id
     AND d.archived_at IS NULL
     AND (
         NOT @filter_viewer::boolean
-        OR d.project_id IS NULL
+        OR (d.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
         OR EXISTS (
             SELECT 1 FROM projects p
             WHERE p.workspace_id = d.workspace_id AND p.id = d.project_id
                 AND (
-                    p.visibility = 'workspace'
+                    (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
                     OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
-                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
                     OR EXISTS (
                         SELECT 1 FROM project_members pm
                         WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
@@ -100,9 +100,9 @@ FROM projects p
 WHERE p.workspace_id = @workspace_id
     AND (
         NOT @filter_viewer::boolean
-        OR p.visibility = 'workspace'
+        OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
         OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
-        OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)
+        OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
         OR EXISTS (
             SELECT 1 FROM project_members pm
             WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid

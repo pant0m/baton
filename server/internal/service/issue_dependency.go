@@ -55,7 +55,18 @@ func (s *IssueService) Dependencies(ctx context.Context, ws uuid.UUID, ref strin
 		if err != nil {
 			return fmt.Errorf("list issue dependencies: %w", err)
 		}
+		related := make([]uuid.UUID, 0, len(links))
 		for _, link := range links {
+			related = append(related, link.IssueID, link.BlockerID)
+		}
+		visible, err := guestIssueFilter(ctx, q, ws, related)
+		if err != nil {
+			return err
+		}
+		for _, link := range links {
+			if visible != nil && (!visible[link.IssueID] || !visible[link.BlockerID]) {
+				continue
+			}
 			item := IssueDependencyItem{Identifier: FormatIssueIdentifier(workspace.IssuePrefix, link.Number), Title: link.Title, StatusKey: link.StatusKey, State: "waiting"}
 			if link.IssueID == issue.ID {
 				item.ID = link.BlockerID

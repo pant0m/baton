@@ -27,11 +27,15 @@ var (
 )
 
 type CreateWorkspaceInviteInput struct {
-	Email         string `json:"email"`
-	Role          string `json:"role"`
-	ExpiresInDays *int   `json:"expires_in_days"`
-	MaxUses       *int   `json:"max_uses"`
+	Email         string      `json:"email"`
+	Role          string      `json:"role"`
+	ExpiresInDays *int        `json:"expires_in_days"`
+	MaxUses       *int        `json:"max_uses"`
+	ProjectIDs    []uuid.UUID `json:"project_ids"`
 }
+
+// maxGuestProjects caps the projects one guest invite or grant lists.
+const maxGuestProjects = 100
 
 type PublicWorkspaceInvite struct {
 	ID            uuid.UUID `json:"id"`
@@ -79,8 +83,12 @@ func (s *WorkspaceService) CreateInvite(ctx context.Context, wsID, actorID uuid.
 			return empty, "", err
 		}
 	}
-	if in.Role != RoleAdmin && in.Role != RoleMember {
-		return empty, "", ErrValidation{Field: "role", Message: "role must be admin or member"}
+	if in.Role != RoleAdmin && in.Role != RoleMember && in.Role != RoleGuest {
+		return empty, "", ErrValidation{Field: "role", Message: "role must be admin, member, or guest"}
+	}
+	projectIDs, err := guestProjectIDs(in.Role, in.ProjectIDs)
+	if err != nil {
+		return empty, "", err
 	}
 	days := 7
 	if in.ExpiresInDays != nil {
@@ -113,6 +121,14 @@ func (s *WorkspaceService) CreateInvite(ctx context.Context, wsID, actorID uuid.
 		if err := lockWorkspaceAdmin(ctx, q, wsID, actorID); err != nil {
 			return err
 		}
+		if len(projectIDs) > 0 {
+			if _, err := lockGuestProjects(ctx, q, wsID, projectIDs); err != nil {
+				if errors.Is(err, errGuestProjectMissing) {
+					return ErrValidation{Field: "project_ids", Message: "every project must exist in this workspace"}
+				}
+				return err
+			}
+		}
 		inviter, err := q.GetUserByID(ctx, actorID)
 		if err != nil {
 			return err
@@ -121,6 +137,7 @@ func (s *WorkspaceService) CreateInvite(ctx context.Context, wsID, actorID uuid.
 		row, err := q.CreateWorkspaceInvite(ctx, db.CreateWorkspaceInviteParams{
 			WorkspaceID: wsID, Email: email, Role: in.Role, TokenHash: hash, TokenPrefix: plain[:12],
 			InvitedBy: actorID, MaxUses: maxUses, ExpiresAt: now.Add(time.Duration(days) * tokenDay), CreatedAt: now,
+			ProjectIds: projectIDs,
 		})
 		if err != nil {
 			return err
@@ -128,7 +145,7 @@ func (s *WorkspaceService) CreateInvite(ctx context.Context, wsID, actorID uuid.
 		invite = db.ListWorkspaceInvitesRow{
 			ID: row.ID, WorkspaceID: wsID, Email: row.Email, Role: row.Role, TokenPrefix: row.TokenPrefix,
 			InvitedBy: actorID, InviterName: inviter.Name, MaxUses: row.MaxUses, UseCount: row.UseCount,
-			ExpiresAt: row.ExpiresAt, CreatedAt: row.CreatedAt,
+			ExpiresAt: row.ExpiresAt, CreatedAt: row.CreatedAt, ProjectIds: row.ProjectIds,
 		}
 		return nil
 	})
@@ -245,6 +262,21 @@ func (s *WorkspaceService) AcceptInvite(ctx context.Context, plain string, user 
 		}
 		if err != nil {
 			return err
+		}
+		// A guest invite adds its projects to a guest; a member keeps the access they have.
+		if invite.Role == RoleGuest && member.Role == RoleGuest && len(invite.ProjectIds) > 0 {
+			existing, err := lockGuestProjects(ctx, q, workspace.ID, invite.ProjectIds)
+			if errors.Is(err, errGuestProjectMissing) {
+				err = nil
+			}
+			if err != nil {
+				return err
+			}
+			if err := q.AddMemberProjects(ctx, db.AddMemberProjectsParams{
+				WorkspaceID: workspace.ID, UserID: user.ID, AddedBy: invite.InvitedBy, CreatedAt: now, ProjectIds: existing,
+			}); err != nil {
+				return fmt.Errorf("grant guest invite projects: %w", err)
+			}
 		}
 		nextUseCount := invite.UseCount + 1
 		var acceptedBy pgtype.UUID

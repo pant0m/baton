@@ -22,7 +22,8 @@ func (h *Handler) issueTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, ok := middleware.UserFrom(r.Context())
-	if _, run := service.RunPrincipalFrom(r.Context()); run || !ok || !h.deps.Config.CollabEnabled() || head.ContentBytes > 2<<20 {
+	// Guests edit through the API, where the server checks what they write.
+	if _, run := service.RunPrincipalFrom(r.Context()); run || !ok || requestIsGuest(r) || !h.deps.Config.CollabEnabled() || head.ContentBytes > 2<<20 {
 		writeJSON(w, 200, map[string]bool{"enabled": false})
 		return
 	}

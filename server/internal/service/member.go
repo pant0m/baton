@@ -20,15 +20,21 @@ var (
 )
 
 func (s *WorkspaceService) UpdateMemberRole(ctx context.Context, wsID, actorID, userID uuid.UUID, role string) (db.ListWorkspaceMembersRow, error) {
-	if role != RoleOwner && role != RoleAdmin && role != RoleMember {
-		return db.ListWorkspaceMembersRow{}, ErrValidation{Field: "role", Message: "role must be owner, admin, or member"}
+	if role != RoleOwner && role != RoleAdmin && role != RoleMember && role != RoleGuest {
+		return db.ListWorkspaceMembersRow{}, ErrValidation{Field: "role", Message: "role must be owner, admin, member, or guest"}
 	}
 	var result db.ListWorkspaceMembersRow
+	promoted := false
 	err := s.changeMember(ctx, wsID, actorID, userID, role, func(q *db.Queries, member db.Member) error {
+		// Guests join through a guest invite; a member keeps the work they already own.
+		if role == RoleGuest && member.Role != RoleGuest {
+			return ErrValidation{Field: "role", Message: "a member cannot become a guest; invite a guest instead"}
+		}
 		user, err := q.GetUserByID(ctx, userID)
 		if err != nil {
 			return err
 		}
+		promoted = member.Role == RoleGuest && role != RoleGuest
 		if member.Role != role {
 			member, err = q.UpdateMemberRole(ctx, db.UpdateMemberRoleParams{WorkspaceID: wsID, UserID: userID, Role: role})
 			if err != nil {
@@ -36,8 +42,14 @@ func (s *WorkspaceService) UpdateMemberRole(ctx context.Context, wsID, actorID, 
 			}
 		}
 		result = db.ListWorkspaceMembersRow{UserID: userID, Name: user.Name, Email: user.Email, Avatar: user.Avatar, Role: role, CreatedAt: member.CreatedAt}
-		return nil
+		if role == RoleGuest {
+			result.ProjectCount, err = q.CountMemberProjects(ctx, db.CountMemberProjectsParams{WorkspaceID: wsID, UserID: userID})
+		}
+		return err
 	})
+	if err == nil && promoted && s.OnMemberAccessChanged != nil {
+		s.OnMemberAccessChanged(wsID, userID)
+	}
 	return result, err
 }
 
@@ -53,6 +65,9 @@ func (s *WorkspaceService) RemoveMember(ctx context.Context, wsID, actorID, user
 		}
 		if err := q.DeleteChatPinnedAgentsByUser(ctx, db.DeleteChatPinnedAgentsByUserParams{WorkspaceID: wsID, UserID: userID}); err != nil {
 			return fmt.Errorf("delete removed member's pinned chat agents: %w", err)
+		}
+		if err := q.DeleteProjectMembersByUser(ctx, db.DeleteProjectMembersByUserParams{WorkspaceID: wsID, UserID: userID}); err != nil {
+			return fmt.Errorf("delete removed member's project access: %w", err)
 		}
 		// The workspace serializes owner and type-default writes with member cleanup.
 		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {

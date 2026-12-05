@@ -120,16 +120,22 @@ func viewerProjectFilter(ctx context.Context) (bool, uuid.UUID) {
 }
 
 func isProjectVisibleToUser(ctx context.Context, q *db.Queries, row db.Project, userID uuid.UUID) (bool, error) {
-	if row.Visibility != ProjectVisibilityPrivate {
-		return true, nil
+	role, err := memberRole(ctx, q, row.WorkspaceID, userID)
+	if err != nil {
+		return false, err
 	}
-	if row.CreatorType == ActorMember && row.CreatorID == userID {
-		return true, nil
+	if role != RoleGuest {
+		if row.Visibility != ProjectVisibilityPrivate {
+			return true, nil
+		}
+		if row.CreatorType == ActorMember && row.CreatorID == userID {
+			return true, nil
+		}
+		if row.LeadType.Valid && row.LeadType.String == ActorMember && row.LeadID == pgconv.UUID(userID) {
+			return true, nil
+		}
 	}
-	if row.LeadType.Valid && row.LeadType.String == ActorMember && row.LeadID == pgconv.UUID(userID) {
-		return true, nil
-	}
-	_, err := q.GetProjectMemberRole(ctx, db.GetProjectMemberRoleParams{
+	_, err = q.GetProjectMemberRole(ctx, db.GetProjectMemberRoleParams{
 		WorkspaceID: row.WorkspaceID,
 		ProjectID:   row.ID,
 		UserID:      userID,
@@ -159,15 +165,22 @@ func ensureProjectVisible(ctx context.Context, q *db.Queries, row db.Project, no
 }
 
 func ensureOptionalProjectIDVisible(ctx context.Context, q *db.Queries, wsID uuid.UUID, projectID pgtype.UUID, notFound error) error {
-	if !projectID.Valid {
-		return nil
-	}
 	filter, viewerUserID := viewerProjectFilter(ctx)
 	if !filter {
 		return nil
 	}
+	if !projectID.Valid {
+		// Work outside projects is shared with members, not with guests.
+		if viewerIsGuest(ctx) {
+			return notFound
+		}
+		return nil
+	}
 	proj, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: projectID.Bytes})
 	if errors.Is(err, pgx.ErrNoRows) {
+		if viewerIsGuest(ctx) {
+			return notFound
+		}
 		return nil
 	}
 	if err != nil {
@@ -620,11 +633,15 @@ func (s *ProjectService) AddMember(ctx context.Context, wsID, projectID, actor u
 		if !canManage {
 			return ErrProjectForbidden
 		}
-		if _, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: in.UserID}); err != nil {
+		target, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: in.UserID})
+		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrValidation{Field: "user_id", Message: "user must be a member of this workspace"}
 			}
 			return fmt.Errorf("verify workspace member: %w", err)
+		}
+		if err := checkGuestProjectAccessChange(target.Role, actorRole, role); err != nil {
+			return err
 		}
 		user, err := q.GetUserByID(ctx, in.UserID)
 		if err != nil {
@@ -679,6 +696,13 @@ func (s *ProjectService) RemoveMember(ctx context.Context, wsID, projectID, targ
 		if !canManage {
 			return ErrProjectForbidden
 		}
+		target, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: targetUserID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("read removed project member: %w", err)
+		}
+		if err := checkGuestProjectAccessChange(target.Role, actorRole, ProjectRoleMember); err != nil {
+			return err
+		}
 		deleted, err := q.RemoveProjectMember(ctx, db.RemoveProjectMemberParams{
 			WorkspaceID: wsID,
 			ProjectID:   projectID,
@@ -698,6 +722,21 @@ func (s *ProjectService) RemoveMember(ctx context.Context, wsID, projectID, targ
 	}
 	s.publishByContext(ctx, wsID, EventProjectUpdated, project)
 	s.publish(wsID, Actor{}, EventDocAccessChanged, nil)
+	return nil
+}
+
+// checkGuestProjectAccessChange keeps the projects a guest may open under
+// workspace administration: project leads and creators manage members only.
+func checkGuestProjectAccessChange(targetRole, actorRole, projectRole string) error {
+	if targetRole != RoleGuest {
+		return nil
+	}
+	if !CanAdministerWorkspace(actorRole) {
+		return ErrProjectForbidden
+	}
+	if projectRole == ProjectRoleLead {
+		return ErrValidation{Field: "role", Message: "a guest cannot lead a project"}
+	}
 	return nil
 }
 
@@ -806,12 +845,15 @@ func validateProjectLead(ctx context.Context, q *db.Queries, wsID uuid.UUID, in 
 	if !in.SetLead || in.Lead == nil {
 		return nil
 	}
-	_, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: in.Lead.ID})
+	member, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: in.Lead.ID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrValidation{Field: "lead", Message: "lead must be a member of this workspace"}
 	}
 	if err != nil {
 		return fmt.Errorf("validate project lead: %w", err)
+	}
+	if member.Role == RoleGuest {
+		return ErrValidation{Field: "lead", Message: "a guest cannot lead a project"}
 	}
 	return nil
 }

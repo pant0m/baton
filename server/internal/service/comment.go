@@ -202,6 +202,17 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		return CreateCommentResult{}, err
 	}
 	isNote := in.IsNote || IsNote(validatedBody)
+	if actorIsGuest(ctx, actor) {
+		if in.SteerAgent != nil || len(in.BusyActions) > 0 {
+			return CreateCommentResult{}, ErrGuestAgentForbidden
+		}
+		if err := checkGuestText(ctx, actor, &validatedBody); err != nil {
+			return CreateCommentResult{}, err
+		}
+		// A guest's comment is for people: it never reaches an agent, answers
+		// an agent's question, or meets a wakeup that waits for a member.
+		isNote = true
+	}
 	if in.TopLevel && in.ReplyToID != nil {
 		return CreateCommentResult{}, ErrValidation{Field: "top_level", Message: "cannot be combined with reply_to_id"}
 	}
@@ -652,6 +663,9 @@ func (s *CommentService) Edit(ctx context.Context, wsID, id uuid.UUID, actor Act
 		}
 		if row.Revision != *in.Revision {
 			return ErrStaleCommentRevision{Body: NeutralDocMentions(row.Body), Revision: row.Revision}
+		}
+		if err := checkGuestTextEdit(ctx, actor, row.Body, &body); err != nil {
+			return err
 		}
 		// A comment stored before the limit may still be edited as long as the edit does not grow it.
 		if length := utf8.RuneCountInString(body); length > CommentBodyMaxChars && length > utf8.RuneCountInString(row.Body) {

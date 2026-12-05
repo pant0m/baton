@@ -23,7 +23,10 @@ WHERE m.workspace_id = @workspace_id AND m.role = 'owner'
 ORDER BY m.created_at, m.user_id LIMIT 1;
 
 -- name: ListWorkspaceMembers :many
-SELECT m.user_id, u.name, u.email, u.avatar, m.role, m.created_at
+SELECT m.user_id, u.name, u.email, u.avatar, m.role, m.created_at,
+    (CASE WHEN m.role = 'guest' THEN (
+        SELECT count(*) FROM project_members pm WHERE pm.workspace_id = m.workspace_id AND pm.user_id = m.user_id
+    ) ELSE 0 END)::bigint AS project_count
 FROM members m
 JOIN users u ON u.id = m.user_id
 WHERE m.workspace_id = @workspace_id

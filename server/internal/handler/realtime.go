@@ -40,7 +40,8 @@ func (h *Handler) upgradeRealtime(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
-	con, err := h.deps.Realtime.Reserve(wsID, user.ID)
+	// A guest's connection is restricted from the start; members are let through once known.
+	con, err := h.deps.Realtime.ReserveRestricted(wsID, user.ID)
 	if errors.Is(err, realtime.ErrConnectionLimit) {
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many realtime connections")
 		return
@@ -50,7 +51,7 @@ func (h *Handler) upgradeRealtime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer con.Release()
-	_, _, err = h.workspaces.GetForMember(r.Context(), wsID, user.ID)
+	_, member, err := h.workspaces.GetForMember(r.Context(), wsID, user.ID)
 	switch {
 	case errors.Is(err, service.ErrNotMember):
 		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
@@ -59,6 +60,9 @@ func (h *Handler) upgradeRealtime(w http.ResponseWriter, r *http.Request) {
 		h.deps.Logger.Error("load realtime workspace membership", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "internal error")
 		return
+	}
+	if member.Role != service.RoleGuest {
+		con.SetRestricted(false)
 	}
 	// A revoke during the first auth check can precede reservation.
 	// After reservation, DisconnectUser can find the connection.
@@ -277,9 +281,57 @@ func (p realtimePublisher) publishWire(event service.Event) {
 		return
 	}
 	p.hub.Publish(wire.WorkspaceID, wire.UserID, frame)
+	if wire.UserID == nil {
+		p.publishToGuests(event, wire)
+	}
 	if p.webhooks != nil && wire.UserID == nil && !event.Shared {
 		p.webhooks.Enqueue(event)
 	}
+}
+
+// publishToGuests forwards a workspace-wide event to guest connections when it
+// only tells clients what to refetch. Events about chats, agents' inputs,
+// runtimes and workspace settings never reach guests, and project events lose
+// their payload because a guest may not see the project.
+func (p realtimePublisher) publishToGuests(event service.Event, wire realtime.Event) {
+	if event.Shared {
+		return
+	}
+	switch event.Type {
+	case service.EventIssueDeleted, service.EventCommentDeleted, service.EventActivityCreated, service.EventIssueAttachmentsChanged,
+		service.EventIssuePRChanged, service.EventIssuePositionsChanged, service.EventCommentReactionChanged,
+		service.EventIssueSubscriberChanged, service.EventLabelChanged, service.EventIssueTypeChanged, service.EventWorkspaceChanged,
+		service.EventMemberChanged, service.EventStatusChanged, service.EventWorkflowChanged, service.EventDocAccessChanged,
+		service.EventDocFolderChanged, service.EventProjectDeleted, service.EventAgentChanged, service.EventSquadChanged,
+		service.EventIssueDeliverableChanged:
+	case service.EventProjectCreated, service.EventProjectUpdated:
+		project, ok := event.Value.(service.Project)
+		if !ok {
+			return
+		}
+		wire.Payload = map[string]uuid.UUID{"id": project.ID}
+	case service.EventRunChanged:
+		run, ok := event.Value.(service.RunChanged)
+		if !ok || run.Scope == "chat" || run.ChatID != nil {
+			return
+		}
+		wire.Payload = struct {
+			ID      uuid.UUID  `json:"id"`
+			Scope   string     `json:"scope"`
+			IssueID *uuid.UUID `json:"issue_id"`
+			SquadID *uuid.UUID `json:"squad_id"`
+			AgentID uuid.UUID  `json:"agent_id"`
+			Status  string     `json:"status"`
+		}{run.ID, run.Scope, run.IssueID, run.SquadID, run.AgentID, run.Status}
+	default:
+		return
+	}
+	frame, err := wire.Encode()
+	if err != nil {
+		p.logger.Error("encode guest realtime event", "type", event.Type, "error", err)
+		return
+	}
+	p.hub.PublishRestricted(wire.WorkspaceID, frame)
 }
 
 // realtimePayload builds the wire payload of a service event. It never

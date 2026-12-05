@@ -123,7 +123,10 @@ func (q *Queries) GetWorkspaceInterfaceLanguage(ctx context.Context, workspaceID
 }
 
 const listWorkspaceMembers = `-- name: ListWorkspaceMembers :many
-SELECT m.user_id, u.name, u.email, u.avatar, m.role, m.created_at
+SELECT m.user_id, u.name, u.email, u.avatar, m.role, m.created_at,
+    (CASE WHEN m.role = 'guest' THEN (
+        SELECT count(*) FROM project_members pm WHERE pm.workspace_id = m.workspace_id AND pm.user_id = m.user_id
+    ) ELSE 0 END)::bigint AS project_count
 FROM members m
 JOIN users u ON u.id = m.user_id
 WHERE m.workspace_id = $1
@@ -137,12 +140,13 @@ type ListWorkspaceMembersParams struct {
 }
 
 type ListWorkspaceMembersRow struct {
-	UserID    uuid.UUID `json:"user_id"`
-	Name      string    `json:"name"`
-	Email     string    `json:"email"`
-	Avatar    string    `json:"avatar"`
-	Role      string    `json:"role"`
-	CreatedAt time.Time `json:"created_at"`
+	UserID       uuid.UUID `json:"user_id"`
+	Name         string    `json:"name"`
+	Email        string    `json:"email"`
+	Avatar       string    `json:"avatar"`
+	Role         string    `json:"role"`
+	CreatedAt    time.Time `json:"created_at"`
+	ProjectCount int64     `json:"project_count"`
 }
 
 func (q *Queries) ListWorkspaceMembers(ctx context.Context, arg ListWorkspaceMembersParams) ([]ListWorkspaceMembersRow, error) {
@@ -161,6 +165,7 @@ func (q *Queries) ListWorkspaceMembers(ctx context.Context, arg ListWorkspaceMem
 			&i.Avatar,
 			&i.Role,
 			&i.CreatedAt,
+			&i.ProjectCount,
 		); err != nil {
 			return nil, err
 		}

@@ -61,6 +61,8 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, action string, err er
 //   - service.ErrNotMember: 403 "forbidden".
 //   - service.ErrRunTokenRevoked: 401 "unauthorized"; the run token of an
 //     agent request was revoked mid-request.
+//   - service.ErrGuestAgentForbidden, service.ErrGuestMentionForbidden: 403
+//     with their own codes; a guest tried to involve agents.
 func writeCommonServiceError(w http.ResponseWriter, err error) bool {
 	var validation service.ErrValidation
 	switch {
@@ -72,6 +74,10 @@ func writeCommonServiceError(w http.ResponseWriter, err error) bool {
 		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 	case errors.Is(err, service.ErrRunTokenRevoked):
 		writeError(w, http.StatusUnauthorized, "unauthorized", "unauthorized")
+	case errors.Is(err, service.ErrGuestAgentForbidden):
+		writeError(w, http.StatusForbidden, "guest_agent_forbidden", service.ErrGuestAgentForbidden.Error())
+	case errors.Is(err, service.ErrGuestMentionForbidden):
+		writeError(w, http.StatusForbidden, "guest_mention_forbidden", service.ErrGuestMentionForbidden.Error())
 	default:
 		return false
 	}

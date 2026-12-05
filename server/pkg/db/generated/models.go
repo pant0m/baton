@@ -1399,6 +1399,7 @@ type WorkspaceInvite struct {
 	CreatedAt   time.Time          `json:"created_at"`
 	MaxUses     pgtype.Int4        `json:"max_uses"`
 	UseCount    int32              `json:"use_count"`
+	ProjectIds  []uuid.UUID        `json:"project_ids"`
 }
 
 type WorkspaceUsageBudget struct {

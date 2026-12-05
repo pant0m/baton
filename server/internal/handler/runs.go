@@ -420,6 +420,11 @@ func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if requestIsGuest(r) {
+		for i := range responses {
+			responses[i] = guestRun(responses[i])
+		}
+	}
 	writeJSON(w, http.StatusOK, struct {
 		Runs       []runResponse `json:"runs"`
 		NextCursor *string       `json:"next_cursor"`

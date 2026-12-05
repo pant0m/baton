@@ -879,14 +879,14 @@ WHERE d.workspace_id = $1
     AND ($2::boolean OR d.archived_at IS NULL)
     AND (
         NOT $3::boolean
-        OR d.project_id IS NULL
+        OR (d.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $4::uuid AND gm.role = 'guest'))
         OR EXISTS (
             SELECT 1 FROM projects p
             WHERE p.workspace_id = d.workspace_id AND p.id = d.project_id
                 AND (
-                    p.visibility = 'workspace'
+                    (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $4::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
                     OR (p.creator_type = 'member' AND p.creator_id = $4::uuid)
-                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $4::uuid, FALSE)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $4::uuid, FALSE)))
                     OR EXISTS (
                         SELECT 1 FROM project_members pm
                         WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $4::uuid

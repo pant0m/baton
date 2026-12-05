@@ -765,10 +765,11 @@ WITH RECURSIVE tree AS (
       AND NOT (c.id = ANY(t.path))
       AND (
           NOT @filter_visibility::boolean
-          OR c.project_id IS NULL
-          OR p.visibility IS DISTINCT FROM 'private'
-          OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
-          OR (p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid)
+          OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest')
+              AND (c.project_id IS NULL
+                  OR p.visibility IS DISTINCT FROM 'private'
+                  OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                  OR (p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid)))
           OR EXISTS (
               SELECT 1 FROM project_members pm
               WHERE pm.workspace_id = c.workspace_id

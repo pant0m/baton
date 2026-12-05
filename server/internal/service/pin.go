@@ -64,11 +64,21 @@ func (s *PinService) Create(ctx context.Context, wsID, userID uuid.UUID, itemTyp
 			if err != nil {
 				return pinTargetError(err)
 			}
+			if viewerIsGuest(ctx) {
+				if _, err := visibleIssue(ctx, q, wsID, itemID); err != nil {
+					return ErrPinNotFound
+				}
+			}
 			pin.Title, pin.IssueNumber = issue.Title, issue.Number
 		case "project":
 			project, err := q.LockPinProjectTarget(ctx, db.LockPinProjectTargetParams{WorkspaceID: wsID, ID: itemID})
 			if err != nil {
 				return pinTargetError(err)
+			}
+			if viewerIsGuest(ctx) {
+				if _, err := visibleProject(ctx, q, wsID, itemID); err != nil {
+					return ErrPinNotFound
+				}
 			}
 			pin.Title, pin.Icon = project.Name, project.Icon
 		default:

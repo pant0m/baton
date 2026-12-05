@@ -25,14 +25,14 @@ WITH matched AS (
       AND (
           (r.issue_id IS NOT NULL AND (
               NOT $4::boolean
-              OR i.project_id IS NULL
+              OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest'))
               OR EXISTS (
                   SELECT 1 FROM projects p
                   WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
                     AND (
-                        p.visibility = 'workspace'
+                        (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
                         OR (p.creator_type = 'member' AND p.creator_id = $5::uuid)
-                        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)
+                        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)))
                         OR EXISTS (
                             SELECT 1 FROM project_members pm
                             WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $5::uuid
@@ -159,14 +159,14 @@ WHERE r.workspace_id = $1
   AND (
       (r.issue_id IS NOT NULL AND (
           NOT $4::boolean
-          OR i.project_id IS NULL
+          OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest'))
           OR EXISTS (
               SELECT 1 FROM projects p
               WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
                 AND (
-                    p.visibility = 'workspace'
+                    (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
                     OR (p.creator_type = 'member' AND p.creator_id = $5::uuid)
-                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)))
                     OR EXISTS (
                         SELECT 1 FROM project_members pm
                         WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $5::uuid
@@ -243,14 +243,14 @@ WITH matched AS (
       AND (
           (r.issue_id IS NOT NULL AND (
               NOT $4::boolean
-              OR i.project_id IS NULL
+              OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest'))
               OR EXISTS (
                   SELECT 1 FROM projects p
                   WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
                     AND (
-                        p.visibility = 'workspace'
+                        (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
                         OR (p.creator_type = 'member' AND p.creator_id = $5::uuid)
-                        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)
+                        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)))
                         OR EXISTS (
                             SELECT 1 FROM project_members pm
                             WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $5::uuid
@@ -373,14 +373,14 @@ WITH matched AS (
       AND (
           (r.issue_id IS NOT NULL AND (
               NOT $4::boolean
-              OR i.project_id IS NULL
+              OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest'))
               OR EXISTS (
                   SELECT 1 FROM projects p
                   WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
                     AND (
-                        p.visibility = 'workspace'
+                        (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
                         OR (p.creator_type = 'member' AND p.creator_id = $5::uuid)
-                        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)
+                        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)))
                         OR EXISTS (
                             SELECT 1 FROM project_members pm
                             WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $5::uuid

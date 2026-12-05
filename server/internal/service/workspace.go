@@ -61,14 +61,16 @@ type UpdateWorkspaceCodeSettingsInput struct {
 
 type WorkspaceService struct {
 	eventSource
-	pool                   *pgxpool.Pool
-	queries                *db.Queries
-	now                    func() time.Time
-	statuses               *StatusService
-	githubOAuthConfigured  bool
-	jwtSecret              []byte
-	Runs                   *RunService
-	OnMemberRemoved        func(workspaceID, userID uuid.UUID)
+	pool                  *pgxpool.Pool
+	queries               *db.Queries
+	now                   func() time.Time
+	statuses              *StatusService
+	githubOAuthConfigured bool
+	jwtSecret             []byte
+	Runs                  *RunService
+	OnMemberRemoved       func(workspaceID, userID uuid.UUID)
+	// OnMemberAccessChanged runs after a guest becomes a regular member.
+	OnMemberAccessChanged  func(workspaceID, userID uuid.UUID)
 	OnWorkspaceDeleted     func(workspaceID uuid.UUID)
 	OnWorkspaceFilesQueued func()
 
