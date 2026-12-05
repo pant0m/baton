@@ -26,8 +26,9 @@ func printCommentTable(cmd *cobra.Command, rows []commentRow, names *actorNames)
 
 func commentCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{Use: "comment", Short: "Manage issue comments"}
+	var attachmentValues []string
 	add := &cobra.Command{
-		Use:   "add <id|identifier> (--body <text>|--body-file <path>|-)",
+		Use:   "add <id|identifier> (--body <text>|--body-file <path>|-) [--attachment <path|uuid>]...",
 		Short: "Add an issue comment",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -35,11 +36,21 @@ func commentCommand(deps Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			attachments, err := parseAttachmentArgs(attachmentValues)
+			if err != nil {
+				return err
+			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
 				return err
 			}
+			if err := publishMarkdown(cmd.Context(), client, "comment", body, attachments, nil, attachLocalFilesHint); err != nil {
+				return err
+			}
 			input := map[string]any{"body": *body}
+			if ids := attachments.ids(); len(ids) > 0 {
+				input["attachment_ids"] = ids
+			}
 			if cmd.Flags().Changed("reply-to") {
 				input["reply_to_id"] = cmd.Flag("reply-to").Value.String()
 			}
@@ -80,6 +91,7 @@ func commentCommand(deps Deps) *cobra.Command {
 	add.Flags().String("reply-to", "", "UUID of the comment to reply to")
 	add.Flags().String("steer", "", "Address an agent by name or UUID and steer their current run. Queue if unavailable.")
 	add.Flags().Bool("top-level", false, "Post outside the comment thread that started this run")
+	add.Flags().StringArrayVar(&attachmentValues, "attachment", nil, "Attach a local file or an uploaded attachment UUID; inline links naming the file point at the upload (repeatable)")
 	add.MarkFlagsMutuallyExclusive("reply-to", "top-level")
 	cmd.AddCommand(add, &cobra.Command{
 		Use:   "list <id|identifier>",

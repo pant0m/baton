@@ -332,6 +332,8 @@ baton issue status BAT-12 in_progress
 baton issue assign BAT-12 me
 baton issue assign BAT-12 agent:<智能体 UUID>
 baton issue comment add BAT-12 --body "开始检查"
+baton issue comment add BAT-12 --body '![结果](./out/chart.png)' --attachment ./out/chart.png
+baton attachment upload ./out/report.html
 baton comment add BAT-12 --steer '<智能体 UUID>' --body '请同时检查更新日志。[@审核员](mention://agent/<智能体 UUID>)'
 baton issue comment list BAT-12
 baton comment pin BAT-12 <评论 UUID>
@@ -434,6 +436,10 @@ baton skill import ./release-check --on-conflict=rename
 在仓库根目录运行 `baton skill import ./skills/brainstorming` 可把中文头脑风暴技能添加到当前工作区，也可在技能库上传文件。在智能体的「技能」中绑定后，它可在各轮运行中使用这项技能。要明确指定本轮，在对话输入框键入 `/`，选择 `/brainstorming`，再发送消息。这次选择只随这条消息生效。若智能体正在回复，这条消息会排队，轮到它时再加载技能。[技能文件](skills/brainstorming/SKILL.md)
 
 执行端为每次运行向子进程注入 `BATON_RUN_TOKEN`、`BATON_API_URL` 和 `BATON_WORKSPACE_ID`。命令行凭这三个环境变量访问本次运行关联的任务，可以在授权范围内读取任务、发表评论和更新状态。服务端按令牌确定智能体身份。运行令牌与个人凭据隔离，执行中的命令不会读取用户的本地登录配置，令牌也不会写入提示词、日志或配置。运行结束或取消后，令牌失效。
+
+`baton comment add`、`baton issue create` 和 `baton issue update` 的 `--attachment` 可重复，接受附件 UUID 或本机文件。命令行先上传文件，再把正文中指向该文件的行内链接和图片改为 `/api/attachments/<id>`，非图片文件的链接加 `?download=1`。行内代码、代码块和引用式链接保持原文。评论把文件作为评论附件，任务把文件加入描述附件。`baton issue create` 的 UUID 仍表示带入的对话附件。`baton attachment upload <文件>` 单独上传一个文件，输出附件 ID 和地址，加 `--json` 输出接口返回的内容。
+
+使用 `BATON_RUN_TOKEN` 时，上述命令以及 `baton doc create`、`update`、`edit` 遇到指向执行端本机文件的 Markdown 链接或图片会以退出码 2 结束。本机文件包括 `file:` 地址、盘符或 `~/` 路径、`/Users/`、`/home/`、`/tmp/` 等本机目录下或工作目录内的绝对路径，以及存在的文件路径。错误信息列出每个目标和上传方法。被修改的正文中原有的链接不受检查。个人令牌不做此检查。上传接口目前只接受成员凭据，用运行令牌上传会返回 403。
 
 运行认领响应的 JSON 大小上限为 64 MiB，包含智能体启用的全部技能及其附件。超出上限时，服务端撤销本次签发的令牌并将运行放回队列。
 

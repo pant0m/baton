@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -38,8 +40,79 @@ func attachmentCommand(deps Deps) *cobra.Command {
 		},
 	}
 	download.Flags().StringVar(&output, "output", "", "Save to a new file and print its path")
-	cmd.AddCommand(download)
+	upload := &cobra.Command{
+		Use:   "upload <file>",
+		Short: "Upload a local file to link from Markdown as /api/attachments/<id>",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			file, err := localAttachmentFile(args[0])
+			if err != nil {
+				return err
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			uploaded, raw, err := client.uploadAttachment(cmd.Context(), file.path)
+			if err != nil {
+				return err
+			}
+			if wantJSONOutput(cmd) {
+				return printJSON(cmd, client, raw)
+			}
+			return printTable(cmd, []string{"ID", "FILENAME", "CONTENT TYPE", "SIZE", "URL"}, []uploadedAttachment{uploaded}, func(row uploadedAttachment) []string {
+				return []string{row.ID.String(), row.Filename, row.ContentType, strconv.FormatInt(row.Size, 10), row.URL}
+			})
+		},
+	}
+	upload.Flags().Bool("json", false, "Output raw JSON")
+	cmd.AddCommand(download, upload)
 	return cmd
+}
+
+type uploadedAttachment struct {
+	ID          uuid.UUID `json:"id"`
+	Filename    string    `json:"filename"`
+	ContentType string    `json:"content_type"`
+	Size        int64     `json:"size"`
+	URL         string    `json:"url"`
+}
+
+// uploadAttachment streams a file to the workspace as an unbound attachment.
+func (c *Client) uploadAttachment(ctx context.Context, path string) (uploadedAttachment, json.RawMessage, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return uploadedAttachment{}, nil, fmt.Errorf("open attachment: %w", err)
+	}
+	defer file.Close()
+	body, pipe := io.Pipe()
+	form := multipart.NewWriter(pipe)
+	contentType := form.FormDataContentType()
+	written := make(chan struct{})
+	go func() {
+		defer close(written)
+		part, err := form.CreateFormFile("file", filepath.Base(path))
+		if err == nil {
+			_, err = io.Copy(part, file)
+		}
+		if err == nil {
+			err = form.Close()
+		}
+		pipe.CloseWithError(err)
+	}()
+	var raw json.RawMessage
+	err = c.send(ctx, http.MethodPost, "/api/attachments", body, contentType, &raw, nil)
+	// The server can answer before reading the whole file.
+	body.CloseWithError(io.ErrClosedPipe)
+	<-written
+	if err != nil {
+		return uploadedAttachment{}, nil, fmt.Errorf("upload %s: %w", filepath.Base(path), err)
+	}
+	var uploaded uploadedAttachment
+	if json.Unmarshal(raw, &uploaded) != nil || uploaded.ID == uuid.Nil {
+		return uploadedAttachment{}, nil, errors.New("the API returned no attachment ID")
+	}
+	return uploaded, raw, nil
 }
 
 func parseAttachmentID(raw string) (uuid.UUID, error) {

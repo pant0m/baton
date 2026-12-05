@@ -115,6 +115,12 @@ func docOperationCommand(deps Deps, op, use, description string) *cobra.Command 
 		if err != nil {
 			return err
 		}
+		if op == "edit" {
+			replaced := func() (string, error) { return *a.Old, nil }
+			if err := publishMarkdown(cmd.Context(), client, "new text", a.New, nil, replaced, uploadLocalFilesHint); err != nil {
+				return err
+			}
+		}
 		result, err := requestDocOperation(cmd.Context(), client, op, a)
 		if err != nil {
 			return err
