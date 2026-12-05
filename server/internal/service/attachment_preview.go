@@ -26,8 +26,8 @@ const (
 
 var ErrAttachmentNotPreviewable = errors.New("this file cannot be previewed as text")
 
-// The client offers previews for the same names; keep this list in step with
-// attachmentPreviewKind in packages/core/attachments/preview.ts.
+// The client offers previews for the same names (textPreviewExtensions in
+// packages/core/attachments/preview.ts); a test there compares the two lists.
 var previewTextExtensions = map[string]bool{
 	"txt": true, "md": true, "markdown": true, "log": true, "json": true, "jsonl": true,
 	"yaml": true, "yml": true, "toml": true, "ini": true, "conf": true, "sql": true,

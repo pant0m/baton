@@ -10,7 +10,7 @@ import type {
   CreateReviewLineCommentInput, ReviewDiffResponse, ReviewLineComment,
 } from "../reviews/schema";
 import type { ActivityList, ProjectActivityList } from "../activities/schema";
-import type { Attachment, IssueAttachmentList } from "../attachments/schema";
+import type { Attachment, AttachmentPreview, IssueAttachmentList } from "../attachments/schema";
 import type { UploadAttachmentOptions } from "../attachments/upload";
 import type {
   Comment, CommentList, CommentRoutingPreview, CommentReactionsResponse, CreateCommentInput, CreateCommentResponse, UpdateCommentInput,
@@ -412,6 +412,8 @@ export interface ApiClient {
   listActivities(issueId: string, scope?: RequestScope): Promise<ActivityList>;
   uploadAttachment(file: File, options?: UploadAttachmentOptions): Promise<Attachment>;
   deleteAttachment(id: string): Promise<void>;
+  /** The start of a text attachment the caller may download; `unsupported_media_type` for other files. */
+  previewAttachment(id: string, scope?: RequestScope): Promise<AttachmentPreview>;
   listIssueAttachments(issueId: string, scope?: RequestScope): Promise<IssueAttachmentList>;
   listPins(scope?: RequestScope): Promise<PinList>;
   createPin(input: CreatePinInput): Promise<Pin>;
