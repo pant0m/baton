@@ -515,3 +515,172 @@ func TestFormatHintErrorsIncludeExampleAndRejectedValue(t *testing.T) {
 	}
 }
 
+func findMCPToolSchema(t *testing.T, name string) mcpToolDefinition {
+	t.Helper()
+	for _, tool := range batonMCPTools() {
+		if tool.Name == name {
+			return tool
+		}
+	}
+	t.Fatalf("MCP tool %q not found", name)
+	return mcpToolDefinition{}
+}
+
+func mcpPropMap(t *testing.T, tool mcpToolDefinition, prop string) map[string]any {
+	t.Helper()
+	props, ok := tool.InputSchema["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s has no properties map", tool.Name)
+	}
+	p, ok := props[prop].(map[string]any)
+	if !ok {
+		t.Fatalf("%s missing property %q", tool.Name, prop)
+	}
+	return p
+}
+
+func TestCLIHelpAndMCPSchemasMatchServerContracts(t *testing.T) {
+	testHome(t)
+
+	// 1. inbox list --tab help and baton_inbox_list enum do not offer "all".
+	inboxHelp, err := runCLI(t.Context(), Deps{}, "", "inbox", "list", "--help")
+	if err != nil {
+		t.Fatalf("inbox list --help: %v", err)
+	}
+	if strings.Contains(inboxHelp, "archived, or all") {
+		t.Errorf("inbox list --help still advertises 'all': %s", inboxHelp)
+	}
+	for _, tab := range []string{"inbox", "snoozed", "archived"} {
+		if !strings.Contains(inboxHelp, tab) {
+			t.Errorf("inbox list --help missing %q: %s", tab, inboxHelp)
+		}
+	}
+	inboxTabProp := mcpPropMap(t, findMCPToolSchema(t, "baton_inbox_list"), "tab")
+	if got, want := strings.Join(inboxTabProp["enum"].([]string), ","), "inbox,snoozed,archived"; got != want {
+		t.Errorf("baton_inbox_list.tab enum = %q, want %q", got, want)
+	}
+
+	// 2. baton_view_create / baton_view_update layout enum lists all five server layouts.
+	wantLayouts := "list,board,swimlane,table,gantt"
+	for _, toolName := range []string{"baton_view_create", "baton_view_update"} {
+		layoutProp := mcpPropMap(t, findMCPToolSchema(t, toolName), "layout")
+		if got := strings.Join(layoutProp["enum"].([]string), ","); got != wantLayouts {
+			t.Errorf("%s.layout enum = %q, want %q", toolName, got, wantLayouts)
+		}
+	}
+
+	// 3. issue status --review-summary and baton_move_issue.review_summary state who may use it.
+	statusHelp, err := runCLI(t.Context(), Deps{}, "", "issue", "status", "--help")
+	if err != nil {
+		t.Fatalf("issue status --help: %v", err)
+	}
+	for _, want := range []string{"personal login", "Chief of Staff", "--review-comment"} {
+		if !strings.Contains(statusHelp, want) {
+			t.Errorf("issue status --help missing %q: %s", want, statusHelp)
+		}
+	}
+	moveSummaryDesc, _ := mcpPropMap(t, findMCPToolSchema(t, "baton_move_issue"), "review_summary")["description"].(string)
+	for _, want := range []string{"personal login", "Chief of Staff", "review_comment_id"} {
+		if !strings.Contains(moveSummaryDesc, want) {
+			t.Errorf("baton_move_issue.review_summary description = %q, missing %q", moveSummaryDesc, want)
+		}
+	}
+
+	// 4. baton_create_issue documents who may set assignee, project_id, and depends_on.
+	createTool := findMCPToolSchema(t, "baton_create_issue")
+	for _, prop := range []string{"project_id", "assignee_type", "assignee_id", "depends_on"} {
+		desc, _ := mcpPropMap(t, createTool, prop)["description"].(string)
+		if !strings.Contains(desc, "Chief of Staff") || !strings.Contains(desc, "squad leader") {
+			t.Errorf("baton_create_issue.%s description = %q, must state who may set it", prop, desc)
+		}
+	}
+}
+
+func TestMCPToolParameterDescriptionsFormatsAndEnums(t *testing.T) {
+	enumCases := []struct {
+		tool string
+		prop string
+		want []string
+	}{
+		{"baton_create_issue", "priority", []string{"urgent", "high", "medium", "low", "none"}},
+		{"baton_batch_update_issues", "priority", []string{"urgent", "high", "medium", "low", "none"}},
+		{"baton_list_issue_runs", "status", []string{"queued", "claimed", "running", "completed", "failed", "cancelled"}},
+		{"baton_create_agent", "thinking_level", []string{"", "off", "minimal", "low", "medium", "high", "xhigh", "max"}},
+		{"baton_update_agent", "thinking_level", []string{"", "off", "minimal", "low", "medium", "high", "xhigh", "max"}},
+		{"baton_copy_agent", "thinking_level", []string{"", "off", "minimal", "low", "medium", "high", "xhigh", "max"}},
+		{"baton_project_create", "status", []string{"planned", "in_progress", "paused", "completed", "cancelled"}},
+		{"baton_project_update", "status", []string{"planned", "in_progress", "paused", "completed", "cancelled"}},
+	}
+	for _, tc := range enumCases {
+		prop := mcpPropMap(t, findMCPToolSchema(t, tc.tool), tc.prop)
+		got, ok := prop["enum"].([]string)
+		if !ok || strings.Join(got, "|") != strings.Join(tc.want, "|") {
+			t.Errorf("%s.%s enum = %#v, want %#v", tc.tool, tc.prop, prop["enum"], tc.want)
+		}
+	}
+
+	descCases := []struct {
+		tool       string
+		prop       string
+		wantSubstr []string
+	}{
+		{"baton_doc_edit", "doc_id", []string{"UUID"}},
+		{"baton_doc_history", "doc_id", []string{"UUID"}},
+		{"baton_doc_history", "revision", []string{"1-based", "grouped"}},
+		{"baton_doc_search", "query", []string{"document"}},
+		{"baton_doc_comment_list", "doc_id", []string{"UUID"}},
+		{"baton_doc_comment_list", "thread", []string{"UUID", "thread"}},
+		{"baton_doc_comment_add", "doc_id", []string{"UUID"}},
+		{"baton_doc_comment_add", "parent", []string{"UUID", "reply"}},
+		{"baton_plugin_data_put", "key", []string{"1 to 64", "letters, digits"}},
+		{"baton_plugin_data_put", "value", []string{"JSON object", "array of row objects"}},
+		{"baton_plugin_data_delete", "key", []string{"1 to 64", "letters, digits"}},
+		{"baton_issue_aggregate", "filters", []string{"status_keys"}},
+		{"baton_issue_aggregate", "group_by", []string{"status", "type", "label", "assignee", "property:<uuid>"}},
+		{"baton_create_issue", "status_key", []string{"baton_workflow_list"}},
+		{"baton_move_issue", "status_key", []string{"baton_workflow_list"}},
+		{"baton_batch_update_issues", "status_key", []string{"baton_workflow_list"}},
+		{"baton_cancel_run", "run_id", []string{"UUID"}},
+		{"baton_get_run", "run_id", []string{"UUID"}},
+		{"baton_rerun_run", "run_id", []string{"UUID"}},
+		{"baton_update_agent", "runtime_id", []string{"UUID", "none"}},
+		{"baton_copy_agent", "runtime_id", []string{"UUID", "none"}},
+		{"baton_squad_member_add", "role", []string{"role", "500"}},
+		{"baton_label_create", "color", []string{"#RRGGBB"}},
+		{"baton_label_update", "color", []string{"#RRGGBB"}},
+		{"baton_inbox_snooze", "until", []string{"RFC 3339", "30m", "3h", "1d", "1w"}},
+		{"baton_quick_action_create", "target_agent_id", []string{"UUID", "mutually exclusive"}},
+		{"baton_quick_action_create", "target_squad_id", []string{"UUID", "mutually exclusive"}},
+		{"baton_quick_action_create", "target_status_key", []string{"status", "baton_workflow_list"}},
+		{"baton_quick_action_update", "target_agent_id", []string{"UUID", "null"}},
+		{"baton_quick_action_update", "target_squad_id", []string{"UUID", "null"}},
+		{"baton_autopilot_create", "cron_expression", []string{"5-field", "schedule"}},
+		{"baton_autopilot_create", "timezone", []string{"IANA", "UTC"}},
+		{"baton_autopilot_create", "payload_filter_path", []string{"webhook", "event"}},
+		{"baton_autopilot_create", "payload_filter_value", []string{"payload_filter_path"}},
+		{"baton_autopilot_update", "cron_expression", []string{"5-field"}},
+		{"baton_autopilot_update", "timezone", []string{"IANA"}},
+		{"baton_autopilot_update", "payload_filter_path", []string{"webhook", "event"}},
+		{"baton_autopilot_update", "payload_filter_value", []string{"payload_filter_path"}},
+		{"baton_project_workflow_set", "remap", []string{"baton_project_workflow_preview"}},
+		{"baton_wakeup_update", "wakeup_id", []string{"UUID"}},
+		{"baton_wakeup_update", "prompt", []string{"prompt"}},
+		{"baton_wakeup_update", "delay_minutes", []string{"minutes"}},
+		{"baton_wakeup_update", "fire_at", []string{"RFC 3339"}},
+		{"baton_wakeup_update", "wake_now", []string{"immediately"}},
+		{"baton_chat_history", "limit", []string{"1 to 200", "50"}},
+		{"baton_chat_history", "before_turn_seq", []string{"next_before_turn_seq"}},
+		{"baton_edit_issue_description", "revision", []string{"revision", "description_revision"}},
+	}
+	for _, tc := range descCases {
+		prop := mcpPropMap(t, findMCPToolSchema(t, tc.tool), tc.prop)
+		desc, _ := prop["description"].(string)
+		for _, sub := range tc.wantSubstr {
+			if !strings.Contains(desc, sub) {
+				t.Errorf("%s.%s description = %q, missing %q", tc.tool, tc.prop, desc, sub)
+			}
+		}
+	}
+}
+
+

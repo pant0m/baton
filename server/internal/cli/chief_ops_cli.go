@@ -483,7 +483,7 @@ func viewCommand(deps Deps) *cobra.Command {
 		},
 	}
 	createCmd.Flags().StringVar(&createName, "name", "", "View name")
-	createCmd.Flags().StringVar(&createLayout, "layout", "list", "Layout: list or board")
+	createCmd.Flags().StringVar(&createLayout, "layout", "list", "Layout: list, board, swimlane, table, or gantt")
 	createCmd.Flags().StringVar(&createProject, "project", "", "Optional project UUID")
 	createCmd.Flags().StringVar(&createFilters, "filters", "{}", "JSON object of view filters")
 	createCmd.Flags().BoolVar(&createShared, "shared", false, "Share view with workspace")
@@ -534,7 +534,7 @@ func viewCommand(deps Deps) *cobra.Command {
 		},
 	}
 	updateCmd.Flags().StringVar(&updName, "name", "", "View name")
-	updateCmd.Flags().StringVar(&updLayout, "layout", "", "Layout: list or board")
+	updateCmd.Flags().StringVar(&updLayout, "layout", "", "Layout: list, board, swimlane, table, or gantt")
 	updateCmd.Flags().StringVar(&updFilters, "filters", "", "JSON object of view filters")
 	updateCmd.Flags().BoolVar(&updShared, "shared", false, "Share view with workspace")
 
@@ -618,7 +618,7 @@ func inboxCommand(deps Deps) *cobra.Command {
 			})
 		},
 	}
-	listCmd.Flags().StringVar(&tab, "tab", "inbox", "Inbox tab: inbox, snoozed, archived, or all")
+	listCmd.Flags().StringVar(&tab, "tab", "inbox", "Inbox tab: inbox, snoozed, or archived")
 	listCmd.Flags().IntVar(&limit, "limit", 0, "Maximum items to return (1 to 200)")
 	listCmd.Flags().BoolVar(&unreadOnly, "unread", false, "Only show unread inbox items")
 

@@ -806,13 +806,13 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().String("description", "", "Issue description")
 	cmd.Flags().String("description-file", "", "Read the description from a file")
 	cmd.Flags().String("body-file", "", "Read the description from a file (alias for --description-file)")
-	cmd.Flags().String("project", "", "Project UUID or none")
-	cmd.Flags().String("status", "", "Initial status key")
-	cmd.Flags().String("priority", "", "Issue priority")
+	cmd.Flags().String("project", "", "Project UUID or none (personal login, Chief of Staff, squad leader, or chat issue-creation runs)")
+	cmd.Flags().String("status", "", "Initial status key (list keys with baton status list)")
+	cmd.Flags().String("priority", "", "Issue priority (urgent, high, medium, low, or none)")
 	cmd.Flags().String("parent", "", "Parent issue UUID or identifier")
 	cmd.Flags().StringArrayVar(&attachmentValues, "attachment", nil, "Carry a chat attachment UUID, or attach a local file that inline description links can name (repeatable)")
-	cmd.Flags().StringArrayVar(&dependsOn, "depends-on", nil, "Prerequisite issue identifier or UUID (repeatable)")
-	cmd.Flags().String("assignee", "", "Set the assignee (me, none, member:<uuid>, agent:<uuid>, or squad:<uuid>)")
+	cmd.Flags().StringArrayVar(&dependsOn, "depends-on", nil, "Prerequisite issue identifier or UUID (repeatable; personal login, Chief of Staff, or squad leader runs)")
+	cmd.Flags().String("assignee", "", "Set the assignee (me, none, member:<uuid>, agent:<uuid>, or squad:<uuid>; personal login, Chief of Staff, or squad leader runs)")
 	cmd.Flags().String("assignee-squad", "", "Assign the issue to a squad UUID")
 	cmd.Flags().String("squad", "", "Assign the issue to a squad UUID (alias for --assignee-squad)")
 	cmd.Flags().StringArrayVar(&doneChecks, "done-check", nil, doneCheckFlagUsage)
@@ -1020,7 +1020,7 @@ func issueStatusCommand(deps Deps) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&summary, "review-summary", "", "Delivery summary for a human review")
+	cmd.Flags().StringVar(&summary, "review-summary", "", "Delivery summary for a human review (personal login or Chief of Staff run only; other agent runs must post a comment and pass --review-comment)")
 	cmd.Flags().StringVar(&comment, "review-comment", "", "Delivery comment UUID for a human review")
 	return cmd
 }

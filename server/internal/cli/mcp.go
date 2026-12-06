@@ -774,21 +774,41 @@ func batonMCPTools() []mcpToolDefinition {
 		{
 			Name: "baton_plugin_data_put", Description: "Store a JSON object or rows for a plugin bound to this run's agent. Supply project_id to restrict reads to the project's members.",
 			InputSchema: map[string]any{"type": "object", "required": []string{"plugin_id", "key", "value"}, "additionalProperties": false, "properties": map[string]any{
-				"plugin_id": map[string]any{"type": "string", "format": "uuid"}, "key": map[string]any{"type": "string"},
-				"value":      map[string]any{"oneOf": []any{map[string]any{"type": "object"}, map[string]any{"type": "array", "items": map[string]any{"type": "object"}}}},
-				"project_id": map[string]any{"type": "string", "format": "uuid"}, "workspace": map[string]any{"type": "string"}}},
+				"plugin_id": map[string]any{"type": "string", "format": "uuid", "description": "Installed plugin UUID."},
+				"key": map[string]any{
+					"type":        "string",
+					"pattern":     "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+					"description": "Plugin data key: 1 to 64 ASCII letters, digits, dots, underscores, or hyphens starting with a letter or digit (for example 'daily-report').",
+				},
+				"value": map[string]any{
+					"oneOf":       []any{map[string]any{"type": "object"}, map[string]any{"type": "array", "items": map[string]any{"type": "object"}}},
+					"description": "JSON object or array of row objects (at most 64 KiB, no duplicate object keys; for example {\"count\":1} or [{\"id\":\"1\",\"status\":\"ok\"}]).",
+				},
+				"project_id": map[string]any{"type": "string", "format": "uuid", "description": "Optional project UUID for a project-scoped key."},
+				"workspace":  map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+			}},
 		},
 		{
 			Name: "baton_plugin_data_delete", Description: "Delete one key of a plugin bound to this run's agent, freeing it from the plugin's 128-key limit. Supply project_id for a project-scoped key.",
 			InputSchema: map[string]any{"type": "object", "required": []string{"plugin_id", "key"}, "additionalProperties": false, "properties": map[string]any{
-				"plugin_id": map[string]any{"type": "string", "format": "uuid"}, "key": map[string]any{"type": "string"},
-				"project_id": map[string]any{"type": "string", "format": "uuid"}, "workspace": map[string]any{"type": "string"}}},
+				"plugin_id": map[string]any{"type": "string", "format": "uuid", "description": "Installed plugin UUID."},
+				"key": map[string]any{
+					"type":        "string",
+					"pattern":     "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+					"description": "Plugin data key: 1 to 64 ASCII letters, digits, dots, underscores, or hyphens starting with a letter or digit (for example 'daily-report').",
+				},
+				"project_id": map[string]any{"type": "string", "format": "uuid", "description": "Optional project UUID of a project-scoped key."},
+				"workspace":  map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+			}},
 		},
 		{
 			Name: "baton_issue_aggregate", Description: "Count visible issues using saved-view filters, optionally grouped by status, type, label, assignee or property:<uuid>.",
 			InputSchema: map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
-				"filters": map[string]any{"type": "object"}, "group_by": map[string]any{"type": "string"},
-				"project_id": map[string]any{"type": "string", "format": "uuid"}, "workspace": map[string]any{"type": "string"}}},
+				"filters":    map[string]any{"type": "object", "description": "Optional saved-view filter object (for example {\"status_keys\":[\"todo\",\"in_progress\"],\"priority\":\"high\",\"assignee\":\"none\"})."},
+				"group_by":   map[string]any{"type": "string", "description": "Optional grouping field: 'status', 'type', 'label', 'assignee', or 'property:<uuid>'."},
+				"project_id": map[string]any{"type": "string", "format": "uuid", "description": "Optional project UUID to scope the count."},
+				"workspace":  map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+			}},
 		},
 		{
 			Name:        "baton_list_workspaces",
@@ -890,24 +910,25 @@ func batonMCPTools() []mcpToolDefinition {
 					},
 					"status_key": map[string]any{
 						"type":        "string",
-						"description": "Optional initial workflow status key.",
+						"description": "Optional initial workflow status key (list valid keys with baton_workflow_list / baton_workflow_get or 'baton status list').",
 					},
 					"priority": map[string]any{
 						"type":        "string",
-						"description": "Optional priority (for example: urgent, high, medium, low, none).",
+						"enum":        []string{"urgent", "high", "medium", "low", "none"},
+						"description": "Optional issue priority (defaults to none).",
 					},
 					"project_id": map[string]any{
 						"type":        "string",
-						"description": "Optional project UUID, or 'none' for no project.",
+						"description": "Optional project UUID, or 'none' for no project (personal login, Chief of Staff, non-guest squad leader, or chat issue-creation runs; refused for normal issue runs).",
 					},
 					"assignee_type": map[string]any{
 						"type":        "string",
 						"enum":        []string{"member", "agent", "squad"},
-						"description": "Optional assignee type (member, agent, or squad).",
+						"description": "Optional assignee type: member, agent, or squad (personal login, Chief of Staff, or non-guest squad leader runs only; refused for normal agent runs).",
 					},
 					"assignee_id": map[string]any{
 						"type":        "string",
-						"description": "Optional assignee UUID (or 'me' when assignee_type is 'member').",
+						"description": "Optional assignee UUID, or 'me' when assignee_type is 'member' (personal login, Chief of Staff, or non-guest squad leader runs only; refused for normal agent runs).",
 					},
 					"parent_id": map[string]any{
 						"type":        "string",
@@ -916,12 +937,12 @@ func batonMCPTools() []mcpToolDefinition {
 					"attachment_ids": map[string]any{
 						"type":        "array",
 						"items":       map[string]any{"type": "string"},
-						"description": "Chat attachment UUIDs to carry to the new issue.",
+						"description": "Chat attachment UUIDs to carry to the new issue (personal login or Chief of Staff chat run).",
 					},
 					"depends_on": map[string]any{
 						"type":        "array",
 						"items":       map[string]any{"type": "string"},
-						"description": "Optional prerequisite issue identifiers or UUIDs.",
+						"description": "Optional prerequisite issue identifiers or UUIDs (personal login, Chief of Staff, or non-guest squad leader runs only; refused for normal agent runs on create).",
 					},
 					"done_checks": doneChecksMCPSchema,
 					"workspace": map[string]any{
@@ -948,11 +969,11 @@ func batonMCPTools() []mcpToolDefinition {
 					},
 					"status_key": map[string]any{
 						"type":        "string",
-						"description": "Target workflow status key.",
+						"description": "Target workflow status key in the issue's workflow (inspect workflow steps with baton_workflow_list and baton_workflow_get, or 'baton status list').",
 					},
 					"review_summary": map[string]any{
 						"type":        "string",
-						"description": "Optional delivery summary when moving into a human review step.",
+						"description": "Optional delivery summary when moving into a human review step (personal login or Chief of Staff run only; other agent runs must post a comment with baton_add_comment and pass review_comment_id).",
 					},
 					"review_comment_id": map[string]any{
 						"type":        "string",
@@ -1044,11 +1065,79 @@ func batonMCPTools() []mcpToolDefinition {
 				"additionalProperties": false,
 			},
 		},
-		{Name: "baton_doc_edit", Description: "Replace a quoted passage in current Markdown", InputSchema: map[string]any{"type": "object", "required": []string{"doc_id", "old", "new"}, "properties": map[string]any{"doc_id": map[string]any{"type": "string"}, "old": map[string]any{"type": "string"}, "new": map[string]any{"type": "string"}, "replace_all": map[string]any{"type": "boolean"}, "summary": map[string]any{"type": "string"}, "workspace": map[string]any{"type": "string"}}, "additionalProperties": false}},
-		{Name: "baton_doc_history", Description: "List grouped revisions or read a retained revision", InputSchema: map[string]any{"type": "object", "required": []string{"doc_id"}, "properties": map[string]any{"doc_id": map[string]any{"type": "string"}, "revision": map[string]any{"type": "integer"}, "workspace": map[string]any{"type": "string"}}, "additionalProperties": false}},
-		{Name: "baton_doc_search", Description: "Search workspace documents", InputSchema: map[string]any{"type": "object", "required": []string{"query"}, "properties": map[string]any{"query": map[string]any{"type": "string"}, "workspace": map[string]any{"type": "string"}}, "additionalProperties": false}},
-		{Name: "baton_doc_comment_list", Description: "Read a document discussion", InputSchema: map[string]any{"type": "object", "required": []string{"doc_id"}, "properties": map[string]any{"doc_id": map[string]any{"type": "string"}, "thread": map[string]any{"type": "string"}, "workspace": map[string]any{"type": "string"}}, "additionalProperties": false}},
-		{Name: "baton_doc_comment_add", Description: "Post a document comment or reply", InputSchema: map[string]any{"type": "object", "required": []string{"doc_id", "body"}, "properties": map[string]any{"doc_id": map[string]any{"type": "string"}, "body": map[string]any{"type": "string"}, "parent": map[string]any{"type": "string"}, "workspace": map[string]any{"type": "string"}}, "additionalProperties": false}},
+		{
+			Name:        "baton_doc_edit",
+			Description: "Replace a quoted passage in current Markdown",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"doc_id", "old", "new"},
+				"properties": map[string]any{
+					"doc_id":      map[string]any{"type": "string", "format": "uuid", "description": "Workspace document UUID."},
+					"old":         map[string]any{"type": "string", "description": "Exact quoted Markdown passage in the current document (must match uniquely unless replace_all is true)."},
+					"new":         map[string]any{"type": "string", "description": "Replacement Markdown text."},
+					"replace_all": map[string]any{"type": "boolean", "description": "When true, replace every occurrence of old instead of requiring a single unique match."},
+					"summary":     map[string]any{"type": "string", "description": "Optional change summary stored on the new document revision."},
+					"workspace":   map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_doc_history",
+			Description: "List grouped revisions or read a retained revision",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"doc_id"},
+				"properties": map[string]any{
+					"doc_id":    map[string]any{"type": "string", "format": "uuid", "description": "Workspace document UUID."},
+					"revision":  map[string]any{"type": "integer", "minimum": 1, "description": "Optional 1-based revision number to read in full; omit to list grouped revision history."},
+					"workspace": map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_doc_search",
+			Description: "Search workspace documents",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"query"},
+				"properties": map[string]any{
+					"query":     map[string]any{"type": "string", "description": "Search text matched against workspace document titles and Markdown content."},
+					"workspace": map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_doc_comment_list",
+			Description: "Read a document discussion",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"doc_id"},
+				"properties": map[string]any{
+					"doc_id":    map[string]any{"type": "string", "format": "uuid", "description": "Workspace document UUID."},
+					"thread":    map[string]any{"type": "string", "format": "uuid", "description": "Optional root comment UUID to filter to a single discussion thread (the root comment and its replies); omit to list all comments."},
+					"workspace": map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "baton_doc_comment_add",
+			Description: "Post a document comment or reply",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"doc_id", "body"},
+				"properties": map[string]any{
+					"doc_id":    map[string]any{"type": "string", "format": "uuid", "description": "Workspace document UUID."},
+					"body":      map[string]any{"type": "string", "description": "Comment Markdown body."},
+					"parent":    map[string]any{"type": "string", "format": "uuid", "description": "Optional parent/root comment UUID to reply to in an existing discussion thread; omit to start a new thread."},
+					"workspace": map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+				},
+				"additionalProperties": false,
+			},
+		},
 		{
 			Name:        "baton_doc_get",
 			Description: "Read a workspace document (including its Markdown content and current revision) by document UUID.",
