@@ -52,6 +52,7 @@ export function MCPForm({ server: initialServer, isPrivate = false, remoteOnly =
   const [oauthAuthUrl, setOauthAuthUrl] = useState(initialWorkspaceServer?.oauthAuthUrl ?? "");
   const [oauthTokenUrl, setOauthTokenUrl] = useState(initialWorkspaceServer?.oauthTokenUrl ?? "");
   const [oauthScopes, setOauthScopes] = useState(initialWorkspaceServer?.oauthScopes ?? "");
+  const [allowedAccounts, setAllowedAccounts] = useState<"team" | "personal" | "both">("team");
 
   const nextId = useRef(0);
   const [pending, setPending] = useState(false);
@@ -152,10 +153,12 @@ export function MCPForm({ server: initialServer, isPrivate = false, remoteOnly =
             : { command: command || undefined, ...stdio }),
         } });
       } else {
+        // Personal accounts need OAuth, so an app without it is always team-only.
+        const accounts = remoteOnly ? { allowedAccounts: oauthEnabled ? allowedAccounts : "team" as const } : {};
         await save({ kind: "create", input: transport === "http"
-          ? { ...fields, transport: "http", url, headers: values, ...(oauthPatch ? { oauth: oauthPatch } : {}) }
+          ? { ...fields, ...accounts, transport: "http", url, headers: values, ...(oauthPatch ? { oauth: oauthPatch } : {}) }
           : transport === "sse"
-            ? { ...fields, transport: "sse", url, headers: values, ...(oauthPatch ? { oauth: oauthPatch } : {}) }
+            ? { ...fields, ...accounts, transport: "sse", url, headers: values, ...(oauthPatch ? { oauth: oauthPatch } : {}) }
             : { ...fields, transport: "stdio", command, ...stdio } });
       }
       onClose();
@@ -167,7 +170,7 @@ export function MCPForm({ server: initialServer, isPrivate = false, remoteOnly =
   }
 
   return (
-    <Dialog title={t(server ? "mcpEdit" : "mcpCreate")} busy={pending} onClose={onClose}>
+    <Dialog title={t(server ? "mcpEdit" : remoteOnly ? "appCustom" : "mcpCreate")} busy={pending} onClose={onClose}>
       <form onSubmit={event => { void submit(event); }}>
         <fieldset disabled={pending} className="grid min-w-0 gap-4">
           <Field label={t("mcpName")}>
@@ -223,7 +226,9 @@ export function MCPForm({ server: initialServer, isPrivate = false, remoteOnly =
             </Field>}
           </> : (
             <Field label={t("mcpUrl")} hint={keepsTransport ? t("mcpKeepStored") : undefined}>
-              {control => <Input {...control} key="url" name="url" type="password" autoComplete="new-password" required={!keepsTransport} />}
+              {control => remoteOnly
+                ? <Input {...control} key="url" name="url" type="url" autoComplete="off" spellCheck={false} required={!keepsTransport} />
+                : <Input {...control} key="url" name="url" type="password" autoComplete="new-password" required={!keepsTransport} />}
             </Field>
           )}
           <AgentEnvFields rows={rows} change={setRows} headers={isRemote}
@@ -311,6 +316,16 @@ export function MCPForm({ server: initialServer, isPrivate = false, remoteOnly =
               )}
             </fieldset>
           )}
+          {remoteOnly && !server && oauthEnabled && <Field label={t("appAccountPolicy")}>
+            {control => <Select {...control} value={allowedAccounts} onChange={event => {
+              const value = event.target.value;
+              if (value === "team" || value === "personal" || value === "both") setAllowedAccounts(value);
+            }}>
+              <option value="team">{t("appScopeTeam")}</option>
+              <option value="personal">{t("appScopePersonal")}</option>
+              <option value="both">{t("appScopeBoth")}</option>
+            </Select>}
+          </Field>}
           {isPrivate && <label className="flex items-center gap-2">
             <Checkbox name="enabled" defaultChecked={server && "enabled" in server ? server.enabled : true} />
             {t("bindingEnabled")}

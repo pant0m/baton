@@ -20,6 +20,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { LoadFeedback } from "../shared/load-feedback";
 import { MCPForm } from "./mcp-form";
+import { OAuthReturnNotice } from "./oauth-return-notice";
 
 // Network transports read as informational; local processes and unknown values stay neutral.
 const transportTone = (transport: MCPServer["transport"]): BadgeTone => transport === "http" ? "info" : "neutral";
@@ -202,6 +203,7 @@ export function MCPSettingsPage() {
         {canManage && <Button onClick={() => setDialog({ kind: "create" })}>{t("mcpCreate")}</Button>}
       </header>
       <LoadFeedback queries={[servers]} />
+      <OAuthReturnNotice />
       {oauthError && <Callout tone="warning" role="alert">{oauthError}</Callout>}
       {servers.data?.mcpServers.length === 0 && <EmptyState icon={<ConnectorIcon />} title={t("mcpEmpty")} />}
       {servers.data && servers.data.mcpServers.length > 0 && (

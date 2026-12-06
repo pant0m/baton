@@ -365,6 +365,8 @@ export interface ApiClient {
   listApps(scope?: RequestScope): Promise<Apps>;
   addCatalogApp(id: string, input: AppRegistration, scope?: WriteScope): Promise<MCPServer>;
   startPersonalApp(id: string, shared: boolean, scope?: WriteScope): Promise<MCPOAuthStartResponse>;
+  /** Connects the team account and returns to the Apps page afterwards. */
+  startTeamApp(id: string, scope?: WriteScope): Promise<MCPOAuthStartResponse>;
   setPersonalAppMachine(id: string, shared: boolean, scope?: WriteScope): Promise<void>;
   disconnectPersonalApp(id: string, scope?: WriteScope): Promise<void>;
   listMCPServers(scope?: RequestScope): Promise<MCPServerList>;

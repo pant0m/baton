@@ -372,6 +372,7 @@ test("an administrator can repair a grant after the app changes to personal acco
     return failure("unexpected", 500);
   });
   const selection = await screen.findByLabelText(t("appGrantScope"));
+  expect(screen.getByText(t("appGrantInvalid"))).toBeTruthy();
   fireEvent.change(selection, { target: { value: "personal" } });
   await waitFor(() => expect(writes).toContainEqual({ path: assignmentsPath + "/shared", method: "PUT", body: { enabled: true, account_scope: "personal" } }));
 });

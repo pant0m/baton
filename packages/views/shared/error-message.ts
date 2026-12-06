@@ -53,6 +53,7 @@ const messages = new Map<string, MessageKey>([
   ["runtime_docker_sandbox_unsupported", "errorRuntimeDockerSandboxUnsupported"],
   ["skill_file_exists", "skillFileDuplicate"],
   ["mcp_name_conflict", "errorMCPNameConflict"],
+  ["app_connection_not_found", "errorAppConnectionNotFound"],
   ["skill_name_conflict", "errorSkillNameConflict"],
   ["stale_generation", "errorStaleGeneration"],
   ["run_not_startable", "errorRunNotStartable"],

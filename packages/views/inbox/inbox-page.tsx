@@ -95,6 +95,10 @@ function computeSnoozeUntil(preset: "1h" | "3h" | "tomorrow" | "nextWeek"): stri
   return nextWeek.toISOString();
 }
 
+function inboxTargetLabel(item: InboxItem) {
+  return t(item.kind === "app_connection_required" ? "appOpenApps" : "inboxOpenItem");
+}
+
 function inboxItemTarget(slug: string, item: InboxItem) {
   if (item.kind === "message_issue_draft" && item.details?.draft_id) return paths.messageDraft(slug, item.details.draft_id);
   if (item.kind === "app_connection_required" && item.details?.app_id) return paths.apps(slug) + "?app=" + encodeURIComponent(item.details.app_id);
@@ -341,7 +345,7 @@ export function InboxPage() {
           <div className={`grid min-w-0 items-start gap-3 ${selected ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]" : ""}`}>
             {selected && <div className="min-w-0 lg:order-last lg:sticky lg:top-4">
               <Suspense fallback={<p role="status" className="p-4 text-control text-muted">{t("loading")}</p>}>
-                <InboxTriagePanel item={selected} target={inboxItemTarget(workspace.slug, selected)} onClose={closePreview}
+                <InboxTriagePanel item={selected} target={inboxItemTarget(workspace.slug, selected)} targetLabel={inboxTargetLabel(selected)} onClose={closePreview}
                   onOpen={() => openItem(selected)}>
                   <InboxActions key={selected.id} {...actions(selected)} inPreview snoozeRequest={snoozeRequest} />
                 </InboxTriagePanel>
@@ -550,7 +554,7 @@ function InboxRow({
         >
           <InboxActions {...actions} />
           {target && <NavigationLink variant="inline" href={target} onClick={onOpen} className="px-2 py-1 text-caption">
-            {t("inboxOpenItem")}
+            {inboxTargetLabel(item)}
           </NavigationLink>}
         </div>
       )}

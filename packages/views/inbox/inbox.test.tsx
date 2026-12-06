@@ -30,6 +30,7 @@ function wireItem(overrides: Partial<{
   creation_agent_name: string;
   creation_requester_name: string;
   subscribed_by_agent: boolean;
+  details: Record<string, string>;
 }> = {}) {
   return {
     id: "inb-1",
@@ -283,6 +284,13 @@ test("renders inbox event kinds, unread pill, mark read/unread, mark all read, s
   // Mark all read.
   fireEvent.click(screen.getByRole("button", { name: t("inboxMarkAllRead") }));
   await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/read-all", method: "POST", body: undefined }));
+});
+
+test("an app connection notice links to the Apps page with a specific label", async () => {
+  mountInbox({ inbox: [wireItem({ id: "a1", kind: "app_connection_required", issue_id: null, issue_identifier: "", issue_title: "",
+    title: "Connect Calendar", details: { app_id: "calendar", run_id: "run-1" } })], unreadCount: 1 });
+  const row = (await screen.findByText("Connect Calendar")).closest("li")!;
+  expect(within(row).getByRole("link", { name: t("appOpenApps") }).getAttribute("href")).toBe(paths.apps(workspace.slug) + "?app=calendar");
 });
 
 test("supports snoozed and archived tabs with unsnooze/unarchive and renders empty states for all tabs", async () => {
