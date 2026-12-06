@@ -219,6 +219,8 @@ export const issueMessages = {
   issueDescriptionDraft: "有未提交的任务描述草稿",
   issueDraftSaved: "本地草稿已自动保存，点击「保存」提交修改",
   issueUnavailable: "无法打开该任务，可能不存在或当前账号无访问权限。",
+  reviewReviseDelivery: "更新交付说明",
+  reviewResubmitDelivery: "重新提交交付",
   issueEditDescription: "编辑描述",
   issueLiveViewers: "正在查看描述：{names}",
   issueDescriptionEmpty: "还没有描述。",

@@ -454,6 +454,7 @@ export function IssueReviewPanel({
   const [criteria, setCriteria] = useState<string>();
   const criteriaDirty = criteria !== undefined && criteria !== (issue.acceptanceCriteria ?? "");
   const [delivery, setDelivery] = useState<ReviewDeliveryInput>({});
+  const [revisingRound, setRevisingRound] = useState<string>();
   const [target, setTarget] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -545,6 +546,26 @@ export function IssueReviewPanel({
                 {previousComments.length > 0 && <RoundLineComments comments={previousComments} />}
               </div>
             </Callout>
+          )}
+          {!closed && !processing && !pending.waitingForMerge && pending.statusKey === issue.statusKey &&
+            ws.role !== "guest" && pending.submittedBy.type === "member" && pending.submittedBy.id === me.user.id && (
+            revisingRound === pending.id ? <fieldset className="grid gap-2" disabled={busy}>
+              <ReviewDeliveryFields issueId={issue.id} value={delivery} onChange={setDelivery} />
+              <div className="flex flex-wrap gap-2">
+                <Button variant={pending.reviewerId === me.user.id || (pending.automatic && canAdmin) ? "secondary" : "primary"}
+                  disabled={criteriaDirty || (!delivery.reviewCommentId && !delivery.reviewSummary?.trim())}
+                  onClick={() => void act(async () => {
+                    await api.moveIssue(issue.id, { statusKey: pending.statusKey, beforeId: null, afterId: null, ...delivery });
+                    setRevisingRound(undefined);
+                    setDelivery({});
+                  })}>{t("reviewResubmitDelivery")}</Button>
+                <Button variant="ghost" onClick={() => { setRevisingRound(undefined); setDelivery({}); }}>{t("cancel")}</Button>
+              </div>
+            </fieldset> : <Button size="sm" variant="secondary" className="justify-self-start"
+              onClick={() => {
+                setDelivery(pending.commentId ? { reviewCommentId: pending.commentId } : { reviewSummary: pending.delivery });
+                setRevisingRound(pending.id);
+              }}>{t("reviewReviseDelivery")}</Button>
           )}
           <ReviewActions
             key={pending.id + pending.reviewerId}

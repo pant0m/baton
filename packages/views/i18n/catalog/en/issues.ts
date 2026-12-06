@@ -243,6 +243,8 @@ export const issueMessagesEn = {
   issueDescriptionDraft: "Unsubmitted description draft",
   issueDraftSaved: "Draft saved locally. Click Save to submit your changes.",
   issueUnavailable: "This issue may not exist or you may not have access.",
+  reviewReviseDelivery: "Update delivery",
+  reviewResubmitDelivery: "Resubmit delivery",
   issueEditDescription: "Edit description",
   issueLiveViewers: "Viewing the description: {names}",
   issueDescriptionEmpty: "No description yet.",

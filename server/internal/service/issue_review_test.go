@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"baton/server/internal/service"
 	"baton/server/internal/testutil"
@@ -66,6 +67,39 @@ func TestProjectlessIssueUsesDefaultWorkflowReviewWithoutHandoff(t *testing.T) {
 	}
 	if runs := f.listIssueRuns(t, issue.ID); len(runs) != 0 {
 		t.Errorf("want no runs after moving to review, got %d", len(runs))
+	}
+	move := func(summary string) error {
+		_, err := f.issues.Move(ctx, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: reviewStatus, Delivery: service.ReviewDelivery{Summary: summary}})
+		return err
+	}
+	if err := move(""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.issues.Move(service.WithMemberActor(t.Context(), reviewer), f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: reviewStatus, Delivery: service.ReviewDelivery{Summary: "Replacement"}}); !errors.Is(err, service.ErrReviewForbidden) {
+		t.Errorf("other member resubmission: %v", err)
+	}
+	for _, summary := range []string{"Ready for review", "Revised delivery", "Revised delivery"} {
+		if err := move(summary); err != nil {
+			t.Fatal(err)
+		}
+	}
+	revised, err := f.issues.Reviews(ctx, f.ws, issue.Identifier)
+	if err != nil || len(revised) != 2 || revised[1].ID != rounds[0].ID || revised[1].State != "cancelled" ||
+		revised[0].State != "pending" || revised[0].Automatic || revised[0].Delivery != "Revised delivery" || revised[0].ReviewerID != reviewer {
+		t.Fatalf("resubmitted rounds: %+v, %v", revised, err)
+	}
+	for _, waiting := range []bool{false, true} {
+		block := db.SetReviewProcessingParams{WorkspaceID: f.ws, IssueID: issue.ID, ID: revised[0].ID, WaitingForMerge: waiting}
+		if !waiting {
+			block.ProcessingID = pgconv.UUID(uuid.New())
+			block.ProcessingUntil = pgconv.Timestamptz(statusClock().Add(time.Minute))
+		}
+		if err := f.q.SetReviewProcessing(ctx, block); err != nil {
+			t.Fatal(err)
+		}
+		if err := move("Another delivery"); !errors.Is(err, service.ErrReviewConflict) {
+			t.Errorf("resubmit during review processing (waiting for merge=%t): %v", waiting, err)
+		}
 	}
 }
 

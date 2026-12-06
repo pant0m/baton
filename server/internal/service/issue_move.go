@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -175,8 +176,9 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		if current >= 0 {
 			column = slices.Delete(column, current, current+1)
 		}
+		memberDelivery := !run && in.StatusKey == row.StatusKey && (in.Delivery.CommentID != nil || strings.TrimSpace(in.Delivery.Summary) != "")
 		slot := current
-		if !run || target != row.StatusKey {
+		if target != row.StatusKey || (!run && (!memberDelivery || in.BeforeID != nil || in.AfterID != nil)) {
 			slot, err = issueMoveSlot(column, in)
 			if err != nil {
 				return err
@@ -287,12 +289,13 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 				return err
 			}
 			submittedReview, err = s.resubmitRunReview(ctx, q, row, principal, in.Delivery.CommentID)
-			if submittedReview != nil {
-				reviewReviewerID = &submittedReview.ReviewerID
-			}
-			return err
+		} else if memberDelivery && !statusChanged {
+			submittedReview, err = s.resubmitMemberReview(ctx, q, row, actor, in.Delivery)
 		}
-		return nil
+		if submittedReview != nil {
+			reviewReviewerID = &submittedReview.ReviewerID
+		}
+		return err
 	})
 	if err == nil && prClaim != nil {
 		return s.finishReviewPR(ctx, actor, prClaim, *in.decision)
