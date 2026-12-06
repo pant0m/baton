@@ -84,7 +84,8 @@ export function CommentEditor({
   const workload = useAgentWorkload(loadActors);
   const squads = useSquads(api, id, { enabled: loadActors && !guest });
   const issues = useQuery({ ...issueSearchQueryOptions(api, id, mention?.term ?? "", 8), enabled: loadActors });
-  const projects = useQuery({ ...projectsQueryOptions(api, id), enabled: loadActors });
+  // Descriptions refer to projects too.
+  const projects = useQuery({ ...projectsQueryOptions(api, id), enabled: !!mention && !pending && !preview });
   const docs = useQuery({ ...docsQueryOptions(api, id), enabled: !!mention || markdown.includes("](mention://doc/") });
   const workflows = useQuery({ ...workflowsQueryOptions(api, id), enabled: loadActors });
   const docTitles = useMemo(() => new Map((docs.data?.docs ?? []).map(doc => [doc.id, doc.title])), [docs.data]);
@@ -120,6 +121,11 @@ export function CommentEditor({
         rawSuggestions.push({ type: "member", id: member.userId, name: member.name, avatar: member.avatar });
       }
     }
+    for (const project of projects.data?.projects ?? []) {
+      if (project.name.toLowerCase().includes(term)) {
+        rawSuggestions.push({ type: "project", id: project.id, name: project.name });
+      }
+    }
     if (comment) {
       const activeAgents = guest ? [] : (agents.data?.agents ?? []).filter(agent => !agent.archivedAt);
       for (const agent of activeAgents) {
@@ -142,11 +148,6 @@ export function CommentEditor({
             type: "issue", id: issue.id, name: issue.title, secondary: issue.identifier,
             insertLabel: `${issue.identifier} ${issue.title}`,
           });
-        }
-      }
-      for (const project of projects.data?.projects ?? []) {
-        if (project.name.toLowerCase().includes(term)) {
-          rawSuggestions.push({ type: "project", id: project.id, name: project.name });
         }
       }
       for (const workflow of workflows.data?.workflows ?? []) {

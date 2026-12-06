@@ -20,7 +20,7 @@ test("the batch toolbar removes or clears labels and sets dates and the parent",
   await switchLayout("issueListView");
   const ids = ["id-1", "id-2"];
   const lastBatch = () => writes.filter(write => write.path === "/api/issues/batch").at(-1)?.body;
-  async function choose(label: string, value: string) {
+  async function choose(label: Parameters<typeof t>[0], value: string) {
     fireEvent.click(await screen.findByRole("checkbox", { name: t("batchSelectAll") }));
     const toolbar = within(await screen.findByRole("toolbar", { name: t("batchToolbarLabel") }));
     fireEvent.change(await toolbar.findByLabelText(t(label)), { target: { value } });
