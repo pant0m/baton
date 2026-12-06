@@ -59,13 +59,18 @@ export function blockAuthors(
 ) {
   if (!authors.length || authors.length !== original.length) return [];
   const bySource = new Map<string, (Author | undefined)[]>();
-  original.forEach((block, index) => {
-    const key = block.replace(/[\r\n]+$/, "");
+  const saved = original.map(block => block.replace(/[\r\n]+$/, ""));
+  const edited = doc.content.content.map(node => encodeBlock(node).replace(/[\r\n]+$/, ""));
+  const aligned = saved.length === edited.length;
+  // Reserve unchanged positions before matching moved blocks by their text.
+  saved.forEach((key, index) => {
+    if (aligned && key === edited[index]) return;
     if (!bySource.has(key)) bySource.set(key, []);
     bySource.get(key)!.push(authors[index]);
   });
-  const result = doc.content.content.map((node) => {
-    const queue = bySource.get(encodeBlock(node).replace(/[\r\n]+$/, ""));
+  const result = edited.map((key, index) => {
+    if (aligned && key === saved[index]) return authors[index];
+    const queue = bySource.get(key);
     return queue && queue.length ? queue.shift() : local;
   });
   const present = result.filter((a): a is Author => Boolean(a));

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -131,12 +130,14 @@ func blockAuthors(previous db.DocRevision, content string, writer BlockAuthor, w
 	same := func(i, j int) { keep(o[i], o[i]+min(len(old[i]), len(fresh[j])), n[j]-o[i]) }
 	i, j := 0, 0
 	for _, anchor := range append(docmerge.Anchors(oldText, freshText, freshText), docmerge.Anchor{Base: len(old), Current: len(fresh)}) {
-		if slices.Equal(oldText[i:anchor.Base], freshText[j:anchor.Current]) {
-			for ; i < anchor.Base; i, j = i+1, j+1 {
-				same(i, j)
-			}
-		} else {
-			for k := j; k < anchor.Current; k++ {
+		// Between unique anchors, equally sized gaps still identify unchanged
+		// blocks by position even if their text occurs more than once.
+		aligned := anchor.Base-i == anchor.Current-j
+		for k := j; k < anchor.Current; k++ {
+			oldIndex := i + k - j
+			if aligned && oldText[oldIndex] == freshText[k] {
+				same(oldIndex, k)
+			} else {
 				a := writer
 				a.Start, a.End = n[k], n[k+1]
 				ranges = append(ranges, a)
