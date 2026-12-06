@@ -33,7 +33,7 @@ test("owners manage member roles, remove members, create invites with copyable l
 
   const { writes } = mountSettings(<MembersSettingsPage />, (path, method, body) => {
     if (path === "/api/members/bob/departure-impact") return Response.json({
-      autopilots: 2, workflows: 0, pending_reviews: 1, squads: 0, private_agents: 0, runtimes: 0, workspace_agents: 0,
+      cancelled_runs: 3, private_views: 1, shared_views: 2, private_quick_actions: 4, autopilots: 2, workflows: 0, pending_reviews: 1, squads: 0, private_agents: 0, runtimes: 0, workspace_agents: 0,
     });
     if (path === "/api/members" && method === "GET") {
       return Response.json({ members });
@@ -99,6 +99,7 @@ test("owners manage member roles, remove members, create invites with copyable l
 
   expect(await within(dialog).findByText("https://baton.test/invite/bati_new0001secret")).toBeTruthy();
   expect(within(dialog).getByText(t("inviteLinkOnlyNotice"))).toBeTruthy();
+  expect(within(dialog).getByText(t("inviteLinkShownOnce"))).toBeTruthy();
   expect(within(dialog).getByRole("button", { name: t("inviteCopyLink") })).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: t("close") }));
 
@@ -117,6 +118,10 @@ test("owners manage member roles, remove members, create invites with copyable l
   const confirmRemove = await screen.findByRole("dialog", { name: t("memberConfirmRemove") });
   expect(await within(confirmRemove).findByText(t("departurePauseAutopilots", { count: 2 }))).toBeTruthy();
   expect(within(confirmRemove).getByText(t("departureTransferReviews", { count: 1 }))).toBeTruthy();
+  for (const [key, count] of [["departureCancelRuns", 3], ["departureDeleteViews", 1], ["departureKeepSharedViews", 2],
+    ["departureDeleteQuickActions", 4]] as const) {
+    expect(within(confirmRemove).getByText(t(key, { count }))).toBeTruthy();
+  }
   expect(within(confirmRemove).queryByText(t("departureArchiveAgents", { count: 0 }))).toBeNull();
   fireEvent.click(within(confirmRemove).getByRole("button", { name: t("memberConfirmRemove") }));
   await waitFor(() => expect(screen.queryByText("Bob")).toBeNull());
@@ -165,4 +170,93 @@ test.each([
   finishRemoval();
   await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/onboarding"));
   expect(screen.queryByRole("dialog", { name: t("memberConfirmLeaveWorkspace") })).toBeNull();
+});
+
+const shareableInvite = {
+  id: "share", workspace_id: workspace.id, email: "", role: "guest", project_ids: ["project"],
+  token_prefix: "bati_share", invited_by: "alice", max_uses: 10, use_count: 5, expires_at: futureExpiry, created_at: now,
+};
+
+test("resolved invitations disclose read-only outcomes and dates even when there are no pending rows", async () => {
+  const invites = [
+    { ...shareableInvite, id: "declined", email: "declined@example.test", declined_at: now },
+    { ...shareableInvite, id: "full", accepted_at: now, use_count: 10 },
+    { ...shareableInvite, id: "accepted", email: "accepted@example.test", accepted_at: now, use_count: 1 },
+    { ...shareableInvite, id: "revoked", revoked_at: now },
+    { ...shareableInvite, id: "expired", expires_at: "2001-01-01T00:00:00Z" },
+  ];
+  mountSettings(<MembersSettingsPage />, path => path === "/api/workspace/invites" ? Response.json({ invites }) : Response.json({ members: [] }));
+  const summary = await screen.findByText("已处理的邀请（5）");
+  const details = summary.closest("details")!;
+  expect(details.open).toBe(false);
+  fireEvent.click(summary);
+  for (const status of ["已拒绝", "名额已满", "已接受", "已撤销", "已过期"]) {
+    expect(within(details).getByText(status)).toBeTruthy();
+  }
+  expect(within(details).getByText("10 / 10")).toBeTruthy();
+  expect(within(details).getAllByRole("time")).toHaveLength(5);
+  expect(within(details).queryByRole("button")).toBeNull();
+});
+
+test.each([[10, 5, 4], [null, 2, 0]] as const)("replacing an invite with limit %s requires confirmation and preserves unused guest access", async (maxUses, used, remaining) => {
+  const old = { ...shareableInvite, max_uses: maxUses, use_count: used };
+  const fresh = { ...old, id: "replacement", max_uses: maxUses === null ? null : remaining, use_count: 0 };
+  let revoked = false;
+  let created = false;
+  const { writes } = mountSettings(<MembersSettingsPage />, (path, method) => {
+    if (path === "/api/workspace/invites" && method === "GET") {
+      return Response.json({ invites: [...(created ? [fresh] : []), { ...old, use_count: revoked ? used + 1 : used, revoked_at: revoked ? now : null }] });
+    }
+    if (path === "/api/workspace/invites/share" && method === "DELETE") {
+      revoked = true;
+      return new Response(null, { status: 204 });
+    }
+    if (path === "/api/workspace/invites" && method === "POST") {
+      created = true;
+      return Response.json({ invite: fresh, invite_url: "https://baton.test/invite/new" });
+    }
+    return Response.json({ members: [] });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "重新生成链接" }));
+  const confirm = within(await screen.findByRole("dialog", { name: "重新生成链接" }));
+  expect(confirm.getByText(/bati_share/u)).toBeTruthy();
+  expect(confirm.getByText(new RegExp(used + " / " + (maxUses ?? "∞"), "u"))).toBeTruthy();
+  expect(writes).toEqual([]);
+  fireEvent.click(confirm.getByRole("button", { name: t("cancel") }));
+  expect(writes).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "重新生成链接" }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "重新生成链接" }));
+  expect(await screen.findByRole("button", { name: t("inviteCopyLink") })).toBeTruthy();
+  expect(writes).toEqual([
+    { path: "/api/workspace/invites/share", method: "DELETE", body: undefined },
+    { path: "/api/workspace/invites", method: "POST", body: { email: "", role: "guest", project_ids: ["project"], max_uses: remaining } },
+  ]);
+});
+
+test("retrying a replacement after a creation error uses the revoked link's remaining quota", async () => {
+  let revoked = false;
+  let attempts = 0;
+  const { writes } = mountSettings(<MembersSettingsPage />, (path, method) => {
+    if (path === "/api/workspace/invites" && method === "GET") {
+      return Response.json({ invites: [{ ...shareableInvite, revoked_at: revoked ? now : null }] });
+    }
+    if (path === "/api/workspace/invites/share" && method === "DELETE") {
+      revoked = true;
+      return new Response(null, { status: 204 });
+    }
+    if (path === "/api/workspace/invites" && method === "POST" && ++attempts === 2) {
+      return Response.json({ invite: { ...shareableInvite, id: "replacement" }, invite_url: "https://baton.test/invite/new" });
+    }
+    if (path === "/api/members") return Response.json({ members: [] });
+    return failure("internal", 500);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: t("inviteReplaceLink") }));
+  const dialog = within(await screen.findByRole("dialog", { name: t("inviteReplaceLink") }));
+  fireEvent.click(dialog.getByRole("button", { name: t("inviteReplaceLink") }));
+  expect(await dialog.findByRole("alert")).toBeTruthy();
+  expect(dialog.getByText(t("inviteReplaceRevoked", { prefix: shareableInvite.token_prefix }))).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: t("inviteReplaceLink") }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes.map(write => write.method)).toEqual(["DELETE", "POST", "POST"]);
+  expect(writes[2]?.body).toMatchObject({ max_uses: 5, project_ids: ["project"], role: "guest" });
 });

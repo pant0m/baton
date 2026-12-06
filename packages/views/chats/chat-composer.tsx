@@ -10,6 +10,7 @@ import {
   useSquads,
   docsQueryOptions, workflowsQueryOptions,
   type Agent,
+  type AgentWorkload,
   type Attachment,
   type ChatBusyAction,
   type ChatDraftScope,
@@ -53,6 +54,7 @@ const CHAT_MENTION_GROUP_ORDER = ["current-page", "recent-pages", ...DEFAULT_MEN
 export type ChatExecutorStatus = "loading" | "error" | "unbound" | "ready";
 
 export interface ChatExecutorContext {
+  workload?: ReadonlyMap<string, AgentWorkload>;
   agentsPending?: boolean;
   agentsError?: boolean;
   runtimesPending?: boolean;
@@ -75,6 +77,17 @@ export interface ChatExecutorInfo {
   gateHint?: string;
 }
 
+function blockedExecutor(status: "loading" | "error", runtime?: Runtime): ChatExecutorInfo {
+  const loading = status === "loading";
+  return {
+    status, canProceed: false, hasRuntime: Boolean(runtime), runtimeOnline: runtime?.online ?? null,
+    machineName: runtime?.machineName ?? null, ownerName: null,
+    badgeText: t(loading ? "chatExecutorLoading" : "chatExecutorLoadFailed"),
+    disclosureText: t(loading ? "chatPrivacyNoticeLoading" : "chatPrivacyNoticeLoadFailed"),
+    gateHint: t(loading ? "chatExecutorGateLoading" : "chatExecutorGateFailed"),
+  };
+}
+
 export function describeChatExecutor(
   agent: Agent | undefined,
   runtimes: readonly Runtime[] | undefined,
@@ -83,46 +96,9 @@ export function describeChatExecutor(
   visibility: ChatVisibility = "private",
 ): ChatExecutorInfo {
   const isWorkspace = visibility === "workspace";
-  if (!agent) {
-    if (context.agentsPending) {
-      return {
-        status: "loading",
-        canProceed: false,
-        hasRuntime: false,
-        runtimeOnline: null,
-        machineName: null,
-        ownerName: null,
-        badgeText: t("chatExecutorLoading"),
-        disclosureText: t("chatPrivacyNoticeLoading"),
-        gateHint: t("chatExecutorGateLoading"),
-      };
-    }
-    if (context.agentsError) {
-      return {
-        status: "error",
-        canProceed: false,
-        hasRuntime: false,
-        runtimeOnline: null,
-        machineName: null,
-        ownerName: null,
-        badgeText: t("chatExecutorLoadFailed"),
-        disclosureText: t("chatPrivacyNoticeLoadFailed"),
-        gateHint: t("chatExecutorGateFailed"),
-      };
-    }
-    return {
-      status: "unbound",
-      canProceed: true,
-      hasRuntime: false,
-      runtimeOnline: null,
-      machineName: null,
-      ownerName: null,
-      badgeText: t("chatExecutorNoRuntime"),
-      disclosureText: t(isWorkspace ? "chatWorkspaceNoticeNoRuntime" : "chatPrivacyNoticeNoRuntime"),
-    };
-  }
-
-  if (!agent.runtimeId) {
+  if (context.agentsPending) return blockedExecutor("loading");
+  if (context.agentsError) return blockedExecutor("error");
+  if (!agent?.runtimeId) {
     return {
       status: "unbound",
       canProceed: true,
@@ -136,80 +112,35 @@ export function describeChatExecutor(
   }
 
   if (context.runtimesPending || (!context.runtimesError && runtimes === undefined)) {
-    return {
-      status: "loading",
-      canProceed: false,
-      hasRuntime: false,
-      runtimeOnline: null,
-      machineName: null,
-      ownerName: null,
-      badgeText: t("chatExecutorLoading"),
-      disclosureText: t("chatPrivacyNoticeLoading"),
-      gateHint: t("chatExecutorGateLoading"),
-    };
+    return blockedExecutor("loading");
   }
-
   if (context.runtimesError) {
     return {
-      status: "error",
-      canProceed: false,
-      hasRuntime: false,
-      runtimeOnline: null,
-      machineName: null,
-      ownerName: null,
-      badgeText: t("chatExecutorLoadFailed"),
-      disclosureText: t("chatPrivacyNoticeLoadFailed"),
-      gateHint: t("chatExecutorGateFailed"),
+      ...blockedExecutor("error"),
+      badgeText: t("chatExecutorUnavailable"),
+      disclosureText: t(isWorkspace ? "chatExecutorUnavailable" : "chatPrivacyNoticeUnavailableRuntime"),
     };
   }
 
   const runtime = findById(runtimes, agent.runtimeId);
   if (!runtime) {
+    const online = context.workload?.get(agent.id)?.online;
     return {
-      status: "error",
-      canProceed: false,
-      hasRuntime: false,
-      runtimeOnline: null,
+      status: "ready",
+      canProceed: true,
+      hasRuntime: true,
+      runtimeOnline: online ?? (agent.runtimeStatus === "online" ? true : agent.runtimeStatus === "offline" ? false : null),
       machineName: null,
       ownerName: null,
-      badgeText: t("chatExecutorUnavailable"),
-      disclosureText: t("chatPrivacyNoticeUnavailableRuntime"),
-      gateHint: t("chatExecutorGateFailed"),
+      badgeText: t("agentRuntimeNotShared"),
+      disclosureText: t(isWorkspace ? "chatWorkspaceNoticeUnshared" : "chatPrivacyNoticeUnshared"),
     };
   }
 
+  if (context.membersPending || (!context.membersError && members === undefined)) return blockedExecutor("loading", runtime);
+  if (context.membersError) return blockedExecutor("error", runtime);
   const owner = findMember(members, runtime.ownerUserId);
   const currentUserOwner = context.currentUser?.id === runtime.ownerUserId ? context.currentUser : undefined;
-
-  if (!owner && !currentUserOwner) {
-    if (context.membersPending || (!context.membersError && members === undefined)) {
-      return {
-        status: "loading",
-        canProceed: false,
-        hasRuntime: true,
-        runtimeOnline: runtime.online,
-        machineName: runtime.machineName,
-        ownerName: null,
-        badgeText: t("chatExecutorLoading"),
-        disclosureText: t("chatPrivacyNoticeLoading"),
-        gateHint: t("chatExecutorGateLoading"),
-      };
-    }
-    if (context.membersError) {
-      return {
-        status: "error",
-        canProceed: false,
-        hasRuntime: true,
-        runtimeOnline: runtime.online,
-        machineName: runtime.machineName,
-        ownerName: null,
-        badgeText: t("chatExecutorLoadFailed"),
-        disclosureText: t("chatPrivacyNoticeLoadFailed"),
-        gateHint: t("chatExecutorGateFailed"),
-      };
-    }
-  }
-
   const ownerName = owner?.name
     ?? currentUserOwner?.name
     ?? (context.membersTruncated ? t("chatExecutorOtherMember") : t("chatExecutorUnknownOwner"));

@@ -125,7 +125,10 @@ function WorkspaceForm({ user, workspaces }: { user: User; workspaces: readonly 
 
       {(invitations.invites.length > 0 || invitations.query.isError || invitations.error) && (
         <section aria-label={t("personalInvitesTitle")} className="grid gap-3 rounded-panel border border-divider bg-surface px-5 py-4">
-          <h2 className="text-heading font-semibold">{t("personalInvitesTitle")}</h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-heading font-semibold">{t("personalInvitesTitle")}</h2>
+            {invitations.invites.length > 0 && <Badge tone="info" className="tabular-nums">{invitations.invites.length}</Badge>}
+          </div>
           {invitations.query.isError && <RetryCallout message={errorMessage(invitations.query.error)} retrying={invitations.query.isFetching}
             onRetry={() => { void invitations.query.refetch(); }} />}
           {invitations.error && <Callout tone="warning" role="alert">{invitations.error}</Callout>}

@@ -112,8 +112,11 @@ func failureMessageForCode(code string) string {
 }
 
 func PublicRunFailureMessage(status, kind, stored string) string {
-	if status == "cancelled" && (stored == runIssueClosed || stored == runIssueReassigned) {
-		return stored
+	if status == "cancelled" {
+		switch stored {
+		case runIssueClosed, runIssueReassigned, "runtime_owner_removed", "trigger_member_removed", "agent_archived":
+			return stored
+		}
 	}
 	if status != "failed" {
 		return ""
@@ -124,7 +127,7 @@ func PublicRunFailureMessage(status, kind, stored string) string {
 		runWorktreeNotGitRepo, runWorktreeNoCommits, runWorktreeUntrackedLimit,
 		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeBranchCheckedOut, runWorktreeDeliveryRefused,
 		runBudgetExceeded, runDoomLoopDetected, runDiffUploadFailed, runShipSecretDetected, runShipFailed, runShipLFSUploadFailed,
-		runAuthFailed, runRateLimited, runQuotaExceeded, runVerificationFailed, "trigger_member_removed":
+		runAuthFailed, runRateLimited, runQuotaExceeded, runVerificationFailed, "trigger_member_removed", "agent_access_revoked":
 		return stored
 	}
 	switch kind {

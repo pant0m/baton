@@ -136,30 +136,22 @@ func (s *RuntimeService) List(ctx context.Context, wsID uuid.UUID) ([]Runtime, e
 	return runtimes, nil
 }
 
-func (s *RuntimeService) OnlineByID(ctx context.Context, wsID uuid.UUID) (map[uuid.UUID]bool, error) {
-	runtimes, err := s.List(ctx, wsID)
-	if err != nil {
-		return nil, err
-	}
-	online := make(map[uuid.UUID]bool, len(runtimes))
-	for _, runtime := range runtimes {
-		online[runtime.ID] = runtime.Online
-	}
-	return online, nil
+func (s *RuntimeService) IsOnline(ctx context.Context, wsID uuid.UUID, id *uuid.UUID) (bool, error) {
+	return runtimeOnline(ctx, s.queries, wsID, id, s.now())
 }
 
-func (s *RuntimeService) IsOnline(ctx context.Context, wsID uuid.UUID, id *uuid.UUID) (bool, error) {
+func runtimeOnline(ctx context.Context, q *db.Queries, wsID uuid.UUID, id *uuid.UUID, now time.Time) (bool, error) {
 	if id == nil {
 		return false, nil
 	}
-	row, err := s.queries.GetRuntime(ctx, db.GetRuntimeParams{WorkspaceID: wsID, ID: *id})
+	row, err := q.GetRuntime(ctx, db.GetRuntimeParams{WorkspaceID: wsID, ID: *id})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("get runtime heartbeat: %w", err)
 	}
-	return IsRuntimeOnline(s.now(), row.LastHeartbeatAt), nil
+	return IsRuntimeOnline(now, row.LastHeartbeatAt), nil
 }
 
 func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UUID, in RegisterRuntimesInput) (RegisterRuntimesResult, error) {

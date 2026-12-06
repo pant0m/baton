@@ -25,11 +25,12 @@ test.each([true, false])("listMembers parses members and truncation (%s)", async
 test("departure preview scopes the member and workspace and rejects invalid counts", async () => {
   const counts = { autopilots: 1, workflows: 2, pending_reviews: 3, squads: 4, private_agents: 5, runtimes: 6, workspace_agents: 7 };
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json(counts))
-    .mockResolvedValueOnce(Response.json({ ...counts, pending_reviews: -1 }));
+    .mockResolvedValueOnce(Response.json({ ...counts, cancelled_runs: -1 }));
   const api = createApiClient({ baseUrl: "https://baton.test", fetch });
   const options = departureImpactQueryOptions(api, "ws1", "a/b");
   await expect(new QueryClient().fetchQuery(options)).resolves.toEqual({
     autopilots: 1, workflows: 2, pendingReviews: 3, squads: 4, privateAgents: 5, runtimes: 6, workspaceAgents: 7,
+    cancelledRuns: 0, privateViews: 0, sharedViews: 0, privateQuickActions: 0,
   });
   expect(options.queryKey).not.toEqual(departureImpactQueryOptions(api, "ws2", "a/b").queryKey);
   expect(fetch.mock.calls[0]?.[0]).toBe("https://baton.test/api/members/a%2Fb/departure-impact");

@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 const (
@@ -98,8 +99,12 @@ func replaceAgentShares(ctx context.Context, q *db.Queries, row db.Agent, reques
 	return nil
 }
 
-func agentDetailResponse(ctx context.Context, q *db.Queries, row db.Agent) (AgentResponse, error) {
-	view, err := agentResponse(row)
+func (s *AgentService) agentDetailResponse(ctx context.Context, q *db.Queries, row db.Agent) (AgentResponse, error) {
+	online, err := runtimeOnline(ctx, q, row.WorkspaceID, pgconv.PtrUUID(row.RuntimeID), s.now())
+	if err != nil {
+		return AgentResponse{}, err
+	}
+	view, err := agentResponse(row, online)
 	if err != nil || row.Visibility != AgentVisibilityMembers {
 		return view, err
 	}

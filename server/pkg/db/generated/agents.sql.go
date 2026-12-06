@@ -515,10 +515,11 @@ func (q *Queries) ListAgentViewers(ctx context.Context, arg ListAgentViewersPara
 }
 
 const listAgents = `-- name: ListAgents :many
-SELECT id, workspace_id, runtime_id, name, description, instructions, model, thinking_level, env_vars, custom_args, max_concurrency, archived_at, created_by, created_at, updated_at, max_run_tokens, max_run_cost_usd, doom_loop_protection, is_chief_of_staff, avatar, fallback_routes, visibility, conversation_starters, tool_details_visibility FROM agents
-WHERE workspace_id = $1 AND (archived_at IS NULL OR $2::boolean)
-    AND agent_visible_to(workspace_id, id, visibility, created_by, $3::uuid)
-ORDER BY lower(name), id
+SELECT a.id, a.workspace_id, a.runtime_id, a.name, a.description, a.instructions, a.model, a.thinking_level, a.env_vars, a.custom_args, a.max_concurrency, a.archived_at, a.created_by, a.created_at, a.updated_at, a.max_run_tokens, a.max_run_cost_usd, a.doom_loop_protection, a.is_chief_of_staff, a.avatar, a.fallback_routes, a.visibility, a.conversation_starters, a.tool_details_visibility, rt.last_heartbeat_at
+FROM agents a LEFT JOIN runtimes rt ON rt.workspace_id = a.workspace_id AND rt.id = a.runtime_id
+WHERE a.workspace_id = $1 AND (a.archived_at IS NULL OR $2::boolean)
+    AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, $3::uuid)
+ORDER BY lower(a.name), a.id
 `
 
 type ListAgentsParams struct {
@@ -527,40 +528,46 @@ type ListAgentsParams struct {
 	ViewerID        uuid.UUID `json:"viewer_id"`
 }
 
-func (q *Queries) ListAgents(ctx context.Context, arg ListAgentsParams) ([]Agent, error) {
+type ListAgentsRow struct {
+	Agent           Agent              `json:"agent"`
+	LastHeartbeatAt pgtype.Timestamptz `json:"last_heartbeat_at"`
+}
+
+func (q *Queries) ListAgents(ctx context.Context, arg ListAgentsParams) ([]ListAgentsRow, error) {
 	rows, err := q.db.Query(ctx, listAgents, arg.WorkspaceID, arg.IncludeArchived, arg.ViewerID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Agent{}
+	items := []ListAgentsRow{}
 	for rows.Next() {
-		var i Agent
+		var i ListAgentsRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.RuntimeID,
-			&i.Name,
-			&i.Description,
-			&i.Instructions,
-			&i.Model,
-			&i.ThinkingLevel,
-			&i.EnvVars,
-			&i.CustomArgs,
-			&i.MaxConcurrency,
-			&i.ArchivedAt,
-			&i.CreatedBy,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.MaxRunTokens,
-			&i.MaxRunCostUsd,
-			&i.DoomLoopProtection,
-			&i.IsChiefOfStaff,
-			&i.Avatar,
-			&i.FallbackRoutes,
-			&i.Visibility,
-			&i.ConversationStarters,
-			&i.ToolDetailsVisibility,
+			&i.Agent.ID,
+			&i.Agent.WorkspaceID,
+			&i.Agent.RuntimeID,
+			&i.Agent.Name,
+			&i.Agent.Description,
+			&i.Agent.Instructions,
+			&i.Agent.Model,
+			&i.Agent.ThinkingLevel,
+			&i.Agent.EnvVars,
+			&i.Agent.CustomArgs,
+			&i.Agent.MaxConcurrency,
+			&i.Agent.ArchivedAt,
+			&i.Agent.CreatedBy,
+			&i.Agent.CreatedAt,
+			&i.Agent.UpdatedAt,
+			&i.Agent.MaxRunTokens,
+			&i.Agent.MaxRunCostUsd,
+			&i.Agent.DoomLoopProtection,
+			&i.Agent.IsChiefOfStaff,
+			&i.Agent.Avatar,
+			&i.Agent.FallbackRoutes,
+			&i.Agent.Visibility,
+			&i.Agent.ConversationStarters,
+			&i.Agent.ToolDetailsVisibility,
+			&i.LastHeartbeatAt,
 		); err != nil {
 			return nil, err
 		}

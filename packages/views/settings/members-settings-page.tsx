@@ -71,6 +71,9 @@ export function MembersSettingsPage() {
   const [revoking, setRevoking] = useState<WorkspaceInvite>();
   const [roleError, setRoleError] = useState<string>();
   const [createdUrls, setCreatedUrls] = useState<Readonly<Record<string, string>>>({});
+  function rememberInvite(created: CreateWorkspaceInviteResponse) {
+    setCreatedUrls(prev => ({ ...prev, [created.invite.id]: created.inviteUrl }));
+  }
 
   const members = membersQuery.data?.members ?? [];
   const ownerCount = members.filter(member => member.role === "owner").length;
@@ -215,7 +218,7 @@ export function MembersSettingsPage() {
 
       {canManage && (
         <SettingsCard title={t("membersPendingInvitesTitle")} description={t("membersPendingInvitesIntro")}>
-          <PendingInvitesTable invites={invitesQuery.data?.invites ?? []} createdUrls={createdUrls}
+          <PendingInvitesTable invites={invitesQuery.data?.invites ?? []} createdUrls={createdUrls} onCreated={rememberInvite}
             onRevoke={invite => { revokeInvite.reset(); setRevoking(invite); }} />
         </SettingsCard>
       )}
@@ -223,9 +226,7 @@ export function MembersSettingsPage() {
       {inviteOpen && (
         <InviteMemberDialog
           workspaceId={workspace.id}
-          onCreated={created => {
-            setCreatedUrls(prev => ({ ...prev, [created.invite.id]: created.inviteUrl }));
-          }}
+          onCreated={rememberInvite}
           onClose={() => setInviteOpen(false)}
         />
       )}
@@ -313,6 +314,7 @@ function InviteMemberDialog({ workspaceId, onCreated, onClose }: {
             <code className="rounded-control border border-divider bg-canvas p-3 text-caption wrap-anywhere select-all">
               {created.inviteUrl}
             </code>
+            <p className="text-caption text-muted">{t("inviteLinkShownOnce")}</p>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
             <CopyButton

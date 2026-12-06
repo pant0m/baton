@@ -350,3 +350,12 @@ test("AgentSchema exposes optional built-in instructions", () => {
   expect(AgentSchema.parse({ ...baseAgent, builtin_instructions: "x" }).builtinInstructions).toBe("x");
   expect(AgentSchema.parse(baseAgent).builtinInstructions).toBeUndefined();
 });
+
+test("agent heartbeats preserve bindings and tolerate older or unknown statuses", () => {
+  for (const status of ["online", "offline", "unbound"]) {
+    expect(AgentSchema.parse({ ...baseAgent, runtime_status: status })).toMatchObject({ runtimeId: "rt-1", runtimeStatus: status });
+  }
+  expect(AgentSchema.parse(baseAgent).runtimeStatus).toBeUndefined();
+  expect(AgentSchema.parse({ ...baseAgent, runtime_status: null }).runtimeStatus).toBeUndefined();
+  expect(AgentSchema.parse({ ...baseAgent, runtime_status: "future" }).runtimeStatus).toBe("unknown");
+});

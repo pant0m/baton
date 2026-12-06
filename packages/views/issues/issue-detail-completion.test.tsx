@@ -22,6 +22,7 @@ function mountCompletionDetail(options: {
   cachedMe?: Me;
   record?: Record<string, unknown>;
   runs?: Record<string, unknown>[];
+  rootRunFields?: Record<string, unknown>;
   descendantRuns?: Record<string, unknown>[];
   usage?: Record<string, unknown>;
   descendantUsage?: Record<string, unknown>;
@@ -74,6 +75,7 @@ function mountCompletionDetail(options: {
     cost_usd: 0.12,
     created_at: date,
     updated_at: "2026-12-01T10:01:00Z",
+    ...options.rootRunFields,
   };
   const childRun = {
     ...rootRun,
@@ -301,4 +303,17 @@ test("run logs include sub-issues toggle fetches descendant runs and lazily open
   expect(within(dialog).getByRole("group", { name: t("issueRunsChartTitle") })).toBeTruthy();
   expect(await within(dialog).findByRole("link", { name: "ACM-21" })).toBeTruthy();
   unmount();
+});
+
+test("a run cancelled before start explains the cancellation in both issue histories", async () => {
+  mountCompletionDetail({ rootRunFields: { status: "cancelled", failure_kind: "cancelled", failure_message: "runtime_owner_removed",
+    claimed_at: null, started_at: null, cost_usd: null } });
+  const logs = within(await screen.findByRole("region", { name: t("runLogs") }));
+  expect(await logs.findByText(t("runRuntimeOwnerRemoved"))).toBeTruthy();
+  expect(logs.queryByText(t("runUnknown"))).toBeNull();
+  fireEvent.click(logs.getByRole("button", { name: t("issueRunsDialogOpen") }));
+  const dialog = within(await screen.findByRole("dialog", { name: t("issueRunsDialogTitle", { identifier: "ACM-20" }) }));
+  const row = (await dialog.findByText(t("runRuntimeOwnerRemoved"))).closest("li");
+  expect(row?.textContent).not.toContain(t("runUnknown"));
+  expect(row?.textContent).not.toContain("cancelled");
 });

@@ -1,4 +1,5 @@
 import {
+  AgentSchema, AgentWorkloadSchema, RuntimeSchema,
   applyRealtimeEvents,
   chatDraftStorageKey,
   createApiClient,
@@ -20,6 +21,7 @@ import { WorkspaceGuard } from "../platform/workspace-guard";
 import { formatRunDuration } from "../runs/run-display";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { activeAgent, archivedAgent, click, fill, me, setup, workspace } from "../test-support";
+import { describeChatExecutor } from "./chat-composer";
 import { ChatDetailPage } from "./chat-detail-page";
 import { ChatStreamTurn, reconstructChatStream } from "./chat-stream-turn";
 import { ChatsPage, ChatsWorkbench } from "./chats-page";
@@ -1975,4 +1977,42 @@ test.each(["periodic", "review_decided"])("schedules a chat %s rule from the wai
         : { condition: { type: kind, issue: "BAT-12" } }),
     }),
   }));
+});
+
+test("an open chat can send on an unshared bound runtime even without its owner's directory entry", async () => {
+  const { fetch } = mountSettings(<ChatDetailPage id="chat-1" />, path => {
+    if (path === "/api/chats/chat-1") return Response.json({ chat: wireChat(), messages: [], queued_runs: [], active_run: null });
+    if (path === "/api/agents") return Response.json({ agents: [{ ...boundAgent, runtime_status: "offline" }] });
+    if (path === "/api/agents/workload") return Response.json({ agents: [{ agent_id: boundAgent.id, online: true, queued: 0, running: 0 }] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [] });
+    return failure("unexpected", 500);
+  }, "member");
+  const composer = await screen.findByLabelText(t("chatComposerLabel"));
+  fireEvent.change(composer, { target: { value: "Review the change" } });
+  await waitFor(() => expect(screen.getByRole("button", { name: t("chatSend") })).toHaveProperty("disabled", false));
+  expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/api/agents/workload"))).toBe(true);
+  expect(screen.queryByText(runtimeMac.machine_name)).toBeNull();
+});
+
+test("hidden runtime heartbeat prefers workload, falls back to the binding, and respects directory errors", () => {
+  const agent = AgentSchema.parse({ ...boundAgent, runtime_status: "online" });
+  const heartbeat = AgentWorkloadSchema.parse({ agent_id: agent.id, online: false, queued: 0, running: 0 });
+  const workload = new Map([[agent.id, heartbeat]]);
+  expect(describeChatExecutor(agent, [], [], { workload, membersError: true }, "workspace")).toMatchObject({
+    canProceed: true, hasRuntime: true, runtimeOnline: false, machineName: null, ownerName: null,
+    badgeText: t("agentRuntimeNotShared"), disclosureText: t("chatWorkspaceNoticeUnshared"),
+  });
+  expect(describeChatExecutor(agent, [], []).runtimeOnline).toBe(true);
+  expect(describeChatExecutor(AgentSchema.parse(boundAgent), [], []).runtimeOnline).toBeNull();
+  expect(describeChatExecutor(agent, undefined, [], { runtimesError: true })).toMatchObject({
+    status: "error", canProceed: false,
+    badgeText: t("chatExecutorUnavailable"), disclosureText: t("chatPrivacyNoticeUnavailableRuntime"),
+  });
+  for (const state of [{ agentsPending: true }, { agentsError: true }, { runtimesPending: true }, { runtimesError: true }]) {
+    expect(describeChatExecutor(agent, [], [], state).canProceed).toBe(false);
+  }
+  const runtime = RuntimeSchema.parse(runtimeMac);
+  for (const state of [{ membersPending: true }, { membersError: true }]) {
+    expect(describeChatExecutor(agent, [runtime], [], { currentUser: { id: runtime.ownerUserId, name: "Owner" }, ...state }).canProceed).toBe(false);
+  }
 });

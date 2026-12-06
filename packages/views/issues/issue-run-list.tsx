@@ -6,7 +6,7 @@ import { formatRelativeTime, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
-import { formatRunCost, isActiveRun, RunDuration, RunStatusBadge, RunStopButton, runTriggerLabel } from "../runs/run-display";
+import { formatRunCost, isActiveRun, RunDuration, RunStatusBadge, RunStopButton, runFailureMessage, runTriggerLabel } from "../runs/run-display";
 import { LoadFeedback } from "../shared/load-feedback";
 import { stripMarkdownPreview } from "../shared/markdown-preview";
 import { RememberedIssueSection, SidebarSection } from "./issue-section";
@@ -113,10 +113,11 @@ export default function IssueRunList({
                   </span>
                   <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-caption text-muted">
                     {run.status === "claimed" ? <Badge tone="info">{t("issueRunStarting")}</Badge> : <RunStatusBadge status={run.status} />}
+                    {(run.status === "failed" || run.status === "cancelled") && run.failureMessage && <span>{runFailureMessage(run.failureMessage)}</span>}
                     {run.status === "completed" && run.finishedAt && <span>· {formatRelativeTime(run.finishedAt)}</span>}
                     <span className="ms-auto tabular-nums">
                       {active ? <RunDuration {...run} live startedAt={run.startedAt ?? run.claimedAt ?? run.createdAt} />
-                        : formatRunCost(run.costUsd ?? null)}
+                        : (run.startedAt || run.costUsd != null) && formatRunCost(run.costUsd ?? null)}
                     </span>
                   </span>
                 </NavigationLink>

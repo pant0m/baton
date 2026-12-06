@@ -122,6 +122,10 @@ function ChevronRightIcon({ expanded }: { expanded: boolean }) {
 
 const maxStackedClis = 4;
 
+function RuntimeHeartbeat({ value }: { value: string }) {
+  return Date.parse(value) <= 0 ? <span>{t("runtimeDisconnectedOnDeparture")}</span> : <RuntimeTimestamp value={value} />;
+}
+
 export function RuntimesPage() {
   useLanguage();
   const api = useApi();
@@ -371,7 +375,7 @@ export function RuntimesPage() {
                         <div className="grid justify-items-start gap-0.5">
                           <RuntimeStatus online={machine.online} />
                           <span className="text-caption text-muted tabular-nums">
-                            <RuntimeTimestamp value={machine.latestHeartbeatAt} />
+                            <RuntimeHeartbeat value={machine.latestHeartbeatAt} />
                           </span>
                         </div>
                       </TableCell>
@@ -428,7 +432,7 @@ export function RuntimesPage() {
                                   </span>
                                   <RuntimeStatus online={item.online} />
                                   <span className="text-muted tabular-nums">
-                                    {t("runtimeHeartbeat")}: <RuntimeTimestamp value={item.lastHeartbeatAt} />
+                                    {t("runtimeHeartbeat")}: <RuntimeHeartbeat value={item.lastHeartbeatAt} />
                                   </span>
                                   {canManage && !item.online && machine.runtimes.length > 1 && (
                                     <Button

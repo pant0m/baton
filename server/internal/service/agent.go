@@ -195,6 +195,7 @@ type AgentResponse struct {
 	ID                    uuid.UUID             `json:"id"`
 	WorkspaceID           uuid.UUID             `json:"workspace_id"`
 	RuntimeID           *uuid.UUID      `json:"runtime_id"`
+	RuntimeStatus       string          `json:"runtime_status,omitempty"`
 	Name                string          `json:"name"`
 	Description         string          `json:"description"`
 	Avatar              string          `json:"avatar"`
@@ -267,7 +268,7 @@ func (s *AgentService) SetMasterKey(secret []byte) {
 	}
 }
 
-func agentResponse(row db.Agent) (AgentResponse, error) {
+func agentResponse(row db.Agent, online bool) (AgentResponse, error) {
 	out := AgentResponse{
 		ID: row.ID, WorkspaceID: row.WorkspaceID, RuntimeID: pgconv.PtrUUID(row.RuntimeID), Name: row.Name,
 		Description: row.Description, Avatar: row.Avatar, Instructions: row.Instructions, Model: row.Model, ThinkingLevel: row.ThinkingLevel,
@@ -278,6 +279,14 @@ func agentResponse(row db.Agent) (AgentResponse, error) {
 		FallbackRoutes:       decodeFallbackRoutes(row.FallbackRoutes),
 		ConversationStarters: decodeConversationStarters(row.ConversationStarters),
 		CreatedBy:            row.CreatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+	}
+	switch {
+	case out.RuntimeID == nil:
+		out.RuntimeStatus = "unbound"
+	case online:
+		out.RuntimeStatus = "online"
+	default:
+		out.RuntimeStatus = "offline"
 	}
 	if row.IsChiefOfStaff {
 		out.BuiltinInstructions = ChiefBuiltinInstructions(row.Name)
@@ -321,8 +330,9 @@ func (s *AgentService) List(ctx context.Context, wsID uuid.UUID, includeArchived
 		return nil, fmt.Errorf("list agents: %w", err)
 	}
 	agents := make([]AgentResponse, 0, len(rows))
+	now := s.now()
 	for _, row := range rows {
-		view, err := agentResponse(row)
+		view, err := agentResponse(row.Agent, row.LastHeartbeatAt.Valid && IsRuntimeOnline(now, row.LastHeartbeatAt.Time))
 		if err != nil {
 			return nil, err
 		}
@@ -343,7 +353,7 @@ func (s *AgentService) Get(ctx context.Context, wsID, id uuid.UUID) (AgentRespon
 		if err := requireAgentAccess(ctx, q, row, agentRequester(ctx, actor), ErrAgentNotFound); err != nil {
 			return err
 		}
-		view, err = agentDetailResponse(ctx, q, row)
+		view, err = s.agentDetailResponse(ctx, q, row)
 		return err
 	})
 	return view, err
@@ -411,7 +421,7 @@ func (s *AgentService) ensureChiefOfStaff(ctx context.Context, wsID, actorID uui
 					changed = true
 				}
 			}
-			view, err = agentResponse(row)
+			view, err = s.agentDetailResponse(ctx, q, row)
 			return err
 		})
 		if errors.Is(err, ErrAgentNameConflict) {
@@ -879,7 +889,7 @@ func (s *AgentService) write(ctx context.Context, wsID uuid.UUID, change func(pg
 				return fmt.Errorf("read named agent audience: %w", err)
 			}
 		}
-		view, err = agentDetailResponse(ctx, q, row)
+		view, err = s.agentDetailResponse(ctx, q, row)
 		return err
 	})
 	if err != nil {

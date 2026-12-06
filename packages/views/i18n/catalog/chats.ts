@@ -48,6 +48,8 @@ export const chatMessages = {
   chatWorkspaceNotice: "团队共享话题：工作区所有成员均可查看与参与讨论，执行时将发送至该智能体绑定的运行端：{machine}（{owner}）",
   chatWorkspaceNoticeNoRuntime: "团队共享话题：工作区所有成员均可查看与参与讨论。该智能体尚未绑定运行端，绑定后才会执行回复。",
   chatPrivacyNoticeUnavailableRuntime: "对话内容仅对你可见。该智能体绑定的运行端信息暂不可用。",
+  chatPrivacyNoticeUnshared: "仅你可以查看此对话。消息将发送到该智能体绑定的工作区运行端，该机器未与你共享。",
+  chatWorkspaceNoticeUnshared: "工作区成员均可查看并参与此对话。消息将发送到该智能体绑定的工作区运行端，该机器未与你共享。",
   chatPrivacyNoticeLoading: "对话内容仅对你可见，正在确认该智能体绑定的运行端及所有者…",
   chatPrivacyNoticeLoadFailed: "对话内容仅对你可见，但暂时无法确认该智能体绑定的运行端及所有者。",
   chatExecutorBadge: "在 {machine}（{owner}）上执行",

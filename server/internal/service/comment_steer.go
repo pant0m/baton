@@ -38,7 +38,8 @@ func resolveSteeringAgent(ctx context.Context, q *db.Queries, wsID uuid.UUID, ac
 	}
 	prefix := strings.ToLower(ref)
 	var matches []db.Agent
-	for _, agent := range agents {
+	for _, row := range agents {
+		agent := row.Agent
 		name := strings.ToLower(agent.Name)
 		if name == prefix {
 			return agent, nil

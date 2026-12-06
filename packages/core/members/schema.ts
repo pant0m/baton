@@ -32,8 +32,13 @@ export const DepartureImpactSchema = z.object({
   private_agents: impactCount,
   runtimes: impactCount,
   workspace_agents: impactCount,
-}).transform(({ pending_reviews, private_agents, workspace_agents, ...counts }) => ({
+  cancelled_runs: impactCount.default(0),
+  private_views: impactCount.default(0),
+  shared_views: impactCount.default(0),
+  private_quick_actions: impactCount.default(0),
+}).transform(({ pending_reviews, private_agents, workspace_agents, cancelled_runs, private_views, shared_views, private_quick_actions, ...counts }) => ({
   ...counts, pendingReviews: pending_reviews, privateAgents: private_agents, workspaceAgents: workspace_agents,
+  cancelledRuns: cancelled_runs, privateViews: private_views, sharedViews: shared_views, privateQuickActions: private_quick_actions,
 }));
 export type DepartureImpact = z.infer<typeof DepartureImpactSchema>;
 

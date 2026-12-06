@@ -49,6 +49,8 @@ export const chatMessagesEn = {
   chatWorkspaceNotice: "Everyone in the workspace can view and join this chat. Messages are sent to the agent's runtime: {machine} ({owner}).",
   chatWorkspaceNoticeNoRuntime: "Everyone in the workspace can view and join this chat. Connect the agent to a runtime before it can reply.",
   chatPrivacyNoticeUnavailableRuntime: "This chat is private to you. Runtime details are currently unavailable.",
+  chatPrivacyNoticeUnshared: "Only you can view this chat. Messages run on the agent’s bound workspace runtime, which isn’t shared with you.",
+  chatWorkspaceNoticeUnshared: "Everyone in the workspace can view and join this chat. Messages run on the agent’s bound workspace runtime, which isn’t shared with you.",
   chatPrivacyNoticeLoading: "This chat is private to you. Looking up the runtime and its owner…",
   chatPrivacyNoticeLoadFailed: "This chat is private to you. We couldn't look up the runtime or its owner.",
   chatExecutorBadge: "Runs on {machine} ({owner})",

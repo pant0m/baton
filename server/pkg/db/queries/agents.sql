@@ -1,8 +1,9 @@
 -- name: ListAgents :many
-SELECT * FROM agents
-WHERE workspace_id = $1 AND (archived_at IS NULL OR sqlc.arg(include_archived)::boolean)
-    AND agent_visible_to(workspace_id, id, visibility, created_by, sqlc.arg(viewer_id)::uuid)
-ORDER BY lower(name), id;
+SELECT sqlc.embed(a), rt.last_heartbeat_at
+FROM agents a LEFT JOIN runtimes rt ON rt.workspace_id = a.workspace_id AND rt.id = a.runtime_id
+WHERE a.workspace_id = @workspace_id AND (a.archived_at IS NULL OR @include_archived::boolean)
+    AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, @viewer_id::uuid)
+ORDER BY lower(a.name), a.id;
 
 -- name: ListGuestProjectAgents :many
 WITH granted AS MATERIALIZED (

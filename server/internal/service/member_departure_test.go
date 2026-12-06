@@ -27,6 +27,7 @@ func TestMemberDepartureSettlesWorkspaceResources(t *testing.T) {
 	machine := testutil.InsertRuntime(t, f.pool, f.ws, user, statusClock())
 	private := testutil.InsertAgent(t, f.pool, f.ws, user, machine, "Personal", false)
 	unbound := testutil.InsertAgent(t, f.pool, f.ws, f.owner, machine, "Team", false)
+	archived := testutil.InsertAgent(t, f.pool, f.ws, f.owner, machine, "Archived team agent", false)
 	chat := testutil.InsertChat(t, f.pool, f.ws, user, private)
 	privateRun := testutil.InsertRun(t, f.pool, testutil.SeedRun{WorkspaceID: f.ws, ChatID: chat, AgentID: private, RuntimeID: machine, Status: "running", CreatedAt: statusClock()})
 	seedSquadInput(t, f, privateRun, "steer_comment")
@@ -41,6 +42,7 @@ func TestMemberDepartureSettlesWorkspaceResources(t *testing.T) {
 			t.Fatalf("%s: %v", sql, err)
 		}
 	}
+	exec("UPDATE agents SET archived_at=now() WHERE workspace_id=$1 AND id=$2", f.ws, archived)
 	exec("UPDATE agents SET visibility='private' WHERE workspace_id=$1 AND id=$2", f.ws, private)
 	exec(`UPDATE agents SET fallback_routes=jsonb_build_array(jsonb_build_object('runtime_id',$3::uuid),jsonb_build_object('runtime_id',$4::uuid))
 		WHERE workspace_id=$1 AND id=$2`, f.ws, unbound, machine, f.claim.RuntimeID)
@@ -71,8 +73,13 @@ func TestMemberDepartureSettlesWorkspaceResources(t *testing.T) {
 	ws.Runs = f.runs
 	impact, err := ws.DepartureImpact(ctx, f.ws, user, service.Viewer{UserID: user, Role: "member"})
 	if err != nil || impact.Autopilots != 1 || impact.Workflows != 1 || impact.PendingReviews != 1 || impact.Squads != 1 ||
-		impact.PrivateAgents != 1 || impact.Runtimes != 1 || impact.WorkspaceAgents != 2 {
+		impact.PrivateAgents != 1 || impact.Runtimes != 1 || impact.WorkspaceAgents != 2 ||
+		impact.CancelledRuns != 3 || impact.PrivateViews != 1 || impact.SharedViews != 1 || impact.PrivateQuickActions != 1 {
 		t.Fatalf("departure impact = %+v, %v", impact, err)
+	}
+	ownerImpact, err := ws.DepartureImpact(ctx, f.ws, user, service.Viewer{UserID: f.owner, Role: service.RoleOwner})
+	if err != nil || ownerImpact.CancelledRuns != 2 {
+		t.Fatalf("owner's visible cancellations = %d, %v", ownerImpact.CancelledRuns, err)
 	}
 	var events []string
 	ws.SetPublisher(testEventPublisher(func(e service.Event) { events = append(events, e.Type) }))
@@ -165,6 +172,14 @@ func TestMemberDepartureDetachesNamedAgentForRemainingViewers(t *testing.T) {
 		testutil.AddWorkspaceMember(t, f.pool, f.ws, id, service.RoleMember)
 	}
 	machine := testutil.InsertRuntime(t, f.pool, f.ws, departing, statusClock())
+	private := testutil.InsertAgent(t, f.pool, f.ws, f.owner, machine, "Personal reviewer", false)
+	if _, err := f.pool.Exec(ctx, `UPDATE agents SET visibility='private',
+		fallback_routes=jsonb_build_array(jsonb_build_object('runtime_id',$3::uuid),jsonb_build_object('runtime_id',$4::uuid))
+		WHERE workspace_id=$1 AND id=$2`, f.ws, private, machine, f.claim.RuntimeID); err != nil {
+		t.Fatal(err)
+	}
+	issue := f.createRunIssue(t, "todo")
+	queued := testutil.InsertRun(t, f.pool, testutil.SeedRun{WorkspaceID: f.ws, IssueID: issue.ID, AgentID: private, Status: "queued", CreatedAt: statusClock()})
 	agent := testutil.InsertAgent(t, f.pool, f.ws, departing, machine, "Named reviewer", false)
 	if _, err := f.pool.Exec(ctx, "UPDATE agents SET visibility='members' WHERE workspace_id=$1 AND id=$2", f.ws, agent); err != nil {
 		t.Fatal(err)
@@ -175,11 +190,19 @@ func TestMemberDepartureDetachesNamedAgentForRemainingViewers(t *testing.T) {
 	ws := service.NewWorkspaceService(f.pool, f.q, statusClock)
 	ws.Runs = f.runs
 	impact, err := ws.DepartureImpact(ctx, f.ws, departing, service.Viewer{UserID: f.owner, Role: service.RoleOwner})
-	if err != nil || impact.WorkspaceAgents != 1 || impact.PrivateAgents != 0 {
+	if err != nil || impact.WorkspaceAgents != 2 || impact.PrivateAgents != 0 {
 		t.Errorf("departure impact = %+v, %v", impact, err)
 	}
 	var notified []uuid.UUID
+	var privateViewers []uuid.UUID
 	ws.SetPublisher(testEventPublisher(func(e service.Event) {
+		if e.Type == service.EventAgentChanged && e.Value == private {
+			if e.UserID == nil {
+				t.Error("private agent update reached the whole workspace")
+			} else {
+				privateViewers = append(privateViewers, *e.UserID)
+			}
+		}
 		if e.Type == service.EventAgentChanged && e.Value == agent {
 			if e.UserID == nil {
 				t.Error("named agent update reached the whole workspace")
@@ -194,6 +217,18 @@ func TestMemberDepartureDetachesNamedAgentForRemainingViewers(t *testing.T) {
 	view, err := f.agents.Get(service.WithMemberActor(t.Context(), listed), f.ws, agent)
 	if err != nil || view.RuntimeID != nil || view.ArchivedAt != nil {
 		t.Errorf("listed member's agent after departure = %+v, %v", view, err)
+	}
+	personal, err := f.agents.Get(ctx, f.ws, private)
+	if err != nil || personal.RuntimeID != nil || personal.ArchivedAt != nil ||
+		len(personal.FallbackRoutes) != 1 || personal.FallbackRoutes[0].RuntimeID != f.claim.RuntimeID {
+		t.Errorf("remaining owner's private agent = %+v, %v", personal, err)
+	}
+	if !slices.Equal(privateViewers, []uuid.UUID{f.owner}) {
+		t.Errorf("private agent viewers = %v", privateViewers)
+	}
+	var reason string
+	if err := f.pool.QueryRow(ctx, "SELECT failure_message FROM runs WHERE workspace_id=$1 AND id=$2 AND status='cancelled'", f.ws, queued).Scan(&reason); err != nil || reason != "runtime_owner_removed" {
+		t.Errorf("queued private agent run = %q, %v", reason, err)
 	}
 	if len(notified) != 2 || !slices.Contains(notified, f.owner) || !slices.Contains(notified, listed) {
 		t.Errorf("named agent viewers notified = %v, want owner and listed member", notified)

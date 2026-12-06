@@ -163,6 +163,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
   const agents = useWorkspaceAgents();
   const runtimes = useRuntimes();
   const run = detail.data;
+  const failureKind = run ? runFailureKind(run.failureKind) : "";
   const runtime = findById(runtimes.data?.runtimes, run?.runtimeId);
   const agent = findById(agents.data?.agents, run?.agentId);
   const timestamps = run ? [
@@ -314,8 +315,8 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
               </div>
             </details>
           </div>
-          {(run.failureKind || run.failureMessage) && <Callout tone="warning" role="alert">
-            {run.failureKind && <p className="font-medium wrap-anywhere">{runFailureKind(run.failureKind)}</p>}
+          {(failureKind || run.failureMessage) && <Callout tone="warning" role="alert">
+            {failureKind && <p className="font-medium wrap-anywhere">{failureKind}</p>}
             {run.failureMessage && <p className="whitespace-pre-wrap wrap-anywhere">{runFailureMessage(run.failureMessage)}</p>}
           </Callout>}
         </>}
