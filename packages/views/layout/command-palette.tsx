@@ -243,8 +243,11 @@ function useDebounced(value: string, delay: number): string {
 function searchItemHref(slug: string, item: SearchResultItem): string {
   switch (item.kind) {
     case "issue":
-    case "comment":
       return paths.issue(slug, item.issueIdentifier || item.id);
+    case "comment":
+      return item.issueIdentifier
+        ? `${paths.issue(slug, item.issueIdentifier)}#comment-${encodeURIComponent(item.id)}`
+        : paths.issue(slug, item.id);
     case "doc":
       return paths.doc(slug, item.docId ?? item.id);
     case "chat":
@@ -420,6 +423,10 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
   const go = (href: string) => () => {
     onClose();
     push(href);
+    if (href.includes("#") && typeof window !== "undefined") {
+      // SPA pushes don't emit hashchange, and the web router may commit the URL after this handler.
+      window.dispatchEvent(new HashChangeEvent("hashchange", { newURL: new URL(href, window.location.href).href }));
+    }
   };
 
   const enterSubpage = (next: CommandPaletteSubpage) => () => {

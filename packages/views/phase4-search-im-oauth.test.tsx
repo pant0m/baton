@@ -142,7 +142,7 @@ test("CommandPalette renders category pills, highlights code-point matchRanges w
 
   // Click Comment, Chat, and Project rows to verify direct navigation targets.
   fireEvent.click(screen.getByText("Comment on ACM-11"));
-  expect(navigation.push).toHaveBeenLastCalledWith("/acme-inc/issues/ACM-11");
+  expect(navigation.push).toHaveBeenLastCalledWith("/acme-inc/issues/ACM-11#comment-cmt-11");
 
   fireEvent.click(screen.getByText("Security Review"));
   expect(navigation.push).toHaveBeenLastCalledWith("/acme-inc/chats/chat-3");

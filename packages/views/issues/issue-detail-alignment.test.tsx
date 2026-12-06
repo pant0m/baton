@@ -1,7 +1,7 @@
 import { createApiClient, createMemoryStorage, ProjectListItemSchema } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { t } from "../i18n";
 import { KeyboardShortcutsDialog } from "../layout/keyboard-shortcuts-dialog";
 import { WorkspaceGuard } from "../platform/workspace-guard";
@@ -509,6 +509,31 @@ test("comments persist drafts across remount, expose overflow actions and deep-l
   const restored = await screen.findByRole("textbox", { name: t("issueCommentBody") });
   expect((restored as HTMLTextAreaElement).value).toBe("Unsent comment draft");
   secondMount.unmount();
+});
+
+test("history navigation and a repeated comment jump reveal the matching reply in a resolved thread", async () => {
+  const original = window.location.href;
+  onTestFinished(() => window.history.replaceState(null, "", original));
+  window.history.replaceState(null, "", "/acme/issues/ACM-20");
+  const root = {
+    id: "root", issue_id: "id-20", author: { type: "member", id: aliceId }, body: "Resolved root", deleted: false,
+    revision: 1, is_note: false, mentions: [], root_id: null, reply_to_id: null,
+    resolved_at: date, resolved_by: aliceId, created_at: date, updated_at: date,
+  };
+  const reply = { ...root, id: "reply", body: "Matched reply", root_id: root.id, reply_to_id: root.id, resolved_at: null, resolved_by: null };
+  mountDetail({ respond: ({ path }) => path.endsWith("/comments") ? Response.json({ comments: [root, reply] }) : undefined });
+  await screen.findByRole("button", { name: t("commentResolvedExpand") });
+  expect(screen.queryByText(reply.body)).toBeNull();
+
+  window.history.pushState(null, "", "#comment-reply");
+  fireEvent(window, new PopStateEvent("popstate"));
+  const article = () => screen.findByText(reply.body).then(body => body.closest("article"));
+  expect((await article())?.dataset.highlighted).toBe("true");
+
+  fireEvent.click(screen.getByRole("button", { name: t("commentResolvedCollapse") }));
+  expect(screen.queryByText(reply.body)).toBeNull();
+  fireEvent(window, new HashChangeEvent("hashchange", { newURL: window.location.href }));
+  expect((await article())?.dataset.highlighted).toBe("true");
 });
 
 test("issue detail supports keyboard shortcuts S, Shift+P, Shift+D, R, and Cmd+/ and documents them in KeyboardShortcutsDialog", async () => {

@@ -1,6 +1,6 @@
 import { paths } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { t } from "../i18n";
 import { issue, mountIssues, project } from "../issues/issue-test-support";
 import { activeAgent, archivedAgent, click, fill, workspace } from "../test-support";
@@ -154,6 +154,31 @@ test("issue search is debounced, queries the server, and opens the chosen issue"
   expect(result.getAttribute("aria-selected")).toBe("true");
   fireEvent.keyDown(input, { key: "Enter" });
   expect(navigation.push).toHaveBeenCalledExactlyOnceWith(paths.issue(workspace.slug, "ACM-1"));
+});
+
+test.each(["ACM-1", "ACM-2"])("comment search from %s opens the matched comment on ACM-2", async identifier => {
+  const original = window.location.href;
+  const pathname = paths.issue(workspace.slug, identifier);
+  window.history.replaceState(null, "", pathname);
+  const onHash = vi.fn();
+  window.addEventListener("hashchange", onHash);
+  onTestFinished(() => {
+    window.removeEventListener("hashchange", onHash);
+    window.history.replaceState(null, "", original);
+  });
+  const push = vi.fn((href: string) => queueMicrotask(() => window.history.pushState(null, "", href)));
+  mountShell({
+    navigation: { pathname, push },
+    respond: url => url.pathname === "/api/search" ? Response.json({ results: [
+      { kind: "comment", id: "reply/2", issue_identifier: "ACM-2", title: "Design discussion" },
+    ] }) : undefined,
+  });
+  const dialog = await openWithShortcut();
+  search("discussion");
+  fireEvent.click(await within(dialog).findByRole("option", { name: /Design discussion/u }));
+  expect(push).toHaveBeenCalledExactlyOnceWith(`${paths.issue(workspace.slug, "ACM-2")}#comment-reply%2F2`);
+  await waitFor(() => expect(window.location.hash).toBe("#comment-reply%2F2"));
+  if (identifier === "ACM-2") expect(onHash).toHaveBeenCalled();
 });
 
 test("workspace entities match by name and skip archived agents", async () => {
