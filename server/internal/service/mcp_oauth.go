@@ -47,6 +47,7 @@ type MCPOAuthCallbackResult struct {
 	MCPServerID   uuid.UUID `json:"mcp_server_id"`
 	WorkspaceSlug string    `json:"-"`
 	AccountScope  string    `json:"account_scope"`
+	ReturnTo      string    `json:"return_to"`
 }
 
 type mcpOAuthRuntimeOpts struct {
@@ -114,17 +115,18 @@ func validateMCPOAuthURL(field, raw string, allowLoopbackHTTP, allowPrivate bool
 	}
 }
 
-func (s *MCPService) StartOAuth(
-	ctx context.Context,
-	wsID, serverID, userID uuid.UUID,
-	redirectURI string,
-) (MCPOAuthStartResult, error) {
-	return s.startAppOAuth(ctx, wsID, serverID, userID, redirectURI, "team", false)
+// StartOAuth connects the team account. returnTo names the page the callback
+// sends the browser back to: "settings" or "apps".
+func (s *MCPService) StartOAuth(ctx context.Context, wsID, serverID, userID uuid.UUID, redirectURI, returnTo string) (MCPOAuthStartResult, error) {
+	if returnTo != "settings" && returnTo != "apps" {
+		return MCPOAuthStartResult{}, ErrValidation{Field: "return_to", Message: "return_to must be settings or apps"}
+	}
+	return s.startAppOAuth(ctx, wsID, serverID, userID, redirectURI, "team", returnTo, false)
 }
 func (s *MCPService) StartPersonalOAuth(ctx context.Context, wsID, serverID, userID uuid.UUID, redirectURI string, shared bool) (MCPOAuthStartResult, error) {
-	return s.startAppOAuth(ctx, wsID, serverID, userID, redirectURI, "personal", shared)
+	return s.startAppOAuth(ctx, wsID, serverID, userID, redirectURI, "personal", "apps", shared)
 }
-func (s *MCPService) startAppOAuth(ctx context.Context, wsID, serverID, userID uuid.UUID, redirectURI, scope string, shared bool) (MCPOAuthStartResult, error) {
+func (s *MCPService) startAppOAuth(ctx context.Context, wsID, serverID, userID uuid.UUID, redirectURI, scope, returnTo string, shared bool) (MCPOAuthStartResult, error) {
 	opts := s.oauthOpts()
 	now := s.clock()
 
@@ -182,7 +184,7 @@ func (s *MCPService) startAppOAuth(ctx context.Context, wsID, serverID, userID u
 			return err
 		}
 		if _, err := q.InsertMCPOAuthState(ctx, db.InsertMCPOAuthStateParams{
-			State: state, AccountScope: scope, AllowSharedMachines: shared,
+			State: state, AccountScope: scope, AllowSharedMachines: shared, ReturnTo: returnTo,
 			WorkspaceID:  wsID,
 			McpServerID:  serverID,
 			UserID:       userID,
@@ -299,10 +301,7 @@ func (s *MCPService) CompleteOAuthCallback(
 			flowErr = ErrMCPOAuthStateInvalid
 			return nil
 		}
-		workspace, err := q.GetWorkspaceByID(ctx, ws)
-		if err != nil {
-			return err
-		}
+		result = MCPOAuthCallbackResult{Status: "error", MCPServerID: app, WorkspaceSlug: stateInfo.Slug, AccountScope: scope, ReturnTo: stateInfo.ReturnTo}
 		form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {redirectURI}, "code_verifier": {consumed.CodeVerifier}}
 		token, err := requestAppToken(ctx, q, row, s.oauthOpts(), form)
 		if err != nil {
@@ -317,7 +316,7 @@ func (s *MCPService) CompleteOAuthCallback(
 		if err != nil {
 			return err
 		}
-		result = MCPOAuthCallbackResult{Status: "connected", MCPServerID: app, WorkspaceSlug: workspace.Slug, AccountScope: scope}
+		result.Status = "connected"
 		return nil
 	})
 	if err != nil {
@@ -326,6 +325,59 @@ func (s *MCPService) CompleteOAuthCallback(
 	s.publishAppAccount(stateInfo.WorkspaceID, stateInfo.McpServerID, userID, stateInfo.AccountScope)
 	return result, flowErr
 }
+// CancelOAuth ends a flow the member declined at the provider, so the browser
+// can return to the page that started it.
+func (s *MCPService) CancelOAuth(ctx context.Context, userID uuid.UUID, state string) (MCPOAuthCallbackResult, error) {
+	state = strings.TrimSpace(state)
+	if state == "" {
+		return MCPOAuthCallbackResult{}, ErrMCPOAuthStateInvalid
+	}
+	info, err := s.q.GetMCPOAuthState(ctx, state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MCPOAuthCallbackResult{}, ErrMCPOAuthStateInvalid
+	}
+	if err != nil {
+		return MCPOAuthCallbackResult{}, fmt.Errorf("look up OAuth state: %w", err)
+	}
+	if userID != info.UserID {
+		return MCPOAuthCallbackResult{}, ErrMCPOAuthForbidden
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		row, err := q.LockMCPServerForWrite(ctx, db.LockMCPServerForWriteParams{WorkspaceID: info.WorkspaceID, ID: info.McpServerID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrMCPNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := q.ConsumeMCPOAuthState(ctx, db.ConsumeMCPOAuthStateParams{WorkspaceID: info.WorkspaceID, State: state}); errors.Is(err, pgx.ErrNoRows) {
+			return ErrMCPOAuthStateInvalid
+		} else if err != nil {
+			return err
+		}
+		if info.AccountScope != "team" || row.OauthStatus != "pending" {
+			return nil
+		}
+		// Starting a flow marks the team account pending; a declined flow keeps the stored token.
+		status := "none"
+		if row.OauthAccessTokenEnc != "" {
+			status = "connected"
+			if row.OauthExpiresAt.Valid && !s.clock().Before(row.OauthExpiresAt.Time) {
+				status = "expired"
+			}
+		}
+		_, err = q.UpdateMCPOAuthTokens(ctx, db.UpdateMCPOAuthTokensParams{WorkspaceID: row.WorkspaceID, ID: row.ID, OauthStatus: status,
+			OauthAccessTokenEnc: row.OauthAccessTokenEnc, OauthRefreshTokenEnc: row.OauthRefreshTokenEnc, OauthExpiresAt: row.OauthExpiresAt, UpdatedAt: s.clock()})
+		return err
+	})
+	if err != nil {
+		return MCPOAuthCallbackResult{}, err
+	}
+	s.publishAppAccount(info.WorkspaceID, info.McpServerID, userID, info.AccountScope)
+	return MCPOAuthCallbackResult{Status: "denied", MCPServerID: info.McpServerID, WorkspaceSlug: info.Slug, AccountScope: info.AccountScope, ReturnTo: info.ReturnTo}, nil
+}
+
 func (s *MCPService) publishAppAccount(ws, app, user uuid.UUID, scope string) {
 	var recipient *uuid.UUID
 	if scope == "personal" {
@@ -384,6 +436,7 @@ func saveAppTokens(ctx context.Context, q *db.Queries, row db.McpServer, opts mc
 
 func (s *MCPService) DisconnectOAuth(ctx context.Context, wsID, serverID uuid.UUID) (WorkspaceMCPServer, error) {
 	var view WorkspaceMCPServer
+	var agents []uuid.UUID
 	err := s.writeWorkspaceServer(ctx, wsID, serverID, func(q *db.Queries, row db.McpServer) error {
 		if err := q.DeleteAppOAuthStates(ctx, db.DeleteAppOAuthStatesParams{AccountScope: "team",
 			WorkspaceID: wsID,
@@ -416,8 +469,12 @@ func (s *MCPService) DisconnectOAuth(ctx context.Context, wsID, serverID uuid.UU
 			return err
 		}
 		view = workspaceMCPView(updated, cfg, count)
-		return nil
+		agents, err = grantedAgents(ctx, q, wsID, serverID, "team")
+		return err
 	})
+	if err == nil {
+		s.reportAccessChange(wsID, agents)
+	}
 	return view, err
 }
 
@@ -456,8 +513,11 @@ func refreshMCPOAuthTokenUnderLock(ctx context.Context, pool *pgxpool.Pool, q *d
 }
 
 // Lock the app before reading the current token. Providers can rotate refresh tokens on each exchange.
+// A failed exchange is recorded so the Apps page asks for reconnection; a later
+// successful refresh or reconnection clears it.
 func refreshAppToken(ctx context.Context, pool *pgxpool.Pool, base *db.Queries, ws, app uuid.UUID, scope string, user, owner uuid.UUID, opts mcpOAuthRuntimeOpts) (string, error) {
 	var fresh string
+	var failed bool
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		q := base.WithTx(tx)
 		if scope == "personal" {
@@ -511,7 +571,14 @@ func refreshAppToken(ctx context.Context, pool *pgxpool.Pool, base *db.Queries, 
 		}
 		resp, err := requestAppToken(ctx, q, row, opts, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {plain}})
 		if err != nil {
-			return ErrMCPOAuthExchangeFailed
+			failed = true
+			if scope == "personal" {
+				return q.MarkPersonalAppRefreshFailed(ctx, db.MarkPersonalAppRefreshFailedParams{WorkspaceID: ws, McpServerID: app, UserID: user})
+			}
+			_, err = q.UpdateMCPOAuthTokens(ctx, db.UpdateMCPOAuthTokensParams{WorkspaceID: ws, ID: app, OauthStatus: "expired",
+				OauthAccessTokenEnc: access, OauthRefreshTokenEnc: refresh, OauthExpiresAt: expires,
+				OauthLastError: "token refresh failed", UpdatedAt: opts.now()})
+			return err
 		}
 		if err := saveAppTokens(ctx, q, row, opts, resp, scope, user, shared, refresh); err != nil {
 			return err
@@ -519,5 +586,8 @@ func refreshAppToken(ctx context.Context, pool *pgxpool.Pool, base *db.Queries, 
 		fresh = resp.AccessToken
 		return nil
 	})
+	if err == nil && failed {
+		return "", ErrMCPOAuthExchangeFailed
+	}
 	return fresh, err
 }

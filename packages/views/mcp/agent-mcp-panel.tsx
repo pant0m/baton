@@ -84,15 +84,18 @@ function GrantScope({ value, policy, pending, onChange }: {
   if (!policy || policy === "unknown" || policy === value) return null;
   const choices: AccountScope[] = policy === "both" ? ["team", "personal"] : [policy];
   const current = choices.find(choice => choice === value) ?? "";
-  return <label className="grid gap-1 text-caption">{t("appGrantScope")}
-    <Select value={current} disabled={pending} onChange={e => {
-      const next = e.target.value;
-      if (next === "team" || next === "personal") onChange(next);
-    }}>
-      {!current && <option value="" disabled>{t("bindingSelect")}</option>}
-      {choices.map(choice => <option key={choice} value={choice}>{t(choice === "personal" ? "appScopePersonal" : "appScopeTeam")}</option>)}
-    </Select>
-  </label>;
+  return <div className="grid gap-1">
+    {!current && <p className="text-caption text-warning-ink">{t("appGrantInvalid")}</p>}
+    <label className="grid gap-1 text-caption">{t("appGrantScope")}
+      <Select value={current} disabled={pending} onChange={e => {
+        const next = e.target.value;
+        if (next === "team" || next === "personal") onChange(next);
+      }}>
+        {!current && <option value="" disabled>{t("bindingSelect")}</option>}
+        {choices.map(choice => <option key={choice} value={choice}>{t(choice === "personal" ? "appScopePersonal" : "appScopeTeam")}</option>)}
+      </Select>
+    </label>
+  </div>;
 }
 
 function PrivateMCPServers({ agentId, canManage }: { agentId: string; canManage: boolean }) {

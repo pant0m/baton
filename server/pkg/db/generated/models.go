@@ -827,6 +827,7 @@ type McpOauthState struct {
 	CreatedAt           time.Time `json:"created_at"`
 	AccountScope        string    `json:"account_scope"`
 	AllowSharedMachines bool      `json:"allow_shared_machines"`
+	ReturnTo            string    `json:"return_to"`
 }
 
 type McpPersonalConnection struct {
@@ -839,6 +840,7 @@ type McpPersonalConnection struct {
 	ExpiresAt           pgtype.Timestamptz `json:"expires_at"`
 	SecretKeyVersion    int32              `json:"secret_key_version"`
 	AllowSharedMachines bool               `json:"allow_shared_machines"`
+	RefreshFailed       bool               `json:"refresh_failed"`
 }
 
 type McpServer struct {

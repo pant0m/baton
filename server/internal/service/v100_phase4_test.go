@@ -813,7 +813,7 @@ func TestV100Phase4MCPOAuthPKCEAndRunHeaderInjection(t *testing.T) {
 
 	// Start PKCE OAuth flow.
 	redirectURI := "https://baton.example.com/api/mcp/oauth/callback"
-	startRes, err := mcpSvc.StartOAuth(t.Context(), f.ws, srvView.ID, f.owner, redirectURI)
+	startRes, err := mcpSvc.StartOAuth(t.Context(), f.ws, srvView.ID, f.owner, redirectURI, "settings")
 	if err != nil {
 		t.Fatalf("StartOAuth: %v", err)
 	}

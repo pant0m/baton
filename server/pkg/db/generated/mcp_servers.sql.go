@@ -14,7 +14,7 @@ import (
 )
 
 const consumeMCPOAuthState = `-- name: ConsumeMCPOAuthState :one
-DELETE FROM mcp_oauth_states WHERE state = $1 AND workspace_id = $2 RETURNING state, workspace_id, mcp_server_id, user_id, code_verifier, expires_at, created_at, account_scope, allow_shared_machines
+DELETE FROM mcp_oauth_states WHERE state = $1 AND workspace_id = $2 RETURNING state, workspace_id, mcp_server_id, user_id, code_verifier, expires_at, created_at, account_scope, allow_shared_machines, return_to
 `
 
 type ConsumeMCPOAuthStateParams struct {
@@ -35,6 +35,7 @@ func (q *Queries) ConsumeMCPOAuthState(ctx context.Context, arg ConsumeMCPOAuthS
 		&i.CreatedAt,
 		&i.AccountScope,
 		&i.AllowSharedMachines,
+		&i.ReturnTo,
 	)
 	return i, err
 }
@@ -317,11 +318,11 @@ func (q *Queries) DeletePrivateMCPServer(ctx context.Context, arg DeletePrivateM
 
 const insertMCPOAuthState = `-- name: InsertMCPOAuthState :one
 INSERT INTO mcp_oauth_states (
-    state, workspace_id, mcp_server_id, user_id, code_verifier, expires_at, created_at, account_scope, allow_shared_machines
+    state, workspace_id, mcp_server_id, user_id, code_verifier, expires_at, created_at, account_scope, allow_shared_machines, return_to
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
-RETURNING state, workspace_id, mcp_server_id, user_id, code_verifier, expires_at, created_at, account_scope, allow_shared_machines
+RETURNING state, workspace_id, mcp_server_id, user_id, code_verifier, expires_at, created_at, account_scope, allow_shared_machines, return_to
 `
 
 type InsertMCPOAuthStateParams struct {
@@ -334,6 +335,7 @@ type InsertMCPOAuthStateParams struct {
 	CreatedAt           time.Time `json:"created_at"`
 	AccountScope        string    `json:"account_scope"`
 	AllowSharedMachines bool      `json:"allow_shared_machines"`
+	ReturnTo            string    `json:"return_to"`
 }
 
 func (q *Queries) InsertMCPOAuthState(ctx context.Context, arg InsertMCPOAuthStateParams) (McpOauthState, error) {
@@ -347,6 +349,7 @@ func (q *Queries) InsertMCPOAuthState(ctx context.Context, arg InsertMCPOAuthSta
 		arg.CreatedAt,
 		arg.AccountScope,
 		arg.AllowSharedMachines,
+		arg.ReturnTo,
 	)
 	var i McpOauthState
 	err := row.Scan(
@@ -359,6 +362,7 @@ func (q *Queries) InsertMCPOAuthState(ctx context.Context, arg InsertMCPOAuthSta
 		&i.CreatedAt,
 		&i.AccountScope,
 		&i.AllowSharedMachines,
+		&i.ReturnTo,
 	)
 	return i, err
 }

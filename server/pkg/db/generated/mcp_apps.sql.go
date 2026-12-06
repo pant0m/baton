@@ -142,7 +142,7 @@ func (q *Queries) GetAgentAppScope(ctx context.Context, arg GetAgentAppScopePara
 }
 
 const getMCPOAuthState = `-- name: GetMCPOAuthState :one
-SELECT s.workspace_id, s.mcp_server_id, s.user_id, s.account_scope
+SELECT s.workspace_id, s.mcp_server_id, s.user_id, s.account_scope, s.return_to, w.slug
 FROM mcp_oauth_states s JOIN workspaces w ON w.id = s.workspace_id AND w.deleted_at IS NULL
 WHERE s.state = $1
 `
@@ -152,6 +152,8 @@ type GetMCPOAuthStateRow struct {
 	McpServerID  uuid.UUID `json:"mcp_server_id"`
 	UserID       uuid.UUID `json:"user_id"`
 	AccountScope string    `json:"account_scope"`
+	ReturnTo     string    `json:"return_to"`
+	Slug         string    `json:"slug"`
 }
 
 func (q *Queries) GetMCPOAuthState(ctx context.Context, state string) (GetMCPOAuthStateRow, error) {
@@ -162,12 +164,14 @@ func (q *Queries) GetMCPOAuthState(ctx context.Context, state string) (GetMCPOAu
 		&i.McpServerID,
 		&i.UserID,
 		&i.AccountScope,
+		&i.ReturnTo,
+		&i.Slug,
 	)
 	return i, err
 }
 
 const getPersonalAppConnection = `-- name: GetPersonalAppConnection :one
-SELECT id, workspace_id, mcp_server_id, user_id, access_token_enc, refresh_token_enc, expires_at, secret_key_version, allow_shared_machines FROM mcp_personal_connections WHERE mcp_personal_connections.workspace_id=$1 AND mcp_server_id=$2 AND user_id=$3
+SELECT id, workspace_id, mcp_server_id, user_id, access_token_enc, refresh_token_enc, expires_at, secret_key_version, allow_shared_machines, refresh_failed FROM mcp_personal_connections WHERE mcp_personal_connections.workspace_id=$1 AND mcp_server_id=$2 AND user_id=$3
 `
 
 type GetPersonalAppConnectionParams struct {
@@ -189,13 +193,45 @@ func (q *Queries) GetPersonalAppConnection(ctx context.Context, arg GetPersonalA
 		&i.ExpiresAt,
 		&i.SecretKeyVersion,
 		&i.AllowSharedMachines,
+		&i.RefreshFailed,
 	)
 	return i, err
 }
 
+const listAppGrantAgents = `-- name: ListAppGrantAgents :many
+SELECT agent_id FROM agent_mcp_servers WHERE workspace_id = $1 AND mcp_server_id = $2
+AND ($3::text IS NULL OR account_scope = $3::text) ORDER BY agent_id
+`
+
+type ListAppGrantAgentsParams struct {
+	WorkspaceID  uuid.UUID   `json:"workspace_id"`
+	McpServerID  uuid.UUID   `json:"mcp_server_id"`
+	AccountScope pgtype.Text `json:"account_scope"`
+}
+
+func (q *Queries) ListAppGrantAgents(ctx context.Context, arg ListAppGrantAgentsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listAppGrantAgents, arg.WorkspaceID, arg.McpServerID, arg.AccountScope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var agent_id uuid.UUID
+		if err := rows.Scan(&agent_id); err != nil {
+			return nil, err
+		}
+		items = append(items, agent_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMemberAppConnections = `-- name: ListMemberAppConnections :many
 SELECT mcp_server_id, allow_shared_machines,
-       (expires_at IS NOT NULL AND expires_at <= $1::timestamptz AND refresh_token_enc = '')::boolean AS needs_reconnect
+       (expires_at IS NOT NULL AND expires_at <= $1::timestamptz AND (refresh_token_enc = '' OR refresh_failed))::boolean AS needs_reconnect
 FROM mcp_personal_connections WHERE workspace_id = $2 AND user_id = $3
 `
 
@@ -277,7 +313,7 @@ func (q *Queries) ListVisibleAppAgents(ctx context.Context, arg ListVisibleAppAg
 }
 
 const lockAppConnectionsForRotation = `-- name: LockAppConnectionsForRotation :many
-SELECT id, workspace_id, mcp_server_id, user_id, access_token_enc, refresh_token_enc, expires_at, secret_key_version, allow_shared_machines FROM mcp_personal_connections WHERE mcp_personal_connections.workspace_id=$1 ORDER BY id FOR UPDATE
+SELECT id, workspace_id, mcp_server_id, user_id, access_token_enc, refresh_token_enc, expires_at, secret_key_version, allow_shared_machines, refresh_failed FROM mcp_personal_connections WHERE mcp_personal_connections.workspace_id=$1 ORDER BY id FOR UPDATE
 `
 
 func (q *Queries) LockAppConnectionsForRotation(ctx context.Context, workspaceID uuid.UUID) ([]McpPersonalConnection, error) {
@@ -299,6 +335,7 @@ func (q *Queries) LockAppConnectionsForRotation(ctx context.Context, workspaceID
 			&i.ExpiresAt,
 			&i.SecretKeyVersion,
 			&i.AllowSharedMachines,
+			&i.RefreshFailed,
 		); err != nil {
 			return nil, err
 		}
@@ -326,6 +363,21 @@ func (q *Queries) LockAppMemberRole(ctx context.Context, arg LockAppMemberRolePa
 	return role, err
 }
 
+const markPersonalAppRefreshFailed = `-- name: MarkPersonalAppRefreshFailed :exec
+UPDATE mcp_personal_connections SET refresh_failed=true WHERE workspace_id=$1 AND mcp_server_id=$2 AND user_id=$3
+`
+
+type MarkPersonalAppRefreshFailedParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	McpServerID uuid.UUID `json:"mcp_server_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) MarkPersonalAppRefreshFailed(ctx context.Context, arg MarkPersonalAppRefreshFailedParams) error {
+	_, err := q.db.Exec(ctx, markPersonalAppRefreshFailed, arg.WorkspaceID, arg.McpServerID, arg.UserID)
+	return err
+}
+
 const purgeWorkspaceAppConnections = `-- name: PurgeWorkspaceAppConnections :execrows
 WITH batch AS (SELECT mcp_personal_connections.id FROM mcp_personal_connections WHERE mcp_personal_connections.workspace_id=$1 ORDER BY mcp_personal_connections.id LIMIT 500)
 DELETE FROM mcp_personal_connections WHERE mcp_personal_connections.workspace_id=$1 AND id IN (SELECT id FROM batch)
@@ -344,7 +396,7 @@ INSERT INTO mcp_personal_connections (workspace_id,mcp_server_id,user_id,allow_s
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
 ON CONFLICT (workspace_id,mcp_server_id,user_id) DO UPDATE SET allow_shared_machines=excluded.allow_shared_machines,
     secret_key_version=excluded.secret_key_version,access_token_enc=excluded.access_token_enc,
-    refresh_token_enc=excluded.refresh_token_enc,expires_at=excluded.expires_at
+    refresh_token_enc=excluded.refresh_token_enc,expires_at=excluded.expires_at,refresh_failed=false
 `
 
 type SavePersonalAppConnectionParams struct {

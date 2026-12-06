@@ -21,6 +21,7 @@ const impactLabels = [
   ["cancelledRuns", "departureCancelRuns"],
   ["privateViews", "departureDeleteViews"],
   ["privateQuickActions", "departureDeleteQuickActions"],
+  ["appConnections", "departureDeleteAppConnections"],
   ["sharedViews", "departureKeepSharedViews"],
 ] as const satisfies readonly (readonly [keyof DepartureImpact, MessageKey])[];
 

@@ -2,6 +2,7 @@ import { createApiClient, type Me, type StorageAdapter, type Workspace } from "@
 import type { ReactNode } from "react";
 import { beforeAll, vi } from "vitest";
 import { AuthGuard } from "../shared/auth-guard";
+import type { NavigationAdapter } from "../platform/navigation";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import { me, setup, workspace } from "../test-support";
 
@@ -47,7 +48,7 @@ export function mountSettings(
   children: ReactNode,
   respond: (path: string, method: string, body: unknown, search: URLSearchParams) => Response | Promise<Response>,
   role: Workspace["role"] = "owner",
-  options?: { chatDraftStorage?: StorageAdapter },
+  options?: { chatDraftStorage?: StorageAdapter; navigation?: Partial<NavigationAdapter> },
 ) {
   const writes: { path: string; method: string; body: unknown }[] = [];
   const fetch = vi.fn<typeof globalThis.fetch>(async (url, options) => {
@@ -61,5 +62,5 @@ export function mountSettings(
   const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => workspace.id });
   const cachedMe: Me = { ...me, workspaces: [{ ...workspace, role }] };
   return { writes, fetch, ...setup(<AuthGuard><WorkspaceGuard slug={workspace.slug}>{children}</WorkspaceGuard></AuthGuard>,
-    { api, cachedMe, chatDraftStorage: options?.chatDraftStorage }) };
+    { api, cachedMe, chatDraftStorage: options?.chatDraftStorage, navigation: options?.navigation }) };
 }

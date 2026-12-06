@@ -222,6 +222,7 @@ func New(deps Deps) *Handler {
 	}
 	h.mcp.SetOAuthConfig(deps.Config.JWTSecret, deps.Config.Env, deps.Config.AllowPrivateWebhookURLs, deps.OAuthHTTPClient)
 	h.runs.MCP = h.mcp
+	h.mcp.OnAppAccessChanged = h.runs.CloseAgentSessions
 	publisher := realtimePublisher{runs: runs, hub: h.deps.Realtime, webhooks: h.webhooks, docs: h.docs, issues: h.issues, logger: deps.Logger}
 	h.weixin.SetPublisher(publisher)
 	h.weixin.SetEventLogger(deps.Logger)

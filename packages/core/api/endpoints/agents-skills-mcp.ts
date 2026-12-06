@@ -122,6 +122,9 @@ export function agentSkillMCPEndpoints({ request }: RequestContext) {
     startPersonalApp(id, shared, scope = {}) {
       return request(() => `/api/apps/${encodeURIComponent(id)}/personal/start`, { ...scope, method: "POST", body: { allow_shared_machines: shared } }, data => MCPOAuthStartResponseSchema.parse(data));
     },
+    startTeamApp(id, scope = {}) {
+      return request(() => mcpServerOAuthStartPath(id), { ...scope, method: "POST", body: { return_to: "apps" } }, data => MCPOAuthStartResponseSchema.parse(data));
+    },
     setPersonalAppMachine(id, shared, scope = {}) {
       return request(() => `/api/apps/${encodeURIComponent(id)}/personal`, { ...scope, method: "PATCH", body: { allow_shared_machines: shared } });
     },

@@ -68,6 +68,9 @@ type MCPService struct {
 	AllowPrivateURLs bool
 	OAuthHTTPClient  *http.Client
 	safeClient       *http.Client
+	// OnAppAccessChanged receives the agents granted an app after its
+	// credentials or a connection change.
+	OnAppAccessChanged func(ws uuid.UUID, agents []uuid.UUID)
 }
 
 func NewMCPService(pool *pgxpool.Pool, q *db.Queries, now func() time.Time) *MCPService {
@@ -240,6 +243,7 @@ func (s *MCPService) writeWorkspaceServer(ctx context.Context, wsID, id uuid.UUI
 
 func (s *MCPService) Update(ctx context.Context, wsID, id uuid.UUID, in MCPInput) (WorkspaceMCPServer, error) {
 	var view WorkspaceMCPServer
+	var agents []uuid.UUID
 	err := s.writeWorkspaceServer(ctx, wsID, id, func(q *db.Queries, row db.McpServer) error {
 		config, err := workspaceMCPConfig(row)
 		if err != nil {
@@ -322,13 +326,22 @@ func (s *MCPService) Update(ctx context.Context, wsID, id uuid.UUID, in MCPInput
 			return err
 		}
 		view = workspaceMCPView(row, config, count)
-		return nil
+		agents, err = grantedAgents(ctx, q, wsID, id, "")
+		return err
 	})
+	if err == nil {
+		s.reportAccessChange(wsID, agents)
+	}
 	return view, err
 }
 
 func (s *MCPService) Delete(ctx context.Context, wsID, id uuid.UUID) error {
-	return s.writeWorkspaceServer(ctx, wsID, id, func(q *db.Queries, _ db.McpServer) error {
+	var agents []uuid.UUID
+	err := s.writeWorkspaceServer(ctx, wsID, id, func(q *db.Queries, _ db.McpServer) error {
+		var err error
+		if agents, err = grantedAgents(ctx, q, wsID, id, ""); err != nil {
+			return err
+		}
 		if err := q.DeleteMCPOAuthStatesByServer(ctx, db.DeleteMCPOAuthStatesByServerParams{WorkspaceID: wsID, McpServerID: id}); err != nil {
 			return err
 		}
@@ -340,6 +353,10 @@ func (s *MCPService) Delete(ctx context.Context, wsID, id uuid.UUID) error {
 		}
 		return q.DeleteMCPServer(ctx, db.DeleteMCPServerParams{WorkspaceID: wsID, ID: id})
 	})
+	if err == nil {
+		s.reportAccessChange(wsID, agents)
+	}
+	return err
 }
 
 func mcpAgentError(err error) error {

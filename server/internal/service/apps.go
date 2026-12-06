@@ -9,7 +9,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+var ErrAppConnectionNotFound = errors.New("personal app connection not found")
 
 type AppAgent struct {
 	ID           uuid.UUID `json:"id"`
@@ -85,7 +88,30 @@ func (s *MCPService) ListApps(ctx context.Context, ws, user uuid.UUID) ([]AppVie
 	}
 	return out, nil
 }
+// grantedAgents lists the agents whose run configuration carries this app's
+// credentials; scope "" means every grant.
+func grantedAgents(ctx context.Context, q *db.Queries, ws, app uuid.UUID, scope string) ([]uuid.UUID, error) {
+	var filter pgtype.Text
+	if scope != "" {
+		filter = pgtype.Text{String: scope, Valid: true}
+	}
+	agents, err := q.ListAppGrantAgents(ctx, db.ListAppGrantAgentsParams{WorkspaceID: ws, McpServerID: app, AccountScope: filter})
+	if err != nil {
+		return nil, fmt.Errorf("list app grant agents: %w", err)
+	}
+	return agents, nil
+}
+
+// reportAccessChange lets idle agent processes that were started with the old
+// credentials be closed instead of waiting for their idle timeout.
+func (s *MCPService) reportAccessChange(ws uuid.UUID, agents []uuid.UUID) {
+	if len(agents) > 0 && s.OnAppAccessChanged != nil {
+		s.OnAppAccessChanged(ws, agents)
+	}
+}
+
 func (s *MCPService) personalWrite(ctx context.Context, ws, app, user uuid.UUID, write func(*db.Queries, db.McpServer) error) error {
+	var agents []uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		if err := lockAppMember(ctx, q, ws, user, "personal"); err != nil {
@@ -98,10 +124,15 @@ func (s *MCPService) personalWrite(ctx context.Context, ws, app, user uuid.UUID,
 		if err != nil {
 			return err
 		}
-		return write(q, row)
+		if err := write(q, row); err != nil {
+			return err
+		}
+		agents, err = grantedAgents(ctx, q, ws, app, "personal")
+		return err
 	})
 	if err == nil {
 		s.publishScoped(ws, Actor{ActorMember, user}, &user, EventMCPChanged, app)
+		s.reportAccessChange(ws, agents)
 	}
 	return err
 }
@@ -112,7 +143,7 @@ func (s *MCPService) UpdatePersonalMachine(ctx context.Context, ws, app, user uu
 		}
 		n, err := q.SetPersonalAppMachine(ctx, db.SetPersonalAppMachineParams{WorkspaceID: ws, McpServerID: app, UserID: user, AllowSharedMachines: allow})
 		if err == nil && n == 0 {
-			return ErrMCPNotFound
+			return ErrAppConnectionNotFound
 		}
 		return err
 	})

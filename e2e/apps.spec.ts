@@ -5,19 +5,22 @@ import { t } from "../packages/views/i18n";
 import { joinAsMember } from "./support/member";
 import { workspace, write } from "./support/work";
 
-test("a personal app grant follows the member who sent the chat message", async ({ page, browser, baseURL }) => {
-  test.setTimeout(120_000);
+// A stand-in OAuth provider: it approves every consent unless `deny` is set.
+async function startProvider(access: string, refresh: string) {
   const grants = new Map<string, string>();
-  const access = randomUUID();
-  const refresh = randomUUID();
-  const provider = createServer(async (req, res) => {
+  const state = { deny: false };
+  const server = createServer(async (req, res) => {
     const route = new URL(req.url ?? "/", "http://localhost");
     if (route.pathname === "/authorize" && route.searchParams.get("code_challenge_method") === "S256") {
-      const code = randomUUID();
-      grants.set(code, route.searchParams.get("code_challenge") ?? "");
       const callback = new URL(route.searchParams.get("redirect_uri")!);
       callback.searchParams.set("state", route.searchParams.get("state")!);
-      callback.searchParams.set("code", code);
+      if (state.deny) {
+        callback.searchParams.set("error", "access_denied");
+      } else {
+        const code = randomUUID();
+        grants.set(code, route.searchParams.get("code_challenge") ?? "");
+        callback.searchParams.set("code", code);
+      }
       res.writeHead(302, { location: callback.href }).end();
       return;
     }
@@ -34,10 +37,24 @@ test("a personal app grant follows the member who sent the chat message", async 
     }
     res.writeHead(400).end();
   });
-  await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
-  const address = provider.address();
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
   if (!address || typeof address === "string") throw new Error("Missing OAuth fixture port");
-  const origin = "http://127.0.0.1:" + address.port;
+  return {
+    origin: "http://127.0.0.1:" + address.port, state,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
+    },
+  };
+}
+
+test("a personal app grant follows the member who sent the chat message", async ({ page, browser, baseURL }) => {
+  test.setTimeout(120_000);
+  const access = randomUUID();
+  const refresh = randomUUID();
+  const provider = await startProvider(access, refresh);
+  const origin = provider.origin;
   const memberContext = await browser.newContext({ baseURL });
   try {
     const ws = await workspace(page);
@@ -56,7 +73,7 @@ test("a personal app grant follows the member who sent the chat message", async 
     await expect(dialog.getByRole("radio", { name: t("appOwnMachines") })).toBeChecked();
     await dialog.getByRole("radio", { name: t("appSharedMachines") }).check();
     await dialog.getByRole("button", { name: t("appConnectPersonal") }).click();
-    await expect(member).toHaveURL(`/${ws.slug}/apps?app=${appId}`);
+    await expect(member).toHaveURL(`/${ws.slug}/apps?app=${appId}&oauth=connected`);
     await expect(card).toContainText(t("appPersonalConnected"));
 
     const pat = await write(page, "POST", "/api/tokens", ws.id, { name: "app test executor" });
@@ -98,12 +115,41 @@ test("a personal app grant follows the member who sent the chat message", async 
     expect(missing.workspace_mcp_servers).toEqual([]);
     await page.goto(`/${ws.slug}/inbox`);
     const link = page.locator(`a[href="/${ws.slug}/apps?app=${appId}"]`).first();
-    await expect(link).toHaveAttribute("href", `/${ws.slug}/apps?app=${appId}`);
+    await expect(link).toHaveText(t("appOpenApps"));
     await link.click();
     await expect(page.getByRole("article", { name: "Calendar" })).toContainText(t("appPersonalMissing"));
   } finally {
     await memberContext.close();
-    provider.closeAllConnections();
-    await new Promise<void>((resolve, reject) => provider.close(err => err ? reject(err) : resolve()));
+    await provider.close();
+  }
+});
+
+test("the team account connects from the Apps page and a declined consent returns there", async ({ page }) => {
+  const provider = await startProvider(randomUUID(), randomUUID());
+  try {
+    const ws = await workspace(page);
+    const app = await write(page, "POST", "/api/mcp-servers", ws.id, {
+      name: "Tracker", transport: "http", url: "https://tracker.example.test/mcp", allowed_accounts: "both",
+      oauth: { enabled: true, client_id: "tracker-test", auth_url: provider.origin + "/authorize", token_url: provider.origin + "/token" },
+    });
+    expect(app.status(), await app.text()).toBe(201);
+    const appId: string = (await app.json()).id;
+    await page.goto(`/${ws.slug}/apps`);
+    const card = page.getByRole("article", { name: "Tracker" });
+
+    provider.state.deny = true;
+    await card.getByRole("button", { name: t("appConnectPersonal") }).click();
+    await page.getByRole("dialog").getByRole("button", { name: t("appConnectPersonal") }).click();
+    await expect(page).toHaveURL(`/${ws.slug}/apps?app=${appId}&oauth=denied`);
+    await expect(page.getByText(t("appOAuthDenied"))).toBeVisible();
+    await expect(card).toContainText(t("appPersonalMissing"));
+
+    provider.state.deny = false;
+    await card.getByRole("button", { name: t("appConnectTeam") }).click();
+    await page.getByRole("dialog").getByRole("button", { name: t("appConnectTeam") }).click();
+    await expect(page).toHaveURL(`/${ws.slug}/apps?app=${appId}&oauth=connected`);
+    await expect(card).toContainText(t("appTeamConnected"));
+  } finally {
+    await provider.close();
   }
 });

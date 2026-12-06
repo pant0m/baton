@@ -48,7 +48,7 @@ func TestPersonalAppAccountAtClaim(t *testing.T) {
 		if personal {
 			start, err = m.StartPersonalOAuth(ctx, f.ws, app.ID, user, dest, false)
 		} else {
-			start, err = m.StartOAuth(ctx, f.ws, app.ID, user, dest)
+			start, err = m.StartOAuth(ctx, f.ws, app.ID, user, dest, "settings")
 		}
 		if err != nil {
 			t.Fatal(err)

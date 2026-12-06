@@ -48,9 +48,9 @@ RETURNING *;
 
 -- name: InsertMCPOAuthState :one
 INSERT INTO mcp_oauth_states (
-    state, workspace_id, mcp_server_id, user_id, code_verifier, expires_at, created_at, account_scope, allow_shared_machines
+    state, workspace_id, mcp_server_id, user_id, code_verifier, expires_at, created_at, account_scope, allow_shared_machines, return_to
 ) VALUES (
-    @state, @workspace_id, @mcp_server_id, @user_id, @code_verifier, @expires_at, @created_at, @account_scope, @allow_shared_machines
+    @state, @workspace_id, @mcp_server_id, @user_id, @code_verifier, @expires_at, @created_at, @account_scope, @allow_shared_machines, @return_to
 )
 RETURNING *;
 

@@ -74,6 +74,7 @@ func (h *Handler) readMCPJSON(w http.ResponseWriter, r *http.Request, dst any) b
 func (h *Handler) writeMCPError(w http.ResponseWriter, action string, err error) {
 	h.writeServiceError(w, action, err,
 		serviceError{service.ErrMCPNotFound, http.StatusNotFound, "not_found", service.ErrMCPNotFound.Error()},
+		serviceError{service.ErrAppConnectionNotFound, http.StatusNotFound, "app_connection_not_found", service.ErrAppConnectionNotFound.Error()},
 		serviceError{service.ErrAgentNotFound, http.StatusNotFound, "not_found", service.ErrAgentNotFound.Error()},
 		serviceError{service.ErrMCPNameConflict, http.StatusConflict, "mcp_name_conflict", service.ErrMCPNameConflict.Error()},
 		serviceError{service.ErrMCPOAuthStateInvalid, http.StatusBadRequest, "invalid_oauth_state", service.ErrMCPOAuthStateInvalid.Error()},
@@ -279,9 +280,15 @@ func (h *Handler) startMCPServerOAuth(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	in := struct {
+		ReturnTo string `json:"return_to"`
+	}{ReturnTo: "settings"}
+	if r.ContentLength != 0 && !h.readMCPJSON(w, r, &in) {
+		return
+	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
 	redirectURI := config.Origin(h.deps.Config.AppURL) + "/api/mcp/oauth/callback"
-	res, err := h.mcp.StartOAuth(r.Context(), ws.ID, id, member.UserID, redirectURI)
+	res, err := h.mcp.StartOAuth(r.Context(), ws.ID, id, member.UserID, redirectURI, in.ReturnTo)
 	if err != nil {
 		h.writeMCPError(w, "start MCP OAuth", err)
 		return
@@ -291,27 +298,42 @@ func (h *Handler) startMCPServerOAuth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) callbackMCPOAuth(w http.ResponseWriter, r *http.Request) {
-	if errParam := strings.TrimSpace(r.URL.Query().Get("error")); errParam != "" {
-		writeError(w, http.StatusUnauthorized, "oauth_denied", "OAuth authorization was denied")
+	user, _ := middleware.UserFrom(r.Context())
+	query := r.URL.Query()
+	asJSON := strings.Contains(r.Header.Get("Accept"), "application/json") || query.Get("format") == "json"
+	if strings.TrimSpace(query.Get("error")) != "" {
+		res, err := h.mcp.CancelOAuth(r.Context(), user.ID, query.Get("state"))
+		if err != nil || asJSON {
+			writeError(w, http.StatusUnauthorized, "oauth_denied", "OAuth authorization was denied")
+			return
+		}
+		h.redirectAfterOAuth(w, r, res, "denied")
 		return
 	}
-	user, _ := middleware.UserFrom(r.Context())
-	state := r.URL.Query().Get("state")
-	code := r.URL.Query().Get("code")
 	redirectURI := config.Origin(h.deps.Config.AppURL) + "/api/mcp/oauth/callback"
-	res, err := h.mcp.CompleteOAuthCallback(r.Context(), user.ID, state, code, redirectURI)
+	res, err := h.mcp.CompleteOAuthCallback(r.Context(), user.ID, query.Get("state"), query.Get("code"), redirectURI)
+	if errors.Is(err, service.ErrMCPOAuthExchangeFailed) && res.WorkspaceSlug != "" && !asJSON {
+		h.redirectAfterOAuth(w, r, res, "failed")
+		return
+	}
 	if err != nil {
 		h.writeMCPError(w, "complete MCP OAuth callback", err)
 		return
 	}
-	w.Header().Set("Cache-Control", "private, no-store")
-	if strings.Contains(r.Header.Get("Accept"), "application/json") || r.URL.Query().Get("format") == "json" {
+	if asJSON {
+		w.Header().Set("Cache-Control", "private, no-store")
 		writeJSON(w, http.StatusOK, res)
 		return
 	}
-	target := config.Origin(h.deps.Config.AppURL) + "/" + res.WorkspaceSlug + "/settings/mcp?oauth=connected"
-	if res.AccountScope == "personal" {
-		target = config.Origin(h.deps.Config.AppURL) + "/" + res.WorkspaceSlug + "/apps?app=" + res.MCPServerID.String()
+	h.redirectAfterOAuth(w, r, res, "connected")
+}
+
+// redirectAfterOAuth returns the browser to the page that started the flow.
+func (h *Handler) redirectAfterOAuth(w http.ResponseWriter, r *http.Request, res service.MCPOAuthCallbackResult, outcome string) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	target := config.Origin(h.deps.Config.AppURL) + "/" + res.WorkspaceSlug + "/settings/mcp?oauth=" + outcome
+	if res.ReturnTo == "apps" {
+		target = config.Origin(h.deps.Config.AppURL) + "/" + res.WorkspaceSlug + "/apps?app=" + res.MCPServerID.String() + "&oauth=" + outcome
 	}
 	http.Redirect(w, r, target, http.StatusFound)
 }

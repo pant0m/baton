@@ -211,6 +211,11 @@ func TestReplacementMainSessionRecordsSyncPosition(t *testing.T) {
 	if len(closed) != 1 || closed[0] != "fresh" {
 		t.Fatalf("configuration change closed %v", closed)
 	}
+	closed = nil
+	f.runs.CloseAgentSessions(f.ws, []uuid.UUID{f.agent})
+	if len(closed) != 1 || closed[0] != "fresh" {
+		t.Fatalf("app access change closed %v", closed)
+	}
 }
 
 func TestFreshFallbackSessionPreservesCommentsAndNextTurnDeltaSync(t *testing.T) {

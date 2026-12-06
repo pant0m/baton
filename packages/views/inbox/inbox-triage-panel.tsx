@@ -16,9 +16,10 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { stripMarkdownPreview } from "../shared/markdown-preview";
 import { statusLabel } from "../shared/status-label";
 
-export default function InboxTriagePanel({ item, target, onOpen, onClose, children }: {
+export default function InboxTriagePanel({ item, target, targetLabel, onOpen, onClose, children }: {
   item: InboxItem;
   target?: string;
+  targetLabel: string;
   onOpen: () => void;
   onClose: () => void;
   children: ReactNode;
@@ -39,7 +40,7 @@ export default function InboxTriagePanel({ item, target, onOpen, onClose, childr
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-divider pt-2">
       {children}
       {target && <NavigationLink variant="inline" className="px-1 text-caption" href={target} onClick={onOpen}>
-        {t("inboxOpenItem")}
+        {targetLabel}
       </NavigationLink>}
     </div>
   </section>;
