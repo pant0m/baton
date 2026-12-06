@@ -21,7 +21,7 @@ func TestDocFoldersHTTPAndRealtime(t *testing.T) {
 
 	// Reject unknown JSON fields on folder creation.
 	badResp, badBody := collaborationRequest(t, f.projectFixture, http.MethodPost, "/api/doc-folders", `{"name":"Specs","bogus":true}`)
-	assertStatusError(t, badResp, badBody, http.StatusBadRequest, "validation", "")
+	assertStatusError(t, badResp, badBody, http.StatusBadRequest, "validation", "bogus")
 
 	// Create root + child folders and verify EventDocFolderChanged realtime events.
 	rootFolder := collaborationFields(t, f.projectFixture, http.MethodPost, "/api/doc-folders", `{"name":"Product"}`, http.StatusCreated)

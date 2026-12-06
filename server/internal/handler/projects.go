@@ -198,14 +198,15 @@ func (h *Handler) readProjectInput(w http.ResponseWriter, r *http.Request, allow
 }
 
 func writeProjectJSONError(w http.ResponseWriter, err error, field, message string) {
-	var typeErr *json.UnmarshalTypeError
-	if errors.As(err, &typeErr) && typeErr.Field != "" {
-		if field == "" {
-			field, _, _ = strings.Cut(typeErr.Field, ".")
+	if field == "" {
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) && strings.Contains(typeErr.Field, ".") {
+			top, _, _ := strings.Cut(typeErr.Field, ".")
+			writeJSONDecodeError(w, err, top, message)
+			return
 		}
-		message = "invalid JSON type for " + field
 	}
-	writeValidationError(w, field, message)
+	writeJSONDecodeError(w, err, field, message)
 }
 
 func readProjectDate(w http.ResponseWriter, field string, raw json.RawMessage) (*pgtype.Date, bool) {

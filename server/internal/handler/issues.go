@@ -155,8 +155,8 @@ var issueInputFields = []string{
 
 func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (service.IssueInput, bool) {
 	var fields map[string]json.RawMessage
-	if !h.readJSONLimit(w, r, &fields, 2<<20, func() {
-		writeValidationError(w, "", "expected a JSON object with issue fields")
+	if !h.decodeJSONLimit(w, r, &fields, 2<<20, func(err error) {
+		writeJSONDecodeError(w, err, "", "expected a JSON object with issue fields")
 	}) {
 		return service.IssueInput{}, false
 	}
@@ -710,8 +710,8 @@ func (h *Handler) updateIssue(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) editIssueDescription(w http.ResponseWriter, r *http.Request) {
 	var fields map[string]json.RawMessage
-	if !h.readJSONLimit(w, r, &fields, 2<<20, func() {
-		writeValidationError(w, "", "expected a JSON object with old_text and new_text")
+	if !h.decodeJSONLimit(w, r, &fields, 2<<20, func(err error) {
+		writeJSONDecodeError(w, err, "", "expected a JSON object with old_text and new_text")
 	}) {
 		return
 	}
@@ -808,8 +808,8 @@ func (h *Handler) listIssues(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) moveIssue(w http.ResponseWriter, r *http.Request) {
 	var fields map[string]json.RawMessage
-	if !h.readJSON(w, r, &fields, func() {
-		writeValidationError(w, "", "expected a JSON object with move fields")
+	if !h.decodeJSONLimit(w, r, &fields, 64<<10, func(err error) {
+		writeJSONDecodeError(w, err, "", "expected a JSON object with move fields")
 	}) {
 		return
 	}
@@ -943,12 +943,7 @@ func (h *Handler) listIssueActivities(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) reportIssueCIStatus(w http.ResponseWriter, r *http.Request) {
 	var in service.ReportIssueCIInput
 	if !h.decodeJSONLimit(w, r, &in, 256<<10, func(err error) {
-		var malformed *json.UnmarshalTypeError
-		field := ""
-		if errors.As(err, &malformed) {
-			field = malformed.Field
-		}
-		writeValidationError(w, field, "expected a JSON object with CI status fields")
+		writeJSONDecodeError(w, err, "", "expected a JSON object with CI status fields")
 	}) {
 		return
 	}

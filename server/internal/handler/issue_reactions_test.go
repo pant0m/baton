@@ -56,7 +56,7 @@ func TestIssueReactionsEndpointsAndPermissions(t *testing.T) {
 		assertStatusError(t, resp, out, http.StatusBadRequest, "validation", "emoji")
 	}
 	resp, out := f.request(t, "POST", otherPath+"/reactions", `{"emoji":"👍","extra":1}`)
-	assertStatusError(t, resp, out, http.StatusBadRequest, "validation", "")
+	assertStatusError(t, resp, out, http.StatusBadRequest, "validation", "extra")
 
 	// Peer toggles 👍 on; owner sees reacted_by_me=false, peer sees reacted_by_me=true.
 	toggleResp := peer.write(t, "POST", otherPath+"/reactions", `{"emoji":"👍"}`, http.StatusOK)

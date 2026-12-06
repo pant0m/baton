@@ -1,8 +1,6 @@
 package handler
 
 import (
-	"encoding/json"
-	"errors"
 	"net/http"
 	"time"
 
@@ -54,9 +52,8 @@ func (h *Handler) pinChatAgent(w http.ResponseWriter, r *http.Request) {
 		AgentID string `json:"agent_id"`
 	}
 	if !h.decodeJSONLimit(w, r, &input, 4<<10, func(err error) {
-		var malformed *json.UnmarshalTypeError
-		if errors.As(err, &malformed) && malformed.Field != "" {
-			writeValidationError(w, malformed.Field, "invalid JSON type for "+malformed.Field)
+		if field, message, ok := describeJSONDecodeError(err); ok && field != "" {
+			writeValidationError(w, field, message)
 			return
 		}
 		writeValidationError(w, "agent_id", "expected a JSON object with agent_id")

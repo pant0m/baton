@@ -4,14 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -19,6 +23,8 @@ import (
 	"baton/server/internal/httpresponse"
 	"baton/server/internal/service"
 )
+
+var errTrailingJSON = errors.New("request body must contain a single JSON value")
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	httpresponse.JSON(w, status, v)
@@ -49,7 +55,13 @@ func (h *Handler) readJSON(w http.ResponseWriter, r *http.Request, dst any, onIn
 }
 
 func (h *Handler) readJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64, onInvalid func()) bool {
-	return h.decodeJSONLimit(w, r, dst, limit, func(error) { onInvalid() })
+	return h.decodeJSONLimit(w, r, dst, limit, func(err error) {
+		if field, message, ok := describeJSONDecodeError(err); ok && field != "" {
+			writeValidationError(w, field, message)
+			return
+		}
+		onInvalid()
+	})
 }
 
 func (h *Handler) decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64, onInvalid func(error)) bool {
@@ -71,6 +83,9 @@ func (h *Handler) decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst an
 		err = decoder.Decode(new(json.RawMessage))
 		if err == io.EOF {
 			return true
+		}
+		if err == nil {
+			err = errTrailingJSON
 		}
 	}
 	rejectJSONBody(w, r, controller)
@@ -203,28 +218,166 @@ func (h *Handler) collaborationError(w http.ResponseWriter, action string, err e
 	}
 }
 
-// readCollaborationJSON is readJSONLimit answering a malformed body with one
-// fixed 400 "validation" message and, for a mistyped field, the field the
-// decoder rejected, which readJSONLimit's callback cannot see.
+// readCollaborationJSON decodes a JSON request body and translates unknown
+// fields, type mismatches, and syntax errors into actionable 400 validation
+// responses without echoing request body contents.
 func (h *Handler) readCollaborationJSON(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
 	return h.decodeJSONLimit(w, r, dst, limit, func(err error) {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			writeValidationError(w, "", "request body exceeds "+strconv.FormatInt(tooLarge.Limit>>10, 10)+" KiB")
-			return
-		}
-		var invalid service.ErrValidation
-		if errors.As(err, &invalid) {
-			writeValidationError(w, invalid.Field, invalid.Message)
-			return
-		}
-		var malformed *json.UnmarshalTypeError
-		field := ""
-		if errors.As(err, &malformed) {
-			field = malformed.Field
-		}
-		writeValidationError(w, field, "invalid JSON request")
+		writeJSONDecodeError(w, err, "", "invalid JSON request")
 	})
+}
+
+func writeJSONDecodeError(w http.ResponseWriter, err error, fallbackField, fallbackMessage string) {
+	field, message, ok := describeJSONDecodeError(err)
+	if !ok {
+		writeValidationError(w, fallbackField, fallbackMessage)
+		return
+	}
+	if fallbackField != "" {
+		if field != "" && field != fallbackField {
+			var typeErr *json.UnmarshalTypeError
+			if errors.As(err, &typeErr) {
+				expected := describeExpectedJSONType(typeErr.Type)
+				got := sanitizeJSONTokenKind(typeErr.Value)
+				if got != "" {
+					message = fmt.Sprintf("field %q must be %s, got %s", fallbackField+"."+field, expected, got)
+				} else {
+					message = fmt.Sprintf("field %q must be %s", fallbackField+"."+field, expected)
+				}
+			}
+		}
+		field = fallbackField
+	}
+	writeValidationError(w, field, message)
+}
+
+func describeJSONDecodeError(err error) (string, string, bool) {
+	if err == nil {
+		return "", "", false
+	}
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return "", "request body exceeds " + strconv.FormatInt(max(tooLarge.Limit>>10, 1), 10) + " KiB", true
+	}
+	var invalid service.ErrValidation
+	if errors.As(err, &invalid) {
+		return invalid.Field, invalid.Message, true
+	}
+	const unknownPrefix = "json: unknown field "
+	if strings.HasPrefix(err.Error(), unknownPrefix) {
+		name := sanitizeJSONFieldName(strings.TrimPrefix(err.Error(), unknownPrefix))
+		return name, fmt.Sprintf("unknown JSON field %q", name), true
+	}
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) {
+		expected := describeExpectedJSONType(typeErr.Type)
+		got := sanitizeJSONTokenKind(typeErr.Value)
+		if typeErr.Field != "" {
+			if got != "" {
+				return typeErr.Field, fmt.Sprintf("field %q must be %s, got %s", typeErr.Field, expected, got), true
+			}
+			return typeErr.Field, fmt.Sprintf("field %q must be %s", typeErr.Field, expected), true
+		}
+		if got != "" {
+			return "", fmt.Sprintf("request body must be %s, got %s", expected, got), true
+		}
+		return "", fmt.Sprintf("request body must be %s", expected), true
+	}
+	if errors.Is(err, io.EOF) {
+		return "", "request body must not be empty; send a JSON object", true
+	}
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return "", "unexpected end of JSON input", true
+	}
+	var syntaxErr *json.SyntaxError
+	if errors.As(err, &syntaxErr) {
+		return "", fmt.Sprintf("invalid JSON syntax at byte offset %d", syntaxErr.Offset), true
+	}
+	if errors.Is(err, errTrailingJSON) {
+		return "", errTrailingJSON.Error(), true
+	}
+	if strings.HasPrefix(err.Error(), "invalid UUID ") {
+		return "", "expected a valid UUID string (for example 550e8400-e29b-41d4-a716-446655440000)", true
+	}
+	return "", "", false
+}
+
+func sanitizeJSONFieldName(raw string) string {
+	unquoted, err := strconv.Unquote(raw)
+	if err != nil {
+		unquoted = strings.Trim(raw, `"`)
+	}
+	cleaned := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, unquoted)
+	runes := []rune(cleaned)
+	if len(runes) > 128 {
+		return string(runes[:128])
+	}
+	return cleaned
+}
+
+func sanitizeJSONTokenKind(raw string) string {
+	switch raw {
+	case "string", "number", "array", "object", "null":
+		return raw
+	case "bool":
+		return "boolean"
+	default:
+		if strings.HasPrefix(raw, "number ") {
+			return "out-of-range number"
+		}
+		return ""
+	}
+}
+
+func describeExpectedJSONType(t reflect.Type) string {
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil {
+		return "a valid JSON value"
+	}
+	if t == reflect.TypeFor[uuid.UUID]() || t.Name() == "UUID" {
+		return "a UUID string"
+	}
+	if t == reflect.TypeFor[time.Time]() {
+		return "an RFC 3339 timestamp string"
+	}
+	if t == reflect.TypeFor[json.RawMessage]() {
+		return "a JSON value"
+	}
+	switch t.Kind() {
+	case reflect.String:
+		return "a string"
+	case reflect.Bool:
+		return "a boolean"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return "an integer"
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return "a non-negative integer"
+	case reflect.Float32, reflect.Float64:
+		return "a number"
+	case reflect.Slice, reflect.Array:
+		elem := t.Elem()
+		for elem.Kind() == reflect.Pointer {
+			elem = elem.Elem()
+		}
+		if elem == reflect.TypeFor[uuid.UUID]() || elem.Name() == "UUID" {
+			return "an array of UUID strings"
+		}
+		if elem.Kind() == reflect.String {
+			return "an array of strings"
+		}
+		return "a JSON array"
+	case reflect.Map, reflect.Struct:
+		return "a JSON object"
+	default:
+		return "a valid JSON value"
+	}
 }
 
 // Path IDs. Every UUID path parameter is read by one of these helpers. A

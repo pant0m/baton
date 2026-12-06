@@ -306,12 +306,7 @@ func (h *Handler) deleteCommentReaction(w http.ResponseWriter, r *http.Request) 
 
 func (h *Handler) readCommentJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return h.decodeJSONLimit(w, r, dst, 2<<20, func(err error) {
-		var malformed *json.UnmarshalTypeError
-		field := ""
-		if errors.As(err, &malformed) {
-			field = malformed.Field
-		}
-		writeValidationError(w, field, "expected a JSON object with comment fields")
+		writeJSONDecodeError(w, err, "", "expected a JSON object with comment fields")
 	})
 }
 

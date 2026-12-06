@@ -33,7 +33,7 @@ func TestChatPinnedAgentsHTTPAndRealtime(t *testing.T) {
 	resp, body := collaborationRequest(t, f, "GET", "/api/chat/pinned-agents?extra=1", "")
 	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "extra")
 	resp, body = collaborationRequest(t, f, "POST", "/api/chat/pinned-agents", fmt.Sprintf(`{"agent_id":%q,"extra":true}`, agents[0]))
-	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "agent_id")
+	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "extra")
 	resp, body = collaborationRequest(t, f, "POST", "/api/chat/pinned-agents", `{"agent_id":"not-a-uuid"}`)
 	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "agent_id")
 
@@ -60,7 +60,7 @@ func TestChatPinnedAgentsHTTPAndRealtime(t *testing.T) {
 
 	// Reorder rejects unknown fields and invalid arrays; accepts full permutation.
 	resp, body = collaborationRequest(t, f, "PUT", "/api/chat/pinned-agents/order", `{"agent_ids":[],"extra":1}`)
-	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "agent_ids")
+	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "extra")
 	resp, body = collaborationRequest(t, f, "PUT", "/api/chat/pinned-agents/order", fmt.Sprintf(`{"agent_ids":[%q]}`, agents[0]))
 	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "agent_ids")
 
