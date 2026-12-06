@@ -82,7 +82,9 @@ export default function AppsDialog({ action, apps, onAction, onClose }: {
     </Dialog>;
   }
   const team = action.kind === "connectTeam";
-  const label = t(action.kind === "machines" ? "appMachineSetting" : team ? "appConnectTeam" : "appConnectPersonal");
+  const reconnect = team ? app.oauthStatus === "expired" : app.personalNeedsReconnect;
+  const label = t(action.kind === "machines" ? "appMachineSetting" : team ? (reconnect ? "appReconnectTeam" : "appConnectTeam")
+    : reconnect ? "appReconnect" : "appConnectPersonal");
   return <Dialog title={label} onClose={onClose} busy={pending}>
     <DialogBody><div className="grid gap-3"><strong>{app.name}</strong>
       {!team && <fieldset className="grid gap-2">

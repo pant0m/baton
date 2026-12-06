@@ -53,6 +53,18 @@ test("an expired account asks for reconnection on both account types", async () 
   expect(card.getByRole("button", { name: t("appReconnectTeam") })).toBeTruthy();
 });
 
+test("reconnecting opens a dialog titled for reconnection", async () => {
+  const expired = { ...app, oauth_status: "expired", personal_connected: true, personal_needs_reconnect: true };
+  mountSettings(<AppsPage />, () => Response.json({ apps: [expired], catalog: [] }), "admin");
+  for (const label of ["appReconnect", "appReconnectTeam"] as const) {
+    fireEvent.click(await screen.findByRole("button", { name: t(label) }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: t(label) })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: t("cancel") }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+});
+
 test("cards show the machine option and the account each agent uses", async () => {
   const connected = { ...app, personal_connected: true, allow_shared_machines: true,
     agents: [...app.agents, { id: "team-agent", name: "Team analyst", account_scope: "team" }] };
