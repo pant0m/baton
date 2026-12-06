@@ -79,7 +79,7 @@ docker compose -f deploy/docker-compose.prod.yml up -d
 ```
 
 - **统一反代与双通道 WebSocket**：Caddy 将 `/api/*`（含浏览器实时通道 `/api/realtime`、执行端通道 `/api/daemon/ws`、CLI 一键安装 `/api/cli/*` 及入站 Webhook）与 `/health` 直接转发至 `server:8080`，其余页面请求转发至 `web:3000`。
-- **团队认证、设备会话管理与通知集成**：生产环境支持 **SMTP / Resend** 邮件验证码投递、**GitHub OAuth** 与 **通用 OIDC** 单点登录，以及**服务端可撤销设备会话（`user_sessions`）**——用户可查看活跃登录设备（IP、User-Agent、最近活跃时间）并一键注销单台或全部设备（实时断开对应 WebSocket 连接）。工作区同时支持配置 **Slack、飞书（Feishu）、Telegram 与 HMAC-SHA256 签名 Webhook** 通知，并支持通过签名入站 Webhook 直接执行人工验收门禁的通过/退回操作。
+- **团队认证、设备会话管理与通知集成**：生产环境支持 **SMTP / Resend** 邮件验证码投递、**GitHub OAuth** 与 **通用 OIDC** 单点登录，以及**服务端可撤销设备会话（`user_sessions`）**——用户可查看活跃登录设备的浏览器、操作系统、IP 和最近活跃时间（支持无头 Chrome 和移动浏览器）并一键注销单台或全部设备（实时断开对应 WebSocket 连接）。工作区同时支持配置 **Slack、飞书（Feishu）、Telegram 与 HMAC-SHA256 签名 Webhook** 通知，并支持通过签名入站 Webhook 直接执行人工验收门禁的通过/退回操作。
 
 ## 多平台安装与构建
 

@@ -384,9 +384,11 @@ export function summarizeUserAgent(userAgent: string): string {
   let client: string | undefined;
   if (/\bbaton[-\s]?cli\b/iu.test(raw)) client = "Baton CLI";
   else if (/\bElectron\//u.test(raw)) client = "Baton Desktop";
-  else if (/\bEdg\//u.test(raw)) client = "Edge";
-  else if (/\bChrome\//u.test(raw)) client = "Chrome";
-  else if (/\bFirefox\//u.test(raw)) client = "Firefox";
+  else if (/\bEdg(?:e|A|iOS)?\//u.test(raw)) client = "Edge";
+  else if (/\b(?:OPR|OPiOS)\//u.test(raw)) client = "Opera";
+  else if (/\bChromium\//u.test(raw)) client = "Chromium";
+  else if (/\b(?:HeadlessChrome|Chrome|CriOS)\//u.test(raw)) client = "Chrome";
+  else if (/\b(?:Firefox|FxiOS)\//u.test(raw)) client = "Firefox";
   else if (/\bSafari\//u.test(raw)) client = "Safari";
   else if (/\bcurl\//iu.test(raw)) client = "curl";
 
