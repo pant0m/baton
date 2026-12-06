@@ -77,6 +77,15 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
   const detailNotFound =
     detailQuery.error instanceof ApiError && [401, 403, 404].includes(detailQuery.error.status);
 
+  // Guests cannot address agents, so they get the plain empty state.
+  const firstRun = !guest && allDocsQuery.isSuccess && allDocs.length === 0 &&
+    foldersQuery.isSuccess && folders.length === 0;
+  const newDocButton = (
+    <Button size="sm" loading={createDoc.isPending} onClick={() => handleCreateDoc()}>
+      {t("docsNewDoc")}
+    </Button>
+  );
+
   function navigateToDoc(docId: string) {
     setLocalSelectedId(docId);
     push(paths.doc(workspace.slug, docId));
@@ -158,18 +167,28 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
         )}
         <LoadFeedback queries={[docsQuery]} />
         {!effectiveDocId ? (
-          docsQuery.isSuccess && (
+          docsQuery.isSuccess && (firstRun ? (
+            <section aria-label={t("docsIntroTitle")}>
+              <EmptyState
+                title={t("docsIntroTitle")}
+                action={newDocButton}
+                className="py-16"
+              >
+                <ul className="grid max-w-md gap-1.5 text-start text-caption text-muted">
+                  {(["docsIntroAgents", "docsIntroDiscussions", "docsIntroHistory"] as const).map(key => (
+                    <li key={key} className="list-disc ms-4">{t(key)}</li>
+                  ))}
+                </ul>
+              </EmptyState>
+            </section>
+          ) : (
             <EmptyState
               title={t("docsEmptyTitle")}
               description={t("docsEmptyBody")}
-              action={
-                <Button size="sm" loading={createDoc.isPending} onClick={() => handleCreateDoc()}>
-                  {t("docsNewDoc")}
-                </Button>
-              }
+              action={newDocButton}
               className="py-16"
             />
-          )
+          ))
         ) : detailNotFound ? (
           <DocNotFound slug={workspace.slug} docId={effectiveDocId} />
         ) : !detailQuery.data ? (
