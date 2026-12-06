@@ -369,7 +369,7 @@ test("PluginsSettingsPage previews Git plugin, enforces MCP trust gate with expe
     {
       path: "/api/plugins/preview-git",
       method: "POST",
-      body: { url: "https://github.com/acme/clean-git-kit", ref: "main" },
+      body: { plugin_id: "plg-git-nomcp", url: "https://github.com/acme/clean-git-kit", ref: "main" },
     },
     {
       path: "/api/plugins/plg-git-nomcp/sync-git",
@@ -396,7 +396,7 @@ test("PluginsSettingsPage previews Git plugin, enforces MCP trust gate with expe
     {
       path: "/api/plugins/preview-git",
       method: "POST",
-      body: { url: "https://github.com/acme/sec-ops-harness/tree/v2", ref: "v2" },
+      body: { plugin_id: "plg-git-mcp", url: "https://github.com/acme/sec-ops-harness/tree/v2", ref: "v2" },
     },
     {
       path: "/api/plugins/plg-git-mcp/sync-git",
@@ -478,7 +478,7 @@ test("PluginsSettingsPage requires MCP trust approval when syncing a previously 
     {
       path: "/api/plugins/preview-git",
       method: "POST",
-      body: { url: "https://github.com/acme/clean-to-mcp-kit", ref: "main" },
+      body: { plugin_id: "plg-git-upgrade", url: "https://github.com/acme/clean-to-mcp-kit", ref: "main" },
     },
   ]);
 
@@ -490,7 +490,7 @@ test("PluginsSettingsPage requires MCP trust approval when syncing a previously 
     {
       path: "/api/plugins/preview-git",
       method: "POST",
-      body: { url: "https://github.com/acme/clean-to-mcp-kit", ref: "main" },
+      body: { plugin_id: "plg-git-upgrade", url: "https://github.com/acme/clean-to-mcp-kit", ref: "main" },
     },
     {
       path: "/api/plugins/plg-git-upgrade/sync-git",
@@ -498,4 +498,32 @@ test("PluginsSettingsPage requires MCP trust approval when syncing a previously 
       body: { trust_mcp: true, expected_commit_sha: "cafebabe12345678" },
     },
   ]);
+});
+
+test("a Git sync with removed pages previews their data sources before applying the change", async () => {
+  const previous = {
+    id: "report", title: "Issue report", mount: "workspace",
+    rows: [[{ type: "number", title: "Count", source: { kind: "issue_stats" } }]],
+  };
+  const plugin = makePlugin({
+    name: "report-kit", source_kind: "git", source_url: "https://github.com/acme/report-kit",
+    source_ref: "main", ui: { version: 1, pages: [previous] },
+  });
+  const { writes } = mountSettings(<PluginsSettingsPage />, (path, method) => {
+    if (path === "/api/plugins" && method === "GET") return Response.json({ plugins: [plugin] });
+    if (path === "/api/plugins/catalog") return Response.json({ templates: [] });
+    if (path === "/api/plugins/preview-git") {
+      return Response.json({ pages_changed: true, source_commit_sha: "12345678", ui: { version: 1, pages: [] } });
+    }
+    if (path === `/api/plugins/${plugin.id}/sync-git`) return Response.json({ plugin });
+    return failure("not_found", 404);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: t("pluginGitSync") }));
+  const confirm = within(await screen.findByRole("dialog", { name: t("pluginPageSyncTitle") }));
+  expect(confirm.getByText("Issue report")).toBeTruthy();
+  expect(confirm.getByText(t("pluginSourceStats"), { exact: false })).toBeTruthy();
+  expect(writes).toHaveLength(1);
+  fireEvent.click(confirm.getByRole("button", { name: t("pluginGitSyncConfirmAction") }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes.at(-1)?.body).toEqual({ confirm_pages: true, trust_mcp: false, expected_commit_sha: "12345678" });
 });

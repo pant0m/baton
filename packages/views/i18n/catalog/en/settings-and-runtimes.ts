@@ -726,7 +726,7 @@ export const settingsMessagesEn = {
   pluginInstalledBadge: "Installed",
   pluginsImportDialogTitle: "Import a plugin (.claude-plugin JSON)",
   pluginsImportUploadLabel: "Upload plugin files (optional)",
-  pluginsImportUploadHint: "Select plugin.json, SKILL.md, hooks.json, or .mcp.json together to fill in the fields below.",
+  pluginsImportUploadHint: "Select plugin.json, baton-ui.json, SKILL.md, hooks.json or .mcp.json.",
   pluginsImportManifestLabel: ".claude-plugin/plugin.json (required)",
   pluginsImportManifestPlaceholder: "{\"name\": \"my-harness\", \"version\": \"1.0.0\", \"description\": \"Custom plugin package\"}",
   pluginsImportManifestInvalid: "Enter a valid plugin.json object with a non-empty name.",
