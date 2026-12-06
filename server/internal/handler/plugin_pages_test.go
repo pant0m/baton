@@ -60,6 +60,17 @@ func TestPluginDataErrorsExplainTheRequirement(t *testing.T) {
 		t.Fatalf("personal token write: %d", resp.StatusCode)
 	}
 	project := "8d3f2b9e-6a41-4c55-9b0e-2f7a1c3d4e5f"
+	if resp, body := f.bearer(t, f.pat, "PUT", path+"?project_id="+project, `{"value":{"value":9}}`, f.ws.String()); resp.StatusCode != 400 ||
+		!strings.Contains(body, `"field":"project_id"`) || !strings.Contains(body, "body") {
+		t.Fatalf("write with a project query: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := cookie("GET", path, ""); resp.StatusCode != 200 || strings.TrimSpace(body) != `{"value":{"value":7}}` {
+		t.Fatalf("key after rejected write: %d %s", resp.StatusCode, body)
+	}
+	oversized := `{"value":"` + strings.Repeat("a", 128<<10) + `"}`
+	if resp, body := f.bearer(t, f.pat, "PUT", path, oversized, f.ws.String()); resp.StatusCode != 400 || !strings.Contains(body, "128 KiB") {
+		t.Fatalf("oversized write: %d %s", resp.StatusCode, body)
+	}
 	if resp, body := f.bearer(t, f.pat, "DELETE", path, `{"project_id":"`+project+`"}`, f.ws.String()); resp.StatusCode != 400 ||
 		!strings.Contains(body, `"field":"project_id"`) || !strings.Contains(body, "query") {
 		t.Fatalf("delete with a body: %d %s", resp.StatusCode, body)

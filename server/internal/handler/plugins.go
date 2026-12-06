@@ -393,6 +393,14 @@ func (h *Handler) putPluginData(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// A query would be ignored, so a project_id sent there would write the workspace-level key instead.
+	if r.URL.Query().Has("project_id") {
+		writeValidationError(w, "project_id", "send project_id in the request body, not as a query parameter")
+		return
+	}
+	if _, ok := readCollaborationQuery(w, r); !ok {
+		return
+	}
 	var in service.PluginDataInput
 	if !h.readCollaborationJSON(w, r, &in, 128<<10) {
 		return

@@ -208,6 +208,11 @@ func (h *Handler) collaborationError(w http.ResponseWriter, action string, err e
 // decoder rejected, which readJSONLimit's callback cannot see.
 func (h *Handler) readCollaborationJSON(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
 	return h.decodeJSONLimit(w, r, dst, limit, func(err error) {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeValidationError(w, "", "request body exceeds "+strconv.FormatInt(tooLarge.Limit>>10, 10)+" KiB")
+			return
+		}
 		var malformed *json.UnmarshalTypeError
 		field := ""
 		if errors.As(err, &malformed) {
