@@ -468,18 +468,25 @@ func (s *IMChannelService) parseChannelInbound(ctx context.Context, row db.Agent
 }
 
 func stripSlackMention(text, bot string) string {
-	text = strings.ReplaceAll(text, "<@"+bot+">", "")
-	for {
-		start := strings.Index(text, "<@"+bot+"|")
-		if start < 0 {
-			return text
+	for _, open := range []string{"<@" + bot + ">", "<@" + bot + "|"} {
+		for {
+			start := strings.Index(text, open)
+			if start < 0 {
+				break
+			}
+			end := strings.IndexByte(text[start:], '>')
+			if end < 0 {
+				break
+			}
+			before, after := text[:start], text[start+end+1:]
+			// The spaces on both sides of the mention would otherwise remain as a double space.
+			if strings.HasSuffix(before, " ") && strings.HasPrefix(after, " ") {
+				after = after[1:]
+			}
+			text = before + after
 		}
-		end := strings.IndexByte(text[start:], '>')
-		if end < 0 {
-			return text
-		}
-		text = text[:start] + text[start+end+1:]
 	}
+	return text
 }
 
 // slackBotUserID asks Slack which user the bot token belongs to; the answer is

@@ -106,7 +106,7 @@ func TestSlackConfiguredBotMentionAnywhere(t *testing.T) {
 	s := &IMChannelService{}
 	raw := []byte(`{"type":"event_callback","event":{"type":"app_mention","user":"U1","channel":"C1","ts":"1.0","text":"<@U234> 请和 <@UBOT> 一起看"}}`)
 	ev, err := s.parseChannelInbound(t.Context(), db.AgentMessagingChannel{Provider: "slack", ExternalBotID: "UBOT"}, "", IMInboundRequest{Method: http.MethodPost, RawBody: raw})
-	if err != nil || ev.Text != "<@U234> 请和  一起看" {
+	if err != nil || ev.Text != "<@U234> 请和 一起看" {
 		t.Fatalf("configured Slack bot mention: %q %v", ev.Text, err)
 	}
 }
@@ -130,7 +130,7 @@ func TestSlackBotMentionWithoutAuthorizations(t *testing.T) {
 	s := &IMChannelService{HTTPClient: platform.Client(), jwtSecret: secret}
 	row := db.AgentMessagingChannel{ID: uuid.New(), Provider: "slack", BaseUrl: platform.URL + "/api/chat.postMessage", BotTokenEnc: token}
 	for _, tc := range []struct{ text, want string }{
-		{"<@U234> 请和 <@UBOT> 一起看", "<@U234> 请和  一起看"},
+		{"<@U234> 请和 <@UBOT> 一起看", "<@U234> 请和 一起看"},
 		{"<@UBOT> /issue Title <@U234>", "/issue Title <@U234>"},
 	} {
 		raw, _ := json.Marshal(map[string]any{"type": "event_callback", "event": map[string]string{"type": "app_mention", "user": "U1", "channel": "C1", "ts": "1.0", "text": tc.text}})
