@@ -245,7 +245,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 				}
 				fallback = revOut.fallback
 				submittedReview = revOut.submitted
-				row.SelfCompleted = NextIssueSelfCompleted(previous.SelfCompleted, run, statusChanged, actor.Type, step.Category, revOut.hasApprovedReview)
+				row.SelfCompleted = !row.ParentID.Valid && NextIssueSelfCompleted(previous.SelfCompleted, run, statusChanged, actor.Type, step.Category, revOut.hasApprovedReview)
 				if fallback != nil {
 					setIssueAssignee(&row, fallback)
 					if run && fallback.Type == ActorMember {

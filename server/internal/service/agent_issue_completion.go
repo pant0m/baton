@@ -106,7 +106,7 @@ func formatCompletionNextStep(identifier, rule, reviewerName string, reviewerID 
 	if reviewerName != "" {
 		reviewer = fmt.Sprintf("%s (member:%s)", reviewerName, reviewerID)
 	}
-	reason := fmt.Sprintf("Workspace rule agent_issue_completion=%s requires member review before closing %s", rule, identifier)
+	var reason string
 	if rule == AgentIssueCompletionChecked {
 		reason = fmt.Sprintf("Workspace rule agent_issue_completion=checked moved %s to in_review for %s because no finished run on this issue has checked evidence", identifier, reviewer)
 	} else {
@@ -305,11 +305,11 @@ func planAgentIssueCompletion(ctx context.Context, q *db.Queries, workspace db.W
 
 	workflowID, err := applicableIssueWorkflowID(ctx, q, workspace.ID, candidate.ProjectID, candidate.IssueTypeKey)
 	if err != nil {
-		return nil, nil
+		return nil, err
 	}
 	steps, err := issueWorkflowSteps(ctx, q, workspace.ID, workflowID)
 	if err != nil {
-		return nil, nil
+		return nil, err
 	}
 	requestedKey := *in.StatusKey
 	requestedStep, ok := findIssueStep(steps, requestedKey)

@@ -890,7 +890,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 				return err
 			}
 			submittedReview = revOut.submitted
-			row.SelfCompleted = NextIssueSelfCompleted(before.SelfCompleted, run, changed, actor.Type, step.Category, revOut.hasApprovedReview)
+			row.SelfCompleted = !row.ParentID.Valid && NextIssueSelfCompleted(before.SelfCompleted, run, changed, actor.Type, step.Category, revOut.hasApprovedReview)
 			if revOut.fallback != nil {
 				setIssueAssignee(&row, revOut.fallback)
 				in.SetAssignee = true

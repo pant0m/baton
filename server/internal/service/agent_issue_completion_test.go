@@ -253,7 +253,8 @@ func TestAgentIssueCompletionThreeLevelsAndSubIssues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sub-issue move to done under reviewed: %v", err)
 	}
-	if childRes.Issue.StatusKey != "done" || !childRes.Issue.SelfCompleted {
+	// The mark is for final deliveries; a sub-issue closed by its parent's agent is routine and stays unmarked.
+	if childRes.Issue.StatusKey != "done" || childRes.Issue.SelfCompleted {
 		t.Fatalf("sub-issue result = status %q selfCompleted=%t", childRes.Issue.StatusKey, childRes.Issue.SelfCompleted)
 	}
 	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, childBundle.Run.ID, f.finishRequest("completed", "")); err != nil {
