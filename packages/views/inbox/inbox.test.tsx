@@ -75,6 +75,8 @@ function mountInbox(tabs: {
   search?: string;
   role?: Workspace["role"];
   respond?: (path: string, method: string, body: unknown) => Response | undefined;
+  /** Moves items between tabs on archive, unarchive, snooze and unsnooze, keeping the original order. */
+  stateful?: boolean;
 } = {}) {
   const requests: { path: string; method: string; body: unknown }[] = [];
   const state = {
@@ -83,6 +85,8 @@ function mountInbox(tabs: {
     archived: tabs.archived ?? [],
     unreadCount: tabs.unreadCount ?? (tabs.inbox ?? []).filter(item => !item.read_at).length,
   };
+  const everything = [...state.inbox, ...state.snoozed, ...state.archived];
+  const order = { inbox: everything, snoozed: everything, archived: everything };
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
@@ -97,6 +101,16 @@ function mountInbox(tabs: {
       return Response.json({ items: state[tab], unread_count: state.unreadCount });
     }
     if (method === "POST" && url.pathname.startsWith("/api/inbox/")) {
+      const [, , , id, action] = url.pathname.split("/");
+      const moves: Record<string, [keyof typeof order, keyof typeof order]> = {
+        archive: ["inbox", "archived"], unarchive: ["archived", "inbox"], snooze: ["inbox", "snoozed"], unsnooze: ["snoozed", "inbox"],
+      };
+      const move = tabs.stateful && action ? moves[action] : undefined;
+      const item = move && state[move[0]].find(row => row.id === id);
+      if (move && item) {
+        state[move[0]] = state[move[0]].filter(row => row !== item);
+        state[move[1]] = [...state[move[1]], item].sort((a, b) => order[move[1]].indexOf(a) - order[move[1]].indexOf(b));
+      }
       return new Response(null, { status: 204 });
     }
     return Response.json({ error: { code: "not_found", message: "not found" } }, { status: 404 });
@@ -439,4 +453,44 @@ test("archive all confirms the count of the current tab and archives exactly tho
   const snoozedConfirm = within(await screen.findByRole("dialog", { name: t("inboxArchiveAllTitle", { count: 1 }) }));
   fireEvent.click(snoozedConfirm.getByRole("button", { name: t("inboxArchive") }));
   await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/archive-all", method: "POST", body: { tab: "snoozed", ids: ["s"] } }));
+});
+
+function notes(...titles: string[]) {
+  return titles.map(title => wireItem({ id: title.toLowerCase(), issue_id: null, issue_identifier: "", issue_title: "", title, read_at: now }));
+}
+
+function selectedTitle() {
+  return [...document.querySelectorAll('[data-inbox-select][aria-pressed="true"]')].map(button => button.textContent);
+}
+
+test("archiving the open item opens the next one and Z undoes the archive", async () => {
+  const { requests } = mountInbox({ inbox: notes("First", "Second", "Third"), stateful: true });
+  fireEvent.click(await screen.findByRole("button", { name: "First" }));
+  await screen.findByRole("region", { name: t("inboxPreview") });
+  fireEvent.keyDown(window, { key: "e" });
+  await waitFor(() => expect(screen.queryByRole("button", { name: "First" })).toBeNull());
+  expect(selectedTitle()).toEqual(["Second"]);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Second" }));
+  const notice = await screen.findByRole("status", { name: t("inboxUndoNoticeLabel") });
+  expect(within(notice).getByText(t("inboxArchivedNotice", { title: "First" }))).toBeTruthy();
+
+  fireEvent.keyDown(window, { key: "z" });
+  await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/first/unarchive", method: "POST", body: undefined }));
+  await screen.findByRole("button", { name: "First" });
+  await waitFor(() => expect(selectedTitle()).toEqual(["First"]));
+  expect(screen.queryByRole("status", { name: t("inboxUndoNoticeLabel") })).toBeNull();
+});
+
+test("snoozing the last open item selects the previous one and the notice undoes the snooze", async () => {
+  const { requests } = mountInbox({ inbox: notes("First", "Second"), stateful: true });
+  fireEvent.click(await screen.findByRole("button", { name: "Second" }));
+  const preview = within(await screen.findByRole("region", { name: t("inboxPreview") }));
+  fireEvent.click(preview.getByRole("button", { name: t("inboxSnooze") }));
+  fireEvent.click(within(screen.getByRole("menu", { name: t("inboxSnooze") })).getByRole("menuitem", { name: t("inboxSnooze3h") }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Second" })).toBeNull());
+  expect(selectedTitle()).toEqual(["First"]);
+  const notice = within(await screen.findByRole("status", { name: t("inboxUndoNoticeLabel") }));
+  fireEvent.click(notice.getByRole("button", { name: t("inboxUndo") }));
+  await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/second/unsnooze", method: "POST", body: undefined }));
+  await screen.findByRole("button", { name: "Second" });
 });

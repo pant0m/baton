@@ -142,6 +142,7 @@ export function InboxPage() {
   const [selection, setSelection] = useState<{ id: string; index: number; tab: InboxTab }>();
   const [snoozeRequest, setSnoozeRequest] = useState(0);
   const [snoozePicker, setSnoozePicker] = useState<string>();
+  const [lastAction, setLastAction] = useState<UndoableAction>();
   const [archiveAllRequest, setArchiveAllRequest] = useState<{ tab: Exclude<InboxTab, "archived">; ids: string[] }>();
   const contextMenuSeq = useRef(0);
   const [contextMenu, setContextMenu] = useState<{ seq: number; itemId: string; anchor: MenuAnchor; tab: InboxTab } | null>(null);
@@ -175,6 +176,10 @@ export function InboxPage() {
   const selectedIndex = selection && items ? items.findIndex(item => item.id === selection.id) : -1;
   const index = selectedIndex < 0 && selection && items ? Math.min(selection.index, items.length - 1) : selectedIndex;
   const selected = items?.[index];
+  // When the open item leaves the list, the item that takes its place stays open even if the list changes again.
+  if (selection && selected && selectedIndex < 0) {
+    setSelection({ id: selected.id, index, tab: selection.tab });
+  }
   const unreadCount = query.data?.unreadCount ?? 0;
   const copy = tabMeta[tab];
   const actionError =
@@ -220,12 +225,13 @@ export function InboxPage() {
       },
       onArchive: () => {
         resetErrors();
-        (tab === "archived" ? unarchive : archive).mutate(item.id);
+        if (tab === "archived") unarchive.mutate(item.id);
+        else recordUndo(archive.mutateAsync(item.id), { tab, kind: "archive", item });
       },
       onSnooze: snoozedUntil => {
         setSnoozeRequest(0);
         resetErrors();
-        snooze.mutate({ id: item.id, snoozedUntil });
+        recordUndo(snooze.mutateAsync({ id: item.id, snoozedUntil }), { tab, kind: "snooze", item, until: snoozedUntil });
       },
       onPickSnooze: () => {
         setSnoozeRequest(0);
@@ -237,6 +243,21 @@ export function InboxPage() {
         unsnooze.mutate(item.id);
       },
     };
+  }
+
+  function recordUndo(request: Promise<void>, done: UndoableAction) {
+    void request.then(() => setLastAction(done), () => {});
+  }
+
+  function undo() {
+    if (!lastAction || unarchive.isPending || unsnooze.isPending) return;
+    const { kind, item, tab: origin } = lastAction;
+    resetErrors();
+    void (kind === "archive" ? unarchive : unsnooze).mutateAsync(item.id).then(() => {
+      setLastAction(current => current === lastAction ? undefined : current);
+      // The restored item is open again only where it came back to.
+      if (origin === tab) setSelection({ id: item.id, index: 0, tab });
+    }, () => {});
   }
 
   function select(item: InboxItem, nextIndex: number) {
@@ -258,11 +279,17 @@ export function InboxPage() {
   }
 
   const onShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (shouldIgnorePageShortcut(event) || isGlobalChordPending() || !items?.length) return;
+    if (shouldIgnorePageShortcut(event) || isGlobalChordPending()) return;
     const target = event.target;
     if (target instanceof Element && target.closest('[role="menu"]')) return;
     if (target instanceof HTMLElement && target !== document.body && !root.current?.contains(target)) return;
     const key = event.key.toLowerCase();
+    if (key === "z" && lastAction) {
+      event.preventDefault();
+      undo();
+      return;
+    }
+    if (!items?.length) return;
     if (key === "j" || key === "k" || key === "arrowdown" || key === "arrowup") {
       event.preventDefault();
       const forward = key === "j" || key === "arrowdown";
@@ -291,6 +318,13 @@ export function InboxPage() {
       if (key === "h") setSnoozeRequest(request => request + 1);
     }
   });
+
+  const selectedId = selected?.id;
+  useEffect(() => {
+    // Archiving or snoozing removes the focused control; keep keyboard triage on the item that is now open.
+    const focused = document.activeElement;
+    if (selectedId && (!focused || focused === document.body)) selectionButtons.current.get(selectedId)?.focus();
+  }, [selectedId]);
 
   useEffect(() => {
     if (showingReviews) return;
@@ -374,6 +408,8 @@ export function InboxPage() {
             {errorMessage(actionError)}
           </Callout>
         )}
+
+        {lastAction && <UndoNotice action={lastAction} busy={unarchive.isPending || unsnooze.isPending} onUndo={undo} />}
 
         {items && items.length === 0 && (
           <EmptyState
@@ -482,7 +518,10 @@ export function InboxPage() {
             onClose={() => setSnoozePicker(undefined)}
             onSnooze={snoozedUntil => {
               resetErrors();
-              snooze.mutateAsync({ id: snoozePicker, snoozedUntil }).then(() => setSnoozePicker(undefined), () => {});
+              const item = items?.find(row => row.id === snoozePicker);
+              const request = snooze.mutateAsync({ id: snoozePicker, snoozedUntil });
+              void request.then(() => setSnoozePicker(undefined), () => {});
+              if (item) recordUndo(request, { tab, kind: "snooze", item, until: snoozedUntil });
             }}
           />
         </Suspense>}
@@ -632,6 +671,21 @@ function InboxRow({
       )}
     </li>
   );
+}
+
+type UndoableAction = { tab: InboxTab } & ({ kind: "archive"; item: InboxItem } | { kind: "snooze"; item: InboxItem; until: string });
+
+function UndoNotice({ action, busy, onUndo }: { action: UndoableAction; busy: boolean; onUndo: () => void }) {
+  const title = action.item.issueTitle || action.item.title || action.item.issueIdentifier || t(inboxKindMeta(action.item).label);
+  return <div role="status" aria-label={t("inboxUndoNoticeLabel")}
+    className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-control border border-divider bg-surface-subtle/60 px-3 py-1.5 text-caption">
+    <span className="min-w-0 truncate text-ink">
+      {action.kind === "archive"
+        ? t("inboxArchivedNotice", { title })
+        : t("inboxSnoozedNotice", { title, time: formatDateTimeShort(action.until) })}
+    </span>
+    <Button variant="ghost" size="sm" aria-keyshortcuts="Z" disabled={busy} onClick={onUndo}>{t("inboxUndo")}</Button>
+  </div>;
 }
 
 type InboxActionsProps = {
