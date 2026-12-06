@@ -709,7 +709,6 @@ export const settingsMessages = {
   pluginsInstalledEmpty: "尚未安装任何插件。你可以从下方官方 Harness 模板库一键安装，或导入自定义插件包。",
   pluginSourceTemplate: "内置模板",
   pluginSourceCustom: "自定义包",
-  pluginCapabilitySummary: "文件 {files} · Hooks {hooks} · MCP {mcp} · 页面 {pages}",
   pluginEnabledLabel: "启用",
   pluginAutoBindLabel: "新智能体默认绑定",
   pluginToggleEnabledNamed: "启用插件 {name}",

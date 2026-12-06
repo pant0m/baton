@@ -33,13 +33,13 @@ import {
   Textarea,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useState, type ChangeEvent, type FormEvent } from "react";
+import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { LoadFeedback } from "../shared/load-feedback";
 import {
-  EditPagesDialog, PagePreview, PagesManifestInput, PagesPreviewSummary, PageWarnings, pluginErrorMessage, templateText,
+  EditPagesDialog, PagePreview, PagesManifestInput, PagesPreviewSummary, PageWarnings, PreviewResult, pluginErrorMessage, templateText,
 } from "./plugin-pages-settings";
 import { SettingsCard, ToggleSwitch } from "./settings-controls";
 
@@ -110,6 +110,11 @@ export function PluginsSettingsPage() {
 
   const plugins = pluginsQuery.data?.plugins ?? [];
   const templates = catalogQuery.data?.templates ?? [];
+  // Built-in templates show their localized name until an administrator renames them.
+  const displayName = (plugin: Plugin) => {
+    const template = templates.find(item => item.key === plugin.templateKey);
+    return template && template.name === plugin.name ? templateText(template, language).name : plugin.name;
+  };
 
   const installedTemplateKeys = new Set(plugins.map(plugin => plugin.templateKey).filter(Boolean));
   const installedNames = new Set(plugins.map(plugin => plugin.name.toLocaleLowerCase()));
@@ -203,7 +208,6 @@ export function PluginsSettingsPage() {
             {plugins.map(plugin => {
               const isGit = plugin.sourceKind === "git";
               const isTemplate = !isGit && (plugin.sourceKind === "template" || Boolean(plugin.templateKey));
-              const fileCount = plugin.fileCount || plugin.files?.length || 0;
               const hookCount = countHooks(plugin.hooksJson);
               const mcpCount = countMcps(plugin.mcpJson);
               const busyEnabled = togglingKey === `${plugin.id}:enabled`;
@@ -211,15 +215,16 @@ export function PluginsSettingsPage() {
               const busySync = syncingId === plugin.id && syncBusy;
               const shortSha = plugin.sourceCommitSha ? plugin.sourceCommitSha.slice(0, 7) : "";
               const template = templates.find(item => item.key === plugin.templateKey);
-              // Built-in templates show their localized text until an administrator renames or redescribes them.
-              const display = template && template.name === plugin.name ? templateText(template, language) : undefined;
-              const description = display && template?.description === plugin.description ? display.description : plugin.description;
+              const name = displayName(plugin);
+              // Built-in templates show their localized description until an administrator changes it.
+              const description = template && template.name === plugin.name && template.description === plugin.description
+                ? templateText(template, language).description : plugin.description;
               return (
                 <li key={plugin.id} className="grid gap-3 py-3.5 first:pt-0 last:pb-0">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="grid min-w-0 flex-1 gap-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <strong className="text-body font-semibold text-ink wrap-anywhere">{display?.name ?? plugin.name}</strong>
+                        <strong className="text-body font-semibold text-ink wrap-anywhere">{name}</strong>
                         {plugin.version && (
                           <Badge tone="neutral">v{plugin.version}</Badge>
                         )}
@@ -236,14 +241,14 @@ export function PluginsSettingsPage() {
                         <p className="text-caption text-muted wrap-anywhere">{description}</p>
                       )}
                       <p className="text-caption tabular-nums text-muted">
-                        {t("pluginCapabilitySummary", { files: fileCount, hooks: hookCount, mcp: mcpCount, pages: plugin.ui?.pages.length ?? 0 })}
+                        {t("pluginTemplateCapabilities", { skills: plugin.skillCount, hooks: hookCount, mcp: mcpCount, pages: plugin.ui?.pages.length ?? 0 })}
                       </p>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-4">
                       <div className="flex items-center gap-2">
                         <span className="text-caption text-muted">{t("pluginEnabledLabel")}</span>
                         <ToggleSwitch
-                          label={t("pluginToggleEnabledNamed", { name: plugin.name })}
+                          label={t("pluginToggleEnabledNamed", { name })}
                           checked={plugin.enabled}
                           disabled={!canManage || busyEnabled || updatePlugin.isPending}
                           onChange={checked => { void handleToggle(plugin, { enabled: checked }); }}
@@ -252,7 +257,7 @@ export function PluginsSettingsPage() {
                       <div className="flex items-center gap-2">
                         <span className="text-caption text-muted">{t("pluginAutoBindLabel")}</span>
                         <ToggleSwitch
-                          label={t("pluginToggleAutoBindNamed", { name: plugin.name })}
+                          label={t("pluginToggleAutoBindNamed", { name })}
                           checked={plugin.autoBind}
                           disabled={!canManage || busyAutoBind || updatePlugin.isPending}
                           onChange={checked => { void handleToggle(plugin, { autoBind: checked }); }}
@@ -273,7 +278,7 @@ export function PluginsSettingsPage() {
                         <Button
                           variant="secondary"
                           size="sm"
-                          aria-label={t("pluginPagesEditNamed", { name: plugin.name })}
+                          aria-label={t("pluginPagesEditNamed", { name })}
                           onClick={() => setEditingPages(plugin)}
                         >
                           {t("pluginPagesEdit")}
@@ -283,7 +288,7 @@ export function PluginsSettingsPage() {
                         <Button
                           variant="ghost"
                           size="sm"
-                          aria-label={t("pluginUninstallNamed", { name: plugin.name })}
+                          aria-label={t("pluginUninstallNamed", { name })}
                           className="text-danger-ink! hover:bg-danger-surface!"
                           onClick={() => {
                             deletePlugin.reset();
@@ -368,7 +373,7 @@ export function PluginsSettingsPage() {
       )}
 
       {canManage && editingPages && (
-        <EditPagesDialog plugin={editingPages} onClose={() => setEditingPages(undefined)} />
+        <EditPagesDialog plugin={editingPages} name={displayName(editingPages)} onClose={() => setEditingPages(undefined)} />
       )}
 
       {canManage && syncApproval && (
@@ -394,7 +399,7 @@ export function PluginsSettingsPage() {
         >
           <div className="grid gap-3">
             <PagePreview pages={syncApproval.incoming.ui?.pages} />
-            <PagePreview removed pages={syncApproval.plugin.ui?.pages.filter(old =>
+            <PagePreview removedBy="sync" pages={syncApproval.plugin.ui?.pages.filter(old =>
               !syncApproval.incoming.ui?.pages.some(page => page.id === old.id))} />
             <PageWarnings warnings={syncApproval.incoming.pageWarnings} />
             {syncApproval.incoming.requiresMcpTrust && <p className="text-muted">
@@ -434,6 +439,7 @@ export function PluginsSettingsPage() {
       {canManage && uninstalling && (
         <ConfirmDialog
           title={t("pluginConfirmUninstall")}
+          confirmLabel={t("pluginUninstall")}
           cancelLabel={t("cancel")}
           pending={deletePlugin.isPending}
           error={deletePlugin.isError ? pluginErrorMessage(deletePlugin.error) : undefined}
@@ -447,7 +453,7 @@ export function PluginsSettingsPage() {
             });
           }}
         >
-          <p className="text-muted">{t("pluginUninstallWarning", { name: uninstalling.name })}</p>
+          <p className="text-muted">{t("pluginUninstallWarning", { name: displayName(uninstalling) })}</p>
         </ConfirmDialog>
       )}
     </section>
@@ -470,6 +476,8 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
   const [mcpText, setMcpText] = useState("");
   const [autoBind, setAutoBind] = useState(false);
   const [errors, setErrors] = useState<{ manifest?: string; hooks?: string; mcp?: string; general?: string }>({});
+  const [revision, setRevision] = useState(0);
+  const formRef = useRef<HTMLFormElement>(null);
 
   async function handleFileUpload(event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget;
@@ -523,6 +531,8 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
 
     if (nextErrors.manifest || nextErrors.hooks || nextErrors.mcp) {
       setErrors(nextErrors);
+      // The invalid field may be scrolled out of view above the actions.
+      requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>("[aria-invalid='true']")?.focus());
       return;
     }
 
@@ -539,6 +549,7 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
         setUiPreview(undefined);
         setErrors({ general: pluginErrorMessage(cause) });
       }
+      setRevision(value => value + 1);
       return;
     }
     const files: PluginFileInput[] = [
@@ -566,15 +577,16 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
       onClose();
     } catch (cause) {
       setErrors({ general: pluginErrorMessage(cause) });
+      setRevision(value => value + 1);
     }
   }
 
+  const currentPreview = uiPreview?.content === uiText ? uiPreview : undefined;
   return (
     <Dialog title={t("pluginsImportDialogTitle")} busy={createPlugin.isPending || previewUI.isPending} size="lg" onClose={onClose}>
-      <DialogForm noValidate onSubmit={event => { void submit(event); }}>
+      <DialogForm ref={formRef} noValidate onSubmit={event => { void submit(event); }}>
         <DialogBody>
           <div className="grid min-w-0 gap-4">
-            {errors.general && <Callout tone="warning" role="alert">{errors.general}</Callout>}
             <Field label={t("pluginsImportUploadLabel")} hint={t("pluginsImportUploadHint")}>
               {props => (
                 <input
@@ -659,8 +671,7 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
             <PagesManifestInput label={t("pluginImportPagesLabel")} value={uiText} fileName={uiFileName}
               disabled={createPlugin.isPending || previewUI.isPending}
               onChange={(next, name) => { setUiText(next); setUiFileName(name); setErrors(prev => ({ ...prev, general: undefined })); }} />
-            {uiPreview && uiPreview.content !== uiText && <p className="text-caption text-muted">{t("pluginPagesChangedSincePreview")}</p>}
-            {uiPreview?.content === uiText && <PagesPreviewSummary preview={uiPreview} />}
+            {uiPreview && !currentPreview && <p className="text-caption text-muted">{t("pluginPagesChangedSincePreview")}</p>}
             <label className="flex cursor-pointer items-center gap-2 text-control text-ink">
               <Checkbox
                 checked={autoBind}
@@ -669,11 +680,15 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
               />
               <span>{t("pluginAutoBindLabel")}</span>
             </label>
+            {(errors.general || currentPreview) && <PreviewResult revision={revision}>
+              {errors.general && <Callout tone="warning" role="alert">{errors.general}</Callout>}
+              {currentPreview && <PagesPreviewSummary preview={currentPreview} />}
+            </PreviewResult>}
           </div>
         </DialogBody>
         <DialogFooter>
           <Button type="submit" loading={createPlugin.isPending || previewUI.isPending}>
-            {t(!uiText.trim() ? "pluginsImportSubmit" : uiPreview?.content === uiText ? "pluginImportConfirmPages" : "pluginPagesPreviewAction")}
+            {t(!uiText.trim() ? "pluginsImportSubmit" : currentPreview ? "pluginImportConfirmPages" : "pluginPagesPreviewAction")}
           </Button>
           <Button variant="ghost" disabled={createPlugin.isPending} onClick={onClose}>{t("cancel")}</Button>
         </DialogFooter>

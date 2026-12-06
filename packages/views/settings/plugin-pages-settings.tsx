@@ -1,11 +1,12 @@
 "use client";
 
 import {
-  ApiError, pluginText, usePreviewPluginUIMutation, useReplacePluginUIMutation,
+  ApiError, pluginQueryOptions, pluginText, usePreviewPluginUIMutation, useReplacePluginUIMutation,
   type Plugin, type PluginPage, type PluginPageWarning, type PluginTemplate, type PluginUIPreview,
 } from "@baton/core";
 import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Textarea } from "@baton/ui";
-import { useState, type ChangeEvent, type FormEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { t, useLanguage, type MessageKey } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -21,12 +22,43 @@ const warningMessages = {
   unknown_status: "pluginWarningUnknownStatus",
 } as const satisfies Record<PluginPageWarning["code"], MessageKey>;
 
-/** Shows where a page description is invalid and the server's reason, including JSON line and column. */
+const reasonMessages: Readonly<Record<string, MessageKey>> = {
+  invalid_json: "pluginReasonInvalidJson",
+  too_large: "pluginReasonTooLarge",
+  expected_object: "pluginReasonExpectedObject",
+  unexpected_field: "pluginReasonUnexpectedField",
+  invalid_text: "pluginReasonInvalidText",
+  invalid_link: "pluginReasonInvalidLink",
+  unsafe_url: "pluginReasonUnsafeUrl",
+  too_deep: "pluginReasonTooDeep",
+  invalid_count: "pluginReasonInvalidCount",
+  invalid_value: "pluginReasonInvalidValue",
+};
+
+/** Shows where a page description is invalid and why; a reason this version does not know keeps the server's text. */
 export function pluginErrorMessage(cause: unknown): string {
   const field = validationField(cause);
-  return field?.startsWith("baton-ui.json") && cause instanceof ApiError
-    ? t("pluginManifestFieldError", { field, reason: cause.message })
-    : errorMessage(cause);
+  if (!field?.startsWith("baton-ui.json") || !(cause instanceof ApiError)) return errorMessage(cause);
+  const details = cause.details && "reason" in cause.details ? cause.details : undefined;
+  const key = details && Object.hasOwn(reasonMessages, details.reason) ? reasonMessages[details.reason] : undefined;
+  return t("pluginManifestFieldError", { field, reason: key && details ? t(key, details.params) : cause.message });
+}
+
+/**
+ * A preview or its error, placed next to the actions. It takes focus when it changes so the warnings are on
+ * screen, and read, before the confirm button that follows it.
+ */
+export function PreviewResult({ revision, children }: { revision: number; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = ref.current;
+    if (!revision || !node) return;
+    node.scrollIntoView?.({ block: "nearest" });
+    node.focus({ preventScroll: true });
+  }, [revision]);
+  return <div ref={ref} tabIndex={-1} role="group" aria-label={t("pluginPagesPreviewResult")} className="grid gap-2 outline-none">
+    {children}
+  </div>;
 }
 
 /** A built-in template's name and description in the UI language. */
@@ -35,10 +67,10 @@ export function templateText(template: Pick<PluginTemplate, "name" | "descriptio
   return { name: localized?.name || template.name, description: localized?.description || template.description };
 }
 
-export function PagePreview({ pages, removed = false }: { pages?: readonly PluginPage[]; removed?: boolean }) {
+export function PagePreview({ pages, removedBy }: { pages?: readonly PluginPage[]; removedBy?: "sync" | "replace" }) {
   const language = useLanguage();
   if (!pages?.length) return null;
-  const title = t(removed ? "pluginPagesRemoved" : "pluginPreviewPages");
+  const title = t(removedBy === "sync" ? "pluginPagesRemoved" : removedBy === "replace" ? "pluginPagesRemovedByReplace" : "pluginPreviewPages");
   return <section aria-label={title} className="grid gap-1 border-t border-divider pt-2">
     <h3 className="text-caption font-medium">{title}</h3>
     <ul className="grid gap-1 text-caption">
@@ -73,14 +105,14 @@ export function PagesPreviewSummary({ preview, current }: { preview: PluginUIPre
     {current && !preview.pagesChanged && <p className="text-caption text-muted">{t("pluginPagesUnchanged")}</p>}
     {current && preview.pagesChanged && !preview.ui.pages.length && <p className="text-caption text-muted">{t("pluginPagesNone")}</p>}
     <PagePreview pages={preview.ui.pages} />
-    <PagePreview removed pages={current?.filter(old => !preview.ui.pages.some(page => page.id === old.id))} />
+    <PagePreview removedBy="replace" pages={current?.filter(old => !preview.ui.pages.some(page => page.id === old.id))} />
     <PageWarnings warnings={preview.warnings} />
   </div>;
 }
 
 /** A baton-ui.json typed or pasted in, or loaded from a file whose name stays visible. */
-export function PagesManifestInput({ label, value, fileName, disabled, onChange }: {
-  label: string; value: string; fileName?: string; disabled?: boolean;
+export function PagesManifestInput({ label, hint, value, fileName, disabled, onChange }: {
+  label: string; hint?: string; value: string; fileName?: string; disabled?: boolean;
   onChange: (value: string, fileName?: string) => void;
 }) {
   async function load(event: ChangeEvent<HTMLInputElement>) {
@@ -90,7 +122,7 @@ export function PagesManifestInput({ label, value, fileName, disabled, onChange 
     input.value = "";
   }
   return <div className="grid gap-2">
-    <Field label={label} hint={t("pluginPagesManifestHint")}>
+    <Field label={label} hint={hint}>
       {props => <Textarea {...props} rows={8} spellCheck={false} disabled={disabled} value={value}
         placeholder={'{"version": 1, "pages": []}'}
         onChange={event => onChange(event.currentTarget.value)} />}
@@ -107,15 +139,19 @@ export function PagesManifestInput({ label, value, fileName, disabled, onChange 
 }
 
 /** Replaces baton-ui.json of an installed plugin after the same preview and confirmation as an install. */
-export function EditPagesDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void }) {
+export function EditPagesDialog({ plugin, name, onClose }: { plugin: Plugin; name: string; onClose: () => void }) {
   const api = useApi();
   const workspace = useWorkspace();
   const previewUI = usePreviewPluginUIMutation(api, workspace.id);
   const replaceUI = useReplacePluginUIMutation(api, workspace.id);
-  const [content, setContent] = useState("");
+  // The current file is the starting point, so a small change does not need the original file at hand.
+  const detail = useQuery(pluginQueryOptions(api, workspace.id, plugin.id));
+  const [edited, setEdited] = useState<string>();
+  const content = edited ?? detail.data?.files?.find(file => file.relPath === "baton-ui.json")?.content ?? "";
   const [fileName, setFileName] = useState<string>();
   const [preview, setPreview] = useState<PluginUIPreview & { content: string }>();
   const [error, setError] = useState<string>();
+  const [revision, setRevision] = useState(0);
   const busy = previewUI.isPending || replaceUI.isPending;
   const current = preview?.content === content ? preview : undefined;
 
@@ -127,6 +163,7 @@ export function EditPagesDialog({ plugin, onClose }: { plugin: Plugin; onClose: 
       setPreview(undefined);
       setError(pluginErrorMessage(cause));
     }
+    setRevision(value => value + 1);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -142,18 +179,22 @@ export function EditPagesDialog({ plugin, onClose }: { plugin: Plugin; onClose: 
       onClose();
     } catch (cause) {
       setError(pluginErrorMessage(cause));
+      setRevision(value => value + 1);
     }
   }
 
-  return <Dialog title={t("pluginPagesEditTitle", { name: plugin.name })} busy={busy} size="lg" onClose={onClose}>
+  return <Dialog title={t("pluginPagesEditTitle", { name })} busy={busy} size="lg" onClose={onClose}>
     <DialogForm noValidate onSubmit={event => { void submit(event); }}>
       <DialogBody>
         <div className="grid min-w-0 gap-4">
-          {error && <Callout tone="warning" role="alert">{error}</Callout>}
-          <PagesManifestInput label={t("pluginPagesManifestLabel")} value={content} fileName={fileName} disabled={busy}
-            onChange={(next, name) => { setContent(next); setFileName(name); setError(undefined); }} />
+          <PagesManifestInput label={t("pluginPagesManifestLabel")} hint={t("pluginPagesManifestHint")} value={content} fileName={fileName}
+            disabled={busy || detail.isPending}
+            onChange={(next, file) => { setEdited(next); setFileName(file); setError(undefined); }} />
           {preview && !current && <p className="text-caption text-muted">{t("pluginPagesChangedSincePreview")}</p>}
-          {current && <PagesPreviewSummary preview={current} current={plugin.ui?.pages ?? []} />}
+          {(error || current) && <PreviewResult revision={revision}>
+            {error && <Callout tone="warning" role="alert">{error}</Callout>}
+            {current && <PagesPreviewSummary preview={current} current={plugin.ui?.pages ?? []} />}
+          </PreviewResult>}
         </div>
       </DialogBody>
       <DialogFooter>
