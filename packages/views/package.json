@@ -25,6 +25,7 @@
     "./issues/my-issues-page": "./issues/my-issues-page.tsx",
     "./issues/my-reviews-page": "./issues/my-reviews-page.tsx",
     "./issues/views-directory-page": "./issues/views-directory-page.tsx",
+    "./mcp/apps-page": "./mcp/apps-page.tsx",
     "./layout/app-shell": "./layout/app-shell.tsx",
     "./layout/root-redirect": "./layout/root-redirect.tsx",
     "./layout/sidebar-provider": "./layout/sidebar-provider.tsx",

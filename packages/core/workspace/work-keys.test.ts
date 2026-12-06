@@ -48,6 +48,7 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   agentSkills: ["agent-1"],
   agentPromptRevisions: ["agent-1"],
   agentPromptRevision: ["agent-1", 3],
+  apps: ["user-1"],
   mcpServers: [],
   agentMCPServers: ["agent-1"],
   agentPrivateMCPServers: ["agent-1"],

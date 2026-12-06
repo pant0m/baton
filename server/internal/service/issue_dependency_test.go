@@ -262,6 +262,9 @@ func TestIssueDependencySweeperCatchUp(t *testing.T) {
 	for time.Now().Before(deadline) {
 		if total, _ := dependencyRunCount(t, f, d); total != 0 {
 			requireDependencyRuns(t, f, d, 1)
+			if f.listIssueRuns(t, d.ID)[0].AppUserID.Valid {
+				t.Fatal("dependency sweep used the issue creator's personal app identity")
+			}
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

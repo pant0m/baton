@@ -62,7 +62,10 @@ func (s *WorkspaceService) RemoveMember(ctx context.Context, wsID, actorID, user
 		}
 		var err error
 		departures, err = departWorkspacesTx(ctx, q, userID, []uuid.UUID{wsID}, s.now(), false)
-		return err
+		if err != nil {
+			return err
+		}
+		return deleteDepartingAppAccounts(ctx, q, userID, []uuid.UUID{wsID})
 	})
 	if err != nil {
 		return err
@@ -70,6 +73,16 @@ func (s *WorkspaceService) RemoveMember(ctx context.Context, wsID, actorID, user
 	actor := Actor{Type: ActorMember, ID: actorID}
 	for _, departure := range departures {
 		s.publishDeparture(ctx, actor, departure)
+	}
+	return nil
+}
+
+func deleteDepartingAppAccounts(ctx context.Context, q *db.Queries, user uuid.UUID, ws []uuid.UUID) error {
+	if err := q.DeleteDepartingOAuthStates(ctx, db.DeleteDepartingOAuthStatesParams{WorkspaceIds: ws, UserID: user}); err != nil {
+		return fmt.Errorf("delete departing OAuth authorizations: %w", err)
+	}
+	if err := q.DeleteDepartingAppConnections(ctx, db.DeleteDepartingAppConnectionsParams{WorkspaceIds: ws, UserID: user}); err != nil {
+		return fmt.Errorf("delete departing app credentials: %w", err)
 	}
 	return nil
 }

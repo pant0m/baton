@@ -1486,7 +1486,7 @@ func (s *RunService) WakePeerAskers(ctx context.Context, wsID, issueID uuid.UUID
 				if mErr != nil {
 					return mErr
 				}
-				resumeRun, err = enqueueRun(ctx, q, db.EnqueueRunParams{
+				resumeRun, err = enqueueRun(withAppActor(ctx, actor), q, db.EnqueueRunParams{
 					WorkspaceID:     wsID,
 					IssueID:         pgconv.UUID(issue.ID),
 					SquadID:         squadID,

@@ -445,6 +445,8 @@ func (h *Handler) Routes() http.Handler {
 	actor.With(requireAdminOrChiefOfStaffAdmin).Get("/api/runtimes/{id}/models", h.listRuntimeModels)
 	actor.With(requireUserOrChiefOfStaff).Get("/api/skills", h.listSkills)
 	h.chiefSkillRoutes(actor)
+	actor.With(requireUserOrChiefOfStaff).Get("/api/apps", h.listApps)
+	actor.With(requireAdminOrChiefOfStaffAdmin, h.requireVisibleAgent).Put("/api/agents/{id}/mcp-servers/{mcp_id}", h.assignMCPServer)
 	actor.Get("/api/issues/{issue}/attachments", h.listIssueAttachments)
 	// Runs upload as their own agent; deleting an attachment stays with members.
 	actor.Post("/api/attachments", h.uploadAttachment)

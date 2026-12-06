@@ -28,9 +28,16 @@ SET status = 'retired', rotated_at = @rotated_at
 WHERE workspace_id = @workspace_id AND status = 'active';
 
 -- name: CountWorkspaceEncryptedSecrets :one
-SELECT count(*)::bigint
-FROM agent_secrets
-WHERE workspace_id = @workspace_id;
+SELECT (
+    (SELECT count(*) FROM agent_secrets WHERE agent_secrets.workspace_id = @workspace_id)
+    + (SELECT count(*) + count(nullif(refresh_token_enc, '')) FROM mcp_personal_connections WHERE mcp_personal_connections.workspace_id = @workspace_id)
+    + (SELECT coalesce(sum(num_nonnulls(nullif(oauth_client_secret_enc, ''), nullif(oauth_access_token_enc, ''), nullif(oauth_refresh_token_enc, ''))), 0)
+       FROM mcp_servers WHERE mcp_servers.workspace_id = @workspace_id)
+    + (SELECT count(*) FROM (
+        SELECT env, headers FROM mcp_servers WHERE mcp_servers.workspace_id = @workspace_id
+        UNION ALL SELECT env, headers FROM agent_private_mcp_servers WHERE agent_private_mcp_servers.workspace_id = @workspace_id
+      ) s CROSS JOIN LATERAL jsonb_object_keys(coalesce(nullif(s.env, 'null'), '{}') || coalesce(nullif(s.headers, 'null'), '{}')) keys)
+)::bigint;
 
 -- name: UpsertAgentSecret :one
 INSERT INTO agent_secrets (

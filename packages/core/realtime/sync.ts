@@ -462,6 +462,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string | null, ev
         break;
       }
       case "mcp:changed":
+        include(workPrefixes.apps(wsId), false);
         include(workKeys.mcpServers(wsId));
         // The ID may identify a shared or private server, without an agent ID.
         include(workPrefixes.agentMCPServers(wsId), false);

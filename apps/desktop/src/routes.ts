@@ -4,7 +4,7 @@
  */
 export type WorkspaceRoute =
   | { page: "home" | "unknown" }
-  | { page: "issues" | "views" | "inbox" | "myIssues" | "reviews" | "projects" | "agents" | "squads" | "skills" }
+  | { page: "issues" | "views" | "inbox" | "myIssues" | "reviews" | "projects" | "agents" | "squads" | "skills" | "apps" }
   | { page: "runtimes" | "members" | "usage" | "dashboard" | "runCompare" | "settings" }
   | { page: "messagingBind" }
   | { page: "messageDraft"; id: string }
@@ -23,6 +23,7 @@ export function decodeSegment(segment: string): string {
 }
 
 const listPages = {
+  apps: "apps",
   inbox: "inbox",
   views: "views",
   "my-issues": "myIssues",

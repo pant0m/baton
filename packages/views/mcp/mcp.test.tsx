@@ -4,6 +4,7 @@ import { AgentDetailPage } from "../agents/agent-detail-page";
 import { t, type MessageKey } from "../i18n";
 import { failure, mountSettings } from "../settings/settings-test-support";
 import { click, fill, workspace } from "../test-support";
+import { AgentMCPPanel } from "./agent-mcp-panel";
 import { MCPSettingsPage } from "./mcp-settings-page";
 
 const time = "2026-11-27T00:00:00Z";
@@ -358,4 +359,19 @@ test("renaming a shared MCP server preserves its untouched multiline description
   click(t("save"));
   await waitForClose();
   expect(writes).toEqual([{ path: sharedPath, method: "PATCH", body: { name: "renamed-server" } }]);
+});
+
+
+test("an administrator can repair a grant after the app changes to personal accounts", async () => {
+  const remote = { ...shared, transport: "http", allowed_accounts: "personal" };
+  const { writes } = mountSettings(<AgentMCPPanel agentId="atlas" canManage />, (path, method) => {
+    if (path === serversPath) return Response.json({ mcp_servers: [remote] });
+    if (path === assignmentsPath) return Response.json({ mcp_servers: [{ ...sharedBinding(true), account_scope: "team" }] });
+    if (path === privatePath) return Response.json({ private_mcp_servers: [] });
+    if (method === "PUT") return Response.json({ ...sharedBinding(true), account_scope: "personal" });
+    return failure("unexpected", 500);
+  });
+  const selection = await screen.findByLabelText(t("appGrantScope"));
+  fireEvent.change(selection, { target: { value: "personal" } });
+  await waitFor(() => expect(writes).toContainEqual({ path: assignmentsPath + "/shared", method: "PUT", body: { enabled: true, account_scope: "personal" } }));
 });

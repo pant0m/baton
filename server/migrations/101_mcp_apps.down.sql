@@ -1,0 +1,12 @@
+SET LOCAL lock_timeout = '10s';
+DROP INDEX inbox_app_connection_run_idx;
+DELETE FROM inbox_items WHERE kind='app_connection_required';
+ALTER TABLE runs DROP COLUMN app_user_id;
+DROP TABLE mcp_personal_connections;
+DELETE FROM mcp_oauth_states WHERE account_scope='personal';
+ALTER TABLE mcp_oauth_states DROP COLUMN account_scope, DROP COLUMN allow_shared_machines;
+DELETE FROM agent_mcp_servers a USING mcp_servers s WHERE s.workspace_id=a.workspace_id AND s.id=a.mcp_server_id AND s.allowed_accounts='personal';
+DELETE FROM agent_mcp_servers WHERE account_scope='personal';
+ALTER TABLE agent_mcp_servers DROP COLUMN account_scope;
+DROP INDEX mcp_servers_catalog_idx;
+ALTER TABLE mcp_servers DROP COLUMN allowed_accounts, DROP COLUMN catalog_id;

@@ -1,0 +1,202 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/protocol"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+type appNotice struct {
+	app          uuid.UUID
+	name, reason string
+}
+
+func appAccountUser(ctx context.Context, q *db.Queries, run db.Run) (uuid.UUID, error) {
+	if !run.AppUserID.Valid {
+		return uuid.Nil, nil
+	}
+	user := uuid.UUID(run.AppUserID.Bytes)
+	member, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: run.WorkspaceID, UserID: user})
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && member.Role == RoleGuest {
+		return uuid.Nil, nil
+	}
+	return user, err
+}
+
+// A personal grant reads only the triggering member's connection. A missing grant
+// must omit the whole server because its static headers might authorize a team account.
+func runAppAccount(ctx context.Context, q *db.Queries, grant db.ListEnabledWorkspaceMCPServersRow, user, owner uuid.UUID, now time.Time) (db.McpServer, string, error) {
+	server := grant.McpServer
+	if grant.AccountScope == "team" {
+		return server, "", nil
+	}
+	conn, err := q.GetPersonalAppConnection(ctx, db.GetPersonalAppConnectionParams{WorkspaceID: server.WorkspaceID, McpServerID: server.ID, UserID: user})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return server, "missing", nil
+	}
+	if err != nil {
+		return server, "", err
+	}
+	if !conn.AllowSharedMachines && user != owner {
+		return server, "machine", nil
+	}
+	server.OauthAccessTokenEnc = conn.AccessTokenEnc
+	server.OauthRefreshTokenEnc = conn.RefreshTokenEnc
+	server.OauthExpiresAt = conn.ExpiresAt
+	if conn.ExpiresAt.Valid && !now.Before(conn.ExpiresAt.Time) {
+		return server, "expired", nil
+	}
+	return server, "", nil
+}
+
+func (s *MCPService) refreshRunApps(ctx context.Context, claim db.Run, owner uuid.UUID) error {
+	user, err := appAccountUser(ctx, s.q, claim)
+	if err != nil {
+		return err
+	}
+	grants, err := s.q.ListEnabledWorkspaceMCPServers(ctx, db.ListEnabledWorkspaceMCPServersParams{WorkspaceID: claim.WorkspaceID, AgentID: claim.AgentID})
+	if err != nil {
+		return err
+	}
+	for _, g := range grants {
+		if !allowsAppScope(g.McpServer.AllowedAccounts, g.AccountScope) || g.AccountScope == "personal" && user == uuid.Nil {
+			continue
+		}
+		row, reason, err := runAppAccount(ctx, s.q, g, user, owner, s.clock())
+		if err != nil {
+			return err
+		}
+		if reason == "machine" || reason == "missing" || !row.OauthExpiresAt.Valid || row.OauthRefreshTokenEnc == "" || s.clock().Add(mcpOAuthRefreshGrace).Before(row.OauthExpiresAt.Time) {
+			continue
+		}
+		_, err = refreshAppToken(ctx, s.pool, s.q, claim.WorkspaceID, row.ID, g.AccountScope, user, owner, s.oauthOpts())
+		if err != nil && !errors.Is(err, ErrMCPOAuthExchangeFailed) && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+	}
+	return nil
+}
+func loadRunApps(ctx context.Context, q *db.Queries, row db.Run, owner uuid.UUID, opts mcpOAuthRuntimeOpts, out *protocol.RunExecutionBundle) ([]appNotice, error) {
+	user, err := appAccountUser(ctx, q, row)
+	if err != nil {
+		return nil, err
+	}
+	grants, err := q.ListEnabledWorkspaceMCPServers(ctx, db.ListEnabledWorkspaceMCPServersParams{WorkspaceID: row.WorkspaceID, AgentID: row.AgentID})
+	if err != nil {
+		return nil, fmt.Errorf("list run app grants: %w", err)
+	}
+	var notices []appNotice
+	out.WorkspaceMCPServers = []protocol.MCPServerConfig{}
+	for _, g := range grants {
+		if !allowsAppScope(g.McpServer.AllowedAccounts, g.AccountScope) {
+			continue
+		}
+		if g.AccountScope == "personal" && user == uuid.Nil {
+			notices = append(notices, appNotice{g.McpServer.ID, g.McpServer.Name, appOmittedNoMember})
+			continue
+		}
+		app, reason, err := runAppAccount(ctx, q, g, user, owner, opts.now())
+		if err != nil {
+			return nil, err
+		}
+		if reason != "" {
+			notices = append(notices, appNotice{app.ID, app.Name, reason})
+			continue
+		}
+		cfg, err := workspaceMCPConfigForRun(ctx, nil, q, app, opts)
+		if err != nil {
+			return nil, err
+		}
+		out.WorkspaceMCPServers = append(out.WorkspaceMCPServers, cfg)
+	}
+	rows, err := q.ListEnabledPrivateMCPServers(ctx, db.ListEnabledPrivateMCPServersParams{WorkspaceID: row.WorkspaceID, AgentID: row.AgentID})
+	if err != nil {
+		return nil, err
+	}
+	out.AgentPrivateMCPServers = []protocol.MCPServerConfig{}
+	for _, priv := range rows {
+		cfg, err := privateMCPConfigForRun(ctx, q, priv, opts.jwtSecret)
+		if err != nil {
+			return nil, err
+		}
+		out.AgentPrivateMCPServers = append(out.AgentPrivateMCPServers, cfg)
+	}
+	return notices, nil
+}
+
+const appOmittedNoMember = "no_member"
+
+// appRunContext tells the agent why a granted app is absent so it does not
+// retry tools that were never configured.
+var appRunContext = map[string]string{
+	"missing":          "the member who triggered this run has not connected a personal account",
+	"machine":          "the member's personal account is limited to their own machines and this run is on another member's machine",
+	"expired":          "the member's personal authorization has expired",
+	appOmittedNoMember: "the app uses personal accounts and no member triggered this run",
+}
+
+var appNoticeText = map[string]map[string][2]string{
+	"zh-CN": {
+		"missing": {"连接应用 %s", "这次运行没有使用这个应用。在应用页连接你的个人账号后，之后的运行就能使用。"},
+		"machine": {"应用 %s 未在这次运行中使用", "这次运行在其他成员的机器上执行，而你的个人账号只允许在自己的机器上使用。可以在应用页修改这个选项。"},
+		"expired": {"重新连接应用 %s", "你的个人账号授权已过期，这次运行没有使用这个应用。"},
+	},
+	"en": {
+		"missing": {"Connect %s", "This run did not use the app. Connect your personal account on the Apps page so later runs can use it."},
+		"machine": {"%s was not used in this run", "This run executed on another member's machine and your personal account is limited to your own machines. You can change this on the Apps page."},
+		"expired": {"Reconnect %s", "Your personal authorization has expired, so this run did not use the app."},
+	},
+}
+
+func (s *RunService) addAppNotices(ctx context.Context, run db.Run, notices []appNotice, out *protocol.RunExecutionBundle) error {
+	if len(notices) == 0 {
+		return nil
+	}
+	contextLines := []string{"Unavailable apps:"}
+	for _, n := range notices {
+		contextLines = append(contextLines, "- "+n.name+": "+appRunContext[n.reason]+".")
+	}
+	out.Agent.Instructions += "\n\n" + strings.Join(contextLines, "\n")
+	if !run.AppUserID.Valid {
+		return nil
+	}
+	user := uuid.UUID(run.AppUserID.Bytes)
+	lang, err := memberInterfaceLanguage(ctx, s.queries, run.WorkspaceID, user)
+	if err != nil {
+		return err
+	}
+	texts := appNoticeText["zh-CN"]
+	if lang == "en" {
+		texts = appNoticeText["en"]
+	}
+	for _, n := range notices {
+		text, ok := texts[n.reason]
+		if !ok {
+			continue
+		}
+		details, err := json.Marshal(map[string]string{"app_id": n.app.String(), "run_id": run.ID.String(), "reason": n.reason})
+		if err != nil {
+			return err
+		}
+		added, err := s.queries.CreateAppConnectionNotice(ctx, db.CreateAppConnectionNoticeParams{
+			WorkspaceID: run.WorkspaceID, UserID: user, Title: truncateInboxText(fmt.Sprintf(text[0], n.name), 200),
+			Body: text[1], Details: details, CreatedAt: s.now(),
+		})
+		if err != nil {
+			return fmt.Errorf("create app connection notice: %w", err)
+		}
+		if added > 0 && s.Inbox != nil {
+			s.Inbox.publishInboxChanged(run.WorkspaceID, user, Actor{})
+		}
+	}
+	return nil
+}

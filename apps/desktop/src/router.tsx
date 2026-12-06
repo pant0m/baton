@@ -28,7 +28,7 @@ import {
   RunDetailPage,
   RuntimesPage,
   SkillDetailPage,
-  SkillsPage,
+  AppsPage, SkillsPage,
   SquadDetailPage,
   SquadsPage,
   TeamMembersPage,
@@ -96,6 +96,8 @@ function renderWorkspaceRoute(slug: string, rest: readonly string[], search: str
       return <SquadsPage />;
     case "squad":
       return <SquadDetailPage id={route.id} />;
+    case "apps":
+      return <AppsPage />;
     case "skills":
       return <SkillsPage />;
     case "skill":

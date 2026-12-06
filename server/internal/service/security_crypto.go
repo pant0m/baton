@@ -1,12 +1,12 @@
 package service
 
 import (
+	"baton/server/internal/workspacekey"
 	"cmp"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -71,58 +71,6 @@ func (s *SecurityService) SetMasterKey(secret []byte) {
 	s.masterKey = slices.Clone(secret)
 }
 
-func deriveMasterKEK(secret []byte) []byte {
-	h := sha256.New()
-	h.Write([]byte("baton-kek-v1:"))
-	if len(secret) == 0 {
-		h.Write([]byte("default-dev-kek"))
-	} else {
-		h.Write(secret)
-	}
-	return h.Sum(nil)
-}
-
-func wrapDEK(kek, dek []byte) (string, error) {
-	block, err := aes.NewCipher(kek)
-	if err != nil {
-		return "", fmt.Errorf("create KEK cipher: %w", err)
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf("create KEK GCM: %w", err)
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", fmt.Errorf("generate KEK wrap nonce: %w", err)
-	}
-	sealed := gcm.Seal(nonce, nonce, dek, nil)
-	return base64.StdEncoding.EncodeToString(sealed), nil
-}
-
-func unwrapDEK(kek []byte, wrapped string) ([]byte, error) {
-	raw, err := base64.StdEncoding.DecodeString(wrapped)
-	if err != nil {
-		return nil, fmt.Errorf("decode wrapped DEK: %w", err)
-	}
-	block, err := aes.NewCipher(kek)
-	if err != nil {
-		return nil, fmt.Errorf("create KEK cipher: %w", err)
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, fmt.Errorf("create KEK GCM: %w", err)
-	}
-	ns := gcm.NonceSize()
-	if len(raw) < ns {
-		return nil, errors.New("wrapped DEK is truncated")
-	}
-	dek, err := gcm.Open(nil, raw[:ns], raw[ns:], nil)
-	if err != nil {
-		return nil, fmt.Errorf("unwrap DEK: %w", err)
-	}
-	return dek, nil
-}
-
 func encryptSecretWithDEK(dek []byte, plaintext string) (ciphertextB64 string, nonceB64 string, err error) {
 	block, err := aes.NewCipher(dek)
 	if err != nil {
@@ -167,57 +115,6 @@ func decryptSecretWithDEK(dek []byte, ciphertextB64, nonceB64 string) (string, e
 	return string(plain), nil
 }
 
-func EnsureActiveDEKTx(ctx context.Context, q *db.Queries, wsID uuid.UUID, masterSecret []byte, now time.Time) (int32, []byte, error) {
-	kek := deriveMasterKEK(masterSecret)
-	active, err := q.GetActiveWorkspaceDEK(ctx, wsID)
-	if err == nil {
-		dek, uErr := unwrapDEK(kek, active.WrappedDek)
-		if uErr != nil {
-			return 0, nil, uErr
-		}
-		return active.KeyVersion, dek, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return 0, nil, fmt.Errorf("load active workspace DEK: %w", err)
-	}
-	existing, err := q.ListWorkspaceDEKsForUpdate(ctx, wsID)
-	if err != nil {
-		return 0, nil, fmt.Errorf("lock workspace DEKs: %w", err)
-	}
-	var maxVer int32
-	for _, row := range existing {
-		if row.Status == "active" {
-			dek, uErr := unwrapDEK(kek, row.WrappedDek)
-			if uErr != nil {
-				return 0, nil, uErr
-			}
-			return row.KeyVersion, dek, nil
-		}
-		if row.KeyVersion > maxVer {
-			maxVer = row.KeyVersion
-		}
-	}
-	dek := make([]byte, 32)
-	if _, err := io.ReadFull(rand.Reader, dek); err != nil {
-		return 0, nil, fmt.Errorf("generate workspace DEK: %w", err)
-	}
-	wrapped, err := wrapDEK(kek, dek)
-	if err != nil {
-		return 0, nil, err
-	}
-	created, err := q.CreateWorkspaceDEK(ctx, db.CreateWorkspaceDEKParams{
-		WorkspaceID: wsID,
-		KeyVersion:  maxVer + 1,
-		WrappedDek:  wrapped,
-		Status:      "active",
-		CreatedAt:   now,
-	})
-	if err != nil {
-		return 0, nil, fmt.Errorf("create workspace DEK: %w", err)
-	}
-	return created.KeyVersion, dek, nil
-}
-
 func syncAgentSecretsTx(ctx context.Context, q *db.Queries, wsID, agentID uuid.UUID, patch map[string]*string, masterSecret []byte, now time.Time) error {
 	if len(patch) == 0 {
 		return nil
@@ -233,7 +130,7 @@ func syncAgentSecretsTx(ctx context.Context, q *db.Queries, wsID, agentID uuid.U
 	var dek []byte
 	if hasSet {
 		var err error
-		keyVersion, dek, err = EnsureActiveDEKTx(ctx, q, wsID, masterSecret, now)
+		keyVersion, dek, err = workspacekey.Active(ctx, q, wsID, masterSecret, now)
 		if err != nil {
 			return err
 		}
@@ -291,10 +188,10 @@ func decryptAgentSecretsTx(ctx context.Context, q *db.Queries, wsID, agentID uui
 	if err != nil {
 		return nil, fmt.Errorf("list workspace DEKs: %w", err)
 	}
-	kek := deriveMasterKEK(masterSecret)
+	kek := workspacekey.KEK(masterSecret)
 	deks := make(map[int32][]byte, len(dekRows))
 	for _, r := range dekRows {
-		dek, uErr := unwrapDEK(kek, r.WrappedDek)
+		dek, uErr := workspacekey.Open(kek, r.WrappedDek)
 		if uErr != nil {
 			return nil, uErr
 		}
@@ -381,7 +278,7 @@ func (s *SecurityService) RotateDEK(ctx context.Context, wsID uuid.UUID, role st
 	if role != RoleOwner {
 		return RotateDEKResult{}, ErrSecurityOwnerRequired
 	}
-	kek := deriveMasterKEK(s.masterKey)
+	kek := workspacekey.KEK(s.masterKey)
 	var out RotateDEKResult
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -398,7 +295,7 @@ func (s *SecurityService) RotateDEK(ctx context.Context, wsID uuid.UUID, role st
 		var hadActive bool
 		var lastRotated *time.Time
 		for _, k := range existingKeys {
-			dek, uErr := unwrapDEK(kek, k.WrappedDek)
+			dek, uErr := workspacekey.Open(kek, k.WrappedDek)
 			if uErr != nil {
 				return uErr
 			}
@@ -436,7 +333,7 @@ func (s *SecurityService) RotateDEK(ctx context.Context, wsID uuid.UUID, role st
 		if _, err := io.ReadFull(rand.Reader, newDEK); err != nil {
 			return fmt.Errorf("generate rotated DEK: %w", err)
 		}
-		wrapped, err := wrapDEK(kek, newDEK)
+		wrapped, err := workspacekey.Seal(kek, newDEK)
 		if err != nil {
 			return err
 		}
@@ -549,6 +446,37 @@ func (s *SecurityService) RotateDEK(ctx context.Context, wsID uuid.UUID, role st
 			}
 		}
 
+		mcpCount, err := workspacekey.RewriteMCP(ctx, q, wsID, newVer, func(version int32) (workspacekey.Transform, workspacekey.Transform, error) {
+			change := workspacekey.Reencrypt(deks[version], newDEK)
+			return change, change, nil
+		})
+		if err != nil {
+			return err
+		}
+		reencrypted += mcpCount
+		connections, err := q.LockAppConnectionsForRotation(ctx, wsID)
+		if err != nil {
+			return fmt.Errorf("lock personal app connections: %w", err)
+		}
+		for _, c := range connections {
+			change := workspacekey.Reencrypt(deks[c.SecretKeyVersion], newDEK)
+			access, err := change(c.AccessTokenEnc)
+			if err != nil {
+				return err
+			}
+			refresh := ""
+			if c.RefreshTokenEnc != "" {
+				refresh, err = change(c.RefreshTokenEnc)
+				if err != nil {
+					return err
+				}
+				reencrypted++
+			}
+			if err := q.SavePersonalAppConnection(ctx, db.SavePersonalAppConnectionParams{WorkspaceID: wsID, McpServerID: c.McpServerID, UserID: c.UserID, AccessTokenEnc: access, RefreshTokenEnc: refresh, ExpiresAt: c.ExpiresAt, AllowSharedMachines: c.AllowSharedMachines, SecretKeyVersion: newVer}); err != nil {
+				return fmt.Errorf("rotate personal app credentials: %w", err)
+			}
+			reencrypted++
+		}
 		totalSecrets, err := q.CountWorkspaceEncryptedSecrets(ctx, wsID)
 		if err != nil {
 			return fmt.Errorf("count workspace encrypted secrets after rotation: %w", err)

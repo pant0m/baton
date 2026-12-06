@@ -28,7 +28,27 @@ func EnqueueIssueRunTx(ctx context.Context, q *db.Queries, wsID, issueID, agentI
 	})
 }
 
+type appTriggerMemberKey struct{}
+
+// Some execution principals borrow a member identity to access a private resource.
+// Personal app consent follows the actor who initiated the work.
+func withAppActor(ctx context.Context, actor Actor) context.Context {
+	member := uuid.Nil
+	if actor.Type == ActorMember {
+		member = actor.ID
+	}
+	return context.WithValue(ctx, appTriggerMemberKey{}, member)
+}
+
 func enqueueRun(ctx context.Context, q *db.Queries, params db.EnqueueRunParams) (db.Run, error) {
+	if member, ok := ctx.Value(appTriggerMemberKey{}).(uuid.UUID); ok {
+		params.AppUserID = pgconv.UUIDPtr(nil)
+		if member != uuid.Nil {
+			params.AppUserID = pgconv.UUID(member)
+		}
+	} else if params.TriggeredByType == ActorMember {
+		params.AppUserID = pgconv.UUID(params.TriggeredByID)
+	}
 	// An agent-authored handoff to a named agent retains the member who authorized the work.
 	if source, ok := RunPrincipalFrom(ctx); ok && params.TriggeredByType == ActorAgent && params.TriggeredByID == source.AgentID {
 		target, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: params.WorkspaceID, ID: params.AgentID})

@@ -1,3 +1,4 @@
+import type { AccountScope } from "./schema";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient, WriteScope } from "../api/client";
 import { invalidateWithFreshRead } from "../issues/cache";
@@ -65,8 +66,8 @@ function useAgentMCPWrite<TInput extends { agentId: string }, TData>(
 }
 
 export function useBindAgentMCPMutation(api: ApiClient, wsId: string) {
-  return useAgentMCPWrite(wsId, ({ agentId, mcpServerId, enabled }: { agentId: string; mcpServerId: string; enabled: boolean }) =>
-    api.bindAgentMCP(agentId, mcpServerId, enabled), false);
+  return useAgentMCPWrite(wsId, ({ agentId, mcpServerId, enabled, accountScope }: { agentId: string; mcpServerId: string; enabled: boolean; accountScope?: AccountScope }) =>
+    api.bindAgentMCP(agentId, mcpServerId, enabled, accountScope), false);
 }
 
 export function useUnbindAgentMCPMutation(api: ApiClient, wsId: string) {

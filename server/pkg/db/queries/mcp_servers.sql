@@ -12,11 +12,11 @@ INSERT INTO mcp_servers (
     workspace_id, name, normalized_name, transport, description, command,
     args, env, cwd, url, headers,
     oauth_enabled, oauth_client_id, oauth_client_secret_enc, oauth_auth_url, oauth_token_url, oauth_scopes, oauth_status,
-    created_by, created_at, updated_at
+    created_by, created_at, updated_at, secret_key_version, allowed_accounts, catalog_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
     $12, $13, $14, $15, $16, $17, $18,
-    $19, $20, $20
+    $19, $20, $20, @secret_key_version, @allowed_accounts, @catalog_id
 )
 RETURNING *;
 
@@ -31,7 +31,7 @@ UPDATE mcp_servers SET name = $3, normalized_name = $4, transport = $5,
     oauth_auth_url = $16, oauth_token_url = $17, oauth_scopes = $18,
     oauth_status = $19, oauth_access_token_enc = $20, oauth_refresh_token_enc = $21,
     oauth_expires_at = $22, oauth_last_error = $23,
-    updated_at = $24
+    updated_at = $24, secret_key_version = @secret_key_version, allowed_accounts = @allowed_accounts
 WHERE workspace_id = $1 AND id = $2
 RETURNING *;
 
@@ -48,21 +48,17 @@ RETURNING *;
 
 -- name: InsertMCPOAuthState :one
 INSERT INTO mcp_oauth_states (
-    state, workspace_id, mcp_server_id, user_id, code_verifier, expires_at, created_at
+    state, workspace_id, mcp_server_id, user_id, code_verifier, expires_at, created_at, account_scope, allow_shared_machines
 ) VALUES (
-    @state, @workspace_id, @mcp_server_id, @user_id, @code_verifier, @expires_at, @created_at
+    @state, @workspace_id, @mcp_server_id, @user_id, @code_verifier, @expires_at, @created_at, @account_scope, @allow_shared_machines
 )
 RETURNING *;
 
--- name: LockMCPOAuthState :one
-SELECT s.* FROM mcp_oauth_states s JOIN workspaces w ON w.id = s.workspace_id AND w.deleted_at IS NULL
-WHERE s.state = $1 FOR UPDATE OF s;
-
 -- name: ConsumeMCPOAuthState :one
-DELETE FROM mcp_oauth_states WHERE state = $1 RETURNING *;
+DELETE FROM mcp_oauth_states WHERE state = @state AND workspace_id = @workspace_id RETURNING *;
 
 -- name: DeleteExpiredMCPOAuthStates :exec
-DELETE FROM mcp_oauth_states WHERE expires_at <= $1;
+DELETE FROM mcp_oauth_states WHERE expires_at <= @expires_at AND workspace_id = @workspace_id;
 
 -- name: DeleteMCPOAuthStatesByServer :exec
 DELETE FROM mcp_oauth_states WHERE workspace_id = $1 AND mcp_server_id = $2;
@@ -74,23 +70,23 @@ DELETE FROM agent_mcp_servers WHERE workspace_id = $1 AND mcp_server_id = $2;
 DELETE FROM mcp_servers WHERE workspace_id = $1 AND id = $2;
 
 -- name: LockAgentForMCP :one
-SELECT id FROM agents WHERE workspace_id = $1 AND id = $2 FOR SHARE;
+SELECT * FROM agents WHERE workspace_id = $1 AND id = $2 FOR SHARE;
 
 -- name: LockMCPServerForAssignment :one
 SELECT * FROM mcp_servers WHERE workspace_id = $1 AND id = $2 FOR SHARE;
 
 -- name: ListAgentMCPAssignments :many
-SELECT sqlc.embed(mcp_servers), a.enabled, a.updated_at
+SELECT sqlc.embed(mcp_servers), a.enabled, a.updated_at, a.account_scope
 FROM agent_mcp_servers a
 JOIN mcp_servers ON mcp_servers.workspace_id = a.workspace_id AND mcp_servers.id = a.mcp_server_id
 WHERE a.workspace_id = $1 AND a.agent_id = $2
 ORDER BY mcp_servers.normalized_name, mcp_servers.id;
 
 -- name: UpsertAgentMCPAssignment :one
-INSERT INTO agent_mcp_servers (workspace_id, agent_id, mcp_server_id, enabled, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $5)
+INSERT INTO agent_mcp_servers (workspace_id, agent_id, mcp_server_id, enabled, created_at, updated_at, account_scope)
+VALUES ($1, $2, $3, $4, $5, $5, @account_scope)
 ON CONFLICT (agent_id, mcp_server_id) DO UPDATE
-SET enabled = excluded.enabled, updated_at = excluded.updated_at
+SET enabled = excluded.enabled, updated_at = excluded.updated_at, account_scope=excluded.account_scope
 WHERE agent_mcp_servers.workspace_id = excluded.workspace_id
 RETURNING *;
 
@@ -104,8 +100,8 @@ WHERE workspace_id = $1 AND agent_id = $2 ORDER BY normalized_name, id;
 -- name: CreatePrivateMCPServer :one
 INSERT INTO agent_private_mcp_servers (
     workspace_id, agent_id, name, normalized_name, transport, description, command,
-    args, env, cwd, url, headers, enabled, created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)
+    args, env, cwd, url, headers, enabled, created_at, updated_at, secret_key_version
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, @secret_key_version)
 RETURNING *;
 
 -- name: LockPrivateMCPServerForWrite :one
@@ -115,7 +111,7 @@ WHERE workspace_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE;
 -- name: UpdatePrivateMCPServer :one
 UPDATE agent_private_mcp_servers SET name = $4, normalized_name = $5, transport = $6,
     description = $7, command = $8, args = $9, env = $10, cwd = $11, url = $12,
-    headers = $13, enabled = $14, updated_at = $15
+    headers = $13, enabled = $14, updated_at = $15, secret_key_version = @secret_key_version
 WHERE workspace_id = $1 AND agent_id = $2 AND id = $3
 RETURNING *;
 
@@ -123,7 +119,7 @@ RETURNING *;
 DELETE FROM agent_private_mcp_servers WHERE workspace_id = $1 AND agent_id = $2 AND id = $3;
 
 -- name: ListEnabledWorkspaceMCPServers :many
-SELECT mcp_servers.* FROM agent_mcp_servers a
+SELECT sqlc.embed(mcp_servers), a.account_scope FROM agent_mcp_servers a
 JOIN mcp_servers ON mcp_servers.workspace_id = a.workspace_id AND mcp_servers.id = a.mcp_server_id
 WHERE a.workspace_id = $1 AND a.agent_id = $2 AND a.enabled
 ORDER BY mcp_servers.normalized_name, mcp_servers.id;

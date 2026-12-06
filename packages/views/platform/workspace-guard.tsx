@@ -10,7 +10,7 @@ import { NavigationLink, useNavigation } from "./navigation";
 import { useAuth } from "./auth-context";
 
 const guestRestrictedPages = [
-  paths.agents, paths.squads, paths.members, paths.usage, paths.dashboard, paths.runtimes, paths.chats, paths.skills,
+  paths.agents, paths.squads, paths.members, paths.usage, paths.dashboard, paths.runtimes, paths.chats, paths.skills, paths.apps,
   paths.settingsMembers, paths.settingsAutopilots,
 ];
 

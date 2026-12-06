@@ -16,6 +16,10 @@ import (
 )
 
 func (h *Handler) mcpRoutes(scoped, writes chi.Router) {
+	scoped.Post("/api/apps/{id}/personal/start", h.personalAppMachine)
+	scoped.Patch("/api/apps/{id}/personal", h.personalAppMachine)
+	scoped.Delete("/api/apps/{id}/personal", h.disconnectPersonalApp)
+	writes.Post("/api/apps/catalog/{catalog}", h.addCatalogApp)
 	scoped.Get("/api/mcp-servers", h.listMCPServers)
 	scoped.With(h.requireVisibleAgent).Get("/api/agents/{id}/mcp-servers", h.listMCPAssignments)
 	scoped.With(h.requireVisibleAgent).Get("/api/agents/{id}/private-mcp-servers", h.listPrivateMCPServers)
@@ -25,7 +29,7 @@ func (h *Handler) mcpRoutes(scoped, writes chi.Router) {
 	writes.Delete("/api/mcp-servers/{id}", h.deleteMCPServer)
 	writes.Post("/api/mcp-servers/{id}/oauth/start", h.startMCPServerOAuth)
 	writes.Post("/api/mcp-servers/{id}/oauth/disconnect", h.disconnectMCPServerOAuth)
-	writes.With(h.requireVisibleAgent).Put("/api/agents/{id}/mcp-servers/{mcp_id}", h.assignMCPServer)
+
 	writes.With(h.requireVisibleAgent).Delete("/api/agents/{id}/mcp-servers/{mcp_id}", h.unassignMCPServer)
 	writes.With(h.requireVisibleAgent).Post("/api/agents/{id}/private-mcp-servers", h.createPrivateMCPServer)
 	writes.With(h.requireVisibleAgent).Patch("/api/agents/{id}/private-mcp-servers/{pid}", h.updatePrivateMCPServer)
@@ -157,7 +161,8 @@ func (h *Handler) assignMCPServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Enabled *bool `json:"enabled"`
+		AccountScope *string `json:"account_scope"`
+		Enabled      *bool   `json:"enabled"`
 	}
 	if !h.readMCPJSON(w, r, &in) {
 		return
@@ -167,7 +172,13 @@ func (h *Handler) assignMCPServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	row, err := h.mcp.Assign(r.Context(), ws.ID, agent, id, *in.Enabled)
+	var row service.AgentMCPAssignment
+	var err error
+	if in.AccountScope == nil {
+		row, err = h.mcp.Assign(r.Context(), ws.ID, agent, id, *in.Enabled)
+	} else {
+		row, err = h.mcp.AssignScope(r.Context(), ws.ID, agent, id, *in.Enabled, *in.AccountScope)
+	}
 	if err != nil {
 		h.writeMCPError(w, "assign MCP server", err)
 		return
@@ -299,6 +310,9 @@ func (h *Handler) callbackMCPOAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := config.Origin(h.deps.Config.AppURL) + "/" + res.WorkspaceSlug + "/settings/mcp?oauth=connected"
+	if res.AccountScope == "personal" {
+		target = config.Origin(h.deps.Config.AppURL) + "/" + res.WorkspaceSlug + "/apps?app=" + res.MCPServerID.String()
+	}
 	http.Redirect(w, r, target, http.StatusFound)
 }
 

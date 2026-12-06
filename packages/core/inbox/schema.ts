@@ -14,6 +14,7 @@ export const InboxItemSchema = z.object({
   kind: z.string(),
   details: z.object({
     draft_id: z.string().optional(),
+    app_id: z.string().optional(),
     doc_id: z.string().optional(),
     root_id: z.string().optional(),
     reply_notice: z.string().optional(),

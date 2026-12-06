@@ -338,6 +338,11 @@ func (s *RunService) releaseHeldIssue(ctx context.Context, ws, id uuid.UUID, act
 		if err != nil || agents[agentID].ID == uuid.Nil {
 			return err
 		}
+		// A sweeper or an agent can release a dependency. The visibility principal
+		// used to start that run cannot consent to using a personal app.
+		if _, attributed := ctx.Value(appTriggerMemberKey{}).(uuid.UUID); !attributed {
+			ctx = withAppActor(ctx, actor)
+		}
 		if actor.ID == uuid.Nil {
 			actor = Actor{Type: issue.CreatorType, ID: issue.CreatorID}
 		}

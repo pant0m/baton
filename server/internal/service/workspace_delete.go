@@ -105,6 +105,7 @@ func (s *WorkspaceService) PurgeDeletedWorkspace(ctx context.Context, wsID uuid.
 		{"squads", q.PurgeWorkspaceSquads},
 		{"agents", q.PurgeWorkspaceAgents},
 		{"skills", q.PurgeWorkspaceSkills},
+		{"personal app connections", q.PurgeWorkspaceAppConnections},
 		{"MCP servers", q.PurgeWorkspaceMCPServers},
 		{"plugins", q.PurgeWorkspacePlugins},
 		{"runs", q.PurgeWorkspaceRuns},

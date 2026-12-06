@@ -223,6 +223,10 @@ func TestRunOnlyAutopilotLifecycleQueueNotificationAndRecreate(t *testing.T) {
 	if first.Status != "completed" || first.IssueID != nil || first.IssueIdentifier != "" || first.ChatID == nil || first.RunID == nil {
 		t.Fatalf("first run = %+v, want completed with chat_id+run_id and no issue", first)
 	}
+	var appUser uuid.UUID
+	if err := f.pool.QueryRow(t.Context(), `SELECT app_user_id FROM runs WHERE workspace_id=$1 AND id=$2`, f.ws, *first.RunID).Scan(&appUser); err != nil || appUser != f.owner {
+		t.Fatalf("scheduled app account owner: %v", err)
+	}
 	if queuedWakes != 1 {
 		t.Fatalf("OnRunQueued count = %d, want 1", queuedWakes)
 	}
@@ -416,6 +420,11 @@ func TestRunOnlyAutopilotGuardsPausedAndArchivedAgent(t *testing.T) {
 	okRun, err := apSvc.TriggerWebhook(t.Context(), hook.WebhookToken, map[string]any{"event": "deploy"})
 	if err != nil || okRun.Status != "completed" || okRun.ChatID == nil || okRun.RunID == nil {
 		t.Fatalf("enabled webhook run = %+v, %v", okRun, err)
+	}
+
+	var hasPersonalIdentity bool
+	if err := f.pool.QueryRow(t.Context(), `SELECT app_user_id IS NOT NULL FROM runs WHERE workspace_id=$1 AND id=$2`, f.ws, *okRun.RunID).Scan(&hasPersonalIdentity); err != nil || hasPersonalIdentity {
+		t.Fatalf("webhook run acquired a personal app identity: %v", err)
 	}
 
 	// Agent bound to autopilot cannot be switched to private.

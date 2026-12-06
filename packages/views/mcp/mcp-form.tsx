@@ -31,15 +31,16 @@ type MCPSave =
   | { kind: "create"; input: CreateAgentPrivateMCPInput }
   | { kind: "edit"; id: string; input: UpdateAgentPrivateMCPInput };
 
-export function MCPForm({ server: initialServer, isPrivate = false, save, onClose }: {
+export function MCPForm({ server: initialServer, isPrivate = false, remoteOnly = false, save, onClose }: {
   server?: MCPServer | AgentPrivateMCPServer;
   isPrivate?: boolean;
+  remoteOnly?: boolean;
   save: (submission: MCPSave) => Promise<unknown>;
   onClose: () => void;
 }) {
   const [server] = useState(initialServer);
   const initialWorkspaceServer = isWorkspaceMCPServer(server) ? server : undefined;
-  const [transport, setTransport] = useState<MCPTransport>(parseTransport(server?.transport));
+  const [transport, setTransport] = useState<MCPTransport>(remoteOnly ? "http" : parseTransport(server?.transport));
   const [args, setArgs] = useState<{ id: number; value: string }[]>([]);
   const [replaceArgs, setReplaceArgs] = useState(false);
   const [replaceCwd, setReplaceCwd] = useState(false);
@@ -184,7 +185,7 @@ export function MCPForm({ server: initialServer, isPrivate = false, save, onClos
               setReplaceArgs(false);
               setReplaceCwd(false);
             }}>
-              <option value="stdio">stdio</option>
+              {!remoteOnly && <option value="stdio">stdio</option>}
               <option value="http">http</option>
               <option value="sse">sse</option>
             </Select>}

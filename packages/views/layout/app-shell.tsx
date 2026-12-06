@@ -92,7 +92,7 @@ const workspaceNavItems: readonly NavItem[] = [
   {
     key: "workforce",
     href: paths.agents,
-    matchPaths: [paths.agents, paths.squads, paths.members, paths.skills, paths.runtimes, paths.usage],
+    matchPaths: [paths.agents, paths.squads, paths.members, paths.skills, paths.apps, paths.runtimes, paths.usage],
     get label() { return t("navWorkforce"); },
     icon: TeamIcon,
   },

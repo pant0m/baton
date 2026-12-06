@@ -22,11 +22,16 @@ function metadataFields(row: z.infer<typeof mcpMetadata>) {
   };
 }
 
+export const AccountScopeSchema = z.enum(["team","personal"]);
+export type AccountScope = z.infer<typeof AccountScopeSchema>;
+const accountPolicy = z.enum(["team","personal","both","unknown"]).catch("unknown");
+
 export const MCPServerSchema = mcpMetadata.extend({
   id: z.string(),
+  allowed_accounts: accountPolicy.nullish().transform(value => value ?? "team"),
   assigned_agent_count: z.number().int().nonnegative(),
   oauth_enabled: z.boolean().nullish().transform(value => value ?? false),
-  oauth_status: MCPOAuthStatusSchema.nullish().transform(value => value ?? "none"),
+  oauth_status: MCPOAuthStatusSchema.catch("none").nullish().transform(value => value ?? "none"),
   oauth_client_id: z.string().nullish().transform(value => value ?? ""),
   oauth_auth_url: z.string().nullish().transform(value => value ?? ""),
   oauth_token_url: z.string().nullish().transform(value => value ?? ""),
@@ -38,7 +43,7 @@ export const MCPServerSchema = mcpMetadata.extend({
 }).transform(row => ({
   ...metadataFields(row),
   id: row.id,
-  assignedAgentCount: row.assigned_agent_count,
+  assignedAgentCount: row.assigned_agent_count, allowedAccounts: row.allowed_accounts,
   oauthEnabled: row.oauth_enabled,
   oauthStatus: row.oauth_status,
   oauthClientId: row.oauth_client_id,
@@ -77,11 +82,11 @@ export const MCPServerListSchema = z.object({
 }).transform(({ mcp_servers }) => ({ mcpServers: mcp_servers }));
 
 export const AgentMCPBindingSchema = mcpMetadata.extend({
-  mcp_server_id: z.string(),
+  mcp_server_id: z.string(), account_scope: z.enum(["team","personal","unknown"]).catch("unknown").nullish(),
   enabled: z.boolean(),
   updated_at: timestamp,
 }).transform(row => ({
-  ...metadataFields(row), mcpServerId: row.mcp_server_id, enabled: row.enabled, updatedAt: row.updated_at,
+  ...metadataFields(row), mcpServerId: row.mcp_server_id, accountScope: row.account_scope ?? "team", enabled: row.enabled, updatedAt: row.updated_at,
 }));
 
 export const AgentMCPListSchema = z.object({
@@ -140,6 +145,7 @@ export const MCPOAuthConfigInputSchema = z.object({
 });
 
 export interface UpdateMCPServerInput {
+  allowedAccounts?: AccountScope | "both";
   name?: string;
   transport?: MCPTransport;
   description?: string;
@@ -153,6 +159,7 @@ export interface UpdateMCPServerInput {
 }
 
 const createFields = {
+  allowedAccounts: z.enum(["team", "personal", "both"]).optional(),
   name: z.string(),
   description: z.string().optional(),
 };
@@ -219,7 +226,7 @@ export function mcpOAuthBody(oauth: MCPOAuthConfigInput | undefined) {
 
 export function mcpBody(input: UpdateMCPServerInput) {
   return {
-    name: input.name, transport: input.transport, description: input.description,
+    name: input.name, transport: input.transport, description: input.description, allowed_accounts: input.allowedAccounts,
     command: input.command, args: input.args, env: input.env, cwd: input.cwd,
     url: input.url, headers: input.headers, oauth: mcpOAuthBody(input.oauth),
   };

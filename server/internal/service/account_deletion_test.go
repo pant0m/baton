@@ -412,6 +412,8 @@ func TestDeleteAccountLeavesWorkspacesKeepsAuthoredWorkAndFreesTheEmail(t *testi
 		sql  string
 		args []any
 	}{
+		{`INSERT INTO mcp_personal_connections(workspace_id,mcp_server_id,user_id,secret_key_version,access_token_enc)
+			VALUES($1,gen_random_uuid(),$3,1,'fixture'),($2,gen_random_uuid(),$3,1,'fixture'),($2,gen_random_uuid(),$4,1,'fixture')`, []any{solo, team, alice, bob}},
 		{`UPDATE issues SET owner_id = $2 WHERE id = $1`, []any{issue.ID, alice}},
 		{`UPDATE agents SET visibility = 'members' WHERE workspace_id = $1 AND id = $2`, []any{other, sharedAgent}},
 		{`INSERT INTO agent_shared_members (workspace_id, agent_id, user_id) VALUES ($1, $2, $3)`, []any{other, sharedAgent, alice}},
@@ -476,6 +478,8 @@ func TestDeleteAccountLeavesWorkspacesKeepsAuthoredWorkAndFreesTheEmail(t *testi
 		args []any
 		want int
 	}{
+		{"deleted member app connections", `SELECT count(*) FROM mcp_personal_connections WHERE workspace_id IN ($1,$2) AND user_id=$3`, []any{solo, team, alice}, 0},
+		{"other member app connection", `SELECT count(*) FROM mcp_personal_connections WHERE workspace_id=$1 AND user_id=$2`, []any{team, bob}, 1},
 		{"memberships in kept workspaces", `SELECT count(*) FROM members WHERE user_id = $1 AND workspace_id <> $2`, []any{alice, solo}, 0},
 		{"authored issue", `SELECT count(*) FROM issues WHERE id = $1 AND creator_type = 'member' AND creator_id = $2 AND owner_id IS NULL`, []any{issue.ID, alice}, 1},
 		{"authored comment", `SELECT count(*) FROM comments WHERE id = $1 AND author_type = 'member' AND author_id = $2`, []any{comment.ID, alice}, 1},
