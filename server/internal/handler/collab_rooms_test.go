@@ -133,11 +133,17 @@ func newRelayHarness(t *testing.T, h *Handler) *relayHarness {
 	r.client = client
 	id := <-ready
 	r.socket = func() *liveSocket {
-		entry, ok := h.liveSockets.Load(id)
-		if !ok {
-			t.Fatal("missing liveSocket")
+		// The relay registers the socket after its upstream dial returns, which can be after the upstream handler ran.
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			if entry, ok := h.liveSockets.Load(id); ok {
+				return entry.(*liveSocket)
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("missing liveSocket")
+			}
+			time.Sleep(time.Millisecond)
 		}
-		return entry.(*liveSocket)
 	}
 	return r
 }
