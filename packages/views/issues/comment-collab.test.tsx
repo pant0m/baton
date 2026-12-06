@@ -460,3 +460,28 @@ test("the description editor offers projects and stores a canonical project ment
   click(t("save"));
   await waitFor(() => expect(submitted).toHaveBeenCalledWith(`See [@Atlas](mention://project/${projectId}) `, []));
 });
+
+test("a slash term offers the routed agent's enabled skills and inserts the chosen one", async () => {
+  const binding = (skill_id: string, name: string, enabled: boolean) => ({ workspace_id: workspace.id, agent_id: agent.id, skill_id,
+    enabled, created_at: agent.created_at, updated_at: agent.updated_at, name, description: "", source_kind: "manual" });
+  mountSettings(<NewComment issueId="issue" members={[member]} membersReady apiBase="" assignee={{ type: "agent", id: agent.id }} />,
+    path => {
+      if (path === commentPath + "/preview") return Response.json({
+        recipients: [{ type: "agent", id: agent.id, name: agent.name, outcome: "start", reason: "routed" }],
+      });
+      if (path === `/api/agents/${agent.id}/skills`) {
+        return Response.json({ skills: [binding("s1", "review-pr", true), binding("s2", "review-old", false)] });
+      }
+      return failure("unexpected", 500);
+    });
+  const field = await screen.findByRole("textbox", { name: t("issueCommentBody") });
+  await screen.findByRole("button", { name: `${agent.name} · 发送后开始` });
+  fireEvent.change(field, { target: { value: "/", selectionStart: 1, selectionEnd: 1 } });
+  expect(screen.queryByRole("listbox", { name: t("composerSkillListLabel") })).toBeNull();
+  fireEvent.change(field, { target: { value: "/rev", selectionStart: 4, selectionEnd: 4 } });
+  const list = await screen.findByRole("listbox", { name: t("composerSkillListLabel") });
+  expect(within(list).getAllByRole("option").map(option => option.textContent)).toEqual(["/review-pr"]);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field).toHaveProperty("value", "/review-pr ");
+  expect(screen.queryByRole("listbox", { name: t("composerSkillListLabel") })).toBeNull();
+});
