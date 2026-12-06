@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { MAX_WAKEUP_INTERVAL_MINUTES, type Wakeup } from "@baton/core";
+import { ApiError, MAX_WAKEUP_INTERVAL_MINUTES, type Wakeup } from "@baton/core";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n";
@@ -131,8 +131,9 @@ it("changes the check interval of an interval-based periodic wakeup within the c
   expect(input.value).toBe("15");
   expect(input.min).toBe("1");
   expect(input.max).toBe(String(MAX_WAKEUP_INTERVAL_MINUTES));
+  expect(screen.getByText(t("wakeupIntervalRange", { max: MAX_WAKEUP_INTERVAL_MINUTES }))).toBeTruthy();
   fireEvent.change(input, { target: { value: "45" } });
-  fireEvent.click(screen.getByRole("button", { name: t("wakeupRescheduleSave") }));
+  fireEvent.click(screen.getByRole("button", { name: t("wakeupIntervalSave") }));
   await waitFor(() => expect(onUpdate).toHaveBeenCalledWith({ intervalMinutes: 45 }));
   await waitFor(() => expect(screen.queryByLabelText(t("wakeupIntervalMinutes"))).toBeNull());
 
@@ -145,4 +146,21 @@ it("changes the check interval of an interval-based periodic wakeup within the c
     rerender(card(wakeup));
     expect(screen.queryByRole("button", { name: t("wakeupChangeInterval") })).toBeNull();
   }
+});
+
+it("says when a new interval would put the next check after the end time", async () => {
+  const onUpdate = vi.fn().mockRejectedValue(new ApiError("the end time must follow the next periodic check", {
+    status: 400, code: "validation", field: "fire_at",
+  }));
+  render(<ul><WakeupItemCard wakeup={makeWakeup()} slug="acme" onReschedule30m={vi.fn()}
+    onUpdate={onUpdate} onCancel={vi.fn()} onDelete={vi.fn()} busy={false} /></ul>);
+  fireEvent.click(screen.getByRole("button", { name: t("wakeupChangeInterval") }));
+  const input = screen.getByLabelText(t("wakeupIntervalMinutes"));
+  fireEvent.change(input, { target: { value: "600" } });
+  fireEvent.click(screen.getByRole("button", { name: t("wakeupIntervalSave") }));
+  expect((await screen.findByRole("alert")).textContent).toBe(t("wakeupIntervalPastEnd"));
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  // Editing the value clears the stale message.
+  fireEvent.change(input, { target: { value: "30" } });
+  expect(screen.queryByRole("alert")).toBeNull();
 });

@@ -4,6 +4,7 @@ import { MAX_WAKEUP_INTERVAL_MINUTES, paths, type UpdateWakeupInput, type Wakeup
 import { Badge, Button, Field, Input, Select, Textarea } from "@baton/ui";
 import { useState } from "react";
 import { t, type MessageKey } from "../i18n";
+import { errorMessage, validationField } from "./error-message";
 import { NavigationLink } from "../platform/navigation";
 import { WAKEUP_STATUS_META, wakeupDescription, WakeupTime } from "./wakeup-description";
 
@@ -119,20 +120,11 @@ export function WakeupItemCard({
       {editing === "prompt" && wakeup.status === "pending" ? (
         <WakeupPromptEditor prompt={wakeup.prompt} busy={busy} onSave={prompt => void apply({ prompt })} onCancel={() => setEditing(undefined)} />
       ) : editing === "interval" && wakeup.status === "pending" && intervalMinutes > 0 ? (
-        <form className="grid gap-1.5 pt-1" onSubmit={event => {
-          event.preventDefault();
-          const value = Number(new FormData(event.currentTarget).get("interval"));
-          if (!busy && Number.isInteger(value)) void apply({ intervalMinutes: value });
-        }}>
-          <Field label={t("wakeupIntervalMinutes")}>
-            {props => <Input {...props} name="interval" type="number" min={1} max={MAX_WAKEUP_INTERVAL_MINUTES} step={1}
-              defaultValue={intervalMinutes} disabled={busy} required autoFocus />}
-          </Field>
-          <div className="flex flex-wrap gap-1">
-            <Button type="submit" size="sm" loading={busy}>{t("wakeupRescheduleSave")}</Button>
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditing(undefined)}>{t("cancel")}</Button>
-          </div>
-        </form>
+        <WakeupIntervalEditor intervalMinutes={intervalMinutes} busy={busy} onCancel={() => setEditing(undefined)}
+          onSave={async minutes => {
+            await onUpdate({ intervalMinutes: minutes });
+            setEditing(undefined);
+          }} />
       ) : editing === "time" && wakeup.status === "pending" ? (
         <form onSubmit={event => void saveTime(event)} className="grid gap-1.5 pt-1">
           <Select
@@ -228,6 +220,36 @@ export function WakeupItemCard({
       )}
     </li>
   );
+}
+
+/** Shows its own save errors; the parent leaves interval errors to it. */
+function WakeupIntervalEditor({ intervalMinutes, busy, onSave, onCancel }: {
+  intervalMinutes: number;
+  busy: boolean;
+  onSave: (minutes: number) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [error, setError] = useState<string>();
+  return <form className="grid gap-1.5 pt-1" onSubmit={event => {
+      event.preventDefault();
+      const value = Number(new FormData(event.currentTarget).get("interval"));
+      if (busy || !Number.isInteger(value)) return;
+      setError(undefined);
+      onSave(value).catch((cause: unknown) => {
+        // The server reports an interval that overshoots the end time against `fire_at`.
+        setError(validationField(cause) === "fire_at" ? t("wakeupIntervalPastEnd") : errorMessage(cause));
+      });
+    }}>
+      <Field label={t("wakeupIntervalMinutes")} error={error} hint={t("wakeupIntervalRange", { max: MAX_WAKEUP_INTERVAL_MINUTES })}>
+        {props => <Input {...props} name="interval" type="number" min={1} max={MAX_WAKEUP_INTERVAL_MINUTES} step={1}
+          defaultValue={intervalMinutes} disabled={busy} required autoFocus className="w-28!"
+          onChange={() => setError(undefined)} />}
+      </Field>
+      <div className="flex flex-wrap gap-1">
+        <Button type="submit" size="sm" loading={busy}>{t("wakeupIntervalSave")}</Button>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={onCancel}>{t("cancel")}</Button>
+      </div>
+    </form>;
 }
 
 export function WakeupPromptEditor({ prompt, busy, onSave, onCancel }: {
