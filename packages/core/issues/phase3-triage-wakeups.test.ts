@@ -238,7 +238,8 @@ test("API client sends exact wire requests for batch, duplicate, subscribe, read
   expect(batchRes).toEqual({
     updatedIds: ["issue-1"],
     deletedIds: [],
-    skipped: [{ id: "issue-2", identifier: "ACM-2", reason: "review_required" }],
+    // A server that predates skip codes sends neither field.
+    skipped: [{ id: "issue-2", identifier: "ACM-2", reason: "review_required", code: "", field: "" }],
   });
   expect(calls.at(-1)).toEqual({
     url: "https://baton.test/api/issues/batch",

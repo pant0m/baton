@@ -46,6 +46,33 @@ type BatchSkippedIssue struct {
 	ID         uuid.UUID `json:"id"`
 	Identifier string    `json:"identifier"`
 	Reason     string    `json:"reason"`
+	// Code and Field use the vocabulary of error responses, so a client can say why in its own language.
+	Code  string `json:"code"`
+	Field string `json:"field,omitempty"`
+}
+
+func newBatchSkippedIssue(id uuid.UUID, identifier string, err error) BatchSkippedIssue {
+	out := BatchSkippedIssue{ID: id, Identifier: identifier, Reason: err.Error()}
+	var invalid ErrValidation
+	switch {
+	case errors.As(err, &invalid):
+		out.Code, out.Field = "validation", invalid.Field
+	case errors.Is(err, ErrParentCycle):
+		out.Code = "parent_cycle"
+	case errors.Is(err, ErrProjectArchived):
+		out.Code = "project_archived"
+	case errors.Is(err, ErrStatusNotInWorkflow):
+		out.Code = "status_not_in_workflow"
+	case errors.Is(err, ErrReviewRequired):
+		out.Code = "review_required"
+	case errors.Is(err, ErrIssueNotFound):
+		out.Code = "not_found"
+	case errors.Is(err, ErrIssueDeleteForbidden):
+		out.Code = "forbidden"
+	case errors.Is(err, errIssueHasActiveRun):
+		out.Code = "issue_has_active_run"
+	}
+	return out
 }
 
 type BatchIssuesResult struct {
@@ -137,11 +164,7 @@ func (s *IssueService) Batch(ctx context.Context, wsID uuid.UUID, actor Actor, r
 		spec.AddLabelIDs = addLabelIDs
 		_, updateErr := s.update(ctx, wsID, id.String(), spec, true)
 		if updateErr != nil {
-			out.Skipped = append(out.Skipped, BatchSkippedIssue{
-				ID:         id,
-				Identifier: identByID[id],
-				Reason:     updateErr.Error(),
-			})
+			out.Skipped = append(out.Skipped, newBatchSkippedIssue(id, identByID[id], updateErr))
 			continue
 		}
 		out.UpdatedIDs = append(out.UpdatedIDs, id)
@@ -401,7 +424,8 @@ func (s *IssueService) batchDeleteOne(ctx context.Context, wsID, issueID uuid.UU
 		}
 		row, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: issueID})
 		if errors.Is(err, pgx.ErrNoRows) {
-			skipped = &BatchSkippedIssue{ID: issueID, Identifier: "", Reason: ErrIssueNotFound.Error()}
+			missing := newBatchSkippedIssue(issueID, "", ErrIssueNotFound)
+			skipped = &missing
 			return nil
 		}
 		if err != nil {
@@ -410,7 +434,8 @@ func (s *IssueService) batchDeleteOne(ctx context.Context, wsID, issueID uuid.UU
 		ident = FormatIssueIdentifier(workspace.IssuePrefix, row.Number)
 		_, fromRun := RunPrincipalFrom(ctx)
 		if (row.CreatorType != actor.Type || row.CreatorID != actor.ID) && (fromRun || !CanAdministerWorkspace(role)) {
-			skipped = &BatchSkippedIssue{ID: row.ID, Identifier: ident, Reason: ErrIssueDeleteForbidden.Error()}
+			denied := newBatchSkippedIssue(row.ID, ident, ErrIssueDeleteForbidden)
+			skipped = &denied
 			return nil
 		}
 		if _, err := q.LockIssueAndChildren(ctx, db.LockIssueAndChildrenParams{WorkspaceID: wsID, ID: row.ID}); err != nil {
@@ -427,7 +452,8 @@ func (s *IssueService) batchDeleteOne(ctx context.Context, wsID, issueID uuid.UU
 		return nil
 	})
 	if errors.Is(err, errIssueHasActiveRun) {
-		return &BatchSkippedIssue{ID: issueID, Identifier: ident, Reason: errIssueHasActiveRun.Error()}, nil
+		busy := newBatchSkippedIssue(issueID, ident, errIssueHasActiveRun)
+		return &busy, nil
 	}
 	if err != nil {
 		return nil, err

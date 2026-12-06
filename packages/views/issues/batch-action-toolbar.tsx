@@ -6,6 +6,7 @@ import {
   type Agent,
   type BatchIssuesInput,
   type BatchIssuesResult,
+  type BatchSkippedIssue,
   type Issue,
   type Member,
   type ProjectListItem,
@@ -14,7 +15,7 @@ import {
 } from "@baton/core";
 import { Badge, Button, Callout, ConfirmDialog, Select } from "@baton/ui";
 import { lazy, Suspense, useState } from "react";
-import { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 import { useWorkspaceLabels } from "../labels/use-labels";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -38,6 +39,28 @@ export interface BatchOutcomeBanner {
   message: string;
 }
 
+const BATCH_SKIP_FIELDS: Readonly<Record<string, MessageKey>> = {
+  due_date: "batchSkipDateOrder",
+  start_date: "batchSkipDateOrder",
+  parent_id: "batchSkipParentSelf",
+};
+
+const BATCH_SKIP_CODES: Readonly<Record<string, MessageKey>> = {
+  parent_cycle: "batchSkipParentCycle",
+  project_archived: "batchSkipProjectArchived",
+  status_not_in_workflow: "batchSkipStatus",
+  review_required: "batchSkipReview",
+  not_found: "batchSkipMissing",
+  forbidden: "batchSkipForbidden",
+  issue_has_active_run: "batchSkipActiveRun",
+};
+
+function batchSkipReason(item: BatchSkippedIssue): string {
+  const key = (item.code === "validation" && Object.hasOwn(BATCH_SKIP_FIELDS, item.field) ? BATCH_SKIP_FIELDS[item.field] : undefined)
+    ?? (Object.hasOwn(BATCH_SKIP_CODES, item.code) ? BATCH_SKIP_CODES[item.code] : undefined);
+  return t(key ?? "batchSkipOther");
+}
+
 export function formatBatchOutcome(
   action: "update" | "delete",
   result: BatchIssuesResult,
@@ -45,8 +68,8 @@ export function formatBatchOutcome(
   const applied = action === "delete" ? result.deletedIds.length : result.updatedIds.length;
   if (result.skipped.length > 0) {
     const details = result.skipped
-      .map(item => `#${item.identifier} (${item.reason})`)
-      .join(", ");
+      .map(item => t("batchSkipItem", { identifier: item.identifier, reason: batchSkipReason(item) }))
+      .join(t("batchSkipSeparator"));
     return {
       tone: "warning",
       message: t("batchResultSkippedSummary", {

@@ -147,7 +147,7 @@ test("supports List multi-select checkboxes, Shift-click range selection, BatchA
         return Response.json({
           updated_ids: ["id-1", "id-2"],
           deleted_ids: [],
-          skipped: [{ id: "id-3", identifier: "ACM-3", reason: "review_gate_pending" }],
+          skipped: [{ id: "id-3", identifier: "ACM-3", reason: "human review required", code: "review_required", field: "" }],
         });
       }
     },
@@ -180,7 +180,7 @@ test("supports List multi-select checkboxes, Shift-click range selection, BatchA
     }),
   );
   const skippedAlert = await screen.findByRole("alert");
-  expect(skippedAlert.textContent).toContain("#ACM-3 (review_gate_pending)");
+  expect(skippedAlert.textContent).toContain(t("batchSkipItem", { identifier: "ACM-3", reason: t("batchSkipReview") }));
   expect((cb3 as HTMLInputElement).checked).toBe(true);
   expect((cb1 as HTMLInputElement).checked).toBe(false);
 

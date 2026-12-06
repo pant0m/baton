@@ -397,6 +397,8 @@ export const BatchSkippedIssueSchema = z.object({
   id: z.string(),
   identifier: z.string(),
   reason: z.string(),
+  code: z.string().nullish().transform(code => code ?? ""),
+  field: z.string().nullish().transform(field => field ?? ""),
 });
 export type BatchSkippedIssue = z.infer<typeof BatchSkippedIssueSchema>;
 

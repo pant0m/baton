@@ -87,7 +87,7 @@ func TestBatchUpdateSetsAndClearsDates(t *testing.T) {
 	// The date order rule of a single update still applies to each issue.
 	early := "2026-12-01"
 	res := batchUpdate(t, f, service.BatchIssuesInput{IssueIDs: ids, DueDate: &early})
-	if len(res.UpdatedIDs) != 0 || len(res.Skipped) != 2 {
+	if len(res.UpdatedIDs) != 0 || len(res.Skipped) != 2 || res.Skipped[0].Code != "validation" || res.Skipped[0].Field != "due_date" {
 		t.Fatalf("due before start = %+v", res)
 	}
 
@@ -126,7 +126,7 @@ func TestBatchUpdateSetsAndClearsParent(t *testing.T) {
 
 	// Making the parent a child of its own child would form a cycle.
 	res = batchUpdate(t, f, service.BatchIssuesInput{IssueIDs: []uuid.UUID{parent.ID}, ParentID: &a.ID})
-	if len(res.Skipped) != 1 {
+	if len(res.Skipped) != 1 || res.Skipped[0].Code != "parent_cycle" {
 		t.Fatalf("cyclic parent = %+v", res)
 	}
 
