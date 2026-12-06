@@ -837,6 +837,9 @@ func TestV080RunCompareAndPrivateChatIsolation(t *testing.T) {
 		cmp.Left.FinalText != "Left final answer" || cmp.Right.FinalText != "Right final answer" {
 		t.Fatalf("unexpected compare KPIs: %+v", cmp)
 	}
+	if cmp.Left.Evidence == nil || *cmp.Left.Evidence != service.RunEvidenceSelfReported {
+		t.Fatalf("compare evidence = %v, want self_reported", cmp.Left.Evidence)
+	}
 	// Verify tool diff: same(read_file), added/removed(edit_file, grep), same(run_tests).
 	if len(cmp.ToolDiff) != 4 || cmp.ToolDiff[0].Op != "same" || cmp.ToolDiff[0].Tool != "read_file" ||
 		cmp.ToolDiff[3].Op != "same" || cmp.ToolDiff[3].Tool != "run_tests" {

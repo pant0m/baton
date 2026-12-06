@@ -175,6 +175,19 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 			},
 		},
 		{
+			Name:        "baton_get_run",
+			Description: "Get an issue run, including its evidence level (checked, self_reported, no_change or check_failed) and verification results.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"run_id"},
+				"properties": map[string]any{
+					"run_id":    map[string]any{"type": "string"},
+					"workspace": wsProp,
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
 			Name:        "baton_rerun_run",
 			Description: "Retry a failed or cancelled issue run (Chief of Staff or workspace member).",
 			InputSchema: map[string]any{
@@ -1159,7 +1172,7 @@ func isChiefOpsMCPTool(name string) bool {
 
 func isChiefOpsReadOnlyMCPTool(name string) bool {
 	switch name {
-	case "baton_chat_history", "baton_wakeup_checkin", "baton_wakeup_update", "baton_list_issue_runs", "baton_get_issue_usage",
+	case "baton_chat_history", "baton_wakeup_checkin", "baton_wakeup_update", "baton_list_issue_runs", "baton_get_run", "baton_get_issue_usage",
 		"baton_list_issue_children", "baton_list_issue_pull_requests", "baton_list_members", "baton_search",
 		"baton_get_agent", "baton_project_list", "baton_project_get", "baton_project_progress",
 		"baton_project_activities", "baton_project_folder_list",
@@ -1196,6 +1209,8 @@ func (s *mcpStdioServer) callChiefOpsTool(ctx context.Context, name string, raw 
 		return s.callRunAction(ctx, raw, "cancel"), true
 	case "baton_rerun_run":
 		return s.callRunAction(ctx, raw, "retry"), true
+	case "baton_get_run":
+		return s.callGetRun(ctx, raw), true
 	case "baton_get_agent":
 		return s.callSimpleResourceGet(ctx, raw, "agent_id", "/api/agents/"), true
 	case "baton_update_agent":
@@ -1585,6 +1600,20 @@ func (s *mcpStdioServer) callRunAction(ctx context.Context, raw json.RawMessage,
 		return toolErrorResult(usageError("run_id must be a valid UUID"))
 	}
 	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodPost, "/api/runs/"+url.PathEscape(strings.TrimSpace(args.RunID))+"/"+suffix, nil)
+}
+
+func (s *mcpStdioServer) callGetRun(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		RunID     string `json:"run_id"`
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	if _, err := uuid.Parse(strings.TrimSpace(args.RunID)); err != nil {
+		return toolErrorResult(usageError("run_id must be a valid UUID"))
+	}
+	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodGet, "/api/runs/"+url.PathEscape(strings.TrimSpace(args.RunID)), nil)
 }
 
 func (s *mcpStdioServer) callSimpleList(ctx context.Context, raw json.RawMessage, path string) mcpCallToolResult {

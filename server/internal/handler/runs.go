@@ -67,6 +67,8 @@ type runResponse struct {
 	SilentCheckinNote       string     `json:"silent_checkin_note,omitempty"`
 	TranscriptPurgedAt      *time.Time `json:"transcript_purged_at"`
 	TranscriptPurgedBy      *uuid.UUID `json:"transcript_purged_by"`
+	Evidence                *string    `json:"evidence"`
+	EvidenceChecks          int32      `json:"evidence_checks"`
 }
 
 func toRunSummaryResponse(row db.Run) runSummaryResponse {
@@ -100,7 +102,16 @@ func toRunResponse(row db.Run) runResponse {
 		SilentCheckinNote:       row.SilentCheckinNote,
 		TranscriptPurgedAt:      pgconv.PtrTimestamptz(row.TranscriptPurgedAt),
 		TranscriptPurgedBy:      pgconv.PtrUUID(row.TranscriptPurgedBy),
+		Evidence:                runEvidence(row.Evidence),
+		EvidenceChecks:          row.EvidenceChecks,
 	}
+}
+
+func runEvidence(level string) *string {
+	if level == "" {
+		return nil
+	}
+	return &level
 }
 
 // runDetailResponse is the single-run view; list responses omit the receipt to stay small.

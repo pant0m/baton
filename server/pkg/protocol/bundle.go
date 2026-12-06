@@ -464,6 +464,9 @@ type FinishRunRequest struct {
 	LeftoverRef         string                    `json:"leftover_ref,omitempty"`
 	PRURL               string                    `json:"pr_url,omitempty"`
 	Verification        []VerificationCheckResult `json:"verification,omitempty"`
+	// ChangedFiles lists the files a run changed when it failed a check, so the
+	// next run on the issue can be told where the previous attempt stopped.
+	ChangedFiles []string `json:"changed_files,omitempty"`
 }
 
 type FinishRunResponse struct {

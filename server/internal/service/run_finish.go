@@ -199,6 +199,14 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 		}
 		req.Verification = clean
 	}
+	if len(req.ChangedFiles) > maxFailedChangedFiles {
+		return protocol.FinishRunResponse{}, ErrValidation{Field: "changed_files", Message: "at most 200 changed files are allowed"}
+	}
+	for _, path := range req.ChangedFiles {
+		if path == "" || !validRunGitRef(path, 1024) {
+			return protocol.FinishRunResponse{}, ErrValidation{Field: "changed_files", Message: "each changed file must be a path of at most 1024 bytes without control characters"}
+		}
+	}
 	rawFailureMsg := req.FailureMessage
 	if req.Outcome == "failed" {
 		if (req.FailureCode == "" || req.FailureCode == agent.FailureCodeAuthFailed) && agent.ClassifyFailureCode(rawFailureMsg) == agent.FailureCodeRateLimited {
@@ -513,6 +521,12 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				return fmt.Errorf("record run verification results: %w", err)
 			}
 			finished, err = attachVerificationToReceipt(ctx, q, finished, req.Verification, now)
+			if err != nil {
+				return err
+			}
+		}
+		if issue.ID != uuid.Nil {
+			finished, err = recordRunEvidence(ctx, q, finished, req, now)
 			if err != nil {
 				return err
 			}
