@@ -26,7 +26,9 @@ const comment = (id: string, issueId: string, body: string) => ({
   created_at: now, updated_at: now,
 });
 
-function mountInboxIssues(state: { inbox: Row[]; archived?: Row[]; snoozed?: Row[]; issues?: ReturnType<typeof issue>[] }) {
+function mountInboxIssues(state: {
+  inbox: Row[]; archived?: Row[]; snoozed?: Row[]; issues?: ReturnType<typeof issue>[]; holdRead?: Promise<void>;
+}) {
   const tabs = { inbox: state.inbox, archived: state.archived ?? [], snoozed: state.snoozed ?? [] };
   const posts: string[] = [];
   const mounted = mountIssues(<InboxPage />, {
@@ -60,6 +62,7 @@ function mountInboxIssues(state: { inbox: Row[]; archived?: Row[]; snoozed?: Row
           tabs[move[1]] = [item, ...tabs[move[1]]];
         }
         if (action === "read") tabs.inbox = tabs.inbox.map(entry => entry.id === id ? { ...entry, unread: false, read_at: now } : entry);
+        if (action === "read" && state.holdRead) return state.holdRead.then(() => Response.json({ id, changed: 1 }));
         return Response.json({ id, changed: 1 });
       }
     },
@@ -107,6 +110,17 @@ test("the action bar archives, opens the next row, and Z brings the issue back",
   fireEvent.keyDown(window, { key: "z" });
   await waitFor(() => expect(posts).toContain("/api/inbox/n42/unarchive"));
   expect(await within(await pane()).findByRole("heading", { level: 1, name: "Task 42" })).toBeTruthy();
+});
+
+test("E archives a row that is still being marked read after opening", async () => {
+  let release = () => {};
+  const { posts } = mountInboxIssues({ inbox: [row(42), row(43)], holdRead: new Promise<void>(resolve => { release = resolve; }) });
+  fireEvent.click(await screen.findByRole("button", { name: /Task 42/u }));
+  await waitFor(() => expect(posts).toContain("/api/inbox/n42/read"));
+  fireEvent.keyDown(window, { key: "e" });
+  await waitFor(() => expect(posts).toContain("/api/inbox/n42/archive"));
+  release();
+  expect(await within(await pane()).findByRole("heading", { level: 1, name: "Task 43" })).toBeTruthy();
 });
 
 test("Shift+E unsubscribes and archives an issue the member follows but does not own", async () => {

@@ -226,18 +226,25 @@ export function InboxPage() {
     markRead.mutate(item.id);
   }
 
-  function actions(item: InboxItem): InboxActionsProps {
-    const leave = () => leaving.current.add(rowKey(item));
+  function pendingOn(item: InboxItem) {
     return {
-      tab,
-      unread: item.unread,
-      busy: (markRead.isPending && markRead.variables === item.id) ||
-        (markUnread.isPending && markUnread.variables === item.id) ||
+      reading: markRead.isPending && markRead.variables === item.id,
+      acting: (markUnread.isPending && markUnread.variables === item.id) ||
         (archive.isPending && archive.variables === item.id) ||
         (unarchive.isPending && unarchive.variables === item.id) ||
         (snooze.isPending && snooze.variables?.id === item.id) ||
         (unsnooze.isPending && unsnooze.variables === item.id) ||
         (setSubscribed.isPending && setSubscribed.variables?.id === item.issueId),
+    };
+  }
+
+  function actions(item: InboxItem): InboxActionsProps {
+    const leave = () => leaving.current.add(rowKey(item));
+    const pending = pendingOn(item);
+    return {
+      tab,
+      unread: item.unread,
+      busy: pending.reading || pending.acting,
       onToggleRead: () => {
         resetErrors();
         (item.unread ? markRead : markUnread).mutate(item.id);
@@ -363,7 +370,9 @@ export function InboxPage() {
     }
     if (!selected || departed) return;
     const controls = actions(selected);
-    if (controls.busy) return;
+    // Opening a row marks it read in the background; that must not swallow the next triage key.
+    const { reading, acting } = pendingOn(selected);
+    if (acting || (reading && key === "u")) return;
     if (key === "enter") {
       const control = target instanceof Element ? target.closest("a, button, summary") : null;
       if (control && control !== selectionButtons.current.get(rowKey(selected))) return;
