@@ -13,6 +13,49 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const archiveFinishedIssueInboxItems = `-- name: ArchiveFinishedIssueInboxItems :many
+WITH target AS (
+    SELECT t.id FROM inbox_items t
+    WHERE t.workspace_id = $2 AND t.issue_id = $3 AND t.archived_at IS NULL
+        AND t.kind <> 'review_requested'
+        AND NOT (t.kind = 'comment_mention' AND t.read_at IS NULL)
+    ORDER BY t.id
+    FOR UPDATE
+)
+UPDATE inbox_items i
+SET archived_at = $1
+FROM target
+WHERE i.workspace_id = $2 AND i.id = target.id
+RETURNING i.user_id
+`
+
+type ArchiveFinishedIssueInboxItemsParams struct {
+	Now         pgtype.Timestamptz `json:"now"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+}
+
+// Review requests and unread mentions still ask their recipient to act, so they stay.
+func (q *Queries) ArchiveFinishedIssueInboxItems(ctx context.Context, arg ArchiveFinishedIssueInboxItemsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, archiveFinishedIssueInboxItems, arg.Now, arg.WorkspaceID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const archiveInboxItem = `-- name: ArchiveInboxItem :execrows
 UPDATE inbox_items
 SET archived_at = COALESCE(archived_at, $1), read_at = COALESCE(read_at, $1)
@@ -40,12 +83,19 @@ func (q *Queries) ArchiveInboxItem(ctx context.Context, arg ArchiveInboxItemPara
 }
 
 const archiveInboxItems = `-- name: ArchiveInboxItems :execrows
-UPDATE inbox_items
-SET archived_at = $1, read_at = COALESCE(read_at, $1)
-WHERE workspace_id = $2 AND user_id = $3 AND id = ANY($4::uuid[])
-    AND archived_at IS NULL
-    AND (CASE WHEN $5::boolean THEN snoozed_until > $1
-              ELSE snoozed_until IS NULL OR snoozed_until <= $1 END)
+WITH target AS (
+    SELECT t.id FROM inbox_items t
+    WHERE t.workspace_id = $2 AND t.user_id = $3 AND t.id = ANY($4::uuid[])
+        AND t.archived_at IS NULL
+        AND (CASE WHEN $5::boolean THEN t.snoozed_until > $1
+                  ELSE t.snoozed_until IS NULL OR t.snoozed_until <= $1 END)
+    ORDER BY t.id
+    FOR UPDATE
+)
+UPDATE inbox_items i
+SET archived_at = $1, read_at = COALESCE(i.read_at, $1)
+FROM target
+WHERE i.workspace_id = $2 AND i.id = target.id
 `
 
 type ArchiveInboxItemsParams struct {

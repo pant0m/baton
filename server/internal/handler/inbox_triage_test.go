@@ -133,3 +133,63 @@ func TestInboxItemsSayWhetherTheMemberFollowsTheIssue(t *testing.T) {
 		t.Fatalf("item subscribed after unsubscribing = %s, want false", got)
 	}
 }
+
+func TestFinishingAnIssueArchivesItsNotificationsExceptOnesAskingToAct(t *testing.T) {
+	f := newProjectFixture(t)
+	owner := f.userID(t)
+	_, member := f.member(t, f.ws, "inbox-auto-archive@example.test", "member")
+	createIssue := func(title string) string {
+		t.Helper()
+		resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/issues", `{"title":"`+title+`","status_key":"todo"}`)
+		return strings.Trim(string(projectFields(t, resp, body, http.StatusCreated)["id"]), `"`)
+	}
+	finished, other := createIssue("Finished"), createIssue("Still open")
+	now := f.server.Clock.Now()
+	later := now.Add(time.Hour)
+	seed := func(user uuid.UUID, issue, kind string, read bool, snoozedUntil *time.Time) uuid.UUID {
+		t.Helper()
+		var id uuid.UUID
+		if err := f.server.Pool.QueryRow(t.Context(), `
+			INSERT INTO inbox_items (workspace_id, user_id, issue_id, kind, title, body, actor_type, created_at, read_at, snoozed_until)
+			VALUES ($1, $2, $3, $4, 'Note', '', 'system', $5, CASE WHEN $6 THEN $5::timestamptz END, $7)
+			RETURNING id`, f.ws, user, issue, kind, now, read, snoozedUntil).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	failedRun := seed(owner, finished, "run_failed", false, nil)
+	readMention := seed(member, finished, "comment_mention", true, nil)
+	snoozedAssignment := seed(member, finished, "issue_assigned", false, &later)
+	unreadMention := seed(member, finished, "comment_mention", false, nil)
+	review := seed(owner, finished, "review_requested", false, nil)
+	otherIssue := seed(owner, other, "run_failed", true, nil)
+
+	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPatch, "/api/issues/"+finished, `{"status_key":"done"}`)
+	projectFields(t, resp, body, http.StatusOK)
+	for _, id := range []uuid.UUID{failedRun, readMention, snoozedAssignment} {
+		if inboxArchivedAt(t, f, id) == nil {
+			t.Fatalf("notification %s on the finished issue stayed open", id)
+		}
+	}
+	for _, id := range []uuid.UUID{unreadMention, review, otherIssue} {
+		if inboxArchivedAt(t, f, id) != nil {
+			t.Fatalf("notification %s that asks to act or belongs to another issue was archived", id)
+		}
+	}
+	var read bool
+	if err := f.server.Pool.QueryRow(t.Context(), `SELECT read_at IS NOT NULL FROM inbox_items WHERE id = $1`, failedRun).Scan(&read); err != nil || read {
+		t.Fatalf("auto-archive changed the read state: read=%v err=%v", read, err)
+	}
+
+	cancelledLater := seed(owner, other, "issue_blocked", false, nil)
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPatch, "/api/issues/"+other, `{"status_key":"in_progress"}`)
+	projectFields(t, resp, body, http.StatusOK)
+	if inboxArchivedAt(t, f, cancelledLater) != nil {
+		t.Fatal("a move to a started status archived notifications")
+	}
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPatch, "/api/issues/"+other, `{"status_key":"cancelled"}`)
+	projectFields(t, resp, body, http.StatusOK)
+	if inboxArchivedAt(t, f, cancelledLater) == nil || inboxArchivedAt(t, f, otherIssue) == nil {
+		t.Fatal("cancelling the issue left its notifications open")
+	}
+}

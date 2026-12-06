@@ -266,12 +266,35 @@ WHERE id IN (
     AND (snoozed_until IS NULL OR snoozed_until <= @now);
 
 -- name: ArchiveInboxItems :execrows
-UPDATE inbox_items
-SET archived_at = @now, read_at = COALESCE(read_at, @now)
-WHERE workspace_id = @workspace_id AND user_id = @user_id AND id = ANY(@ids::uuid[])
-    AND archived_at IS NULL
-    AND (CASE WHEN @snoozed::boolean THEN snoozed_until > @now
-              ELSE snoozed_until IS NULL OR snoozed_until <= @now END);
+WITH target AS (
+    SELECT t.id FROM inbox_items t
+    WHERE t.workspace_id = @workspace_id AND t.user_id = @user_id AND t.id = ANY(@ids::uuid[])
+        AND t.archived_at IS NULL
+        AND (CASE WHEN @snoozed::boolean THEN t.snoozed_until > @now
+                  ELSE t.snoozed_until IS NULL OR t.snoozed_until <= @now END)
+    ORDER BY t.id
+    FOR UPDATE
+)
+UPDATE inbox_items i
+SET archived_at = @now, read_at = COALESCE(i.read_at, @now)
+FROM target
+WHERE i.workspace_id = @workspace_id AND i.id = target.id;
+
+-- name: ArchiveFinishedIssueInboxItems :many
+-- Review requests and unread mentions still ask their recipient to act, so they stay.
+WITH target AS (
+    SELECT t.id FROM inbox_items t
+    WHERE t.workspace_id = @workspace_id AND t.issue_id = @issue_id AND t.archived_at IS NULL
+        AND t.kind <> 'review_requested'
+        AND NOT (t.kind = 'comment_mention' AND t.read_at IS NULL)
+    ORDER BY t.id
+    FOR UPDATE
+)
+UPDATE inbox_items i
+SET archived_at = @now
+FROM target
+WHERE i.workspace_id = @workspace_id AND i.id = target.id
+RETURNING i.user_id;
 
 -- name: DeleteInboxItemsByIssue :exec
 DELETE FROM inbox_items WHERE workspace_id = $1 AND issue_id = $2;
