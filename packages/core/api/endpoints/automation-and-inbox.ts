@@ -1,4 +1,4 @@
-import { PublishedPluginPagesSchema, IssueAggregateSchema, PluginDataSchema } from "../../plugins/pages";
+import { PublishedPluginPagesSchema, IssueAggregateSchema, PluginDataSchema, PluginUIPreviewSchema } from "../../plugins/pages";
 import {
   AutopilotListSchema,
   AutopilotRunListSchema,
@@ -52,6 +52,8 @@ import {
   pluginPreviewGitPath,
   pluginsPath,
   pluginSyncGitPath,
+  pluginPreviewUIPath,
+  pluginUIPath,
   quickActionPath,
   quickActionsPath,
 } from "./paths";
@@ -155,6 +157,14 @@ export function automationAndInboxEndpoints({ request }: RequestContext) {
     },
     deletePlugin(id, scope = {}) {
       return request(() => pluginPath(id), { ...scope, method: "DELETE" });
+    },
+    previewPluginUI({ pluginId, content }, scope = {}) {
+      return request(pluginPreviewUIPath, { ...scope, method: "POST", body: { content, ...(pluginId ? { plugin_id: pluginId } : {}) } },
+        data => PluginUIPreviewSchema.parse(data));
+    },
+    replacePluginUI(id, { content, confirmPages }, scope = {}) {
+      return request(() => pluginUIPath(id), { ...scope, method: "PUT", body: { content, confirm_pages: confirmPages ?? false } },
+        data => parsePluginResponse(data));
     },
     listAgentPlugins(agentId, scope = {}) {
       return request(

@@ -21,6 +21,8 @@ func (h *Handler) pluginRoutes(scoped, writes chi.Router) {
 
 	writes.Post("/api/plugins/install-template", h.installPluginTemplate)
 	writes.Post("/api/plugins/preview-git", h.previewGitPlugin)
+	writes.Post("/api/plugins/preview-ui", h.previewPluginUI)
+	writes.Put("/api/plugins/{id}/ui", h.replacePluginUI)
 	writes.Post("/api/plugins/install-git", h.installGitPlugin)
 	writes.Post("/api/plugins/{id}/sync-git", h.syncGitPlugin)
 	writes.Post("/api/plugins", h.createPlugin)
@@ -35,6 +37,7 @@ func (h *Handler) writePluginError(w http.ResponseWriter, action string, err err
 		notFoundError(service.ErrPluginNotFound),
 		notFoundError(service.ErrProjectNotFound),
 		forbiddenError(service.ErrRunForbidden),
+		forbiddenError(service.ErrPluginNotBound),
 		notFoundError(service.ErrPluginTemplateNotFound),
 		notFoundError(service.ErrAgentNotFound),
 		conflictError(service.ErrPluginNameConflict, "plugin_name_conflict"),
@@ -75,15 +78,16 @@ func (h *Handler) getPlugin(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) installPluginTemplate(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		TemplateKey string `json:"template_key"`
-		AutoBind    *bool  `json:"auto_bind"`
-		Enabled     *bool  `json:"enabled"`
+		TemplateKey  string `json:"template_key"`
+		AutoBind     *bool  `json:"auto_bind"`
+		Enabled      *bool  `json:"enabled"`
+		ConfirmPages bool   `json:"confirm_pages"`
 	}
 	if !h.readCollaborationJSON(w, r, &in, 64<<10) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	plugin, err := h.plugins.InstallTemplate(r.Context(), ws.ID, member.UserID, in.TemplateKey, in.AutoBind)
+	plugin, err := h.plugins.InstallTemplate(r.Context(), ws.ID, member.UserID, in.TemplateKey, in.AutoBind, in.ConfirmPages)
 	if err != nil {
 		h.writePluginError(w, "install plugin template", err)
 		return
@@ -168,6 +172,7 @@ func (h *Handler) updatePlugin(w http.ResponseWriter, r *http.Request) {
 		HooksJSON    json.RawMessage `json:"hooks_json"`
 		MCPJSON      json.RawMessage `json:"mcp_json"`
 		Files        json.RawMessage `json:"files"`
+		ConfirmPages bool            `json:"confirm_pages"`
 	}
 	if !h.readCollaborationJSON(w, r, &payload, service.MaxPluginTotalBytes+512<<10) {
 		return
@@ -181,6 +186,7 @@ func (h *Handler) updatePlugin(w http.ResponseWriter, r *http.Request) {
 		ManifestJSON: payload.ManifestJSON,
 		HooksJSON:    payload.HooksJSON,
 		MCPJSON:      payload.MCPJSON,
+		ConfirmPages: payload.ConfirmPages,
 	}
 	if payload.Files != nil {
 		in.ReplaceFiles = true
@@ -288,14 +294,73 @@ func (h *Handler) listPluginPages(w http.ResponseWriter, r *http.Request) {
 	}{pages})
 }
 
+// requirePluginDataWriter admits bound agent runs (checked by the service) and administrators' personal access tokens.
 func requirePluginDataWriter(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := middleware.RunPrincipalFrom(r.Context()); ok {
 			next.ServeHTTP(w, r)
 			return
 		}
-		middleware.RequirePAT(requireWorkspaceAdmin(next)).ServeHTTP(w, r)
+		_, member, _ := middleware.WorkspaceFrom(r.Context())
+		if _, pat := middleware.AccessTokenFrom(r.Context()); !pat || !service.CanAdministerWorkspace(member.Role) {
+			writeError(w, http.StatusForbidden, "forbidden", "plugin data is written by agent runs bound to the plugin or with an administrator's personal access token")
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
+}
+
+func (h *Handler) previewPluginUI(w http.ResponseWriter, r *http.Request) {
+	var in service.PluginUIPreviewInput
+	if !h.readCollaborationJSON(w, r, &in, 128<<10) {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	preview, err := h.plugins.PreviewUI(r.Context(), ws.ID, in)
+	if err != nil {
+		h.writePluginError(w, "preview plugin pages", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, preview)
+}
+
+func (h *Handler) replacePluginUI(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceIDWith(w, r, "id", service.ErrPluginNotFound)
+	if !ok {
+		return
+	}
+	var in service.ReplacePluginUIInput
+	if !h.readCollaborationJSON(w, r, &in, 128<<10) {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	plugin, err := h.plugins.ReplaceUI(r.Context(), ws.ID, id, in)
+	if err != nil {
+		h.writePluginError(w, "replace plugin pages", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, plugin)
+}
+
+func (h *Handler) deletePluginData(w http.ResponseWriter, r *http.Request) {
+	id, ok := readValidatedID(w, r, "id", "expected a plugin UUID")
+	if !ok {
+		return
+	}
+	values, ok := readCollaborationQuery(w, r, "project_id")
+	if !ok {
+		return
+	}
+	project, ok := pluginPageProjectID(w, values.Get("project_id"))
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	if err := h.plugins.DeleteData(r.Context(), ws.ID, id, chi.URLParam(r, "key"), project); err != nil {
+		h.writePluginError(w, "delete plugin data", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) putPluginData(w http.ResponseWriter, r *http.Request) {

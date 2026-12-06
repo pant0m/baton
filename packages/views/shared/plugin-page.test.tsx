@@ -1,7 +1,7 @@
 import { createApiClient, PluginPageSchema } from "@baton/core";
 import { screen, fireEvent, within } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { t } from "../i18n";
+import { activateLanguage, t } from "../i18n";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import { setup, me, workspace } from "../test-support";
 import { AuthGuard } from "./auth-guard";
@@ -27,7 +27,7 @@ test("renders the six blocks and keeps working blocks visible when a source fail
       if (url.pathname.endsWith("/aggregate")) return Response.json({ total: 7, groups: [{ key: "todo", count: 7 }] });
       if (url.pathname.endsWith("/results")) return Response.json({ value: [{ name: "Blue" }, { name: "Green" }] });
       if (url.pathname.endsWith("/daily")) return Response.json({ value: [{ date: "2026-01-01", value: 4 }] });
-      if (url.pathname.endsWith("/missing")) return Response.json({ error: "not found", code: "not_found" }, { status: 404 });
+      if (url.pathname.endsWith("/missing")) return Response.json({ value: null });
       return Response.json({ error: "unavailable", code: "internal" }, { status: 500 });
     }
   });
@@ -50,4 +50,45 @@ test("renders the six blocks and keeps working blocks visible when a source fail
   expect(within(table).getByText("Green")).toBeTruthy();
   expect(scopes.length).toBeGreaterThanOrEqual(6);
   expect(new Set(scopes)).toEqual(new Set(["project"]));
+});
+
+test("renders localized text, author column order, bar values and shape hints, and drops script text", async () => {
+  await activateLanguage("en");
+  try {
+    const page = PluginPageSchema.parse({
+      id: "report", title: { "zh-CN": "报告", en: "Report" }, mount: "workspace", rows: [
+        [{ type: "text", markdown: { "zh-CN": "中文说明", en: "Read <script>alert('x')</script>this <style>p { color: red }</style>note" } }],
+        [{ type: "table", title: { "zh-CN": "结果", en: "Results" }, source: { kind: "plugin_data", key: "rows" } },
+          { type: "table", title: "Declared", source: { kind: "plugin_data", key: "rows" },
+            columns: [{ key: "alpha", label: { "zh-CN": "甲", en: "First" } }, { key: "zeta" }] }],
+        [{ type: "bar", title: "Bars", source: { kind: "plugin_data", key: "bars" } },
+          { type: "number", title: "Shape", source: { kind: "plugin_data", key: "shape" } }],
+      ]
+    });
+    const api = createApiClient({
+      baseUrl: "https://baton.test", fetch: async input => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith("/rows")) return new Response('{"value":[{"zeta":"z1","alpha":"a1","mid":"m1"}]}', { headers: { "content-type": "application/json" } });
+        if (url.pathname.endsWith("/bars")) return Response.json({ value: [{ label: "Open", value: 12 }, { label: "Closed", value: 30 }] });
+        return Response.json({ value: { count: 7 } });
+      }
+    });
+    setup(<AuthGuard><WorkspaceGuard slug={workspace.slug}><PluginPageContent page={page} pluginId="plugin" /></WorkspaceGuard></AuthGuard>, { api, cachedMe: me });
+    expect(await screen.findByText(/Read/)).toBeTruthy();
+    expect(screen.queryByText(/alert/)).toBeNull();
+    expect(screen.queryByText(/color: red/)).toBeNull();
+    expect(screen.queryByText("中文说明")).toBeNull();
+    const results = await screen.findByRole("table", { name: "Results" });
+    expect(within(results).getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["zeta", "alpha", "mid"]);
+    const declared = await screen.findByRole("table", { name: "Declared" });
+    expect(within(declared).getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["First", "zeta"]);
+    expect(results.closest("[data-plugin-table-scroll]")).toBeTruthy();
+    const bars = await screen.findByRole("group", { name: "Bars" });
+    expect(within(bars).getByText("12", { selector: "[data-bar-value]" })).toBeTruthy();
+    expect(within(bars).getByText("30", { selector: "[data-bar-value]" })).toBeTruthy();
+    const shape = screen.getByRole("heading", { name: "Shape" }).parentElement;
+    expect((await within(shape!).findByRole("alert")).textContent).toBe(t("pluginBlockShapeNumber"));
+  } finally {
+    await activateLanguage("zh-CN");
+  }
 });

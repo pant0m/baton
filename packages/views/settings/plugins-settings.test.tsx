@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { t } from "../i18n";
+import { activateLanguage, t } from "../i18n";
 import { click, workspace } from "../test-support";
 import { PluginsSettingsPage } from "./plugins-settings-page";
 import { failure, mountSettings } from "./settings-test-support";
@@ -130,7 +130,7 @@ test("PluginsSettingsPage manages installed plugins, 1-click template installs, 
   expect(within(installedList).getByText("code-review-harness")).toBeTruthy();
   expect(within(installedList).getByText("v1.0.0")).toBeTruthy();
   expect(within(installedList).getByText(t("pluginSourceTemplate"))).toBeTruthy();
-  expect(within(installedList).getByText(t("pluginCapabilitySummary", { files: 2, hooks: 1, mcp: 0 }))).toBeTruthy();
+  expect(within(installedList).getByText(t("pluginCapabilitySummary", { files: 2, hooks: 1, mcp: 0, pages: 0 }))).toBeTruthy();
 
   // Official template catalog shows already installed template disabled and allows 1-click install of another.
   const catalogList = screen.getByRole("list", { name: t("pluginsCatalogTitle") });
@@ -333,7 +333,7 @@ test("PluginsSettingsPage previews Git plugin, enforces MCP trust gate with expe
   expect(await dialog.findByText("sec-ops-harness")).toBeTruthy();
   expect(dialog.getByText("v2.1.0")).toBeTruthy();
   expect(dialog.getByText("abcdef1")).toBeTruthy();
-  expect(dialog.getByText(t("pluginTemplateCapabilities", { skills: 2, hooks: 1, mcp: 1 }))).toBeTruthy();
+  expect(dialog.getByText(t("pluginTemplateCapabilities", { skills: 2, hooks: 1, mcp: 1, pages: 0 }))).toBeTruthy();
   expect(dialog.getByText(".claude-plugin/plugin.json")).toBeTruthy();
   expect(dialog.getByText("skills/audit/SKILL.md")).toBeTruthy();
   expect(dialog.getByText(t("pluginsGitMcpWarningTitle"))).toBeTruthy();
@@ -464,7 +464,7 @@ test("PluginsSettingsPage requires MCP trust approval when syncing a previously 
 
   const installedList = await screen.findByRole("list", { name: t("pluginsInstalledTitle") });
   const row = within(installedList).getByText("clean-to-mcp-kit").closest("li")!;
-  expect(within(row).getByText(t("pluginCapabilitySummary", { files: 2, hooks: 1, mcp: 0 }))).toBeTruthy();
+  expect(within(row).getByText(t("pluginCapabilitySummary", { files: 2, hooks: 1, mcp: 0, pages: 0 }))).toBeTruthy();
 
   fireEvent.click(within(row).getByRole("button", { name: t("pluginGitSync") }));
 
@@ -526,4 +526,99 @@ test("a Git sync with removed pages previews their data sources before applying 
   fireEvent.click(confirm.getByRole("button", { name: t("pluginGitSyncConfirmAction") }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(writes.at(-1)?.body).toEqual({ confirm_pages: true, trust_mcp: false, expected_commit_sha: "12345678" });
+});
+
+const pagesManifest = (title: string) => JSON.stringify({ version: 1, pages: [{ id: "report", mount: "workspace", title, rows: [[{ type: "text", markdown: "Hi" }]] }] });
+
+test("an administrator replaces the pages of an imported plugin after previewing them", async () => {
+  const plugin = makePlugin({ id: "plg-manual", name: "report-kit", source_kind: "manual", template_key: "",
+    ui: { version: 1, pages: [{ id: "old", mount: "workspace", title: "Old page", rows: [[{ type: "text", markdown: "Old" }]] }] } });
+  const { writes } = mountSettings(<PluginsSettingsPage />, (path, method) => {
+    if (path === "/api/plugins" && method === "GET") return Response.json({ plugins: [plugin] });
+    if (path === "/api/plugins/catalog") return Response.json({ templates: [] });
+    if (path === "/api/plugins/preview-ui") {
+      return Response.json({ ui: JSON.parse(pagesManifest("New page")), pages_changed: true,
+        warnings: [{ field: "baton-ui.json.pages[0].rows[0][1]", code: "unsupported_block", value: "gauge" }] });
+    }
+    if (path === "/api/plugins/plg-manual/ui") return Response.json(plugin);
+    return failure("not_found", 404);
+  });
+  expect(await screen.findByText(t("pluginCapabilitySummary", { files: 2, hooks: 1, mcp: 0, pages: 1 }))).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: t("pluginPagesEditNamed", { name: "report-kit" }) }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const file = new File([pagesManifest("New page")], "baton-ui.json", { type: "application/json" });
+  fireEvent.change(dialog.getByLabelText(t("pluginPagesFileLabel")), { target: { files: [file] } });
+  expect(await dialog.findByText(t("pluginPagesLoadedFile", { name: "baton-ui.json" }))).toBeTruthy();
+  await waitFor(() => expect((dialog.getByLabelText(t("pluginPagesManifestLabel")) as HTMLTextAreaElement).value).toContain("New page"));
+  fireEvent.click(dialog.getByRole("button", { name: t("pluginPagesPreviewAction") }));
+  expect(await dialog.findByText("Old page")).toBeTruthy();
+  expect(dialog.getByText("New page")).toBeTruthy();
+  expect(dialog.getByText(t("pluginWarningUnsupportedBlock", { field: "baton-ui.json.pages[0].rows[0][1]", value: "gauge" }))).toBeTruthy();
+  expect(writes.at(-1)).toMatchObject({ path: "/api/plugins/preview-ui", body: { plugin_id: "plg-manual", content: pagesManifest("New page") } });
+  fireEvent.click(dialog.getByRole("button", { name: t("pluginPagesReplaceAction") }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes.at(-1)).toMatchObject({ path: "/api/plugins/plg-manual/ui", method: "PUT", body: { content: pagesManifest("New page"), confirm_pages: true } });
+});
+
+test("imported pages are previewed with the server's reason for an invalid description", async () => {
+  let previews = 0;
+  const { writes } = mountSettings(<PluginsSettingsPage />, (path, method) => {
+    if (path === "/api/plugins" && method === "GET") return Response.json({ plugins: [] });
+    if (path === "/api/plugins/catalog") return Response.json({ templates: [] });
+    if (path === "/api/plugins/preview-ui") {
+      previews += 1;
+      return previews === 1
+        ? Response.json({ error: { code: "validation", field: "baton-ui.json", message: "invalid JSON at line 1, column 2" } }, { status: 400 })
+        : Response.json({ ui: JSON.parse(pagesManifest("Pasted page")), pages_changed: true, warnings: [] });
+    }
+    if (path === "/api/plugins" && method === "POST") return Response.json(makePlugin({ name: "pasted" }), { status: 201 });
+    return failure("not_found", 404);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: t("pluginsImportButton") }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText(t("pluginsImportManifestLabel")), { target: { value: '{"name":"pasted"}' } });
+  fireEvent.change(dialog.getByLabelText(t("pluginImportPagesLabel")), { target: { value: "{x" } });
+  fireEvent.click(dialog.getByRole("button", { name: t("pluginPagesPreviewAction") }));
+  expect((await dialog.findByRole("alert")).textContent).toBe(t("pluginManifestFieldError", { field: "baton-ui.json", reason: "invalid JSON at line 1, column 2" }));
+  fireEvent.change(dialog.getByLabelText(t("pluginImportPagesLabel")), { target: { value: pagesManifest("Pasted page") } });
+  fireEvent.click(dialog.getByRole("button", { name: t("pluginPagesPreviewAction") }));
+  expect(await dialog.findByText("Pasted page")).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: t("pluginImportConfirmPages") }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(writes.at(-1)).toMatchObject({ path: "/api/plugins", method: "POST", body: { name: "pasted", confirm_pages: true,
+    files: [{ rel_path: ".claude-plugin/plugin.json", content: '{"name":"pasted"}' }, { rel_path: "baton-ui.json", content: pagesManifest("Pasted page") }] } });
+});
+
+test("templates show their localized text and installing one with pages confirms them", async () => {
+  await activateLanguage("en");
+  try {
+    const template = { key: "issue-insights", name: "issue-insights", version: "1.0.0", description: "中文说明",
+      localized: { "zh-CN": { name: "任务洞察", description: "中文说明" }, en: { name: "Issue insights", description: "Statistics" } },
+      ui: JSON.parse(pagesManifest("Overview")) };
+    const { writes } = mountSettings(<PluginsSettingsPage />, (path, method) => {
+      if (path === "/api/plugins" && method === "GET") return Response.json({ plugins: [] });
+      if (path === "/api/plugins/catalog") return Response.json({ templates: [template] });
+      if (path === "/api/plugins/install-template") return Response.json(makePlugin({ name: "issue-insights" }), { status: 201 });
+      return failure("not_found", 404);
+    });
+    expect(await screen.findByText("Issue insights")).toBeTruthy();
+    expect(screen.getByText("Statistics")).toBeTruthy();
+    expect(screen.getByText(t("pluginTemplateCapabilities", { skills: 0, hooks: 0, mcp: 0, pages: 1 }))).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: t("pluginInstallOneClick") }));
+    await waitFor(() => expect(writes.at(-1)?.body).toEqual({ template_key: "issue-insights", confirm_pages: true }));
+  } finally {
+    await activateLanguage("zh-CN");
+  }
+});
+
+test("the uninstall confirmation says pages and stored data are deleted", async () => {
+  mountSettings(<PluginsSettingsPage />, (path, method) => {
+    if (path === "/api/plugins" && method === "GET") return Response.json({ plugins: [makePlugin()] });
+    if (path === "/api/plugins/catalog") return Response.json({ templates: [] });
+    return failure("not_found", 404);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: t("pluginUninstallNamed", { name: "code-review-harness" }) }));
+  const text = (await screen.findByRole("dialog")).textContent ?? "";
+  expect(text).toContain("页面");
+  expect(text).toContain("数据");
 });

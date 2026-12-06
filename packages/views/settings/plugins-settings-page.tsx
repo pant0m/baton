@@ -11,11 +11,12 @@ import {
   usePreviewGitPluginMutation,
   useSyncGitPluginMutation,
   useUpdatePluginMutation,
-  PluginUISchema, type PluginPage,
+  usePreviewPluginUIMutation,
   type GitPluginPreview,
   type Plugin,
   type PluginFileInput,
   type PluginTemplate,
+  type PluginUIPreview,
 } from "@baton/core";
 import {
   Badge,
@@ -33,40 +34,14 @@ import {
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ChangeEvent, type FormEvent } from "react";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
-import { errorMessage, validationField } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
+import {
+  EditPagesDialog, PagePreview, PagesManifestInput, PagesPreviewSummary, PageWarnings, pluginErrorMessage, templateText,
+} from "./plugin-pages-settings";
 import { SettingsCard, ToggleSwitch } from "./settings-controls";
-
-const sourceLabels = {
-  issue_stats: "pluginSourceStats", issues: "pluginSourceIssues", usage: "pluginSourceUsage", plugin_data: "pluginSourceData",
-} as const;
-
-function pluginErrorMessage(cause: unknown): string {
-  const field = validationField(cause);
-  return field?.startsWith("baton-ui.json")
-    ? t("pluginManifestFieldError", { field })
-    : errorMessage(cause);
-}
-
-function PagePreview({ pages, removed = false }: { pages?: PluginPage[]; removed?: boolean }) {
-  if (!pages?.length) return null;
-  const title = t(removed ? "pluginPagesRemoved" : "pluginPreviewPages");
-  return <section aria-label={title} className="grid gap-1 border-t border-divider pt-2">
-    <h3 className="text-caption font-medium">{title}</h3>
-    <ul className="grid gap-1 text-caption">
-      {pages.map(page => {
-        const sources = [...new Set(page.rows.flatMap(row => row.flatMap(block =>
-          "source" in block ? [t(sourceLabels[block.source.kind])] : [])))];
-        return <li key={page.id}><strong>{page.title}</strong>
-          <span className="ms-2 text-muted">{[t(page.mount === "project" ? "pluginPageProject" : "pluginPageWorkspace"), ...sources].join(" · ")}</span>
-        </li>;
-      })}
-    </ul>
-  </section>;
-}
 
 function countHooks(hooksJson: Record<string, unknown>): number {
   const root = typeof hooksJson.hooks === "object" && hooksJson.hooks !== null && !Array.isArray(hooksJson.hooks)
@@ -127,6 +102,8 @@ export function PluginsSettingsPage() {
   const [syncApproval, setSyncApproval] = useState<{ plugin: Plugin; incoming: GitPluginPreview }>();
   const [syncingId, setSyncingId] = useState<string>();
   const [uninstalling, setUninstalling] = useState<Plugin>();
+  const [editingPages, setEditingPages] = useState<Plugin>();
+  const language = useLanguage();
   const [installingKey, setInstallingKey] = useState<string>();
   const [togglingKey, setTogglingKey] = useState<string>();
   const [actionError, setActionError] = useState<string>();
@@ -156,7 +133,8 @@ export function PluginsSettingsPage() {
     setActionError(undefined);
     setInstallingKey(template.key);
     try {
-      await installTemplate.mutateAsync({ templateKey: template.key });
+      // The card lists the template's pages; installing it is the confirmation.
+      await installTemplate.mutateAsync({ templateKey: template.key, ...(template.ui?.pages.length ? { confirmPages: true } : {}) });
     } catch (cause) {
       setActionError(pluginErrorMessage(cause));
     } finally {
@@ -232,12 +210,16 @@ export function PluginsSettingsPage() {
               const busyAutoBind = togglingKey === `${plugin.id}:autoBind`;
               const busySync = syncingId === plugin.id && syncBusy;
               const shortSha = plugin.sourceCommitSha ? plugin.sourceCommitSha.slice(0, 7) : "";
+              const template = templates.find(item => item.key === plugin.templateKey);
+              // Built-in templates show their localized text until an administrator renames or redescribes them.
+              const display = template && template.name === plugin.name ? templateText(template, language) : undefined;
+              const description = display && template?.description === plugin.description ? display.description : plugin.description;
               return (
                 <li key={plugin.id} className="grid gap-3 py-3.5 first:pt-0 last:pb-0">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="grid min-w-0 flex-1 gap-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <strong className="text-body font-semibold text-ink wrap-anywhere">{plugin.name}</strong>
+                        <strong className="text-body font-semibold text-ink wrap-anywhere">{display?.name ?? plugin.name}</strong>
                         {plugin.version && (
                           <Badge tone="neutral">v{plugin.version}</Badge>
                         )}
@@ -250,11 +232,11 @@ export function PluginsSettingsPage() {
                           </code>
                         )}
                       </div>
-                      {plugin.description && (
-                        <p className="text-caption text-muted wrap-anywhere">{plugin.description}</p>
+                      {description && (
+                        <p className="text-caption text-muted wrap-anywhere">{description}</p>
                       )}
                       <p className="text-caption tabular-nums text-muted">
-                        {t("pluginCapabilitySummary", { files: fileCount, hooks: hookCount, mcp: mcpCount })}
+                        {t("pluginCapabilitySummary", { files: fileCount, hooks: hookCount, mcp: mcpCount, pages: plugin.ui?.pages.length ?? 0 })}
                       </p>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-4">
@@ -285,6 +267,16 @@ export function PluginsSettingsPage() {
                           onClick={() => { void handleSyncGit(plugin); }}
                         >
                           {t("pluginGitSync")}
+                        </Button>
+                      )}
+                      {canManage && !isGit && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          aria-label={t("pluginPagesEditNamed", { name: plugin.name })}
+                          onClick={() => setEditingPages(plugin)}
+                        >
+                          {t("pluginPagesEdit")}
                         </Button>
                       )}
                       {canManage && (
@@ -320,6 +312,7 @@ export function PluginsSettingsPage() {
             {templates.map(template => {
               const isInstalled = installedTemplateKeys.has(template.key) || installedNames.has(template.name.toLocaleLowerCase());
               const isInstalling = installingKey === template.key && installTemplate.isPending;
+              const text = templateText(template, language);
               return (
                 <li
                   key={template.key}
@@ -328,13 +321,13 @@ export function PluginsSettingsPage() {
                   <div className="grid gap-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <strong className="text-body font-semibold text-ink wrap-anywhere">{template.name}</strong>
+                        <strong className="text-body font-semibold text-ink wrap-anywhere">{text.name}</strong>
                         {template.version && <Badge tone="neutral">v{template.version}</Badge>}
                       </div>
                       {isInstalled && <Badge tone="success">{t("pluginInstalledBadge")}</Badge>}
                     </div>
-                    {template.description && (
-                      <p className="text-caption leading-relaxed text-muted wrap-anywhere">{template.description}</p>
+                    {text.description && (
+                      <p className="text-caption leading-relaxed text-muted wrap-anywhere">{text.description}</p>
                     )}
                     <PagePreview pages={template.ui?.pages} />
                     <p className="text-caption tabular-nums text-muted">
@@ -342,6 +335,7 @@ export function PluginsSettingsPage() {
                         skills: template.skillCount,
                         hooks: template.hookCount,
                         mcp: template.mcpCount,
+                        pages: template.ui?.pages.length ?? 0,
                       })}
                     </p>
                   </div>
@@ -373,6 +367,10 @@ export function PluginsSettingsPage() {
         <ImportPluginDialog onClose={() => setImportOpen(false)} />
       )}
 
+      {canManage && editingPages && (
+        <EditPagesDialog plugin={editingPages} onClose={() => setEditingPages(undefined)} />
+      )}
+
       {canManage && syncApproval && (
         <ConfirmDialog
           title={t(syncApproval.incoming.requiresMcpTrust ? "pluginGitSyncConfirmTitle" : "pluginPageSyncTitle")}
@@ -398,6 +396,7 @@ export function PluginsSettingsPage() {
             <PagePreview pages={syncApproval.incoming.ui?.pages} />
             <PagePreview removed pages={syncApproval.plugin.ui?.pages.filter(old =>
               !syncApproval.incoming.ui?.pages.some(page => page.id === old.id))} />
+            <PageWarnings warnings={syncApproval.incoming.pageWarnings} />
             {syncApproval.incoming.requiresMcpTrust && <p className="text-muted">
               {t("pluginGitSyncConfirmBody", {
                 name: syncApproval.plugin.name,
@@ -459,10 +458,14 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
   const api = useApi();
   const workspace = useWorkspace();
   const createPlugin = useCreatePluginMutation(api, workspace.id);
+  const previewUI = usePreviewPluginUIMutation(api, workspace.id);
 
   const [manifestText, setManifestText] = useState("");
   const [skillText, setSkillText] = useState("");
-  const [uiText, setUiText] = useState<string>();
+  const [uiText, setUiText] = useState("");
+  const [uiFileName, setUiFileName] = useState<string>();
+  const [uiPreview, setUiPreview] = useState<PluginUIPreview & { content: string }>();
+  const [loadedFiles, setLoadedFiles] = useState<string[]>([]);
   const [hooksText, setHooksText] = useState("");
   const [mcpText, setMcpText] = useState("");
   const [autoBind, setAutoBind] = useState(false);
@@ -473,11 +476,13 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
     const fileList = input.files;
     if (!fileList || fileList.length === 0) return;
     setErrors({});
+    setLoadedFiles(Array.from(fileList, file => file.name));
     for (const file of Array.from(fileList)) {
       const text = await file.text();
       const lower = file.name.toLocaleLowerCase();
       if (lower === "baton-ui.json") {
         setUiText(text);
+        setUiFileName(file.name);
       } else if (lower === "plugin.json" || lower.endsWith("plugin.json")) {
         setManifestText(text);
       } else if (lower === "skill.md" || lower.endsWith(".md")) {
@@ -524,10 +529,22 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
     const version = typeof manifestObj?.version === "string" ? manifestObj.version.trim() : undefined;
     const description = typeof manifestObj?.description === "string" ? manifestObj.description.trim() : undefined;
 
+    const hasPages = uiText.trim() !== "";
+    if (hasPages && uiPreview?.content !== uiText) {
+      // Pages are previewed, with the server's warnings, before the import is confirmed.
+      setErrors({});
+      try {
+        setUiPreview({ ...await previewUI.mutateAsync({ content: uiText }), content: uiText });
+      } catch (cause) {
+        setUiPreview(undefined);
+        setErrors({ general: pluginErrorMessage(cause) });
+      }
+      return;
+    }
     const files: PluginFileInput[] = [
       { relPath: ".claude-plugin/plugin.json", content: manifestText.trim() },
     ];
-    if (uiText !== undefined) files.push({ relPath: "baton-ui.json", content: uiText });
+    if (hasPages) files.push({ relPath: "baton-ui.json", content: uiText });
     if (skillText.trim()) {
       files.push({ relPath: `skills/${name}/SKILL.md`, content: skillText });
     }
@@ -544,6 +561,7 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
         ...(hooksJson ? { hooksJson } : {}),
         ...(mcpJson ? { mcpJson } : {}),
         files,
+        ...(hasPages ? { confirmPages: true } : {}),
       });
       onClose();
     } catch (cause) {
@@ -552,7 +570,7 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Dialog title={t("pluginsImportDialogTitle")} busy={createPlugin.isPending} size="lg" onClose={onClose}>
+    <Dialog title={t("pluginsImportDialogTitle")} busy={createPlugin.isPending || previewUI.isPending} size="lg" onClose={onClose}>
       <DialogForm noValidate onSubmit={event => { void submit(event); }}>
         <DialogBody>
           <div className="grid min-w-0 gap-4">
@@ -570,7 +588,9 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
                 />
               )}
             </Field>
-            {uiText !== undefined && <PagePreview pages={PluginUISchema.parse(parseJsonObject(uiText)).pages} />}
+            {loadedFiles.length > 0 && (
+              <p role="status" className="text-caption text-muted wrap-anywhere">{t("pluginImportLoadedFiles", { names: loadedFiles.join(", ") })}</p>
+            )}
             <Field label={t("pluginsImportManifestLabel")} error={errors.manifest}>
               {props => (
                 <Textarea
@@ -636,6 +656,11 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
                 )}
               </Field>
             </div>
+            <PagesManifestInput label={t("pluginImportPagesLabel")} value={uiText} fileName={uiFileName}
+              disabled={createPlugin.isPending || previewUI.isPending}
+              onChange={(next, name) => { setUiText(next); setUiFileName(name); setErrors(prev => ({ ...prev, general: undefined })); }} />
+            {uiPreview && uiPreview.content !== uiText && <p className="text-caption text-muted">{t("pluginPagesChangedSincePreview")}</p>}
+            {uiPreview?.content === uiText && <PagesPreviewSummary preview={uiPreview} />}
             <label className="flex cursor-pointer items-center gap-2 text-control text-ink">
               <Checkbox
                 checked={autoBind}
@@ -647,7 +672,9 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
           </div>
         </DialogBody>
         <DialogFooter>
-          <Button type="submit" loading={createPlugin.isPending}>{t("pluginsImportSubmit")}</Button>
+          <Button type="submit" loading={createPlugin.isPending || previewUI.isPending}>
+            {t(!uiText.trim() ? "pluginsImportSubmit" : uiPreview?.content === uiText ? "pluginImportConfirmPages" : "pluginPagesPreviewAction")}
+          </Button>
           <Button variant="ghost" disabled={createPlugin.isPending} onClick={onClose}>{t("cancel")}</Button>
         </DialogFooter>
       </DialogForm>
@@ -805,9 +832,11 @@ function GitInstallPluginDialog({ onClose }: { onClose: () => void }) {
                       skills: preview.skillCount,
                       hooks: preview.hookCount,
                       mcp: preview.mcpCount,
+                      pages: preview.ui?.pages.length ?? 0,
                     })}
                   </p>
                   <PagePreview pages={preview.ui?.pages} />
+                  <PageWarnings warnings={preview.pageWarnings} />
                   <div className="grid gap-1.5 border-t border-divider pt-2.5">
                     <span className="text-caption font-medium text-ink">
                       {t("pluginsGitFilesTitle", { count: preview.files.length })}

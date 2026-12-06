@@ -530,7 +530,7 @@ func isReadOnlyMCPTool(name string) bool {
 		return true
 	}
 	switch name {
-	case "baton_plugin_data_put", "baton_issue_aggregate", "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_issue_dependencies", "baton_issue_property_list", "baton_list_roster", "baton_doc_get", "baton_doc_update", "baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
+	case "baton_plugin_data_put", "baton_plugin_data_delete", "baton_issue_aggregate", "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_issue_dependencies", "baton_issue_property_list", "baton_list_roster", "baton_doc_get", "baton_doc_update", "baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
 		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel", "baton_download_attachment":
 		return true
 	default:
@@ -776,6 +776,12 @@ func batonMCPTools() []mcpToolDefinition {
 			InputSchema: map[string]any{"type": "object", "required": []string{"plugin_id", "key", "value"}, "additionalProperties": false, "properties": map[string]any{
 				"plugin_id": map[string]any{"type": "string", "format": "uuid"}, "key": map[string]any{"type": "string"},
 				"value":      map[string]any{"oneOf": []any{map[string]any{"type": "object"}, map[string]any{"type": "array", "items": map[string]any{"type": "object"}}}},
+				"project_id": map[string]any{"type": "string", "format": "uuid"}, "workspace": map[string]any{"type": "string"}}},
+		},
+		{
+			Name: "baton_plugin_data_delete", Description: "Delete one key of a plugin bound to this run's agent, freeing it from the plugin's 128-key limit. Supply project_id for a project-scoped key.",
+			InputSchema: map[string]any{"type": "object", "required": []string{"plugin_id", "key"}, "additionalProperties": false, "properties": map[string]any{
+				"plugin_id": map[string]any{"type": "string", "format": "uuid"}, "key": map[string]any{"type": "string"},
 				"project_id": map[string]any{"type": "string", "format": "uuid"}, "workspace": map[string]any{"type": "string"}}},
 		},
 		{
@@ -1419,6 +1425,8 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 	switch params.Name {
 	case "baton_plugin_data_put":
 		result = s.callPluginDataPut(ctx, params.Arguments)
+	case "baton_plugin_data_delete":
+		result = s.callPluginDataDelete(ctx, params.Arguments)
 	case "baton_issue_aggregate":
 		result = s.callIssueAggregate(ctx, params.Arguments)
 	case "baton_list_workspaces":

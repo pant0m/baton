@@ -103,7 +103,7 @@ func TestVerificationPolicyBundleAndFinishPersistence(t *testing.T) {
 
 	// Install a plugin and bind it to our agent so Claim populates bundle.Plugins.
 	plugins := service.NewPluginService(f.pool, f.q, statusClock)
-	installed, err := plugins.InstallTemplate(ctx, f.ws, f.owner, "tdd-verification-gate", nil)
+	installed, err := plugins.InstallTemplate(ctx, f.ws, f.owner, "tdd-verification-gate", nil, false)
 	if err != nil {
 		t.Fatalf("install template: %v", err)
 	}
@@ -337,7 +337,7 @@ func TestPluginSystemCatalogCRUDAndAutoBind(t *testing.T) {
 	}
 
 	// Install template with auto_bind = true.
-	installed, err := plugins.InstallTemplate(ctx, f.ws, f.owner, "code-review-harness", new(true))
+	installed, err := plugins.InstallTemplate(ctx, f.ws, f.owner, "code-review-harness", new(true), false)
 	if err != nil {
 		t.Fatalf("install template: %v", err)
 	}
@@ -345,7 +345,7 @@ func TestPluginSystemCatalogCRUDAndAutoBind(t *testing.T) {
 		t.Fatalf("installed = %+v", installed)
 	}
 	// Duplicate install conflicts on name.
-	if _, err := plugins.InstallTemplate(ctx, f.ws, f.owner, "code-review-harness", nil); !errors.Is(err, service.ErrPluginNameConflict) {
+	if _, err := plugins.InstallTemplate(ctx, f.ws, f.owner, "code-review-harness", nil, false); !errors.Is(err, service.ErrPluginNameConflict) {
 		t.Fatalf("duplicate install err = %v, want ErrPluginNameConflict", err)
 	}
 

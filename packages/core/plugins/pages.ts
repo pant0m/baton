@@ -1,7 +1,21 @@
 import { z } from "zod";
 import { SavedIssueViewFiltersSchema } from "../issue-views/schema";
 
-const title = z.string().trim().min(1).max(80);
+const text = (max: number) => z.string().trim().min(1).max(max);
+// A string, or one string per UI locale; see pluginText for the fallback order.
+const localized = (max: number) => z.union([
+  text(max),
+  z.strictObject({ "zh-CN": text(max).optional(), en: text(max).optional() })
+    .refine(value => value["zh-CN"] !== undefined || value.en !== undefined),
+]);
+const title = localized(80);
+export type PluginText = z.infer<typeof title>;
+
+export function pluginText(value: PluginText | undefined, language: string): string {
+  if (value === undefined) return "";
+  if (typeof value === "string") return value;
+  return (language === "en" ? value.en ?? value["zh-CN"] : value["zh-CN"] ?? value.en) ?? "";
+}
 const groupBy = z.union([z.enum(["status", "type", "label", "assignee"]), z.templateLiteral(["property:", z.uuid()])]);
 const stats = z.object({ kind: z.literal("issue_stats"), filters: SavedIssueViewFiltersSchema.optional(), group_by: groupBy.optional() });
 const issues = z.object({ kind: z.literal("issues"), filters: SavedIssueViewFiltersSchema.optional() });
@@ -25,18 +39,27 @@ export function validPluginLink(href: string): boolean {
   }
 }
 
+const knownBlockTypes = new Set(["number", "table", "bar", "trend", "text", "link"]);
 const knownBlock = z.discriminatedUnion("type", [
   z.object({ type: z.literal("number"), title, source: z.union([stats, usage, pluginData]) }),
-  z.object({ type: z.literal("table"), title, source: z.union([issues, pluginData]) }),
+  z.object({
+    type: z.literal("table"), title, source: z.union([issues, pluginData]),
+    columns: z.array(z.object({ key: z.string().min(1).max(64), label: title.optional() })).min(1).max(12).optional(),
+  }),
   z.object({ type: z.literal("bar"), title, source: z.union([stats.extend({ group_by: groupBy }), pluginData]) }),
   z.object({ type: z.literal("trend"), title, source: z.union([usage, pluginData]) }),
-  z.object({ type: z.literal("text"), title: title.optional(), markdown: z.string().min(1).max(4000) }),
+  z.object({ type: z.literal("text"), title: title.optional(), markdown: localized(4000) }),
   z.object({ type: z.literal("link"), title, href: z.string().min(1).max(2048).refine(validPluginLink) }),
 ]);
 
+const futureBlock = z.object({ type: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/) });
 export const PluginBlockSchema = z.unknown().transform(raw => {
   const parsed = knownBlock.safeParse(raw);
-  return parsed.success ? parsed.data : { type: "unknown" as const };
+  if (parsed.success) return parsed.data;
+  const future = futureBlock.safeParse(raw);
+  return future.success && !knownBlockTypes.has(future.data.type)
+    ? { type: "unknown" as const, name: future.data.type }
+    : { type: "unknown" as const };
 });
 export const PluginPageSchema = z.object({
   id: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/), title,
@@ -59,7 +82,20 @@ export const IssueAggregateSchema = z.object({
   groups: z.array(z.object({ key: z.string(), count: z.number().int().nonnegative() })).default([]),
 });
 export const PluginRowsSchema = z.array(z.record(z.string(), z.unknown()));
-export const PluginDataSchema = z.object({ value: z.union([z.record(z.string(), z.unknown()), PluginRowsSchema]) });
+// A null value is a key the plugin has not written yet.
+export const PluginDataSchema = z.object({ value: z.union([z.record(z.string(), z.unknown()), PluginRowsSchema, z.null()]) });
+
+export const PluginPageWarningSchema = z.object({
+  field: z.string(), code: z.enum(["unsupported_block", "unknown_property", "unknown_status"]), value: z.string(),
+});
+const warnings = z.array(z.unknown()).nullish().transform(items => (items ?? []).flatMap(item => {
+  const parsed = PluginPageWarningSchema.safeParse(item);
+  return parsed.success ? [parsed.data] : [];
+}));
+export const PluginUIPreviewSchema = z.object({
+  ui: PluginUISchema, pages_changed: z.boolean().optional().default(false), warnings,
+}).transform(({ ui, pages_changed, warnings }) => ({ ui, pagesChanged: pages_changed, warnings }));
+export const PluginPageWarningsSchema = warnings;
 export const PluginNumberSchema = z.object({ value: z.number() });
 export const PluginBarValuesSchema = z.array(z.object({ label: z.string(), value: z.number().nonnegative() }));
 export const PluginTrendValuesSchema = z.array(z.object({ date: z.iso.date(), value: z.number() }));
@@ -68,5 +104,7 @@ export type PluginBlock = z.infer<typeof PluginBlockSchema>;
 export type PluginPage = z.infer<typeof PluginPageSchema>;
 export type PublishedPluginPages = z.infer<typeof PublishedPluginPagesSchema>;
 export type PluginData = z.infer<typeof PluginDataSchema>;
+export type PluginPageWarning = z.infer<typeof PluginPageWarningSchema>;
+export type PluginUIPreview = z.infer<typeof PluginUIPreviewSchema>;
 export type IssueAggregate = z.infer<typeof IssueAggregateSchema>;
 export type IssueAggregateInput = { filters?: z.input<typeof SavedIssueViewFiltersSchema>; groupBy?: string; projectId?: string };

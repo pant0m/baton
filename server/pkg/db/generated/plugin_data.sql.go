@@ -29,6 +29,32 @@ func (q *Queries) DeletePluginData(ctx context.Context, arg DeletePluginDataPara
 	return err
 }
 
+const deletePluginDataKey = `-- name: DeletePluginDataKey :execrows
+DELETE FROM plugin_data
+WHERE workspace_id = $1 AND plugin_id = $2 AND key = $3
+  AND project_id IS NOT DISTINCT FROM $4::uuid
+`
+
+type DeletePluginDataKeyParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	PluginID    uuid.UUID   `json:"plugin_id"`
+	Key         string      `json:"key"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+}
+
+func (q *Queries) DeletePluginDataKey(ctx context.Context, arg DeletePluginDataKeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deletePluginDataKey,
+		arg.WorkspaceID,
+		arg.PluginID,
+		arg.Key,
+		arg.ProjectID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteProjectPluginData = `-- name: DeleteProjectPluginData :exec
 WITH locked AS MATERIALIZED (
     SELECT id FROM plugin_data d WHERE d.workspace_id = $1 AND d.project_id = $2 ORDER BY id FOR UPDATE
@@ -47,25 +73,27 @@ func (q *Queries) DeleteProjectPluginData(ctx context.Context, arg DeleteProject
 }
 
 const getPluginData = `-- name: GetPluginData :one
-SELECT d.value FROM plugin_data d
-JOIN plugins p ON p.workspace_id = d.workspace_id AND p.id = d.plugin_id AND p.enabled
-WHERE d.workspace_id = $1 AND d.plugin_id = $2 AND d.key = $3
-  AND d.project_id IS NOT DISTINCT FROM $4::uuid
+SELECT (SELECT d.value FROM plugin_data d
+        WHERE d.workspace_id = p.workspace_id AND d.plugin_id = p.id AND d.key = $1
+          AND d.project_id IS NOT DISTINCT FROM $2::uuid)::json AS value
+FROM plugins p
+WHERE p.workspace_id = $3 AND p.id = $4 AND p.enabled
 `
 
 type GetPluginDataParams struct {
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	PluginID    uuid.UUID   `json:"plugin_id"`
 	Key         string      `json:"key"`
 	ProjectID   pgtype.UUID `json:"project_id"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	PluginID    uuid.UUID   `json:"plugin_id"`
 }
 
+// No row means the plugin is missing or disabled; a NULL value means the key was never written.
 func (q *Queries) GetPluginData(ctx context.Context, arg GetPluginDataParams) ([]byte, error) {
 	row := q.db.QueryRow(ctx, getPluginData,
-		arg.WorkspaceID,
-		arg.PluginID,
 		arg.Key,
 		arg.ProjectID,
+		arg.WorkspaceID,
+		arg.PluginID,
 	)
 	var value []byte
 	err := row.Scan(&value)
@@ -92,7 +120,9 @@ func (q *Queries) PluginBoundToAgent(ctx context.Context, arg PluginBoundToAgent
 
 const pluginDataUsageExceptKey = `-- name: PluginDataUsageExceptKey :one
 SELECT count(*)::int AS keys, COALESCE(sum(size_bytes), 0)::bigint AS bytes,
-       octet_length(($1::jsonb)::text)::int AS value_bytes
+       octet_length(($1::json)::text)::int AS value_bytes,
+       -- Parsing as jsonb rejects numbers and strings PostgreSQL cannot represent.
+       jsonb_typeof($1::jsonb) AS kind
 FROM plugin_data
 WHERE workspace_id = $2 AND plugin_id = $3
   AND NOT (key = $4 AND project_id IS NOT DISTINCT FROM $5::uuid)
@@ -107,9 +137,10 @@ type PluginDataUsageExceptKeyParams struct {
 }
 
 type PluginDataUsageExceptKeyRow struct {
-	Keys       int32 `json:"keys"`
-	Bytes      int64 `json:"bytes"`
-	ValueBytes int32 `json:"value_bytes"`
+	Keys       int32  `json:"keys"`
+	Bytes      int64  `json:"bytes"`
+	ValueBytes int32  `json:"value_bytes"`
+	Kind       string `json:"kind"`
 }
 
 func (q *Queries) PluginDataUsageExceptKey(ctx context.Context, arg PluginDataUsageExceptKeyParams) (PluginDataUsageExceptKeyRow, error) {
@@ -121,7 +152,12 @@ func (q *Queries) PluginDataUsageExceptKey(ctx context.Context, arg PluginDataUs
 		arg.ProjectID,
 	)
 	var i PluginDataUsageExceptKeyRow
-	err := row.Scan(&i.Keys, &i.Bytes, &i.ValueBytes)
+	err := row.Scan(
+		&i.Keys,
+		&i.Bytes,
+		&i.ValueBytes,
+		&i.Kind,
+	)
 	return i, err
 }
 

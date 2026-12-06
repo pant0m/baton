@@ -14,7 +14,7 @@ func TestPluginDataAccessAndQuota(t *testing.T) {
 	f := newRunFixture(t)
 	s := service.NewPluginService(f.pool, f.q, statusClock)
 	owner := service.WithViewer(t.Context(), f.owner, service.RoleOwner)
-	p, err := s.InstallTemplate(owner, f.ws, f.owner, "issue-insights", nil)
+	p, err := s.InstallTemplate(owner, f.ws, f.owner, "issue-insights", nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,8 +26,11 @@ func TestPluginDataAccessAndQuota(t *testing.T) {
 	}
 	run := service.WithRunPrincipal(t.Context(), principal, bundle.RunToken)
 	put := service.PluginDataInput{Value: json.RawMessage(`{"value":7}`)}
-	if err := s.PutData(run, f.ws, p.ID, "report", put); !errors.Is(err, service.ErrRunForbidden) {
+	if err := s.PutData(run, f.ws, p.ID, "report", put); !errors.Is(err, service.ErrPluginNotBound) {
 		t.Fatalf("unbound write: %v", err)
+	}
+	if err := s.DeleteData(run, f.ws, p.ID, "report", nil); !errors.Is(err, service.ErrPluginNotBound) {
+		t.Fatalf("unbound delete: %v", err)
 	}
 	if _, err := s.BindPlugin(owner, f.ws, f.agent, p.ID, true); err != nil {
 		t.Fatal(err)
@@ -38,6 +41,28 @@ func TestPluginDataAccessAndQuota(t *testing.T) {
 	member := service.WithViewer(t.Context(), addPhase3Member(t, f, "reader@example.com", "member"), service.RoleMember)
 	if _, err := s.GetData(member, f.ws, p.ID, "report", nil); err != nil {
 		t.Fatal(err)
+	}
+	if value, err := s.GetData(member, f.ws, p.ID, "never-written", nil); err != nil || value != nil {
+		t.Fatalf("unwritten key: %s %v", value, err)
+	}
+	if _, err := s.GetData(member, f.ws, uuid.New(), "report", nil); !errors.Is(err, service.ErrPluginNotFound) {
+		t.Fatalf("missing plugin: %v", err)
+	}
+	ordered := service.PluginDataInput{Value: json.RawMessage(`[{"zeta": 1, "alpha": 2, "mid": 3}]`)}
+	if err := s.PutData(run, f.ws, p.ID, "ordered", ordered); err != nil {
+		t.Fatal(err)
+	}
+	if value, err := s.GetData(member, f.ws, p.ID, "ordered", nil); err != nil || string(value) != `[{"zeta":1,"alpha":2,"mid":3}]` {
+		t.Fatalf("key order: %s %v", value, err)
+	}
+	if err := s.DeleteData(member, f.ws, p.ID, "ordered", nil); !errors.Is(err, service.ErrRunForbidden) {
+		t.Fatalf("member delete: %v", err)
+	}
+	if err := s.DeleteData(run, f.ws, p.ID, "ordered", nil); err != nil {
+		t.Fatal(err)
+	}
+	if value, err := s.GetData(member, f.ws, p.ID, "ordered", nil); err != nil || value != nil {
+		t.Fatalf("deleted key: %s %v", value, err)
 	}
 	private, err := service.NewProjectService(f.pool, f.q, statusClock, nil).Create(owner, f.ws, f.owner, service.ProjectInput{Name: new("Private"), Visibility: new("private")})
 	if err != nil {
@@ -57,7 +82,7 @@ func TestPluginDataAccessAndQuota(t *testing.T) {
 		t.Fatalf("guest read: %v", err)
 	}
 	put.ProjectID = nil
-	for _, v := range []string{`true`, `[1]`, `{"x":1e66000}`, `{"x":"` + strings.Repeat("x", 65536) + `"}`} {
+	for _, v := range []string{`true`, `[1]`, `{"x":"\u0000"}`, `{"x":"` + strings.Repeat("x", 65536) + `"}`} {
 		put.Value = json.RawMessage(v)
 		if err := s.PutData(owner, f.ws, p.ID, "report", put); err == nil {
 			t.Fatal("invalid value accepted")
@@ -71,6 +96,12 @@ func TestPluginDataAccessAndQuota(t *testing.T) {
 	}
 	if err := s.PutData(owner, f.ws, p.ID, "one-more", put); err == nil {
 		t.Fatal("key quota exceeded")
+	}
+	if err := s.DeleteData(owner, f.ws, p.ID, "key-127", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutData(owner, f.ws, p.ID, "one-more", put); err != nil {
+		t.Fatalf("write after freeing a key: %v", err)
 	}
 	if err := s.PutData(owner, f.ws, p.ID, "report", put); err != nil {
 		t.Fatalf("replacement at quota: %v", err)

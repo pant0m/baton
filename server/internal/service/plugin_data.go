@@ -57,11 +57,53 @@ func pluginDataValue(value json.RawMessage) ([]byte, error) {
 	return raw, nil
 }
 
-func (s *PluginService) PutData(ctx context.Context, ws, plugin uuid.UUID, key string, in PluginDataInput) error {
+// pluginDataWriter checks who may change plugin data: bound agent runs, and workspace administrators.
+func pluginDataWriter(ctx context.Context, ws uuid.UUID) (RunPrincipal, bool, error) {
 	principal, isRun := RunPrincipalFrom(ctx)
 	viewer, isMember := ViewerFromContext(ctx)
 	if isRun && (principal.WorkspaceID != ws || viewerIsGuest(ctx)) || !isRun && (!isMember || !CanAdministerWorkspace(viewer.Role)) {
-		return ErrRunForbidden
+		return RunPrincipal{}, false, ErrRunForbidden
+	}
+	return principal, isRun, nil
+}
+
+// lockPluginDataOwner takes the plugin data write locks in rank order and checks the run's binding.
+func (s *PluginService) lockPluginDataOwner(ctx context.Context, q *db.Queries, ws, plugin uuid.UUID, project *uuid.UUID, principal RunPrincipal, isRun bool) error {
+	if project != nil {
+		if _, err := q.LockProjectsForShare(ctx, db.LockProjectsForShareParams{WorkspaceID: ws, Ids: []uuid.UUID{*project}}); err != nil {
+			return fmt.Errorf("lock plugin data project: %w", err)
+		}
+		if _, err := visibleProject(ctx, q, ws, *project); err != nil {
+			return err
+		}
+	}
+	row, err := q.LockPluginForWrite(ctx, db.LockPluginForWriteParams{WorkspaceID: ws, ID: plugin})
+	if err != nil {
+		return pluginWriteError("lock plugin data owner", err)
+	}
+	if !row.Enabled {
+		return ErrPluginNotFound
+	}
+	if !isRun {
+		return nil
+	}
+	if err := fenceRunTokenWrite(ctx, q, ws, s.now); err != nil {
+		return err
+	}
+	bound, err := q.PluginBoundToAgent(ctx, db.PluginBoundToAgentParams{WorkspaceID: ws, AgentID: principal.AgentID, PluginID: plugin})
+	if err != nil {
+		return fmt.Errorf("check plugin binding: %w", err)
+	}
+	if !bound {
+		return ErrPluginNotBound
+	}
+	return nil
+}
+
+func (s *PluginService) PutData(ctx context.Context, ws, plugin uuid.UUID, key string, in PluginDataInput) error {
+	principal, isRun, err := pluginDataWriter(ctx, ws)
+	if err != nil {
+		return err
 	}
 	if err := validatePluginDataKey(key, in.ProjectID); err != nil {
 		return err
@@ -73,32 +115,8 @@ func (s *PluginService) PutData(ctx context.Context, ws, plugin uuid.UUID, key s
 	scope := pgconv.UUIDPtr(in.ProjectID)
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if in.ProjectID != nil {
-			if _, err := q.LockProjectsForShare(ctx, db.LockProjectsForShareParams{WorkspaceID: ws, Ids: []uuid.UUID{*in.ProjectID}}); err != nil {
-				return fmt.Errorf("lock plugin data project: %w", err)
-			}
-			if _, err := visibleProject(ctx, q, ws, *in.ProjectID); err != nil {
-				return err
-			}
-		}
-		row, err := q.LockPluginForWrite(ctx, db.LockPluginForWriteParams{WorkspaceID: ws, ID: plugin})
-		if err != nil {
-			return pluginWriteError("lock plugin data owner", err)
-		}
-		if !row.Enabled {
-			return ErrPluginNotFound
-		}
-		if isRun {
-			if err := fenceRunTokenWrite(ctx, q, ws, s.now); err != nil {
-				return err
-			}
-			bound, err := q.PluginBoundToAgent(ctx, db.PluginBoundToAgentParams{WorkspaceID: ws, AgentID: principal.AgentID, PluginID: plugin})
-			if err != nil {
-				return fmt.Errorf("check plugin binding: %w", err)
-			}
-			if !bound {
-				return ErrRunForbidden
-			}
+		if err := s.lockPluginDataOwner(ctx, q, ws, plugin, in.ProjectID, principal, isRun); err != nil {
+			return err
 		}
 		usage, err := q.PluginDataUsageExceptKey(ctx, db.PluginDataUsageExceptKeyParams{WorkspaceID: ws, PluginID: plugin, ProjectID: scope, Key: key, Value: value})
 		var pgErr *pgconn.PgError
@@ -109,7 +127,7 @@ func (s *PluginService) PutData(ctx context.Context, ws, plugin uuid.UUID, key s
 			return fmt.Errorf("read plugin data usage: %w", err)
 		}
 		if usage.Keys >= 128 {
-			return ErrValidation{Field: "key", Message: "plugin exceeds 128 keys"}
+			return ErrValidation{Field: "key", Message: "plugin exceeds 128 keys; delete unused keys first"}
 		}
 		if usage.ValueBytes > 64<<10 {
 			return ErrValidation{Field: "value", Message: "value exceeds 64 KiB"}
@@ -125,6 +143,28 @@ func (s *PluginService) PutData(ctx context.Context, ws, plugin uuid.UUID, key s
 	})
 }
 
+// DeleteData removes one key; deleting a key that was never written succeeds.
+func (s *PluginService) DeleteData(ctx context.Context, ws, plugin uuid.UUID, key string, project *uuid.UUID) error {
+	principal, isRun, err := pluginDataWriter(ctx, ws)
+	if err != nil {
+		return err
+	}
+	if err := validatePluginDataKey(key, project); err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		if err := s.lockPluginDataOwner(ctx, q, ws, plugin, project, principal, isRun); err != nil {
+			return err
+		}
+		if _, err := q.DeletePluginDataKey(ctx, db.DeletePluginDataKeyParams{WorkspaceID: ws, PluginID: plugin, Key: key, ProjectID: pgconv.UUIDPtr(project)}); err != nil {
+			return fmt.Errorf("delete plugin data key: %w", err)
+		}
+		return nil
+	})
+}
+
+// GetData returns nil for a key the plugin has not written.
 func (s *PluginService) GetData(ctx context.Context, ws, plugin uuid.UUID, key string, project *uuid.UUID) (json.RawMessage, error) {
 	if _, run := RunPrincipalFrom(ctx); run {
 		return nil, ErrRunForbidden
@@ -147,5 +187,8 @@ func (s *PluginService) GetData(ctx context.Context, ws, plugin uuid.UUID, key s
 		value, err = q.GetPluginData(ctx, db.GetPluginDataParams{WorkspaceID: ws, PluginID: plugin, Key: key, ProjectID: pgconv.UUIDPtr(project)})
 		return pluginWriteError("read plugin data", err)
 	})
-	return value, err
+	if err != nil || value == nil {
+		return nil, err
+	}
+	return value, nil
 }

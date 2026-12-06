@@ -7,7 +7,9 @@ import type {
   InstallGitPluginInput,
   InstallPluginTemplateInput,
   PreviewGitPluginInput,
+  PreviewPluginUIInput,
   RemoveAgentPluginInput,
+  ReplacePluginUIInput,
   SetAgentPluginInput,
   SyncGitPluginInput,
   SyncGitPluginOptions,
@@ -100,6 +102,20 @@ export function useUpdatePluginMutation(api: ApiClient, wsId: string) {
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: UpdatePluginInput }) =>
       updatePlugin(api, id, input, { workspaceId: wsId }),
+    onSuccess: () => refreshPlugins(queryClient, wsId),
+  });
+}
+
+export function usePreviewPluginUIMutation(api: ApiClient, wsId: string) {
+  return useMutation({
+    mutationFn: (input: PreviewPluginUIInput) => api.previewPluginUI(input, { workspaceId: wsId }),
+  });
+}
+
+export function useReplacePluginUIMutation(api: ApiClient, wsId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...input }: ReplacePluginUIInput & { id: string }) => api.replacePluginUI(id, input, { workspaceId: wsId }),
     onSuccess: () => refreshPlugins(queryClient, wsId),
   });
 }

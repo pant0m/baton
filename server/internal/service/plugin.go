@@ -30,6 +30,7 @@ var (
 	ErrPluginNotFound         = errors.New("plugin not found")
 	ErrPluginNameConflict     = errors.New("a plugin already uses this name")
 	ErrPluginTemplateNotFound = errors.New("plugin template not found")
+	ErrPluginNotBound         = errors.New("this agent is not bound to the plugin; bind it on the agent before writing plugin data")
 	pluginNamePattern         = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	pluginVersionPattern      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+-]{0,31}$`)
 )
@@ -47,6 +48,12 @@ type PluginFileView struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// PluginTemplateText is a template's display name and description in one UI language.
+type PluginTemplateText struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
 type PluginTemplate struct {
 	UI           json.RawMessage   `json:"ui,omitempty"`
 	TemplateKey  string            `json:"template_key"`
@@ -57,6 +64,9 @@ type PluginTemplate struct {
 	HooksJSON    json.RawMessage   `json:"hooks_json"`
 	MCPJSON      json.RawMessage   `json:"mcp_json"`
 	Files        []PluginFileInput `json:"files"`
+
+	// Localized is keyed by UI locale; Name stays the installed plugin's identifier.
+	Localized map[string]PluginTemplateText `json:"localized,omitempty"`
 }
 
 type PluginSummary struct {
@@ -98,6 +108,7 @@ type CreatePluginInput struct {
 	HooksJSON    json.RawMessage   `json:"hooks_json"`
 	MCPJSON      json.RawMessage   `json:"mcp_json"`
 	Files        []PluginFileInput `json:"files"`
+	ConfirmPages bool              `json:"confirm_pages"`
 }
 
 type UpdatePluginInput struct {
@@ -111,6 +122,7 @@ type UpdatePluginInput struct {
 	MCPJSON      json.RawMessage   `json:"mcp_json"`
 	Files        []PluginFileInput `json:"files"`
 	ReplaceFiles bool              `json:"-"`
+	ConfirmPages bool              `json:"-"`
 }
 
 type AgentPluginBinding struct {
@@ -152,7 +164,11 @@ func NewPluginService(pool *pgxpool.Pool, q *db.Queries, now func() time.Time) *
 func BuiltinPluginTemplates() []PluginTemplate {
 	return []PluginTemplate{
 		{
-			TemplateKey:  "code-review-harness",
+			TemplateKey: "code-review-harness",
+			Localized: map[string]PluginTemplateText{
+				"zh-CN": {Name: "代码审查 Harness", Description: "多视角架构、安全、并发与测试覆盖率代码审查 Harness，内置 Stop 完工核对 Hook。"},
+				"en":    {Name: "Code review harness", Description: "Reviews architecture, security, concurrency and test coverage, with a Stop hook that checks the work before completion."},
+			},
 			Name:         "code-review-harness",
 			Version:      "1.0.0",
 			Description:  "多视角架构、安全、并发与测试覆盖率代码审查 Harness，内置 Stop 完工核对 Hook。",
@@ -171,7 +187,11 @@ func BuiltinPluginTemplates() []PluginTemplate {
 			},
 		},
 		{
-			TemplateKey:  "tdd-verification-gate",
+			TemplateKey: "tdd-verification-gate",
+			Localized: map[string]PluginTemplateText{
+				"zh-CN": {Name: "TDD 验证门禁", Description: "测试驱动开发（TDD）规范技能包，内置 PreComplete 确定性测试验证门禁 Hook。"},
+				"en":    {Name: "TDD verification gate", Description: "Test-driven development skill with a PreComplete hook that requires passing tests."},
+			},
 			Name:         "tdd-verification-gate",
 			Version:      "1.0.0",
 			Description:  "测试驱动开发（TDD）规范技能包，内置 PreComplete 确定性测试验证门禁 Hook。",
@@ -190,7 +210,11 @@ func BuiltinPluginTemplates() []PluginTemplate {
 			},
 		},
 		{
-			TemplateKey:  "security-audit-kit",
+			TemplateKey: "security-audit-kit",
+			Localized: map[string]PluginTemplateText{
+				"zh-CN": {Name: "安全审计包", Description: "OWASP 风险、凭证防泄漏与多租户权限边界安全审计包，附带静态安全核对清单。"},
+				"en":    {Name: "Security audit kit", Description: "Audits OWASP risks, credential leaks and workspace permission boundaries, with a static security checklist."},
+			},
 			Name:         "security-audit-kit",
 			Version:      "1.0.0",
 			Description:  "OWASP 风险、凭证防泄漏与多租户权限边界安全审计包，附带静态安全核对清单。",
@@ -213,7 +237,11 @@ func BuiltinPluginTemplates() []PluginTemplate {
 			},
 		},
 		{
-			TemplateKey:  "release-checklist",
+			TemplateKey: "release-checklist",
+			Localized: map[string]PluginTemplateText{
+				"zh-CN": {Name: "发布核对清单", Description: "版本对齐、变更日志、数据库可逆迁移与冒烟巡检一体化发布核对插件。"},
+				"en":    {Name: "Release checklist", Description: "Checks version alignment, the changelog, reversible database migrations and smoke tests before a release."},
+			},
 			Name:         "release-checklist",
 			Version:      "1.0.0",
 			Description:  "版本对齐、变更日志、数据库可逆迁移与冒烟巡检一体化发布核对插件。",
@@ -233,6 +261,10 @@ func BuiltinPluginTemplates() []PluginTemplate {
 		},
 		{
 			TemplateKey: "issue-insights", Name: "issue-insights", Version: "1.0.0",
+			Localized: map[string]PluginTemplateText{
+				"zh-CN": {Name: "任务洞察", Description: "工作区和项目的任务统计与近期任务列表。"},
+				"en":    {Name: "Issue insights", Description: "Issue statistics and recent issues for the workspace and each project."},
+			},
 			Description:  "工作区和项目的任务统计与近期任务列表。",
 			ManifestJSON: json.RawMessage(`{"name":"issue-insights","version":"1.0.0"}`),
 			HooksJSON:    json.RawMessage("{}"), MCPJSON: json.RawMessage("{}"),
@@ -441,7 +473,7 @@ func (s *PluginService) Get(ctx context.Context, wsID, id uuid.UUID) (PluginDeta
 	return detail, err
 }
 
-func (s *PluginService) InstallTemplate(ctx context.Context, wsID, actorID uuid.UUID, templateKey string, autoBind *bool) (PluginDetail, error) {
+func (s *PluginService) InstallTemplate(ctx context.Context, wsID, actorID uuid.UUID, templateKey string, autoBind *bool, confirmPages bool) (PluginDetail, error) {
 	tpl, ok := findPluginTemplate(templateKey)
 	if !ok {
 		return PluginDetail{}, ErrPluginTemplateNotFound
@@ -464,7 +496,7 @@ func (s *PluginService) InstallTemplate(ctx context.Context, wsID, actorID uuid.
 		McpJson:      tpl.MCPJSON,
 		CreatedBy:    actorID,
 		CreatedAt:    s.now(),
-	}, tpl.Files)
+	}, tpl.Files, confirmPages)
 }
 
 func (s *PluginService) Create(ctx context.Context, wsID, actorID uuid.UUID, in CreatePluginInput) (PluginDetail, error) {
@@ -517,15 +549,18 @@ func (s *PluginService) Create(ctx context.Context, wsID, actorID uuid.UUID, in 
 		McpJson:      mcp,
 		CreatedBy:    actorID,
 		CreatedAt:    s.now(),
-	}, in.Files)
+	}, in.Files, in.ConfirmPages)
 }
 
-func (s *PluginService) createPlugin(ctx context.Context, wsID, _ uuid.UUID, params db.CreatePluginParams, files []PluginFileInput) (PluginDetail, error) {
+func (s *PluginService) createPlugin(ctx context.Context, wsID, _ uuid.UUID, params db.CreatePluginParams, files []PluginFileInput, confirmPages bool) (PluginDetail, error) {
 	ui, err := pluginUIFromFiles(files)
 	if err != nil {
 		return PluginDetail{}, err
 	}
-	params.UiJson = ui
+	if ui.Pages > 0 && !confirmPages {
+		return PluginDetail{}, confirmPagesError()
+	}
+	params.UiJson = ui.UI
 	var detail PluginDetail
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
@@ -614,10 +649,18 @@ func (s *PluginService) Update(ctx context.Context, wsID, id uuid.UUID, in Updat
 		}
 		ui := row.UiJson
 		if in.ReplaceFiles {
-			ui, err = pluginUIFromFiles(in.Files)
+			manifest, err := pluginUIFromFiles(in.Files)
 			if err != nil {
 				return err
 			}
+			changed, err := q.PluginPagesChanged(ctx, db.PluginPagesChangedParams{WorkspaceID: wsID, ID: id, IncomingUi: manifest.UI})
+			if err != nil {
+				return pluginWriteError("compare pages for update", err)
+			}
+			if changed && !in.ConfirmPages {
+				return confirmPagesError()
+			}
+			ui = manifest.UI
 		}
 		now := s.now()
 		updated, err := q.UpdatePlugin(ctx, db.UpdatePluginParams{
