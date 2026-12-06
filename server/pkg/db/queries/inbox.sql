@@ -348,18 +348,24 @@ WHERE i.workspace_id = @workspace_id AND i.id = @id AND s.until IS NOT NULL
 RETURNING i.snoozed_until;
 
 -- name: WakeInboxIssue :execrows
--- Ends the member's snooze on an issue early.
+-- Ends the member's snooze on an issue early. The notification that woke it (@id) arrived during the snooze,
+-- so it is marked as returned and counted with the others.
 WITH target AS (
     SELECT t.id FROM inbox_items t
     WHERE t.workspace_id = @workspace_id AND t.user_id = @user_id AND t.issue_id = @issue_id
-        AND t.archived_at IS NULL AND t.snoozed_until > @now
+        AND t.id <> @id AND t.archived_at IS NULL AND t.snoozed_until > @now
     ORDER BY t.id
     FOR UPDATE
+), woken AS (
+    UPDATE inbox_items i
+    SET snoozed_until = NULL, returned_at = @now
+    FROM target
+    WHERE i.workspace_id = @workspace_id AND i.id = target.id
+    RETURNING i.id
 )
-UPDATE inbox_items i
-SET snoozed_until = NULL, returned_at = @now
-FROM target
-WHERE i.workspace_id = @workspace_id AND i.id = target.id;
+UPDATE inbox_items n
+SET returned_at = @now, details = n.details || '{"snooze_arrival": true}'::jsonb
+WHERE n.workspace_id = @workspace_id AND n.id = @id AND EXISTS (SELECT 1 FROM woken);
 
 -- name: WakeInboxIssuesWithBlockersDone :many
 -- Snoozed issues come back once every blocker is done.

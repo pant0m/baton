@@ -27,7 +27,7 @@ export default function InboxIssuePane({ item, issueId, controls, departure, sho
 }) {
   const { slug } = useWorkspace();
   const header = <>
-    <Button variant="ghost" size="sm" className="lg:hidden" onClick={onBack}>{t("inboxBackToList")}</Button>
+    <Button variant="secondary" size="sm" className="lg:hidden" onClick={onBack}>{t("inboxBackToList")}</Button>
     {item.issueIdentifier && <span className="rounded-control bg-surface px-2 py-0.5 font-mono text-caption font-medium tabular-nums text-muted ring-1 ring-inset ring-divider">
       {item.issueIdentifier}
     </span>}
@@ -74,11 +74,12 @@ function InboxActionBar({ fields, issueId, controls, departure, snoozeRequest, r
   }, [snoozeRequest]);
   const { tab, busy } = controls;
   return <div role="toolbar" aria-label={t("inboxActionBar")}
-    className="sticky bottom-[calc(1rem+var(--shell-bottom-inset,0px)+var(--shell-launcher-inset,0px))] z-10 flex max-w-full flex-wrap items-center justify-center gap-1 justify-self-center rounded-panel border border-divider bg-surface px-2 py-1.5 shadow-(--shadow-popover)">
+    className="sticky bottom-[calc(1rem+var(--shell-bottom-inset,0px)+var(--shell-launcher-inset,0px))] z-10 lg:bottom-4 flex max-w-full flex-wrap items-center justify-center gap-1 justify-self-center rounded-panel border border-divider bg-surface px-2 py-1.5 shadow-(--shadow-popover)">
     {departure ? <>
       <DepartureText issueId={issueId} departure={departure} />
+      {/* Only the row comes back; a status change that archived it stays, so this is not called undo. */}
       <Button variant="ghost" size="sm" aria-keyshortcuts="Z" disabled={restoring} onClick={onRestore}>
-        {t("inboxUndo")}<Shortcut>Z</Shortcut>
+        {t("inboxUnarchive")}<Shortcut>Z</Shortcut>
       </Button>
       <Button variant="primary" size="sm" aria-keyshortcuts="E" onClick={onNext}>
         {t("inboxNext")}<Shortcut>E</Shortcut>

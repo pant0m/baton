@@ -960,29 +960,37 @@ func (q *Queries) UnsnoozeInboxGroup(ctx context.Context, arg UnsnoozeInboxGroup
 const wakeInboxIssue = `-- name: WakeInboxIssue :execrows
 WITH target AS (
     SELECT t.id FROM inbox_items t
-    WHERE t.workspace_id = $2 AND t.user_id = $3 AND t.issue_id = $4
-        AND t.archived_at IS NULL AND t.snoozed_until > $1
+    WHERE t.workspace_id = $2 AND t.user_id = $4 AND t.issue_id = $5
+        AND t.id <> $3 AND t.archived_at IS NULL AND t.snoozed_until > $1
     ORDER BY t.id
     FOR UPDATE
+), woken AS (
+    UPDATE inbox_items i
+    SET snoozed_until = NULL, returned_at = $1
+    FROM target
+    WHERE i.workspace_id = $2 AND i.id = target.id
+    RETURNING i.id
 )
-UPDATE inbox_items i
-SET snoozed_until = NULL, returned_at = $1
-FROM target
-WHERE i.workspace_id = $2 AND i.id = target.id
+UPDATE inbox_items n
+SET returned_at = $1, details = n.details || '{"snooze_arrival": true}'::jsonb
+WHERE n.workspace_id = $2 AND n.id = $3 AND EXISTS (SELECT 1 FROM woken)
 `
 
 type WakeInboxIssueParams struct {
 	Now         pgtype.Timestamptz `json:"now"`
 	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	ID          uuid.UUID          `json:"id"`
 	UserID      uuid.UUID          `json:"user_id"`
 	IssueID     pgtype.UUID        `json:"issue_id"`
 }
 
-// Ends the member's snooze on an issue early.
+// Ends the member's snooze on an issue early. The notification that woke it (@id) arrived during the snooze,
+// so it is marked as returned and counted with the others.
 func (q *Queries) WakeInboxIssue(ctx context.Context, arg WakeInboxIssueParams) (int64, error) {
 	result, err := q.db.Exec(ctx, wakeInboxIssue,
 		arg.Now,
 		arg.WorkspaceID,
+		arg.ID,
 		arg.UserID,
 		arg.IssueID,
 	)

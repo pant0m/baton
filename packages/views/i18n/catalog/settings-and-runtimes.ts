@@ -689,7 +689,7 @@ export const settingsMessages = {
   notifReviewRequestedLabel: "待我审核",
   notifReviewRequestedDesc: "任务进入人工审核节点需要你验收时提醒。",
   notifCommentMentionsLabel: "评论与 @ 提及",
-  notifCommentMentionsDesc: "成员或智能体在评论中 @ 提及你或回复你的任务时提醒。",
+  notifCommentMentionsDesc: "成员或智能体在评论中 @ 提及你或回复你的评论时提醒。",
   notifIssueAssignedLabel: "任务指派",
   notifIssueAssignedDesc: "有新任务指派给你时提醒。",
   weixinSectionTitle: "微信扫码连接（智能体直连）",

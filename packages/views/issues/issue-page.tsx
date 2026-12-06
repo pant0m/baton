@@ -250,7 +250,7 @@ function IssueDetailView({ issue, routeRef, apiBase, frame, onDeleting, onDelete
               </div>
             )}
             <Button
-              variant="ghost"
+              variant="secondary"
               size="sm"
               className="@4xl:hidden"
               onClick={() => setMobileSidebarOpen(true)}

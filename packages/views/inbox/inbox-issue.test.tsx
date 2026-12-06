@@ -140,6 +140,9 @@ test("an issue that leaves the inbox while open says why and offers undo and the
   const toolbar = await bar();
   expect(await toolbar.findByText(t("inboxLeftReason", { state: t("inboxLeftArchived"), status: t("statusDone") }))).toBeTruthy();
   expect(within(await pane()).getByRole("heading", { level: 1, name: "Task 42" })).toBeTruthy();
+  // Bringing the row back leaves the issue's status alone, so the action is not called undo.
+  expect(toolbar.getByRole("button", { name: new RegExp(t("inboxUnarchive"), "u") }).getAttribute("aria-keyshortcuts")).toBe("Z");
+  expect(toolbar.queryByRole("button", { name: new RegExp(t("inboxUndo"), "u") })).toBeNull();
 
   fireEvent.keyDown(window, { key: "z" });
   await waitFor(() => expect(posts).toContain("/api/inbox/n42/unarchive"));

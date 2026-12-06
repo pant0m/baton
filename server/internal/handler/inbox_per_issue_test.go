@@ -3,6 +3,8 @@ package handler_test
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -265,5 +267,29 @@ func TestAutoArchiveFollowsTheMembersSetting(t *testing.T) {
 	projectFields(t, resp, body, http.StatusOK)
 	if _, archived, _ := inboxState(t, f, finishedMention); !archived {
 		t.Fatal("finishing the issue left the member's notification open")
+	}
+}
+
+func TestAPageOfInboxRowsCountsIssuesNotNotifications(t *testing.T) {
+	f := newProjectFixture(t)
+	owner := f.userID(t)
+	busy, quiet, third := f.createInboxIssue(t, "Busy"), f.createInboxIssue(t, "Quiet"), f.createInboxIssue(t, "Third")
+	seed := inboxSeed{f, f.ws}
+	// The busy issue has more notifications than a page holds, all newer than the other issues.
+	for i := range 5 {
+		seed.add(t, owner, busy, "busy", time.Duration(i)*time.Second, false, nil)
+	}
+	seed.add(t, owner, quiet, "quiet", time.Minute, false, nil)
+	seed.add(t, owner, third, "third", 2*time.Minute, false, nil)
+
+	for limit, want := range map[int][]string{2: {busy, quiet}, 3: {busy, quiet, third}} {
+		rows, _ := f.inboxRows(t, "?limit="+strconv.Itoa(limit))
+		var issues []string
+		for _, row := range rows {
+			issues = append(issues, row.IssueID.String())
+		}
+		if !slices.Equal(issues, want) || rows[0].ItemsCount != 5 {
+			t.Fatalf("limit %d rows = %+v, want one row per issue %v with all five busy notifications", limit, rows, want)
+		}
 	}
 }

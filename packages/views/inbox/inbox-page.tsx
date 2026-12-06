@@ -1,7 +1,9 @@
 "use client";
 
 import {
+  agentsQueryOptions,
   inboxQueryOptions,
+  membersQueryOptions,
   myReviewsQuery,
   paths,
   statusesQueryOptions,
@@ -10,6 +12,7 @@ import {
   useMarkAllInboxReadMutation,
   useMarkInboxReadMutation,
   useMarkInboxUnreadMutation,
+  squadsQueryOptions,
   useSetIssueSubscribedMutation,
   useSnoozeInboxItemMutation,
   useUnarchiveInboxItemMutation,
@@ -20,7 +23,7 @@ import {
 } from "@baton/core";
 import { Badge, Button, Callout, CheckIcon, EmptyState, InboxIcon, Menu, SegmentedControl, type BadgeTone, type MenuAnchor, type MenuItem } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { snoozeMenuItems, type InboxActionsProps } from "./inbox-actions";
 import type { InboxDeparture } from "./inbox-issue-pane";
 import { formatDateTime, formatDateTimeShort, formatRelativeTime, t, useLanguage, type MessageKey } from "../i18n";
@@ -34,7 +37,7 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { TasksShell } from "../shared/tasks-shell";
 import { runFailureMessage } from "../shared/run-failure-message";
 import { isGlobalChordPending, shouldIgnorePageShortcut } from "../shared/shortcut-guard";
-import { stripMarkdownPreview } from "../shared/markdown-preview";
+import { stripMarkdownPreview, type MentionNames } from "../shared/markdown-preview";
 import { useInboxActionBarHidden } from "../shared/inbox-action-bar-preference";
 import { statusKeyLabel, statusLabel } from "../shared/status-label";
 
@@ -139,7 +142,9 @@ export function InboxPage() {
   const [selection, setSelection] = useState<{ key: string; index: number; tab: InboxTab; item: InboxItem }>();
   const [snoozeRequest, setSnoozeRequest] = useState(0);
   const [snoozePicker, setSnoozePicker] = useState<string>();
-  const [lastAction, setLastAction] = useState<UndoableAction>();
+  // Undo steps of this visit, newest last; Z takes them back one at a time.
+  const [undoSteps, setUndoSteps] = useState<UndoableAction[]>([]);
+  const lastAction = undoSteps.at(-1);
   const [archiveAllRequest, setArchiveAllRequest] = useState<{ tab: Exclude<InboxTab, "archived">; ids: string[] }>();
   const contextMenuSeq = useRef(0);
   const [contextMenu, setContextMenu] = useState<{ seq: number; itemId: string; anchor: MenuAnchor; tab: InboxTab } | null>(null);
@@ -147,6 +152,8 @@ export function InboxPage() {
   const selectionButtons = useRef(new Map<string, HTMLButtonElement>());
   // Rows the member removed here; the next row opens in their place. Other departures keep the issue open.
   const leaving = useRef(new Set<string>());
+  // A row to focus once it is open and rendered: a key, or true for whichever row is open.
+  const pendingFocus = useRef<string | true>(undefined);
   const barHidden = useInboxActionBarHidden();
 
   if (selection && (showingReviews || selection.tab !== tab)) {
@@ -175,6 +182,7 @@ export function InboxPage() {
 
   const statuses = useQuery(statusesQueryOptions(api, workspace.id));
   const items = query.data?.items;
+  const mentionNames = useMentionNames(items);
   const selectedIndex = selection && items ? items.findIndex(item => rowKey(item) === selection.key) : -1;
   const departed = selection && items && selectedIndex < 0 && tab === "inbox" && selection.item.issueId &&
     !leaving.current.has(selection.key) ? selection.item : undefined;
@@ -269,21 +277,25 @@ export function InboxPage() {
   const undoing = unarchive.isPending || unsnooze.isPending || setSubscribed.isPending;
 
   function recordUndo(request: Promise<void>, done: UndoableAction) {
-    void request.then(() => setLastAction(done), () => {});
+    void request.then(() => setUndoSteps(steps => [...steps, done]), () => {});
   }
 
   function undo() {
-    if (!lastAction || undoing) return;
-    const { kind, item, tab: origin } = lastAction;
+    const step = lastAction;
+    if (!step || undoing) return;
+    const { kind, item, tab: origin } = step;
     resetErrors();
     const request = kind === "archive" ? unarchive.mutateAsync(item.id)
       : kind === "snooze" ? unsnooze.mutateAsync(item.id)
         : setSubscribed.mutateAsync({ id: item.issueId ?? "", subscribed: true }).then(() => unarchive.mutateAsync(item.id));
     void request.then(() => {
-      setLastAction(current => current === lastAction ? undefined : current);
+      setUndoSteps(steps => steps.filter(entry => entry !== step));
       leaving.current.delete(rowKey(item));
       // The restored item is open again only where it came back to.
-      if (origin === tab) setSelection({ key: rowKey(item), index: 0, tab, item });
+      if (origin === tab) {
+        setSelection({ key: rowKey(item), index: 0, tab, item });
+        pendingFocus.current = rowKey(item);
+      }
     }, () => {});
   }
 
@@ -388,6 +400,14 @@ export function InboxPage() {
     const focused = document.activeElement;
     if (selectedKey && (!focused || focused === document.body)) selectionButtons.current.get(selectedKey)?.focus();
   }, [selectedKey]);
+  useEffect(() => {
+    const wanted = pendingFocus.current;
+    if (!wanted || !selectedKey || (wanted !== true && wanted !== selectedKey)) return;
+    const button = selectionButtons.current.get(selectedKey);
+    if (!button) return;
+    pendingFocus.current = undefined;
+    button.focus();
+  });
 
   useEffect(() => {
     if (showingReviews) return;
@@ -399,6 +419,8 @@ export function InboxPage() {
   }, [showingReviews]);
 
   const issueOpen = Boolean(selected?.issueId);
+  const split = useRef<HTMLDivElement>(null);
+  useFillWindowBelow(split, issueOpen);
 
   return (
     <TasksShell activeSection="inbox">
@@ -492,9 +514,9 @@ export function InboxPage() {
         ))}
 
         {items && (items.length > 0 || departed) && (
-          <div className={`grid min-w-0 items-start gap-3 ${issueOpen ? "lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]"
+          <div ref={split} className={`grid min-w-0 items-start gap-3 ${issueOpen ? SPLIT_LAYOUT
             : selected ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]" : ""}`}>
-            {selected?.issueId && <div className="min-w-0 lg:order-last">
+            {selected?.issueId && <div className="min-w-0 lg:relative lg:order-last lg:h-full lg:overflow-y-auto lg:overscroll-contain">
               <Suspense fallback={<p role="status" className="p-4 text-control text-muted">{t("loading")}</p>}>
                 <InboxIssuePane item={selected} issueId={selected.issueId} controls={actions(selected)} departure={departure}
                   showBar={!barHidden} snoozeRequest={snoozeRequest} restoring={undoing}
@@ -510,7 +532,7 @@ export function InboxPage() {
               </Suspense>
             </div>}
             {items.length > 0 && <ul aria-label={t(copy.label)}
-              className={`divide-y divide-divider/80 rounded-panel border border-divider/80 bg-surface shadow-(--shadow-card) ${issueOpen ? "max-lg:hidden lg:sticky lg:top-4" : ""}`}>
+              className={`divide-y divide-divider/80 rounded-panel border border-divider/80 bg-surface shadow-(--shadow-card) ${issueOpen ? "max-lg:hidden lg:relative lg:max-h-full lg:overflow-y-auto lg:overscroll-contain" : ""}`}>
             {items.map((item, itemIndex) => (
               <InboxRow
                 key={item.id}
@@ -520,6 +542,7 @@ export function InboxPage() {
                 split={Boolean(selected)}
                 selected={selectedKey === rowKey(item)}
                 statuses={statuses.data?.statuses}
+                mentionNames={mentionNames}
                 onSelect={() => selectedKey === rowKey(item) ? closePreview() : select(item, itemIndex)}
                 onOpen={() => openItem(item)}
                 onContextMenu={point => openContextMenu(item, point)}
@@ -601,7 +624,10 @@ export function InboxPage() {
               resetErrors();
               const item = items?.find(row => row.id === snoozePicker);
               const request = snooze.mutateAsync({ id: snoozePicker, snoozedUntil });
-              void request.then(() => setSnoozePicker(undefined), () => {});
+              void request.then(() => {
+                setSnoozePicker(undefined);
+                pendingFocus.current = true;
+              }, () => {});
               if (item) recordUndo(request, { tab, kind: "snooze", item, until: snoozedUntil });
             }}
           />
@@ -619,15 +645,67 @@ export function InboxPage() {
               archiveAll.mutateAsync(archiveAllRequest).then(() => {
                 setArchiveAllRequest(undefined);
                 setSelection(undefined);
+                // Archive all cannot be undone, and an older step would bring back one row of the many.
+                setUndoSteps([]);
               }, () => {});
             }}
           />
         </Suspense>}
-        <p className="text-caption text-muted">{t("inboxShortcuts")}</p>
+        {/* Keyboard hints only where a keyboard is likely, and only when there are rows to act on. */}
+        {items && (items.length > 0 || departed) &&
+          <p className={`hidden text-caption text-muted md:block ${issueOpen ? "lg:hidden" : ""}`}>{t("inboxShortcuts")}</p>}
       </>}
     </section>
     </TasksShell>
   );
+}
+
+// With an issue open on a wide window the list and the issue each scroll within the window, below the tabs. Both
+// scrollers are positioned so absolutely placed content inside them (screen reader text) cannot lengthen the page.
+const SPLIT_LAYOUT = "lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] "
+  + "lg:h-[calc(100dvh-var(--inbox-split-top,0px)-var(--shell-bottom-inset,0px)-1rem)] lg:mb-[calc(-1*var(--inbox-split-tail,0px))]";
+
+/**
+ * Measures where the split view starts on the page, and the page padding below it, so it fills the rest of the window
+ * without the page scrolling as a whole.
+ */
+function useFillWindowBelow(ref: RefObject<HTMLElement | null>, enabled: boolean) {
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!enabled || !element) return;
+    const page = element.closest("main");
+    const update = () => {
+      element.style.setProperty("--inbox-split-top", `${element.getBoundingClientRect().top + window.scrollY}px`);
+      const tail = page ? Number.parseFloat(getComputedStyle(page).paddingBottom) || 0 : 0;
+      element.style.setProperty("--inbox-split-tail", `${tail}px`);
+    };
+    update();
+    // Notices and errors above the split view move it down.
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
+    if (element.parentElement) observer?.observe(element.parentElement);
+    window.addEventListener("resize", update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+      element.style.removeProperty("--inbox-split-top");
+      element.style.removeProperty("--inbox-split-tail");
+    };
+  }, [ref, enabled]);
+}
+
+/** Current names for mentions in row summaries; each directory loads only when a summary mentions that kind. */
+function useMentionNames(items: readonly InboxItem[] | undefined): MentionNames {
+  const api = useApi();
+  const workspace = useWorkspace();
+  const text = items?.map(item => item.body).join("\n") ?? "";
+  const members = useQuery({ ...membersQueryOptions(api, workspace.id), enabled: text.includes("mention://member/"), retry: false });
+  const agents = useQuery({ ...agentsQueryOptions(api, workspace.id), enabled: text.includes("mention://agent/"), retry: false });
+  const squads = useQuery({ ...squadsQueryOptions(api, workspace.id), enabled: text.includes("mention://squad/"), retry: false });
+  return useMemo(() => new Map([
+    ...(members.data?.members ?? []).map(member => [`member/${member.userId.toLowerCase()}`, member.name] as const),
+    ...(agents.data?.agents ?? []).map(agent => [`agent/${agent.id.toLowerCase()}`, agent.name] as const),
+    ...(squads.data?.squads ?? []).map(squad => [`squad/${squad.id.toLowerCase()}`, squad.name] as const),
+  ]), [members.data, agents.data, squads.data]);
 }
 
 function InboxRow({
@@ -637,6 +715,7 @@ function InboxRow({
   split,
   selected,
   statuses,
+  mentionNames,
   onSelect,
   onOpen,
   onContextMenu,
@@ -648,6 +727,7 @@ function InboxRow({
   split: boolean;
   selected: boolean;
   statuses?: readonly Status[];
+  mentionNames: MentionNames;
   onSelect: () => void;
   onOpen: () => void;
   onContextMenu: (point?: MenuAnchor["point"]) => void;
@@ -688,8 +768,9 @@ function InboxRow({
           className={`mt-2 size-2 shrink-0 rounded-full ${unread ? "bg-action" : "bg-transparent"}`}
         />
         <div className="grid min-w-0 flex-1 gap-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <Badge tone={kind.tone}>{t(kind.label)}</Badge>
+          {/* Each part keeps to one line so rows are the same height at every list width. */}
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex shrink-0"><Badge tone={kind.tone}>{t(kind.label)}</Badge></span>
               <button
                 ref={register}
                 type="button"
@@ -715,19 +796,19 @@ function InboxRow({
           </div>
 
           {item.body && (
-            <p className="line-clamp-2 text-caption leading-5 text-muted wrap-anywhere">
+            <p className="truncate text-caption leading-5 text-muted">
               {item.details?.reply_notice === "failed"
                 ? t("docReplyFailed")
                 : item.details?.reply_notice === "empty"
                   ? t("docReplyEmpty")
                   : item.kind === "run_failed"
                     ? runFailureMessage(item.body)
-                    : stripMarkdownPreview(item.body)}
+                    : stripMarkdownPreview(item.body, mentionNames)}
             </p>
           )}
 
           {(item.onBehalfOfUserId || item.subscribedByAgent) &&
-            <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-caption text-muted">
+            <div className="truncate text-caption text-muted [&>span+span]:ml-2">
               {item.onBehalfOfUserId && <span>{t("issueCreatedOnBehalf", {
                 agent: item.creationAgentName ?? t("issueAgentUnavailable"),
                 user: item.creationRequesterName ?? t("issueMemberUnavailable"),
@@ -735,27 +816,29 @@ function InboxRow({
               {item.subscribedByAgent && <span>{t("issueSubscribedByAgent")}</span>}
             </div>}
 
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-caption text-muted">
-            {actorName && item.kind !== "issue_created_on_behalf" && <span className="font-medium text-ink/80">{actorName}</span>}
-            {status && <span>{status}</span>}
-            {returned && <Badge tone="info">{t("inboxReturned")}</Badge>}
-            {returned && item.snoozeArrivals > 0 && <span>{t("inboxReturnedArrivals", { count: item.snoozeArrivals })}</span>}
-            <time dateTime={item.createdAt} title={formatDateTime(item.createdAt)} className="tabular-nums">
+          <div className="flex min-w-0 items-center gap-x-2.5 overflow-hidden whitespace-nowrap text-caption text-muted">
+            {actorName && item.kind !== "issue_created_on_behalf" && <span className="min-w-0 truncate font-medium text-ink/80">{actorName}</span>}
+            {status && <span className="shrink-0">{status}</span>}
+            {returned && <span className="flex shrink-0"><Badge tone="info">{t("inboxReturned")}</Badge></span>}
+            {returned && item.snoozeArrivals > 0 && <span className="shrink-0">{t("inboxReturnedArrivals", { count: item.snoozeArrivals })}</span>}
+            <time dateTime={item.createdAt} title={formatDateTime(item.createdAt)} className="shrink-0 tabular-nums">
               {formatRelativeTime(item.createdAt)}
             </time>
             {actions.tab === "snoozed" && item.snoozedUntil && (
-              <Badge tone="neutral">
+              <span className="flex shrink-0"><Badge tone="neutral">
                 {t("inboxSnoozedUntil", { time: formatDateTimeShort(item.snoozedUntil) })}
-              </Badge>
+              </Badge></span>
             )}
           </div>
         </div>
       </div>
 
-      {!selected && (
+      {/* Inline actions sit beside the text of a wide list. A narrow list leaves them to the open row, the context menu
+          and the shortcuts, so no row keeps an empty band for them. */}
+      {!selected && !split && (
         <div
           data-inbox-actions=""
-          className={`flex min-w-0 flex-wrap items-center gap-1 self-end opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 ${!split ? "sm:self-center" : ""}`}
+          className="hidden shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 sm:flex"
         >
           <InboxActions {...actions} />
           {target && <NavigationLink variant="inline" href={target} onClick={onOpen} className="px-2 py-1 text-caption">
@@ -798,7 +881,7 @@ function InboxActions({ tab, unread, busy, onToggleRead, onArchive, onSnooze, on
     if (snoozeRequest && trigger?.getAttribute("aria-expanded") === "false") trigger.click();
   }, [snoozeRequest]);
 
-  return <div className="flex flex-wrap items-center gap-1">
+  return <div className={`flex items-center gap-1 ${inPreview ? "flex-wrap" : ""}`}>
     {(inPreview || tab === "inbox") && <Button variant="ghost" size="sm" disabled={busy} onClick={onToggleRead}>
       {t(unread ? "inboxMarkRead" : "inboxMarkUnread")}
     </Button>}

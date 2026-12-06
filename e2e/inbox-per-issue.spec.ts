@@ -90,3 +90,58 @@ test("the inbox holds one row per issue: open, reply, archive to the next row, u
     await memberContext.close();
   }
 });
+
+test("Z takes back several archives in turn, and another window of the member follows each change", async ({ page, browser, baseURL }) => {
+  test.setTimeout(90_000);
+  const owner = await workspace(page);
+  const memberContext = await browser.newContext({ baseURL });
+  const memberPage = await memberContext.newPage();
+  try {
+    const member = await joinAsMember(memberPage, owner);
+    const titles = ["Oldest mention", "Middle mention", "Newest mention"];
+    for (const title of titles) {
+      const created = await write(page, "POST", "/api/issues", owner.id, { title, status_key: "todo" });
+      expect(created.status()).toBe(201);
+      const { id } = await created.json() as { id: string };
+      const comment = await write(page, "POST", `/api/issues/${id}/comments`, owner.id, { body: `[@${member.name}](mention://member/${member.id}) ${title}` });
+      expect(comment.status()).toBe(201);
+    }
+    const otherWindow = await memberContext.newPage();
+    await otherWindow.goto(`/${owner.slug}/inbox`);
+    await memberPage.goto(`/${owner.slug}/inbox`);
+    const rowsIn = (target: typeof memberPage) => target.getByRole("list", { name: t("inboxTabInbox") }).getByRole("listitem");
+    const select = (title: string) => rowsIn(memberPage).filter({ hasText: title }).getByRole("button", { name: new RegExp(title, "u") });
+    await expect(rowsIn(memberPage)).toHaveCount(3);
+    await expect(rowsIn(otherWindow)).toHaveCount(3);
+
+    await select("Newest mention").click();
+    const pane = memberPage.getByRole("region", { name: t("inboxIssuePane"), exact: true });
+    const read = (title: string) => expect(rowsIn(memberPage).filter({ hasText: title })).toHaveAttribute("data-unread", "false");
+    await expect(pane.getByRole("heading", { level: 1, name: "Newest mention" })).toBeVisible();
+    await read("Newest mention");
+    await memberPage.keyboard.press("e");
+    await expect(pane.getByRole("heading", { level: 1, name: "Middle mention" })).toBeVisible();
+    await read("Middle mention");
+    await memberPage.keyboard.press("e");
+    await expect(pane.getByRole("heading", { level: 1, name: "Oldest mention" })).toBeVisible();
+    await expect(rowsIn(memberPage)).toHaveCount(1);
+    // The other window drops the archived rows on the realtime event, without a reload.
+    await expect(rowsIn(otherWindow)).toHaveCount(1);
+
+    const notice = memberPage.getByRole("status", { name: t("inboxUndoNoticeLabel") });
+    await expect(notice).toContainText(t("inboxArchivedNotice", { title: "Middle mention" }));
+    await memberPage.keyboard.press("z");
+    await expect(select("Middle mention")).toHaveAttribute("aria-pressed", "true");
+    await expect(select("Middle mention")).toBeFocused();
+    await expect(pane.getByRole("heading", { level: 1, name: "Middle mention" })).toBeVisible();
+    await expect(notice).toContainText(t("inboxArchivedNotice", { title: "Newest mention" }));
+    await memberPage.keyboard.press("z");
+    await expect(select("Newest mention")).toHaveAttribute("aria-pressed", "true");
+    await expect(select("Newest mention")).toBeFocused();
+    await expect(notice).toHaveCount(0);
+    await expect(rowsIn(memberPage)).toHaveCount(3);
+    await expect(rowsIn(otherWindow)).toHaveCount(3);
+  } finally {
+    await memberContext.close();
+  }
+});

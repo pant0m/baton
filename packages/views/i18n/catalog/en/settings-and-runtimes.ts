@@ -690,7 +690,7 @@ export const settingsMessagesEn = {
   notifReviewRequestedLabel: "My reviews",
   notifReviewRequestedDesc: "Notify when an issue needs your approval.",
   notifCommentMentionsLabel: "Comments and @mentions",
-  notifCommentMentionsDesc: "Notify when someone mentions you or replies to your issue.",
+  notifCommentMentionsDesc: "Notify when someone mentions you or replies to your comment.",
   notifIssueAssignedLabel: "Issue assigned",
   notifIssueAssignedDesc: "Notify when someone assigns you an issue.",
   weixinSectionTitle: "Connect WeChat to an agent",
