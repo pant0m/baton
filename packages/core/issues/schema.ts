@@ -121,6 +121,21 @@ export const IssueDuplicateItemSchema = z.object({
 }));
 export type IssueDuplicateItem = z.infer<typeof IssueDuplicateItemSchema>;
 
+const IssueDoneCheckSchema = z.object({
+  name: z.string(),
+  command: z.string(),
+  timeout_seconds: z.number().int().positive(),
+  passed_at_baseline: z.boolean().default(false),
+  latest: z.object({ run_id: z.string(), passed: z.boolean(), exit_code: z.number().int() }).nullish(),
+}).transform(({ timeout_seconds, passed_at_baseline, latest, ...check }) => ({
+  ...check,
+  timeoutSeconds: timeout_seconds,
+  passedAtBaseline: passed_at_baseline,
+  ...(latest ? { latest: { runId: latest.run_id, passed: latest.passed, exitCode: latest.exit_code } } : {}),
+}));
+export type IssueDoneCheck = z.infer<typeof IssueDoneCheckSchema>;
+export type IssueDoneCheckInput = { name: string; command: string; timeoutSeconds?: number };
+
 export const IssueSchema = issueFields.transform(mapIssue);
 export const IssueDetailSchema = issueFields.extend({
   wait_reason: RunWaitReasonSchema.nullish(),
@@ -128,13 +143,15 @@ export const IssueDetailSchema = issueFields.extend({
   attachments: z.array(AttachmentSchema).default([]),
   reactions: z.array(IssueReactionSummarySchema).nullish().transform(items => items ?? []),
   duplicates: z.array(IssueDuplicateItemSchema).nullish().transform(items => items ?? []),
+  done_checks: z.array(IssueDoneCheckSchema).nullish().transform(items => items ?? []).catch([]),
 })
-  .transform(({ acceptance_criteria, wait_reason, reactions, duplicates, ...row }) => ({
+  .transform(({ acceptance_criteria, wait_reason, reactions, duplicates, done_checks, ...row }) => ({
     ...mapIssue(row),
     ...(acceptance_criteria ? { acceptanceCriteria: acceptance_criteria } : {}),
     ...(wait_reason ? { waitReason: wait_reason } : {}),
     reactions,
     duplicates,
+    doneChecks: done_checks,
   }));
 export const MovedIssueSchema = issueFields.extend({ rebalanced: z.boolean() }).transform(mapIssue);
 export const IssueChildrenSchema = z.object({ issues: z.array(IssueSchema) });
@@ -160,6 +177,8 @@ type IssueFields = {
   startDate?: string | null;
   dueDate?: string | null;
   labelIds?: readonly string[];
+  /** Replaces the issue's done checks; an empty list clears them. */
+  doneChecks?: readonly IssueDoneCheckInput[];
 };
 export type CreateIssueInput = IssueFields & { title: string; description?: string; dependsOn?: readonly string[] };
 export type ReviewDeliveryInput = { reviewSummary?: string; reviewCommentId?: string };
@@ -287,6 +306,9 @@ export function issueBody(input: CreateIssueInput | UpdateIssueInput) {
     ...("reviewSummary" in input && { review_summary: input.reviewSummary }),
     ...("reviewCommentId" in input && { review_comment_id: input.reviewCommentId }),
     ...("deferStart" in input && { defer_start: input.deferStart }),
+    ...(input.doneChecks && {
+      done_checks: input.doneChecks.map(check => ({ name: check.name, command: check.command, timeout_seconds: check.timeoutSeconds })),
+    }),
     title: input.title, description: input.description, status_key: input.statusKey, priority: input.priority,
     assignee: input.assignee, project_id: input.projectId, parent_id: input.parentId,
     start_date: input.startDate, due_date: input.dueDate, label_ids: input.labelIds,
