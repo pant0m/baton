@@ -105,6 +105,8 @@ export const workPrefixes = {
 };
 
 export const workKeys = {
+  messageDraft: (wsId: string, userId: string, id: string) => [...work(wsId, "message-draft"), userId, id] as const,
+  messagingBindings: (wsId: string, userId: string) => [...work(wsId, "messaging-bindings"), userId] as const,
   runs: (wsId: string, filters: RunListFilters = {}) => [...workPrefixes.runs(wsId), filters] as const,
   issueRuns: (wsId: string, issueRef: string, filters?: IssueRunListFilters) =>
     [...workPrefixes.issueRuns(wsId), issueRef, ...(filters ? [filters] : [])] as const,

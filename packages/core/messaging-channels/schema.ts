@@ -122,6 +122,7 @@ export const WeixinQRPollSchema = z.object({
 });
 
 export interface UpsertMessagingChannelInput {
+  externalBotId?: string;
   app_id?: string;
   appId?: string;
   bot_token?: string;
@@ -141,6 +142,7 @@ export function upsertMessagingChannelBody(input: UpsertMessagingChannelInput) {
   const baseUrl = input.base_url ?? input.baseUrl;
   const rotateWebhookToken = input.rotate_webhook_token ?? input.rotateWebhookToken;
   return {
+    ...(input.externalBotId !== undefined ? { external_bot_id: input.externalBotId } : {}),
     ...(appId !== undefined ? { app_id: appId } : {}),
     ...(botToken !== undefined ? { bot_token: botToken } : {}),
     ...(signingSecret !== undefined ? { signing_secret: signingSecret } : {}),

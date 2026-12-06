@@ -33,6 +33,11 @@ describe("workspaceRouteOf", () => {
     assert.deepEqual(missing, []);
   });
 
+  it("opens personal messaging links", () => {
+    assert.deepEqual(workspaceRouteOf(["messaging", "bind"]), { page: "messagingBind" });
+    assert.deepEqual(workspaceRouteOf(["message-drafts", "draft-1"]), { page: "messageDraft", id: "draft-1" });
+  });
+
   it("opens the documents library, a single document and the dashboard", () => {
     assert.deepEqual(workspaceRouteOf(["docs"]), { page: "docs" });
     assert.deepEqual(workspaceRouteOf(["docs", "doc%2F1"]), { page: "docs", docId: "doc/1" });

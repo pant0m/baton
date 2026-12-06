@@ -319,12 +319,40 @@ func (q *Queries) PurgeWorkspaceDocumentDetails(ctx context.Context, workspaceID
 	return count, err
 }
 
+const purgeWorkspaceIMBindingCodes = `-- name: PurgeWorkspaceIMBindingCodes :execrows
+DELETE FROM im_binding_codes WHERE im_binding_codes.workspace_id = $1 AND ctid IN (
+    SELECT c.ctid FROM im_binding_codes c WHERE c.workspace_id = $1
+    ORDER BY c.channel_id, c.sender_id LIMIT 100 FOR UPDATE
+)
+`
+
+func (q *Queries) PurgeWorkspaceIMBindingCodes(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeWorkspaceIMBindingCodes, workspaceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const purgeWorkspaceIMBindings = `-- name: PurgeWorkspaceIMBindings :execrows
+DELETE FROM im_sender_bindings WHERE im_sender_bindings.workspace_id = $1 AND id IN (
+    SELECT b.id FROM im_sender_bindings b WHERE b.workspace_id = $1 ORDER BY b.id LIMIT 100 FOR UPDATE
+)
+`
+
+func (q *Queries) PurgeWorkspaceIMBindings(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeWorkspaceIMBindings, workspaceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const purgeWorkspaceIMDedup = `-- name: PurgeWorkspaceIMDedup :execrows
 DELETE FROM im_inbound_dedup
-WHERE ctid IN (
+WHERE im_inbound_dedup.workspace_id = $1 AND ctid IN (
     SELECT d.ctid FROM im_inbound_dedup d
-    JOIN agent_messaging_channels c ON c.id = d.channel_id
-    WHERE c.workspace_id = $1
+    WHERE d.workspace_id = $1
     ORDER BY d.channel_id, d.event_key LIMIT 500 FOR UPDATE OF d
 )
 `
@@ -541,6 +569,20 @@ WHERE members.workspace_id = $1 AND members.id IN (SELECT id FROM locked)
 
 func (q *Queries) PurgeWorkspaceMembers(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, purgeWorkspaceMembers, workspaceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const purgeWorkspaceMessageDrafts = `-- name: PurgeWorkspaceMessageDrafts :execrows
+DELETE FROM message_issue_drafts WHERE message_issue_drafts.workspace_id = $1 AND id IN (
+    SELECT d.id FROM message_issue_drafts d WHERE d.workspace_id = $1 ORDER BY d.id LIMIT 100 FOR UPDATE
+)
+`
+
+func (q *Queries) PurgeWorkspaceMessageDrafts(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeWorkspaceMessageDrafts, workspaceID)
 	if err != nil {
 		return 0, err
 	}

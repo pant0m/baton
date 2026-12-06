@@ -714,6 +714,7 @@ func (s *ChatService) Update(ctx context.Context, ws, userID, id uuid.UUID, in U
 }
 
 type SendChatMessageInput struct {
+	imSource                     *imChatSource
 	Body, ClientOpID, BusyAction string
 	TargetRunID                  *uuid.UUID
 	SkillSlug                    string
@@ -745,11 +746,19 @@ func (s *ChatService) SendMessage(ctx context.Context, ws, userID, id uuid.UUID,
 	var chat db.Chat
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if in.imSource != nil {
+			if err := in.imSource.claim(ctx, q, userID, s.now()); err != nil {
+				return err
+			}
+		}
 		var member db.Member
 		var err error
 		chat, member, err = lockMemberChat(ctx, q, ws, userID, id)
 		if err != nil {
 			return err
+		}
+		if in.imSource != nil && (member.Role == RoleGuest || chat.OwnerUserID != userID || chat.Visibility != ChatVisibilityPrivate || chat.AgentID != in.imSource.agentID) {
+			return ErrMessagingChannelForbidden
 		}
 		var body string
 		if len(in.AttachmentIDs) == 0 || strings.TrimSpace(strings.ReplaceAll(in.Body, "\x00", "")) != "" {

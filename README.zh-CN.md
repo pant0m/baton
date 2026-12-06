@@ -80,6 +80,8 @@ docker compose -f deploy/docker-compose.prod.yml up -d
 
 - **统一反代与双通道 WebSocket**：Caddy 将 `/api/*`（含浏览器实时通道 `/api/realtime`、执行端通道 `/api/daemon/ws`、CLI 一键安装 `/api/cli/*` 及入站 Webhook）与 `/health` 直接转发至 `server:8080`，其余页面请求转发至 `web:3000`。
 - **团队认证、设备会话管理与通知集成**：生产环境支持 **SMTP / Resend** 邮件验证码投递、**GitHub OAuth** 与 **通用 OIDC** 单点登录，以及**服务端可撤销设备会话（`user_sessions`）**——用户可查看活跃登录设备的浏览器、操作系统、IP 和最近活跃时间（支持无头 Chrome 和移动浏览器）并一键注销单台或全部设备（实时断开对应 WebSocket 连接）。工作区同时支持配置 **Slack、飞书（Feishu）、Telegram 与 HMAC-SHA256 签名 Webhook** 通知，并支持通过签名入站 Webhook 直接执行人工验收门禁的通过/退回操作。
+- **从聊天建任务**。飞书、企业微信、钉钉、Telegram 和 Slack 的机器人按发送者身份工作。每位使用者（包括接入者）先私聊机器人，打开 15 分钟内有效的绑定链接。可在「设置 → 个人资料」解除绑定。群内要 @ 机器人。微信仍识别扫码者本人。
+- 发送 `/任务 标题` 或 `/issue 标题`，后续行可写描述。从聊天回复的链接或个人收件箱打开草稿，在 7 天内修改内容、选择项目和负责人并创建。机器人会把任务编号、标题和链接发回原会话。
 
 ## 多平台安装与构建
 

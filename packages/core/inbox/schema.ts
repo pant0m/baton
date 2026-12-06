@@ -13,6 +13,7 @@ export const InboxItemSchema = z.object({
   issue_title: z.string().nullish().transform((value) => value ?? ""),
   kind: z.string(),
   details: z.object({
+    draft_id: z.string().optional(),
     doc_id: z.string().optional(),
     root_id: z.string().optional(),
     reply_notice: z.string().optional(),

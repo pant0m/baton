@@ -6,6 +6,8 @@ export type WorkspaceRoute =
   | { page: "home" | "unknown" }
   | { page: "issues" | "views" | "inbox" | "myIssues" | "reviews" | "projects" | "agents" | "squads" | "skills" }
   | { page: "runtimes" | "members" | "usage" | "dashboard" | "runCompare" | "settings" }
+  | { page: "messagingBind" }
+  | { page: "messageDraft"; id: string }
   | { page: "issue"; issue: string }
   | { page: "project" | "agent" | "squad" | "skill" | "member" | "run"; id: string }
   | { page: "chats"; id?: string }
@@ -53,6 +55,9 @@ export function workspaceRouteOf(rest: readonly string[]): WorkspaceRoute {
     return { page: "docHistory", docId: decodeSegment(param) };
   }
   if (extra !== undefined) return unknown;
+
+  if (section === "messaging" && param === "bind") return { page: "messagingBind" };
+  if (section === "message-drafts" && param) return { page: "messageDraft", id: decodeSegment(param) };
 
   if (own(listPages, section)) return param === undefined ? { page: listPages[section] } : unknown;
   if (own(listAndDetailPages, section)) {

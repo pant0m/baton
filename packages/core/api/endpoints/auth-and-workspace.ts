@@ -242,6 +242,16 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
         (data) => WebhookSchema.parse(data),
       );
     },
+    async listMessagingBindings(scope = {}) {
+      const { MessagingBindingsSchema } = await import("../../messaging-channels/message-drafts");
+      return request("/api/me/messaging-bindings", scope, data => MessagingBindingsSchema.parse(data));
+    },
+    bindMessagingSender(code, scope = {}) {
+      return request("/api/me/messaging-bindings", { ...scope, method: "POST", body: { code } });
+    },
+    removeMessagingBinding(id, scope = {}) {
+      return request(() => `/api/me/messaging-bindings/${encodeURIComponent(id)}`, { ...scope, method: "DELETE" });
+    },
     listMessagingChannels(agentId, scope = {}) {
       return request(
         () => withQuery(messagingChannelsPath, { agent_id: agentId }),

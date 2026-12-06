@@ -5,7 +5,7 @@ import {
   type CreateIssueInput, type Project,
 } from "@baton/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CreateIssueDialog, type ChatIssueDraft } from "./create-issue-dialog";
+import { CreateIssueDialog, type ChatIssueDraft, type MessageDraftDialogInput } from "./create-issue-dialog";
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
 import { LoadFeedback } from "../shared/load-feedback";
@@ -25,9 +25,10 @@ function projectRouteId(slug: string, pathname: string): string | undefined {
 }
 
 /** Workspace-wide issue creation; mounted only while open so lookups load on demand. */
-export function GlobalCreateIssue({ onClose, chatDraft, initialAssignee }: {
+export function GlobalCreateIssue({ onClose, chatDraft, messageDraft, initialAssignee }: {
   onClose: () => void;
   chatDraft?: ChatIssueDraft;
+  messageDraft?: MessageDraftDialogInput;
   initialAssignee?: NonNullable<CreateIssueInput["assignee"]>;
 }) {
   const api = useApi();
@@ -44,6 +45,7 @@ export function GlobalCreateIssue({ onClose, chatDraft, initialAssignee }: {
   const members = useQuery(membersQueryOptions(api, id));
   return <CreateIssueDialog
     chatDraft={chatDraft}
+    messageDraft={messageDraft}
     defaultProjectId={defaultProjectId}
     defaultProject={cachedProject}
     initialAssignee={initialAssignee}

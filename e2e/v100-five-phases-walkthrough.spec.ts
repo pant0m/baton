@@ -650,10 +650,15 @@ test("Phase 4 UI Walkthrough (Modules 14-16): Enhanced Cmd+K Full-Text Search, 5
     const imDialog = page.getByRole("dialog", { name: t("imChannelDialogTitle", { provider: t("imProviderFeishu") }) });
     await expect(imDialog).toBeVisible();
     await imDialog.getByLabel(t("imChannelAppIdLabel")).fill("cli_a7b8c9d0feishu");
+    await imDialog.getByLabel(t("imBotMentionId")).fill("ou_fixture_bot");
     await imDialog.getByLabel(t("imChannelBotTokenLabel")).fill("fs_secret_bot_token_998877");
     await imDialog.getByLabel(t("imChannelSigningSecretLabel")).fill("fs_encrypt_verify_key_665544");
     await imDialog.getByRole("button", { name: t("imChannelSaveSubmit"), exact: true }).click();
     await expect(imDialog).toBeHidden();
+    const { channels } = await apiGet<{ channels: { provider: string; external_bot_id: string }[] }>(
+      page, owner.id, `/api/agents/${agent.id}/messaging-channels`,
+    );
+    expect(channels.find(channel => channel.provider === "feishu")?.external_bot_id).toBe("ou_fixture_bot");
 
     await expect(feishuCard.getByText(t("agentSettingsChannelStatusConnected"))).toBeVisible();
     await expect(feishuCard.getByText(t("imChannelBotTokenConfigured"))).toBeVisible();

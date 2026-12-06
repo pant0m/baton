@@ -1,7 +1,7 @@
 import {
   ApiError, actorKeyOf, applicableSteps, issueStartOutcome, decodeActorKey, handoffTarget, issueQueryOptions,
   resolveIssueWorkflow, statusesQueryOptions, useCreateIssueMutation,
-  type ChatIssueFields, type CreateIssueInput, type Member, type ProjectListItem, type Workflow,
+  type MessageDraft, type ChatIssueFields, type CreateIssueInput, type Member, type ProjectListItem, type Workflow,
 } from "@baton/core";
 import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, SegmentedControl, Select, Textarea } from "@baton/ui";
 import { useQueries, useQuery } from "@tanstack/react-query";
@@ -10,6 +10,7 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { ActorOptions, isSquadSelectable, useAssignable, useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { RecentAssigneeChips } from "../shared/recent-assignee-chips";
 import { useAgentWorkload } from "../shared/agent-workload";
+import { imProviderLabel } from "../shared/im-provider-label";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
@@ -24,9 +25,10 @@ import { useWorkspaceIssueTypes } from "./use-issue-types";
 const AgentCreateIssuePanel = lazy(() => import("./agent-create-issue-panel"));
 
 export function CreateIssueDialog({
-  initialProjectId, defaultProjectId, fixedProject, defaultProject, initialStatusKey, initialPriority, initialParent, initialAssignee, initialTitle, initialDescription, projects, workflows, members, membersTruncated, statusName, lookupFeedback, onClose, chatDraft,
+  initialProjectId, defaultProjectId, fixedProject, defaultProject, initialStatusKey, initialPriority, initialParent, initialAssignee, initialTitle, initialDescription, projects, workflows, members, membersTruncated, statusName, lookupFeedback, onClose, chatDraft, messageDraft,
 }: {
   chatDraft?: ChatIssueDraft;
+  messageDraft?: MessageDraftDialogInput;
   initialProjectId?: string;
   defaultProjectId?: string;
   fixedProject?: ProjectListItem;
@@ -48,10 +50,10 @@ export function CreateIssueDialog({
   const api = useApi();
   const workspace = useWorkspace();
   const guest = useIsGuest();
-  const create = useCreateIssueMutation(api, workspace.id, chatDraft);
+  const create = useCreateIssueMutation(api, workspace.id, messageDraft?.id ?? chatDraft);
   const fields = chatDraft?.fields;
   const attachmentNames = chatDraft?.attachmentNames?.join("、");
-  const [title, setTitle] = useState(fields?.title ?? chatDraft?.title ?? initialTitle ?? "");
+  const [title, setTitle] = useState(messageDraft?.title ?? fields?.title ?? chatDraft?.title ?? initialTitle ?? "");
   const [projectChoice, setProjectId] = useState(fields?.projectId ?? initialProjectId ?? defaultProjectId ?? "");
   const openProjects = projects.filter(item => !item.archivedAt);
   // A guest's issues belong to one of their projects, so the first one is the default.
@@ -86,8 +88,9 @@ export function CreateIssueDialog({
   const [parent, setParent] = useState(fields?.parent ?? initialParent ?? "");
   const [startDate, setStartDate] = useState("");
   const [dueDate, setDueDate] = useState("");
-  const [description, setDescription] = useState(fields?.description ?? chatDraft?.description ?? initialDescription ?? "");
-  const [busy, setBusy] = useState(false);
+  const [description, setDescription] = useState(messageDraft?.description ?? fields?.description ?? chatDraft?.description ?? initialDescription ?? "");
+  const [pendingAction, setPendingAction] = useState<"create" | "discard" | null>(null);
+  const busy = pendingAction !== null;
   const [creationMode, setCreationMode] = useState<"manual" | "agent">("manual");
   const [delegating, setDelegating] = useState(false);
   const [errors, setErrors] = useState<{ title?: string; parent?: string; dependencies?: string; dueDate?: string; submit?: string }>({});
@@ -185,7 +188,7 @@ export function CreateIssueDialog({
     }
     setErrors({});
     setCustomFieldErrors({});
-    setBusy(true);
+    setPendingAction("create");
     try {
       let parentId: string | undefined;
       if (parent.trim()) {
@@ -215,8 +218,13 @@ export function CreateIssueDialog({
         acceptanceCriteria: acceptanceCriteria.trim() ? acceptanceCriteria.trim() : undefined,
       });
       chatDraft?.onReceipt(issue.id);
-      onClose();
+      if (messageDraft) await messageDraft.onProcessed();
+      else onClose();
     } catch (cause) {
+      if (messageDraft && cause instanceof ApiError && cause.code === "draft_processed") {
+        await messageDraft.onProcessed();
+        return;
+      }
       if (chatDraft && (!(cause instanceof ApiError) || cause.status === 0 || cause.status >= 500 || cause.code === "chat_issue_deleted")) {
         try {
           const receipt = await api.getChatIssueReceipt(chatDraft.chatId, chatDraft.messageId);
@@ -241,12 +249,26 @@ export function CreateIssueDialog({
         setErrors({ submit: errorMessage(cause) });
       }
     } finally {
-      setBusy(false);
+      setPendingAction(null);
+    }
+  }
+
+  async function discardDraft() {
+    if (!messageDraft || busy) return;
+    setPendingAction("discard");
+    try {
+      await api.discardMessageDraft(messageDraft.id, { workspaceId: workspace.id });
+      await messageDraft.onProcessed();
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.code === "draft_processed") await messageDraft.onProcessed();
+      else setErrors({ submit: errorMessage(cause) });
+    } finally {
+      setPendingAction(null);
     }
   }
 
   return <Dialog title={t("issueNew")} busy={busy || delegating} onClose={onClose}>
-    {!chatDraft && !guest && <SegmentedControl label={t("issueCreationMode")} mode="radiogroup" value={creationMode}
+    {!messageDraft && !chatDraft && !guest && <SegmentedControl label={t("issueCreationMode")} mode="radiogroup" value={creationMode}
       className="mb-3 self-start" onChange={setCreationMode} options={[
         { value: "manual", label: t("issueCreateManually"), disabled: busy || delegating },
         { value: "agent", label: t("issueCreateWithAgent"), disabled: busy || delegating },
@@ -257,6 +279,7 @@ export function CreateIssueDialog({
         onClose={onClose} onPendingChange={setDelegating} />
     </Suspense> : <DialogForm noValidate onSubmit={submit}>
       <DialogBody><fieldset disabled={busy} className="grid min-w-0 gap-3">
+        {messageDraft && <p className="text-caption text-muted">{t("messageDraftSource", { provider: imProviderLabel(messageDraft.provider) })}</p>}
         {chatDraft && <p className="text-caption text-muted">{t("chatIssuePublishNotice")}</p>}
         {attachmentNames && <p className="wrap-anywhere text-caption text-muted">
           {t("chatIssuePublishAttachments", { names: attachmentNames })}
@@ -460,8 +483,9 @@ export function CreateIssueDialog({
       </fieldset></DialogBody>
       {errors.submit && <Callout role="alert" tone="warning">{errors.submit}</Callout>}
       <DialogFooter>
+        {messageDraft && <Button variant="ghost" loading={pendingAction === "discard"} disabled={busy} onClick={() => void discardDraft()}>{t("messageDraftDiscard")}</Button>}
         <Button variant="ghost" disabled={busy} onClick={onClose}>{t("cancel")}</Button>
-        <Button type="submit" disabled={unavailableAssignee} loading={busy}>{t("issueCreate")}</Button>
+        <Button type="submit" disabled={busy || unavailableAssignee} loading={pendingAction === "create"}>{t("issueCreate")}</Button>
       </DialogFooter>
     </DialogForm>}
   </Dialog>;
@@ -479,3 +503,5 @@ export interface ChatIssueDraft {
   attachmentNames?: readonly string[];
   onReceipt: (issueId: string) => void;
 }
+
+export type MessageDraftDialogInput = MessageDraft & { onProcessed: () => Promise<void> };

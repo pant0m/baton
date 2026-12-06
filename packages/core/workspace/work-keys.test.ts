@@ -8,6 +8,8 @@ const ws = "ws-1";
 
 // Every builder after the workspace ID, so a new builder without a row here fails the completeness checks below.
 const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> extends [string, ...infer Rest] ? Rest : never } = {
+  messageDraft: ["member-1", "draft-1"],
+  messagingBindings: ["member-1"],
   runs: [{ status: "queued" }],
   issueRuns: ["APP-1", { status: "running" }],
   issueRunsInfinite: ["APP-1"],

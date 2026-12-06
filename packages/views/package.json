@@ -18,6 +18,8 @@
     "./docs/doc-history-route": "./docs/doc-history-route.tsx",
     "./docs/docs-route": "./docs/docs-route.tsx",
     "./inbox/inbox-page": "./inbox/inbox-page.tsx",
+    "./issues/message-draft-page": "./issues/message-draft-page.tsx",
+    "./settings/messaging-bind-page": "./settings/messaging-bind-page.tsx",
     "./issues/issue-page": "./issues/issue-page.tsx",
     "./issues/issues-page": "./issues/issues-page.tsx",
     "./issues/my-issues-page": "./issues/my-issues-page.tsx",

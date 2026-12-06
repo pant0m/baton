@@ -14,6 +14,7 @@ export const paths = {
   issuesPreset: (slug: string, preset: "running" | "subscribed" | "unassigned_project") =>
     `/${slug}/issues?preset=${encodeURIComponent(preset)}`,
   views: (slug: string) => `/${slug}/views`,
+  messageDraft: (slug: string, id: string) => `/${slug}/message-drafts/${encodeURIComponent(id)}`,
   inbox: (slug: string) => `/${slug}/inbox`,
   myIssues: (slug: string) => `/${slug}/my-issues`,
   myReviews: (slug:string) => `/${slug}/reviews`,

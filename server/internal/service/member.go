@@ -111,6 +111,15 @@ func departWorkspacesTx(ctx context.Context, q *db.Queries, userID uuid.UUID, ws
 			return nil, err
 		}
 	}
+	if err := q.DeleteMemberIMBindings(ctx, db.DeleteMemberIMBindingsParams{WorkspaceIds: wsIDs, UserID: userID}); err != nil {
+		return nil, fmt.Errorf("remove member messaging bindings: %w", err)
+	}
+	if err := q.DeleteMemberMessageDrafts(ctx, db.DeleteMemberMessageDraftsParams{WorkspaceIds: wsIDs, UserID: userID}); err != nil {
+		return nil, fmt.Errorf("remove member message drafts: %w", err)
+	}
+	if err := q.DeleteMemberMessageDraftInbox(ctx, db.DeleteMemberMessageDraftInboxParams{WorkspaceIds: wsIDs, UserID: userID}); err != nil {
+		return nil, fmt.Errorf("remove member draft inbox items: %w", err)
+	}
 	if err := q.DeletePinsForDepartingUser(ctx, db.DeletePinsForDepartingUserParams{WorkspaceIds: wsIDs, UserID: userID}); err != nil {
 		return nil, fmt.Errorf("delete departing member's pins: %w", err)
 	}

@@ -73,6 +73,7 @@ type Issue struct {
 }
 
 type IssueInput struct {
+	messageDraft                            *db.MessageIssueDraft
 	ChatSource                              *ChatIssueSource
 	ChatAttachmentIDs                       []uuid.UUID
 	AcceptanceCriteria                      *string
@@ -293,8 +294,20 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 	ctx, inboxHints := WithInboxHints(ctx)
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		if in.messageDraft != nil {
+			if err := lockActiveMember(ctx, q, wsID, actor.ID); err != nil {
+				return err
+			}
+		}
 		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
 			return err
+		}
+		if in.messageDraft != nil {
+			d, err := lockPendingDraft(ctx, q, wsID, actor.ID, in.messageDraft.ID, s.now)
+			if err != nil {
+				return err
+			}
+			*in.messageDraft = d
 		}
 		workspace, err := issueWorkspace(ctx, q, wsID)
 		if err != nil {
@@ -508,6 +521,12 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			return err
 		}
 		issue = issues[0]
+		if in.messageDraft != nil {
+			_, err := q.FinishMessageIssueDraft(ctx, db.FinishMessageIssueDraftParams{WorkspaceID: wsID, UserID: actor.ID, ID: in.messageDraft.ID, Status: "created", IssueID: pgconv.UUID(created.ID)})
+			if err != nil {
+				return fmt.Errorf("confirm message issue draft: %w", err)
+			}
+		}
 		if source := in.ChatSource; source != nil {
 			receipt, err = q.SetChatIssueReceipt(ctx, db.SetChatIssueReceiptParams{WorkspaceID: wsID, ChatID: source.ChatID,
 				ID: source.MessageID, IssueID: pgconv.UUID(created.ID), PreviousIssueID: pgconv.UUIDPtr(source.ReplaceDeletedIssueID), UpdatedAt: s.now()})

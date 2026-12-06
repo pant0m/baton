@@ -51,7 +51,7 @@ WHERE id = @id;
 -- name: UpdateMessagingChannelLastMessage :exec
 UPDATE agent_messaging_channels
 SET last_message_at = @last_message_at, updated_at = @last_message_at
-WHERE id = @id;
+WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: UpdateMessagingChannelStatus :exec
 UPDATE agent_messaging_channels
@@ -67,15 +67,16 @@ FOR UPDATE;
 -- name: UpsertIMBotMessagingChannel :one
 INSERT INTO agent_messaging_channels (
     workspace_id, agent_id, owner_user_id, provider,
-    app_id, base_url, bot_token_enc, signing_secret_enc, webhook_token,
+    app_id, external_bot_id, base_url, bot_token_enc, signing_secret_enc, webhook_token,
     status, last_error, created_at, updated_at
 ) VALUES (
     @workspace_id, @agent_id, @owner_user_id, @provider,
-    @app_id, @base_url, @bot_token_enc, @signing_secret_enc, @webhook_token,
+    @app_id, @external_bot_id, @base_url, @bot_token_enc, @signing_secret_enc, @webhook_token,
     'connected', '', @created_at, @created_at
 )
 ON CONFLICT (workspace_id, agent_id, owner_user_id, provider) DO UPDATE SET
     app_id = excluded.app_id,
+    external_bot_id = excluded.external_bot_id,
     base_url = excluded.base_url,
     bot_token_enc = excluded.bot_token_enc,
     signing_secret_enc = excluded.signing_secret_enc,
@@ -88,6 +89,7 @@ RETURNING *;
 -- name: UpdateIMBotMessagingChannelByID :one
 UPDATE agent_messaging_channels
 SET app_id = @app_id,
+    external_bot_id = @external_bot_id,
     base_url = @base_url,
     bot_token_enc = @bot_token_enc,
     signing_secret_enc = @signing_secret_enc,
@@ -103,29 +105,24 @@ SELECT * FROM agent_messaging_channels
 WHERE webhook_token = @webhook_token AND webhook_token <> '' AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = agent_messaging_channels.workspace_id AND deleted_at IS NULL);
 
 -- name: InsertIMInboundDedup :execrows
-INSERT INTO im_inbound_dedup (channel_id, event_key, created_at)
-SELECT c.id, @event_key, @created_at
-FROM agent_messaging_channels c
-JOIN workspaces w ON w.id = c.workspace_id AND w.deleted_at IS NULL
-WHERE c.id = @channel_id
-FOR SHARE OF w
-ON CONFLICT (channel_id, event_key) DO NOTHING;
+INSERT INTO im_inbound_dedup (workspace_id, channel_id, event_key, created_at)
+VALUES (@workspace_id, @channel_id, @event_key, @created_at)
+ON CONFLICT (workspace_id, channel_id, event_key) DO NOTHING;
 
 -- name: GetIMThreadSession :one
-SELECT * FROM im_thread_sessions
-WHERE channel_id = @channel_id AND external_thread_key = @external_thread_key;
+SELECT c.* FROM im_thread_sessions s
+JOIN chats c ON c.workspace_id = s.workspace_id AND c.id = s.chat_id AND c.owner_user_id = s.user_id
+WHERE s.workspace_id = @workspace_id AND s.channel_id = @channel_id AND s.external_thread_key = @external_thread_key
+    AND s.user_id = @user_id AND c.archived_at IS NULL AND c.visibility = 'private' AND c.agent_id = @agent_id;
 
--- name: UpsertIMThreadSession :one
-INSERT INTO im_thread_sessions (workspace_id, channel_id, external_thread_key, chat_id, updated_at)
-SELECT w.id, @channel_id, @external_thread_key, @chat_id, @updated_at
-FROM workspaces w WHERE w.id = @workspace_id AND w.deleted_at IS NULL
-FOR SHARE OF w
-ON CONFLICT (channel_id, external_thread_key) DO UPDATE
-SET chat_id = excluded.chat_id, updated_at = excluded.updated_at
-RETURNING *;
+-- name: UpsertIMThreadSession :exec
+INSERT INTO im_thread_sessions (workspace_id, channel_id, external_thread_key, user_id, chat_id, updated_at)
+VALUES (@workspace_id, @channel_id, @external_thread_key, @user_id, @chat_id, @updated_at)
+ON CONFLICT (workspace_id, channel_id, external_thread_key, user_id) DO UPDATE
+SET chat_id = excluded.chat_id, updated_at = excluded.updated_at;
 
 -- name: DeleteIMThreadSessionsByChannel :exec
-DELETE FROM im_thread_sessions WHERE channel_id = $1;
+DELETE FROM im_thread_sessions WHERE workspace_id = @workspace_id AND channel_id = @channel_id;
 
 -- name: DeleteIMInboundDedupByChannel :exec
-DELETE FROM im_inbound_dedup WHERE channel_id = $1;
+DELETE FROM im_inbound_dedup WHERE workspace_id = @workspace_id AND channel_id = @channel_id;

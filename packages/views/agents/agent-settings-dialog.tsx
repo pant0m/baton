@@ -75,7 +75,8 @@ import {
 import { AgentModelField } from "./agent-model-field";
 import { AgentPromptHistoryDialog } from "./agent-prompt-history";
 import { useSaveScope } from "./agent-save";
-import { AgentIMChannelsSection, imProviderLabel, isIMBotProvider } from "./im-channel-dialog";
+import { imProviderLabel } from "../shared/im-provider-label";
+import { AgentIMChannelsSection, isIMBotProvider } from "./im-channel-dialog";
 
 export type AgentSettingsTab =
   | "general"

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -214,7 +215,7 @@ func TestWeixinQRFlowAndBridgeEndToEnd(t *testing.T) {
 							"from_user_id":  "intruder-wx",
 							"message_type":  1,
 							"context_token": "ctx-intruder",
-							"item_list":     []map[string]any{{"type": 1, "text_item": map[string]string{"text": "hack"}}},
+							"item_list":     []map[string]any{{"type": 1, "text_item": map[string]string{"text": "/issue Ignore other sender"}}},
 						},
 						{
 							"from_user_id":  fakeOwnerWXID,
@@ -235,7 +236,11 @@ func TestWeixinQRFlowAndBridgeEndToEnd(t *testing.T) {
 				default:
 				}
 			case 2:
-				// Wait for /new test step trigger.
+				command := map[string]any{
+					"from_user_id": fakeOwnerWXID, "message_type": 1, "message_id": 123,
+					"context_token": "ctx-draft",
+					"item_list":     []map[string]any{{"type": 1, "text_item": map[string]string{"text": "/任务 Owner task\nOriginal description"}}},
+				}
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"ret":             0,
 					"get_updates_buf": "buf-step-2",
@@ -246,6 +251,7 @@ func TestWeixinQRFlowAndBridgeEndToEnd(t *testing.T) {
 							"context_token": "ctx-new-cmd",
 							"item_list":     []map[string]any{{"type": 1, "text_item": map[string]string{"text": "/new"}}},
 						},
+						command, command,
 					},
 				})
 			case 3:
@@ -309,7 +315,9 @@ func TestWeixinQRFlowAndBridgeEndToEnd(t *testing.T) {
 	}()
 	serverURL = fakeServer.URL
 
+	app, _ := url.Parse("https://baton.example.test")
 	cfg := config.Config{
+		AppURL:             *app,
 		JWTSecret:          []byte("0123456789abcdef0123456789abcdef"),
 		WeixinILinkBaseURL: fakeServer.URL,
 	}
@@ -397,9 +405,9 @@ func TestWeixinQRFlowAndBridgeEndToEnd(t *testing.T) {
 		}
 	}()
 
-	// Expect 2 chunks for the long reply + 1 reply for /new = 3 sendmessage calls.
+	// Expect two assistant chunks, the reset acknowledgment and one personal draft link.
 	var received []fakeILinkSend
-	for len(received) < 3 {
+	for len(received) < 4 {
 		select {
 		case rec := <-sendDone:
 			received = append(received, rec)
@@ -449,6 +457,40 @@ func TestWeixinQRFlowAndBridgeEndToEnd(t *testing.T) {
 	}
 	if received[2].ContextToken != "ctx-new-cmd" || received[2].Text != "已开启新对话，请直接发送消息。" {
 		t.Fatalf("unexpected /new reply: %+v", received[2])
+	}
+
+	if received[3].ContextToken != "ctx-draft" || received[3].ToUserID != fakeOwnerWXID {
+		t.Fatalf("unexpected draft destination: %+v", received[3])
+	}
+	words := strings.Fields(received[3].Text)
+	link, err := url.Parse(words[len(words)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	draftID, err := uuid.Parse(strings.TrimPrefix(link.Path, "/weixin-ws/message-drafts/"))
+	if err != nil {
+		t.Fatalf("draft link: %s", link)
+	}
+	var draftCount int
+	var contextEnc string
+	if err := pool.QueryRow(t.Context(), "SELECT count(*), min(reply_context_enc) FROM message_issue_drafts WHERE workspace_id=$1 AND user_id=$2 AND channel_id=$3", ws, owner, stored.ID).Scan(&draftCount, &contextEnc); err != nil || draftCount != 1 || contextEnc == "" || strings.Contains(contextEnc, "ctx-draft") {
+		t.Fatalf("owner draft count or encrypted context: %d %v", draftCount, err)
+	}
+	im := service.NewIMChannelService(pool, q, chats, cfg, nowFn, nil)
+	defer im.Close()
+	im.Weixin = svc
+	im.Issues = service.NewIssueService(pool, q, nowFn, service.NewStatusService(pool, q, nowFn, service.StatusUsage{}), nil)
+	issue, err := im.ConfirmDraft(t.Context(), ws, owner, draftID, service.IssueInput{Title: new("Owner task")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case receipt := <-sendDone:
+		if receipt.ContextToken != "ctx-draft" || receipt.ToUserID != fakeOwnerWXID || !strings.Contains(receipt.Text, issue.Identifier+" Owner task") || !strings.Contains(receipt.Text, "/weixin-ws/issues/"+issue.Identifier) {
+			t.Fatalf("WeChat issue receipt: %+v", receipt)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing WeChat issue receipt")
 	}
 
 	// Verify only 1 chat was created (intruder and non-user messages were ignored) with expected title & visibility.

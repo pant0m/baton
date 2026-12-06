@@ -32,20 +32,30 @@ func (q *Queries) DeleteAgentMessagingChannel(ctx context.Context, arg DeleteAge
 }
 
 const deleteIMInboundDedupByChannel = `-- name: DeleteIMInboundDedupByChannel :exec
-DELETE FROM im_inbound_dedup WHERE channel_id = $1
+DELETE FROM im_inbound_dedup WHERE workspace_id = $1 AND channel_id = $2
 `
 
-func (q *Queries) DeleteIMInboundDedupByChannel(ctx context.Context, channelID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deleteIMInboundDedupByChannel, channelID)
+type DeleteIMInboundDedupByChannelParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ChannelID   uuid.UUID `json:"channel_id"`
+}
+
+func (q *Queries) DeleteIMInboundDedupByChannel(ctx context.Context, arg DeleteIMInboundDedupByChannelParams) error {
+	_, err := q.db.Exec(ctx, deleteIMInboundDedupByChannel, arg.WorkspaceID, arg.ChannelID)
 	return err
 }
 
 const deleteIMThreadSessionsByChannel = `-- name: DeleteIMThreadSessionsByChannel :exec
-DELETE FROM im_thread_sessions WHERE channel_id = $1
+DELETE FROM im_thread_sessions WHERE workspace_id = $1 AND channel_id = $2
 `
 
-func (q *Queries) DeleteIMThreadSessionsByChannel(ctx context.Context, channelID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deleteIMThreadSessionsByChannel, channelID)
+type DeleteIMThreadSessionsByChannelParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ChannelID   uuid.UUID `json:"channel_id"`
+}
+
+func (q *Queries) DeleteIMThreadSessionsByChannel(ctx context.Context, arg DeleteIMThreadSessionsByChannelParams) error {
+	_, err := q.db.Exec(ctx, deleteIMThreadSessionsByChannel, arg.WorkspaceID, arg.ChannelID)
 	return err
 }
 
@@ -87,25 +97,47 @@ func (q *Queries) GetAgentMessagingChannel(ctx context.Context, arg GetAgentMess
 }
 
 const getIMThreadSession = `-- name: GetIMThreadSession :one
-SELECT id, workspace_id, channel_id, external_thread_key, chat_id, updated_at FROM im_thread_sessions
-WHERE channel_id = $1 AND external_thread_key = $2
+SELECT c.id, c.workspace_id, c.owner_user_id, c.agent_id, c.title, c.next_turn_seq, c.pending_draft_recovery, c.archived_at, c.created_at, c.updated_at, c.visibility, c.auto_mode, c.doc_id, c.doc_thread_id, c.issue_creation, c.issue_creation_project_id, c.title_is_automatic FROM im_thread_sessions s
+JOIN chats c ON c.workspace_id = s.workspace_id AND c.id = s.chat_id AND c.owner_user_id = s.user_id
+WHERE s.workspace_id = $1 AND s.channel_id = $2 AND s.external_thread_key = $3
+    AND s.user_id = $4 AND c.archived_at IS NULL AND c.visibility = 'private' AND c.agent_id = $5
 `
 
 type GetIMThreadSessionParams struct {
+	WorkspaceID       uuid.UUID `json:"workspace_id"`
 	ChannelID         uuid.UUID `json:"channel_id"`
 	ExternalThreadKey string    `json:"external_thread_key"`
+	UserID            uuid.UUID `json:"user_id"`
+	AgentID           uuid.UUID `json:"agent_id"`
 }
 
-func (q *Queries) GetIMThreadSession(ctx context.Context, arg GetIMThreadSessionParams) (ImThreadSession, error) {
-	row := q.db.QueryRow(ctx, getIMThreadSession, arg.ChannelID, arg.ExternalThreadKey)
-	var i ImThreadSession
+func (q *Queries) GetIMThreadSession(ctx context.Context, arg GetIMThreadSessionParams) (Chat, error) {
+	row := q.db.QueryRow(ctx, getIMThreadSession,
+		arg.WorkspaceID,
+		arg.ChannelID,
+		arg.ExternalThreadKey,
+		arg.UserID,
+		arg.AgentID,
+	)
+	var i Chat
 	err := row.Scan(
 		&i.ID,
 		&i.WorkspaceID,
-		&i.ChannelID,
-		&i.ExternalThreadKey,
-		&i.ChatID,
+		&i.OwnerUserID,
+		&i.AgentID,
+		&i.Title,
+		&i.NextTurnSeq,
+		&i.PendingDraftRecovery,
+		&i.ArchivedAt,
+		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Visibility,
+		&i.AutoMode,
+		&i.DocID,
+		&i.DocThreadID,
+		&i.IssueCreation,
+		&i.IssueCreationProjectID,
+		&i.TitleIsAutomatic,
 	)
 	return i, err
 }
@@ -143,23 +175,25 @@ func (q *Queries) GetMessagingChannelByWebhookToken(ctx context.Context, webhook
 }
 
 const insertIMInboundDedup = `-- name: InsertIMInboundDedup :execrows
-INSERT INTO im_inbound_dedup (channel_id, event_key, created_at)
-SELECT c.id, $1, $2
-FROM agent_messaging_channels c
-JOIN workspaces w ON w.id = c.workspace_id AND w.deleted_at IS NULL
-WHERE c.id = $3
-FOR SHARE OF w
-ON CONFLICT (channel_id, event_key) DO NOTHING
+INSERT INTO im_inbound_dedup (workspace_id, channel_id, event_key, created_at)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (workspace_id, channel_id, event_key) DO NOTHING
 `
 
 type InsertIMInboundDedupParams struct {
-	EventKey  string    `json:"event_key"`
-	CreatedAt time.Time `json:"created_at"`
-	ChannelID uuid.UUID `json:"channel_id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ChannelID   uuid.UUID `json:"channel_id"`
+	EventKey    string    `json:"event_key"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 func (q *Queries) InsertIMInboundDedup(ctx context.Context, arg InsertIMInboundDedupParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertIMInboundDedup, arg.EventKey, arg.CreatedAt, arg.ChannelID)
+	result, err := q.db.Exec(ctx, insertIMInboundDedup,
+		arg.WorkspaceID,
+		arg.ChannelID,
+		arg.EventKey,
+		arg.CreatedAt,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -320,19 +354,21 @@ func (q *Queries) ListConnectedWeixinChannels(ctx context.Context) ([]AgentMessa
 const updateIMBotMessagingChannelByID = `-- name: UpdateIMBotMessagingChannelByID :one
 UPDATE agent_messaging_channels
 SET app_id = $1,
-    base_url = $2,
-    bot_token_enc = $3,
-    signing_secret_enc = $4,
-    webhook_token = $5,
+    external_bot_id = $2,
+    base_url = $3,
+    bot_token_enc = $4,
+    signing_secret_enc = $5,
+    webhook_token = $6,
     status = 'connected',
     last_error = '',
-    updated_at = $6
-WHERE workspace_id = $7 AND id = $8
+    updated_at = $7
+WHERE workspace_id = $8 AND id = $9
 RETURNING id, workspace_id, agent_id, owner_user_id, provider, external_bot_id, external_user_id, base_url, bot_token_enc, updates_buf, active_chat_id, status, last_message_at, last_error, created_at, updated_at, app_id, signing_secret_enc, webhook_token
 `
 
 type UpdateIMBotMessagingChannelByIDParams struct {
 	AppID            string    `json:"app_id"`
+	ExternalBotID    string    `json:"external_bot_id"`
 	BaseUrl          string    `json:"base_url"`
 	BotTokenEnc      string    `json:"bot_token_enc"`
 	SigningSecretEnc string    `json:"signing_secret_enc"`
@@ -345,6 +381,7 @@ type UpdateIMBotMessagingChannelByIDParams struct {
 func (q *Queries) UpdateIMBotMessagingChannelByID(ctx context.Context, arg UpdateIMBotMessagingChannelByIDParams) (AgentMessagingChannel, error) {
 	row := q.db.QueryRow(ctx, updateIMBotMessagingChannelByID,
 		arg.AppID,
+		arg.ExternalBotID,
 		arg.BaseUrl,
 		arg.BotTokenEnc,
 		arg.SigningSecretEnc,
@@ -398,16 +435,17 @@ func (q *Queries) UpdateMessagingChannelActiveChat(ctx context.Context, arg Upda
 const updateMessagingChannelLastMessage = `-- name: UpdateMessagingChannelLastMessage :exec
 UPDATE agent_messaging_channels
 SET last_message_at = $1, updated_at = $1
-WHERE id = $2
+WHERE workspace_id = $2 AND id = $3
 `
 
 type UpdateMessagingChannelLastMessageParams struct {
 	LastMessageAt pgtype.Timestamptz `json:"last_message_at"`
+	WorkspaceID   uuid.UUID          `json:"workspace_id"`
 	ID            uuid.UUID          `json:"id"`
 }
 
 func (q *Queries) UpdateMessagingChannelLastMessage(ctx context.Context, arg UpdateMessagingChannelLastMessageParams) error {
-	_, err := q.db.Exec(ctx, updateMessagingChannelLastMessage, arg.LastMessageAt, arg.ID)
+	_, err := q.db.Exec(ctx, updateMessagingChannelLastMessage, arg.LastMessageAt, arg.WorkspaceID, arg.ID)
 	return err
 }
 
@@ -525,15 +563,16 @@ func (q *Queries) UpsertAgentMessagingChannel(ctx context.Context, arg UpsertAge
 const upsertIMBotMessagingChannel = `-- name: UpsertIMBotMessagingChannel :one
 INSERT INTO agent_messaging_channels (
     workspace_id, agent_id, owner_user_id, provider,
-    app_id, base_url, bot_token_enc, signing_secret_enc, webhook_token,
+    app_id, external_bot_id, base_url, bot_token_enc, signing_secret_enc, webhook_token,
     status, last_error, created_at, updated_at
 ) VALUES (
     $1, $2, $3, $4,
-    $5, $6, $7, $8, $9,
-    'connected', '', $10, $10
+    $5, $6, $7, $8, $9, $10,
+    'connected', '', $11, $11
 )
 ON CONFLICT (workspace_id, agent_id, owner_user_id, provider) DO UPDATE SET
     app_id = excluded.app_id,
+    external_bot_id = excluded.external_bot_id,
     base_url = excluded.base_url,
     bot_token_enc = excluded.bot_token_enc,
     signing_secret_enc = excluded.signing_secret_enc,
@@ -550,6 +589,7 @@ type UpsertIMBotMessagingChannelParams struct {
 	OwnerUserID      uuid.UUID `json:"owner_user_id"`
 	Provider         string    `json:"provider"`
 	AppID            string    `json:"app_id"`
+	ExternalBotID    string    `json:"external_bot_id"`
 	BaseUrl          string    `json:"base_url"`
 	BotTokenEnc      string    `json:"bot_token_enc"`
 	SigningSecretEnc string    `json:"signing_secret_enc"`
@@ -564,6 +604,7 @@ func (q *Queries) UpsertIMBotMessagingChannel(ctx context.Context, arg UpsertIMB
 		arg.OwnerUserID,
 		arg.Provider,
 		arg.AppID,
+		arg.ExternalBotID,
 		arg.BaseUrl,
 		arg.BotTokenEnc,
 		arg.SigningSecretEnc,
@@ -595,40 +636,30 @@ func (q *Queries) UpsertIMBotMessagingChannel(ctx context.Context, arg UpsertIMB
 	return i, err
 }
 
-const upsertIMThreadSession = `-- name: UpsertIMThreadSession :one
-INSERT INTO im_thread_sessions (workspace_id, channel_id, external_thread_key, chat_id, updated_at)
-SELECT w.id, $1, $2, $3, $4
-FROM workspaces w WHERE w.id = $5 AND w.deleted_at IS NULL
-FOR SHARE OF w
-ON CONFLICT (channel_id, external_thread_key) DO UPDATE
+const upsertIMThreadSession = `-- name: UpsertIMThreadSession :exec
+INSERT INTO im_thread_sessions (workspace_id, channel_id, external_thread_key, user_id, chat_id, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (workspace_id, channel_id, external_thread_key, user_id) DO UPDATE
 SET chat_id = excluded.chat_id, updated_at = excluded.updated_at
-RETURNING id, workspace_id, channel_id, external_thread_key, chat_id, updated_at
 `
 
 type UpsertIMThreadSessionParams struct {
+	WorkspaceID       uuid.UUID `json:"workspace_id"`
 	ChannelID         uuid.UUID `json:"channel_id"`
 	ExternalThreadKey string    `json:"external_thread_key"`
+	UserID            uuid.UUID `json:"user_id"`
 	ChatID            uuid.UUID `json:"chat_id"`
 	UpdatedAt         time.Time `json:"updated_at"`
-	WorkspaceID       uuid.UUID `json:"workspace_id"`
 }
 
-func (q *Queries) UpsertIMThreadSession(ctx context.Context, arg UpsertIMThreadSessionParams) (ImThreadSession, error) {
-	row := q.db.QueryRow(ctx, upsertIMThreadSession,
+func (q *Queries) UpsertIMThreadSession(ctx context.Context, arg UpsertIMThreadSessionParams) error {
+	_, err := q.db.Exec(ctx, upsertIMThreadSession,
+		arg.WorkspaceID,
 		arg.ChannelID,
 		arg.ExternalThreadKey,
+		arg.UserID,
 		arg.ChatID,
 		arg.UpdatedAt,
-		arg.WorkspaceID,
 	)
-	var i ImThreadSession
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.ChannelID,
-		&i.ExternalThreadKey,
-		&i.ChatID,
-		&i.UpdatedAt,
-	)
-	return i, err
+	return err
 }

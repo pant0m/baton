@@ -1,0 +1,110 @@
+package service
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	db "baton/server/pkg/db/generated"
+)
+
+func TestIMSenderAddressing(t *testing.T) {
+	for _, tc := range []struct {
+		provider, bot, payload, sender, text string
+		ignored                              bool
+	}{
+		{"feishu", "ou_bot", `{"event":{"sender":{"sender_type":"user","sender_id":{"open_id":"ou_member"}},"message":{"chat_type":"group","message_type":"text","content":"{\"text\":\"@_user_1 hello\"}","mentions":[{"key":"@_user_1","id":{"open_id":"ou_bot"}}]}}}`, "ou_member", "hello", false},
+		{"feishu", "ou_bot", `{"event":{"sender":{"sender_type":"user","sender_id":{"open_id":"ou_member"}},"message":{"chat_type":"group","message_type":"text","content":"{\"text\":\"@_user_1 hello\"}","mentions":[{"key":"@_user_1","id":{"open_id":"ou_peer"}}]}}}`, "", "", true},
+		{"wecom", "TeamBot", `{"chattype":"group","chatid":"group","msgtype":"text","from":{"userid":"member"},"text":{"content":"@TeamBot hello"}}`, "member", "hello", false},
+		{"wecom", "TeamBot", `{"chattype":"group","chatid":"group","from":{"userid":"member"},"text":{"content":"@TeamBot2 hello"}}`, "", "", true},
+		{"wecom", "TeamBot", `<xml><MsgType>text</MsgType><FromUserName>member</FromUserName><Content>hello</Content></xml>`, "member", "hello", false},
+		{"dingtalk", "", `{"conversationType":"2","senderId":"sender","isInAtList":true,"text":{"content":" hello"}}`, "sender", "hello", false},
+		{"dingtalk", "", `{"conversationType":"2","senderId":"sender","text":{"content":"hello"}}`, "", "", true},
+		{"telegram", "TeamBot", `{"message":{"from":{"id":42},"chat":{"id":-12,"type":"supergroup"},"text":"😀 @TeamBot hello","entities":[{"type":"mention","offset":3,"length":8}]}}`, "42", "😀  hello", false},
+		{"telegram", "TeamBot", `{"message":{"from":{"id":42},"chat":{"id":-12,"type":"group"},"text":"@TeamBot2 hello","entities":[{"type":"mention","offset":0,"length":9}]}}`, "", "", true},
+		{"slack", "", `{"type":"event_callback","authorizations":[{"is_bot":true,"user_id":"UBOT"}],"event":{"type":"app_mention","user":"U123","channel":"C11","text":"<@UBOT> hi <@U234>"}}`, "U123", "hi <@U234>", false},
+		{"slack", "", `{"type":"event_callback","event":{"type":"app_mention","user":"U123","channel":"C11","text":"<@UBOT> /issue Important"}}`, "U123", "/issue Important", false},
+		{"slack", "", `{"type":"event_callback","event":{"type":"message","user":"U123","channel":"C11","text":"hi <@U234>"}}`, "", "", true},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			s := &IMChannelService{}
+			ev, err := s.verifyAndParseInbound(tc.provider, "", tc.bot, IMInboundRequest{Method: http.MethodPost, RawBody: []byte(tc.payload)})
+			if err != nil || ev.Ignored != tc.ignored || !tc.ignored && (ev.SenderID != tc.sender || ev.Text != tc.text) {
+				t.Fatalf("event=%+v err=%v", ev, err)
+			}
+		})
+	}
+}
+
+func TestMessageIssueCommand(t *testing.T) {
+	for _, tc := range []struct {
+		input, title, description string
+		command                   bool
+	}{
+		{"/任务 标题", "标题", "", true},
+		{"/issue title\r\nline 1\r\n\r\nline 2", "title", "line 1\n\nline 2", true},
+		{"/任务\nonly description", "", "only description", true},
+		{"/issue  ", "", "", true},
+		{"/issues list", "", "", false},
+		{"hi /任务 title", "", "", false},
+	} {
+		title, description, ok := parseMessageIssueCommand(tc.input)
+		if title != tc.title || description != tc.description || ok != tc.command {
+			t.Errorf("%q = (%q, %q, %v)", tc.input, title, description, ok)
+		}
+	}
+}
+
+func TestIMReplyDestination(t *testing.T) {
+	s := &IMChannelService{}
+	slack, err := s.verifyAndParseInbound("slack", "", "", IMInboundRequest{Method: "POST", RawBody: []byte(`{"event":{"type":"message","user":"U1","channel":"D1","ts":"1.0","text":"first"}}`)})
+	if err != nil || slack.ExternalThreadKey != "D1" {
+		t.Fatalf("Slack DM destination: %+v %v", slack, err)
+	}
+	tg, err := s.verifyAndParseInbound("telegram", "", "helper_bot", IMInboundRequest{Method: "POST", RawBody: []byte(`{"update_id":4,"message":{"from":{"id":42},"chat":{"id":-12,"type":"supergroup"},"message_thread_id":9,"text":"/issue@helper_bot Title","entities":[{"type":"bot_command","offset":0,"length":17}]}}`)})
+	if err != nil || tg.Text != "/issue Title" {
+		t.Fatalf("Telegram topic command: %+v %v", tg, err)
+	}
+	_, _, raw, err := s.buildOutboundRequest("telegram", "https://chat.example.test/send", "", tg.ExternalThreadKey, "", "receipt")
+	var topic struct {
+		ID   int    `json:"message_thread_id"`
+		Chat string `json:"chat_id"`
+	}
+	if err != nil || json.Unmarshal(raw, &topic) != nil || topic.ID != 9 || topic.Chat != "-12" {
+		t.Fatalf("Telegram topic receipt: %s %v", raw, err)
+	}
+	feishu, err := s.verifyAndParseInbound("feishu", "", "bot", IMInboundRequest{Method: "POST", RawBody: []byte(`{"event":{"sender":{"sender_type":"user","sender_id":{"open_id":"member"}},"message":{"chat_type":"group","chat_id":"oc_chat","message_id":"om_msg","thread_id":"omt_thread","root_id":"om_root","message_type":"text","content":"@_user_1 /issue Title @_user_10","mentions":[{"key":"@_user_1","id":{"open_id":"bot"}},{"key":"@_user_10","id":{"open_id":"peer"}}]}}}`)})
+	if err != nil || feishu.Text != "/issue Title @_user_10" {
+		t.Fatalf("Feishu topic command: %+v %v", feishu, err)
+	}
+	address, _, body, err := s.buildOutboundRequest("feishu", "", "fixture-token", feishu.ExternalThreadKey, "", "receipt")
+	if err != nil || !strings.HasSuffix(address, "/messages/om_root/reply") || !strings.Contains(string(body), `"reply_in_thread":true`) {
+		t.Fatalf("Feishu thread receipt: %s %s %v", address, body, err)
+	}
+	for _, provider := range []string{"wecom", "dingtalk"} {
+		_, _, _, err := s.buildOutboundRequest(provider, "", "fixture-token", "thread", "https://unknown.example.test/reply", "receipt")
+		if err == nil {
+			t.Errorf("%s accepted an unconfigured session destination", provider)
+		}
+	}
+	if _, _, _, err := s.buildOutboundRequest("wecom", "", "", "thread", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=fixture", "receipt"); err == nil {
+		t.Fatal("fixed group webhook accepted as a session reply")
+	}
+	target, headers, _, err := s.buildOutboundRequest("dingtalk", "", "fixture-token", "thread", "https://oapi.dingtalk.com/robot/sendBySession?session=fixture", "receipt")
+	if err != nil || target == "" || headers["Authorization"] != "" {
+		t.Fatalf("DingTalk session delivery target or authorization: %v", err)
+	}
+}
+
+func TestIMReplyChecksPlatformAcknowledgment(t *testing.T) {
+	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":false,"error":"channel_not_found"}`))
+	}))
+	defer platform.Close()
+	s := &IMChannelService{HTTPClient: platform.Client()}
+	if err := s.deliverOutboundReply(t.Context(), db.AgentMessagingChannel{Provider: "slack", BaseUrl: platform.URL + "/send"}, "D1", "", "receipt"); err == nil {
+		t.Fatal("rejected platform delivery was accepted")
+	}
+}

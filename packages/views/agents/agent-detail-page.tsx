@@ -33,7 +33,8 @@ import { AgentRuntimePopover, AgentRuntimeValue } from "./agent-runtime-popover"
 import { AgentSettingsDialog } from "./agent-settings-dialog";
 import { AgentSkillsPanel } from "./agent-skills-panel";
 import { AssignIssueDialog } from "./assign-issue-dialog";
-import { AgentIMChannelsSection, imProviderLabel, isIMBotProvider } from "./im-channel-dialog";
+import { imProviderLabel } from "../shared/im-provider-label";
+import { AgentIMChannelsSection, isIMBotProvider } from "./im-channel-dialog";
 import { findById, findMember } from "../shared/actor-directory";
 import { ChatAgentPinButton } from "../shared/chat-agent-pin-button";
 import { TeamShell } from "../shared/team-shell";

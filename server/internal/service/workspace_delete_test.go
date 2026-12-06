@@ -149,7 +149,10 @@ func TestPurgeDeletedWorkspace(t *testing.T) {
 	exec("INSERT INTO autopilots (workspace_id, created_by, name, trigger_kind, enabled, next_run_at) VALUES ($1,$2,'Auto','schedule',true,now())", ws, owner)
 	exec("INSERT INTO workspace_invites (workspace_id, invited_by, role, token_hash, token_prefix, expires_at) VALUES ($1,$2,'member','hash','inv',now())", ws, owner)
 	exec("INSERT INTO agent_messaging_channels (workspace_id, owner_user_id, agent_id, id, provider) VALUES ($1,$2,$3,$4,'weixin')", ws, owner, agent, channel)
-	exec("INSERT INTO im_inbound_dedup (channel_id, event_key, created_at) VALUES ($1,'event',now())", channel)
+	exec("INSERT INTO im_binding_codes (workspace_id, channel_id, sender_id, token_hash, expires_at) VALUES ($1,$2,'sender','hash',now())", ws, channel)
+	exec("INSERT INTO im_sender_bindings (workspace_id, channel_id, sender_id, user_id, created_at) VALUES ($1,$2,'sender',$3,now())", ws, channel, owner)
+	exec("INSERT INTO message_issue_drafts (workspace_id, user_id, channel_id, provider, external_thread_key, title, description, created_at, expires_at) VALUES ($1,$2,$3,'weixin','thread','Title','',now(),now())", ws, owner, channel)
+	exec("INSERT INTO im_inbound_dedup (workspace_id, channel_id, event_key, created_at) VALUES ($1,$2,'event',now())", ws, channel)
 
 	pullRequest := db.UpsertIssuePullRequestParams{
 		WorkspaceID: ws, IssueID: issue, Provider: "github", RepoFullName: "acme/repo",
@@ -220,7 +223,7 @@ func TestPurgeDeletedWorkspace(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM workspaces WHERE id=$1)", ws).Scan(&exists); err != nil || exists {
 		t.Fatalf("workspace tombstone not purged: %v, %v", exists, err)
 	}
-	if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM im_inbound_dedup WHERE channel_id=$1)", channel).Scan(&exists); err != nil || exists {
+	if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM im_inbound_dedup WHERE workspace_id=$1 AND channel_id=$2)", ws, channel).Scan(&exists); err != nil || exists {
 		t.Fatalf("workspace messaging dedup not purged: %v, %v", exists, err)
 	}
 	var keys []string
