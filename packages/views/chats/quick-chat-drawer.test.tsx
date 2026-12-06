@@ -245,7 +245,7 @@ test("Shift+⌘J and Shift+Ctrl+J start a new chat in the drawer, and close it w
   expect(within(reopened).queryByText("First transcript")).toBeNull();
 });
 
-test("on the chat pages Shift+⌘J opens the new-chat picker in the list, and the shortcut sheet lists it", async () => {
+test("on the chat pages Shift+⌘J opens the new-chat picker in the list without leaving the open chat, and the shortcut sheet lists it", async () => {
   const { navigation } = setup(
     <AuthGuard><WorkspaceGuard slug={workspace.slug}><AppShell>
       <ChatsWorkbench><p>content</p></ChatsWorkbench>
@@ -263,7 +263,7 @@ test("on the chat pages Shift+⌘J opens the new-chat picker in the list, and th
   await screen.findByText("content");
   fireEvent.keyDown(window, { key: "J", metaKey: true, shiftKey: true });
   expect(await screen.findByRole("dialog", { name: t("chatQuickPickerLabel") })).toBeTruthy();
-  expect(navigation.push).toHaveBeenCalledWith(paths.chats(workspace.slug));
+  expect(navigation.push).not.toHaveBeenCalled();
   expect(drawer()).toBeNull();
 
   fireEvent.keyDown(screen.getByRole("dialog", { name: t("chatQuickPickerLabel") }), { key: "Escape" });
