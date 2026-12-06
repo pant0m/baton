@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  dashboardSummaryQueryOptions, issueTypesQueryOptions, issuesQueryOptions, labelsQueryOptions,
+  ApiError, dashboardSummaryQueryOptions, issueTypesQueryOptions, issuesQueryOptions, labelsQueryOptions,
   mapSavedIssueFilters, membersQueryOptions, statusesQueryOptions,
   PluginBarValuesSchema, PluginNumberSchema, PluginRowsSchema, PluginTrendValuesSchema,
   publishedPluginPagesQueryOptions, validPluginLink, workKeys, type IssueAggregate, type PluginBlock, type PluginPage,
@@ -167,6 +167,8 @@ function StoredBlock({ block, pluginId, projectId, dataKey }: BlockProps & { dat
     queryFn: ({ signal }) => api.getPluginData(pluginId, dataKey, projectId, { workspaceId: ws.id, signal }),
     retry: false, refetchInterval: 30_000,
   });
+  // A key the plugin has not written yet is empty, not broken.
+  if (query.error instanceof ApiError && query.error.status === 404) return <NoData />;
   if (query.isError) return <BlockError />;
   if (!query.data) return <LoadFeedback queries={[]} pending />;
   const value = query.data.value;
