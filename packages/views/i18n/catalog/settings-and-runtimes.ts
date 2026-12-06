@@ -1088,6 +1088,7 @@ export const settingsMessages = {
   imMentionFeishu: "填写机器人的 open_id，以识别群里的 @ 提及。留空时会忽略所有群聊消息，私聊不受影响。",
   imMentionWecom: "填写群内 @ 时显示的机器人名称。留空时会忽略所有群聊消息，私聊不受影响。",
   imMentionTelegram: "填写机器人的 Telegram 用户名。留空时会忽略所有群聊消息，私聊不受影响。",
+  imMentionSlack: "可选。填写机器人的成员 ID（如 U0123ABCD），群消息里任意位置的 @ 都能识别。留空时从事件或机器人令牌识别；都识别不到时只去掉开头的 @。",
   imBotMentionMissing: "未填写群聊中的机器人标识，群聊消息会被忽略，填写后才会处理。私聊不受影响。",
   imChannelStatusNotConfigured: "未接入",
   imChannelsSectionTitle: "双向 IM 机器人渠道",

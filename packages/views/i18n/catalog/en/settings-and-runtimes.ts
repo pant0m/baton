@@ -1077,6 +1077,7 @@ export const settingsMessagesEn = {
   imMentionFeishu: "Enter the bot’s open_id to match mentions in group chats. While empty, all group messages are ignored; direct messages still work.",
   imMentionWecom: "Enter the bot name shown when someone mentions it in a group. While empty, all group messages are ignored; direct messages still work.",
   imMentionTelegram: "Enter the bot’s Telegram username. While empty, all group messages are ignored; direct messages still work.",
+  imMentionSlack: "Optional. Enter the bot’s member ID (such as U0123ABCD) to recognize its mention anywhere in a group message. While empty, Baton reads it from the event or the bot token; if neither works, only a leading mention is removed.",
   imBotMentionMissing: "Group messages are ignored until the bot identifier for group chats is filled in. Direct messages still work.",
   imChannelStatusNotConfigured: "Not set up",
   imChannelsSectionTitle: "Two-way messaging bots",

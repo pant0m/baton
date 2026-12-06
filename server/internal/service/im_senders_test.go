@@ -102,6 +102,15 @@ func TestMessageDraftMentionsAreReadable(t *testing.T) {
 	}
 }
 
+func TestSlackConfiguredBotMentionAnywhere(t *testing.T) {
+	s := &IMChannelService{}
+	raw := []byte(`{"type":"event_callback","event":{"type":"app_mention","user":"U1","channel":"C1","ts":"1.0","text":"<@U234> 请和 <@UBOT> 一起看"}}`)
+	ev, err := s.parseChannelInbound(t.Context(), db.AgentMessagingChannel{Provider: "slack", ExternalBotID: "UBOT"}, "", IMInboundRequest{Method: http.MethodPost, RawBody: raw})
+	if err != nil || ev.Text != "<@U234> 请和  一起看" {
+		t.Fatalf("configured Slack bot mention: %q %v", ev.Text, err)
+	}
+}
+
 func TestSlackBotMentionWithoutAuthorizations(t *testing.T) {
 	var lookups atomic.Int32
 	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
