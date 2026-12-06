@@ -53,12 +53,22 @@ test("upload an image in a comment, open its thumbnail at full size, download a 
   await expect(thumbnail).toBeVisible();
   await expect.poll(() => thumbnail.locator("img").evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(1);
   // The image takes its own line under the text, and the file list does not repeat it.
-  const lead = page.getByText("Screenshot below:", { exact: true });
-  const [leadBox, thumbnailBox] = [await lead.boundingBox(), await thumbnail.boundingBox()];
-  expect(thumbnailBox!.y).toBeGreaterThanOrEqual(leadBox!.y + leadBox!.height);
-  const comment = page.getByRole("article").filter({ has: lead });
-  await expect(comment.getByRole("link", { name: png.name, exact: true })).toHaveCount(0);
-  await expect(comment.getByRole("link", { name: text.name, exact: true })).toBeVisible();
+  const comment = page.getByRole("article").filter({ hasText: "Screenshot below:" });
+  const textBottom = await comment.evaluate(article => {
+    const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      if (walker.currentNode.textContent?.includes("Screenshot below:")) {
+        const range = document.createRange();
+        range.selectNodeContents(walker.currentNode);
+        return range.getBoundingClientRect().bottom;
+      }
+    }
+    throw new Error("The comment text is missing");
+  });
+  expect((await thumbnail.boundingBox())!.y).toBeGreaterThanOrEqual(textBottom);
+  const commentFiles = comment.getByRole("list", { name: t("issueAttachments"), exact: true });
+  await expect(commentFiles.getByRole("link", { name: text.name, exact: true })).toBeVisible();
+  await expect(commentFiles.getByRole("link", { name: png.name, exact: true })).toHaveCount(0);
   await thumbnail.click();
   const viewer = page.getByRole("dialog", { name: png.name });
   await visibleImage(viewer);
