@@ -152,6 +152,7 @@ test("plugin schemas map snake_case fields, JSON objects/strings, and defaults",
     mcpCount: 1,
     mcpServers: [{ name: "docs", transport: "http", commandOrUrl: "https://docs.example/mcp" }],
     requiresMcpTrust: true,
+    pageWarnings: [],
     files: [{ relPath: "skills/review/SKILL.md", sizeBytes: 128 }],
   });
 
@@ -164,6 +165,7 @@ test("plugin schemas map snake_case fields, JSON objects/strings, and defaults",
     skillCount: 2,
     hookCount: 1,
     mcpCount: 1,
+    localized: {},
   });
 
   expect(AgentPluginSchema.parse(wireAgentPlugin)).toEqual({
