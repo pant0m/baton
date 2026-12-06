@@ -274,6 +274,7 @@ sequenceDiagram
 ```
 
 - **拉模式认领与故障自愈**：`/api/daemon/ws` 仅承担低延迟唤醒、取消指令、目录浏览与供应商状态 RPC；认领始终由执行端按剩余槽位主动拉取并配合定时轮询兜底。运行心跳超时由 `RunSweeper` 回收，临时性执行故障自动重试一次。上游限制请求频率或并发数时，自动重试和切换备用路由均至少延迟 30 秒。重试仍失败时将尚在「进行中」的任务安全退回「待处理」。子任务最终失败时，根任务的小队队长收到包含子任务编号与失败原因的运行，根任务的人类创建者收到该子任务的失败通知。
+- 执行端上报运行事件前，把已知密钥值（智能体环境变量、凭据等至少 4 字节的值）和 Baton 令牌替换为 `[REDACTED]`。同一事件里至少 20 个字符的 base64 片段（标准或 URL 安全字母表，可跨行折断、开头或结尾被截断）会按四种对齐方式解码，解码结果含有已知密钥或 Baton 令牌时整段替换为 `[REDACTED]`。每个事件最多解码 1 MiB，超过剩余额度的片段跳过且不占用额度；其他场景（命令行输出、执行端日志）的字符串只按原文替换。
 - Codex 热会话收到失败的 `turn/completed` 后关闭 app-server，等标准错误输出读取完毕，再将脱敏后的末尾诊断附到本轮错误消息中。供应商报告 `usageLimitExceeded` 时，执行端上报的错误码为 `quota_exceeded`，失败类型为 `permanent`。
 - **执行端协议能力协商与按需拉取技能包**：执行端每次调用 `POST /api/daemon/runs/claim` 时携带能力清单（`skill-bundles-v1`、`platform-skill-v1`），缺少清单按旧执行端处理：
   - 声明 `skill-bundles-v1` 时，认领响应仅下发技能引用（`skill_refs` 与 `chat.requested_skill_ref`，含 ID、名称、来源、SHA-256 `content_hash`、字节大小与附带文件数）而省略正文；执行端按 `content_hash` 优先命中本机内容寻址缓存（`<DataDir>/skill-cache/` + `<DataDir>/run-skills/`），仅对未命中项调用 `POST /api/daemon/runs/{id}/skills/resolve`（PAT 鉴权，严格校验工作区、运行时归属、代次、运行处于 `claimed`/`running`、技能归属本次运行且内容哈希一致，绝不返回其他工作区技能），拉取后再次校验哈希再落盘。未声明 `skill-bundles-v1` 的旧执行端继续接收完整内联 `skills` 与 `chat.requested_skill`。

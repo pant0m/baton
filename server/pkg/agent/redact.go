@@ -25,7 +25,10 @@ func IsBatonToken(value string) bool {
 
 type Redactor struct {
 	literals *strings.Replacer
+	secrets  []string
 	tail     int
+	// Set only on a redactor for one run event; see forEvent.
+	encodedBudget *int
 }
 
 // NewRedactor matches literal secret values of at least four bytes and Baton
@@ -51,7 +54,7 @@ func NewRedactor(secrets ...string) *Redactor {
 			add(string([]rune(secret)))
 		}
 	}
-	r := &Redactor{tail: tail}
+	r := &Redactor{tail: tail, secrets: literals}
 	if len(literals) == 0 {
 		return r
 	}
@@ -67,6 +70,7 @@ func NewRedactor(secrets ...string) *Redactor {
 }
 
 func (r *Redactor) RedactString(s string) string {
+	s = r.maskEncoded(s)
 	stream := StreamRedactor{redactor: r}
 	return stream.redact(s, len(s))
 }

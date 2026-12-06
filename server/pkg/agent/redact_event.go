@@ -11,8 +11,10 @@ import (
 // Canonical protocol payloads keep their field names and type and phase
 // values, so a secret that happens to spell "text" or "delta" cannot break
 // the event contract; their free text and tool values are redacted. Any other
-// payload has every key and string value redacted.
+// payload has every key and string value redacted. A base64 run whose
+// decoded text holds a secret is masked as a whole.
 func (r *Redactor) RedactEvent(payload any) (json.RawMessage, error) {
+	r = r.forEvent()
 	text := func(s string) string { return r.RedactString(strings.ReplaceAll(s, "\x00", "")) }
 	texts := func(values []string) []string {
 		out := make([]string, len(values))
@@ -74,6 +76,7 @@ func (r *Redactor) RedactEvent(payload any) (json.RawMessage, error) {
 // its structure, and anything else (protocol.EventKindOther) has every key and
 // string value redacted.
 func (r *Redactor) RedactRunEvent(kind string, raw json.RawMessage) (json.RawMessage, error) {
+	r = r.forEvent()
 	event := protocol.NormalizeRunEvent(kind, raw)
 	switch {
 	case event.Text != nil:
