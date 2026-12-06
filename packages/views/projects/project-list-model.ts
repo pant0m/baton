@@ -139,18 +139,20 @@ const PRIORITY_GROUP_ORDER: readonly Exclude<Project["priority"], "unknown">[] =
   "urgent", "high", "medium", "low", "none",
 ];
 
+export function orderedProjectFolders(folders: readonly ProjectFolder[]) {
+  return [...folders].sort((a, b) => a.position - b.position || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+}
+
 export function groupProjects(
   projects: readonly ProjectListItem[],
   groupBy: Exclude<ProjectGroupBy, "none">,
   members: readonly Member[],
   membersTruncated = false,
   folders: readonly ProjectFolder[] = [],
-  options?: { includeEmptyFolders?: boolean },
+  options?: { includeEmptyFolders?: boolean; createdFolderIds?: readonly string[] },
 ): ProjectGroup[] {
   if (groupBy === "folder") {
-    const orderedFolders = [...folders].sort((a, b) => (
-      a.position !== b.position ? a.position - b.position : a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
-    ));
+    const orderedFolders = orderedProjectFolders(folders);
     const folderIds = new Set(orderedFolders.map(folder => folder.id));
     const byFolder = new Map<string, ProjectListItem[]>();
     const unfiled: ProjectListItem[] = [];
@@ -167,7 +169,7 @@ export function groupProjects(
     const groups: ProjectGroup[] = [];
     for (const folder of orderedFolders) {
       const items = byFolder.get(folder.id) ?? [];
-      if (items.length > 0 || includeEmpty) {
+      if (items.length > 0 || includeEmpty || options?.createdFolderIds?.includes(folder.id)) {
         groups.push({ id: `folder:${folder.id}`, label: folder.name, projects: items, folder });
       }
     }

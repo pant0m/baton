@@ -44,3 +44,12 @@ ORDER BY id FOR UPDATE;
 UPDATE projects
 SET folder_id = NULL, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND folder_id = @folder_id::uuid;
+
+-- name: LockProjectFolderIDs :many
+SELECT id FROM project_folders WHERE workspace_id = @workspace_id ORDER BY id FOR UPDATE;
+
+-- name: ReorderProjectFolders :many
+UPDATE project_folders f SET position = ordered.ordinality - 1, updated_at = @updated_at
+FROM unnest(@folder_ids::uuid[]) WITH ORDINALITY AS ordered(id, ordinality)
+WHERE f.workspace_id = @workspace_id AND f.id = ordered.id AND f.position <> ordered.ordinality - 1
+RETURNING f.id;

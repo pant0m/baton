@@ -217,6 +217,14 @@ export function useUpdateProjectFolderMutation(api: ApiClient, wsId: string) {
   });
 }
 
+export function useReorderProjectFoldersMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: readonly string[]) => api.reorderProjectFolders(ids, { workspaceId: wsId }),
+    onSettled: () => client.invalidateQueries({ queryKey: workKeys.projectFolders(wsId) }),
+  });
+}
+
 export function useDeleteProjectFolderMutation(api: ApiClient, wsId: string) {
   const client = useQueryClient();
   return useMutation({

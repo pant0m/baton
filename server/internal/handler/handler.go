@@ -463,6 +463,7 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/projects", h.listProjects)
 	actor.Get("/api/project-folders", h.listProjectFolders)
 	actor.With(requireUserOrChiefOfStaff).Post("/api/project-folders", h.createProjectFolder)
+	actor.With(requireUserOrChiefOfStaff).Post("/api/project-folders/reorder", h.reorderProjectFolders)
 	actor.With(requireUserOrChiefOfStaff).Patch("/api/project-folders/{id}", h.updateProjectFolder)
 	actor.With(requireUserOrChiefOfStaff).Delete("/api/project-folders/{id}", h.deleteProjectFolder)
 	actor.With(requireUserOrChiefOfStaff).Post("/api/projects", h.createProject)

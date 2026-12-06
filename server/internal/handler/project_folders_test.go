@@ -52,6 +52,19 @@ func TestProjectFoldersCRUDPermissionsAndProjectAssignment(t *testing.T) {
 		t.Fatalf("folder2 position = %d, want 1", folder2.Position)
 	}
 
+	orderPath := "/api/project-folders/reorder"
+	order := fmt.Sprintf(`{"folder_ids":[%q,%q]}`, folder2.ID, folder1.ID)
+	resp, body = workspaceResourceRequest(t, member.client, f.server, f.ws, member.csrf, http.MethodPost, orderPath, order)
+	assertStatusError(t, resp, body, http.StatusForbidden, "forbidden", "")
+	resp, body = workspaceResourceRequest(t, admin.client, f.server, f.ws, admin.csrf, http.MethodPost, orderPath, order)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("reorder = %d %s", resp.StatusCode, body)
+	}
+	for _, invalid := range []string{fmt.Sprintf(`{"folder_ids":[%q,%q]}`, folder1.ID, folder1.ID), fmt.Sprintf(`{"folder_ids":[%q]}`, folder1.ID)} {
+		resp, body = workspaceResourceRequest(t, admin.client, f.server, f.ws, admin.csrf, http.MethodPost, orderPath, invalid)
+		assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "folder_ids")
+	}
+
 	// Regular member can list folders.
 	resp, body = workspaceResourceRequest(t, member.client, f.server, f.ws, "", http.MethodGet, "/api/project-folders", "")
 	if resp.StatusCode != http.StatusOK {
@@ -62,6 +75,10 @@ func TestProjectFoldersCRUDPermissionsAndProjectAssignment(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(body), &listEnv); err != nil || len(listEnv.Folders) != 2 {
 		t.Fatalf("folders list = %+v, err=%v", listEnv, err)
+	}
+
+	if listEnv.Folders[0].ID != folder2.ID || listEnv.Folders[0].Position != 0 || listEnv.Folders[1].ID != folder1.ID || listEnv.Folders[1].Position != 1 {
+		t.Fatalf("reordered positions = %+v", listEnv.Folders)
 	}
 
 	// Regular non-creator member cannot rename or delete folders -> 403.
