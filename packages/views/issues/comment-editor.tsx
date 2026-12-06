@@ -9,7 +9,7 @@ import { useAgentWorkload } from "../shared/agent-workload";
 import { t } from "../i18n";
 import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
-import { DraftUploads, initialDraftFiles } from "./draft-uploads";
+import { DraftUploads, formatAttachmentInsertion, initialDraftFiles } from "./draft-uploads";
 import { Markdown } from "../shared/markdown";
 import { MentionHighlight } from "../shared/mention-highlight";
 import { editMentionText, remapMentionOffset, serializeMentionText, useMentionText } from "../shared/mention-text";
@@ -212,6 +212,11 @@ export function CommentEditor({
     restore.current = true;
     setMention(undefined);
     change(next, caret, option ? { ...at, option } : undefined);
+  }
+
+  function insertAttachment(link: string) {
+    const { start, end } = selection.current;
+    insert(formatAttachmentInsertion(text.current.slice(0, start), text.current.slice(end), link));
   }
 
   function selectMention(option: UnifiedMentionOption) {
@@ -424,7 +429,7 @@ export function CommentEditor({
     {compact ? (allowUploads ? <DraftUploads issueId={issueId} files={files} initialFiles={initialFiles} addFilesRef={addFilesRef} compact onChange={nextFiles => {
       setFiles(nextFiles);
       onDraftChange?.();
-    }} insert={insert} disabled={pending}
+    }} insert={insertAttachment} disabled={pending}
       onRemoveStoredAttachment={onRemoveStoredAttachment}
       removeLink={removeLink}
       actions={compactToolbarActions} /> : <div className="flex flex-wrap items-center gap-2">
@@ -433,7 +438,7 @@ export function CommentEditor({
       {allowUploads && <DraftUploads issueId={issueId} files={files} initialFiles={initialFiles} addFilesRef={addFilesRef} onChange={nextFiles => {
         setFiles(nextFiles);
         onDraftChange?.();
-      }} insert={insert} disabled={pending}
+      }} insert={insertAttachment} disabled={pending}
         onRemoveStoredAttachment={onRemoveStoredAttachment}
         removeLink={removeLink} />}
       <div className="flex flex-wrap items-center gap-2">
