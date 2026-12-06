@@ -247,6 +247,7 @@ test("renders inbox event kinds, unread pill, mark read/unread, mark all read, s
     wireItem({ id: "i7", kind: "pr_merged", issue_identifier: "BAT-7", issue_title: "PR merge", read_at: now }),
     wireItem({ id: "i8", kind: "autopilot_triggered", issue_identifier: "BAT-8", issue_title: "Auto run", read_at: now }),
     wireItem({ id: "i9", kind: "issue_blocked", issue_identifier: "BAT-9", issue_title: "Stopped task", body: "I need the **production** API key.", read_at: now }),
+    wireItem({ id: "i10", kind: "squad_report", issue_identifier: "BAT-10", issue_title: "Squad task", body: "Approved and merged.", read_at: now }),
   ];
 
   const { requests, navigation } = mountInbox({ inbox: items, unreadCount: 2 });
@@ -265,6 +266,7 @@ test("renders inbox event kinds, unread pill, mark read/unread, mark all read, s
     t("inboxKindPrMerged"),
     t("inboxKindAutopilotTriggered"),
     t("inboxKindIssueBlocked"),
+    t("inboxKindSquadReport"),
   ]) {
     expect(screen.getByText(label)).toBeTruthy();
   }

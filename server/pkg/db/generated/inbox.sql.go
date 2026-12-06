@@ -369,6 +369,38 @@ func (q *Queries) GetInboxItemEnriched(ctx context.Context, arg GetInboxItemEnri
 	return i, err
 }
 
+const getSquadReportComment = `-- name: GetSquadReportComment :one
+SELECT c.id, c.body FROM comments c
+WHERE c.workspace_id = $1 AND c.issue_id = $2 AND c.source_run_id = $3::uuid
+    AND c.author_type = 'agent' AND c.author_id = $4 AND c.deleted_at IS NULL AND c.is_note = false
+ORDER BY c.created_at DESC, c.id DESC
+LIMIT 1
+`
+
+type GetSquadReportCommentParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	RunID       uuid.UUID `json:"run_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+}
+
+type GetSquadReportCommentRow struct {
+	ID   uuid.UUID `json:"id"`
+	Body string    `json:"body"`
+}
+
+func (q *Queries) GetSquadReportComment(ctx context.Context, arg GetSquadReportCommentParams) (GetSquadReportCommentRow, error) {
+	row := q.db.QueryRow(ctx, getSquadReportComment,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.RunID,
+		arg.AgentID,
+	)
+	var i GetSquadReportCommentRow
+	err := row.Scan(&i.ID, &i.Body)
+	return i, err
+}
+
 const hasMatchingReviewRequest = `-- name: HasMatchingReviewRequest :one
 SELECT EXISTS (
     SELECT 1 FROM inbox_items i JOIN issue_reviews r
@@ -779,6 +811,45 @@ func (q *Queries) ListSnoozedInboxItems(ctx context.Context, arg ListSnoozedInbo
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSquadReportRecipients = `-- name: ListSquadReportRecipients :many
+SELECT s.user_id FROM issue_subscribers s
+JOIN members m ON m.workspace_id = s.workspace_id AND m.user_id = s.user_id
+WHERE s.workspace_id = $1 AND s.issue_id = $2
+    AND NOT EXISTS (
+        SELECT 1 FROM inbox_items i
+        WHERE i.workspace_id = s.workspace_id AND i.user_id = s.user_id AND i.issue_id = s.issue_id
+            AND i.details->>'comment_id' = $3::uuid::text
+    )
+ORDER BY s.user_id
+`
+
+type ListSquadReportRecipientsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	CommentID   uuid.UUID `json:"comment_id"`
+}
+
+// Subscribers the comment already reached as a mention or reply are left out.
+func (q *Queries) ListSquadReportRecipients(ctx context.Context, arg ListSquadReportRecipientsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listSquadReportRecipients, arg.WorkspaceID, arg.IssueID, arg.CommentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

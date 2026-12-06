@@ -356,6 +356,7 @@ export const commonMessages = {
   inboxKindReviewRequested: "待你审核",
   inboxKindIssueBlocked: "需要你处理",
   inboxKindRunCompleted: "运行完成",
+  inboxKindSquadReport: "小队结果",
   inboxKindRunFailed: "运行失败",
   inboxKindRunFailover: "自动降级接力",
   inboxKindPrLinked: "PR 关联",

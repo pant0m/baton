@@ -316,3 +316,22 @@ SELECT EXISTS (
         AND r.reviewer_id = i.user_id AND i.kind = 'review_requested'
         AND (r.source_comment_id = sqlc.narg(comment_id)::uuid OR r.source_run_id = sqlc.narg(source_run_id)::uuid)
 );
+
+-- name: GetSquadReportComment :one
+SELECT c.id, c.body FROM comments c
+WHERE c.workspace_id = @workspace_id AND c.issue_id = @issue_id AND c.source_run_id = sqlc.arg(run_id)::uuid
+    AND c.author_type = 'agent' AND c.author_id = @agent_id AND c.deleted_at IS NULL AND c.is_note = false
+ORDER BY c.created_at DESC, c.id DESC
+LIMIT 1;
+
+-- name: ListSquadReportRecipients :many
+-- Subscribers the comment already reached as a mention or reply are left out.
+SELECT s.user_id FROM issue_subscribers s
+JOIN members m ON m.workspace_id = s.workspace_id AND m.user_id = s.user_id
+WHERE s.workspace_id = @workspace_id AND s.issue_id = @issue_id
+    AND NOT EXISTS (
+        SELECT 1 FROM inbox_items i
+        WHERE i.workspace_id = s.workspace_id AND i.user_id = s.user_id AND i.issue_id = s.issue_id
+            AND i.details->>'comment_id' = sqlc.arg(comment_id)::uuid::text
+    )
+ORDER BY s.user_id;

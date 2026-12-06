@@ -357,6 +357,7 @@ export const commonMessagesEn = {
   inboxKindReviewRequested: "Review requested",
   inboxKindIssueBlocked: "Needs your attention",
   inboxKindRunCompleted: "Run completed",
+  inboxKindSquadReport: "Squad result",
   inboxKindRunFailed: "Run failed",
   inboxKindRunFailover: "Automatic failover",
   inboxKindPrLinked: "PR linked",

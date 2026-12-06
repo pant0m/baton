@@ -888,6 +888,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		if s.Inbox != nil && finished.Status == "failed" && failoverRun.ID == uuid.Nil && retry.ID == uuid.Nil {
 			s.notifyRunFailedInbox(ctx, wsID, id, actor, finished, rootCreator)
 		}
+		s.notifySquadReportInbox(ctx, wsID, finished)
 	}
 	return out, nil
 }
