@@ -20,7 +20,7 @@ import {
 } from "../shared/voice-vocabulary-store";
 import { ChatConversationPane, useChatConversation } from "./chat-conversation";
 import { ChatDraftProvider } from "./chat-draft-store";
-import { ChatFollowUpChips } from "./chat-followup-chips";
+import { ChatFollowUpChips, followUpCardShift } from "./chat-followup-chips";
 
 type StubWorkspace = {
   id: string;
@@ -603,6 +603,48 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
     expect(within(card).getByRole("button", { name: t("chatSend") })).toBeTruthy();
     fireEvent.click(chip, { shiftKey: true });
     await waitFor(() => expect(onSendPrompt).toHaveBeenCalledWith("Run the release checks."));
+  });
+
+  it("shifts a follow-up card back inside the viewport from either edge", () => {
+    expect(followUpCardShift(191, 232, 390)).toBe(-41);
+    expect(followUpCardShift(-20, 200, 390)).toBe(28);
+    expect(followUpCardShift(40, 200, 390)).toBe(0);
+    // A card wider than the viewport keeps its start edge visible.
+    expect(followUpCardShift(100, 500, 390)).toBe(-92);
+  });
+
+  it("keeps the follow-up card of the right-most chip on screen and selects only the prompt on triple-click", async () => {
+    currentApi.listChatSuggestions = vi.fn().mockResolvedValue({
+      messageId: "msg-2",
+      canRefresh: false,
+      suggestions: [{ id: "sug-1", label: "Run checks", prompt: "Run the release checks." }],
+    });
+    const viewport = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(390);
+    const rects = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const left = this.querySelector("[data-followup-chip]") ? 191 : 0;
+      const width = this.dataset.followupCard !== undefined ? 232 : 0;
+      return { left, width, x: left, y: 0, top: 0, right: left + width, bottom: 0, height: 0, toJSON: () => ({}) };
+    });
+    try {
+      render(
+        <QueryClientProvider client={createTestQueryClient()}>
+          <ChatFollowUpChips workspaceId="ws-1" chatId="chat-1"
+            latestMessage={makeMessage({ id: "msg-2", role: "assistant", turnSeq: 2 })}
+            onSendPrompt={vi.fn()} />
+        </QueryClientProvider>,
+      );
+      const chip = await screen.findByRole("button", { name: t("chatFollowUpSendAria", { label: "Run checks" }) });
+      fireEvent.mouseEnter(chip.parentElement!);
+      const card = screen.getByRole("group", { name: t("chatFollowUpPreviewHeading") });
+      await waitFor(() => expect(card.closest<HTMLElement>("[data-followup-card]")!.style.left).toBe("-41px"));
+
+      const prompt = within(card).getByText("Run the release checks.");
+      fireEvent.click(prompt, { detail: 3 });
+      expect(String(window.getSelection())).toBe("Run the release checks.");
+    } finally {
+      viewport.mockRestore();
+      rects.mockRestore();
+    }
   });
 
   it("persists per-workspace vocabulary in localStorage and normalizes tokens locally without false positives", () => {
