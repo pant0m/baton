@@ -19,18 +19,18 @@ import (
 const maxBatchIssueIDs = 100
 
 type BatchIssuesInput struct {
-	IssueIDs      []uuid.UUID `json:"issue_ids"`
-	Action        string      `json:"action"`
-	StatusKey     *string     `json:"status_key"`
-	DeferStart    bool        `json:"defer_start"`
-	Priority      *string     `json:"priority"`
-	AssigneeType  *string     `json:"assignee_type"`
-	AssigneeID    *uuid.UUID  `json:"assignee_id"`
-	ClearAssignee bool        `json:"clear_assignee"`
-	OwnerID       *uuid.UUID  `json:"owner_id"`
-	ClearOwner    bool        `json:"clear_owner"`
-	ProjectID     *uuid.UUID  `json:"project_id"`
-	ClearProject  bool        `json:"clear_project"`
+	IssueIDs       []uuid.UUID `json:"issue_ids"`
+	Action         string      `json:"action"`
+	StatusKey      *string     `json:"status_key"`
+	DeferStart     bool        `json:"defer_start"`
+	Priority       *string     `json:"priority"`
+	AssigneeType   *string     `json:"assignee_type"`
+	AssigneeID     *uuid.UUID  `json:"assignee_id"`
+	ClearAssignee  bool        `json:"clear_assignee"`
+	OwnerID        *uuid.UUID  `json:"owner_id"`
+	ClearOwner     bool        `json:"clear_owner"`
+	ProjectID      *uuid.UUID  `json:"project_id"`
+	ClearProject   bool        `json:"clear_project"`
 	AddLabelIDs    []uuid.UUID `json:"add_label_ids"`
 	RemoveLabelIDs []uuid.UUID `json:"remove_label_ids"`
 	ClearLabels    bool        `json:"clear_labels"`
