@@ -21,6 +21,7 @@ const allEnabled: NotificationPreferences = {
   reviewRequested: true,
   commentMentions: true,
   issueAssigned: true,
+  chatReplies: true,
 };
 
 const testCopy: DesktopNotificationCopy = {
@@ -154,7 +155,7 @@ describe("Desktop realtime notification preferences and routing", () => {
     await processRealtimeNotificationMessage(
       onlyFailed.adapter,
       onlyFailed.state,
-      frame("run:changed", { id: "run-2", status: "succeeded", scope: "chat", chat_id: "chat-1" }),
+      frame("run:changed", { id: "run-2", status: "succeeded", scope: "issue", issue_id: "iss-1" }),
     );
     assert.equal(onlyFailed.notifications.length, 0);
 
@@ -191,6 +192,40 @@ describe("Desktop realtime notification preferences and routing", () => {
         route: "/acme/issues/ACM-42",
       },
     ]);
+  });
+
+  it("gates chat replies with their own switch instead of the issue run switches", async () => {
+    const runsOff = createHarness({
+      preferences: { ...allEnabled, runCompleted: false, runFailed: false },
+    });
+    await processRealtimeNotificationMessage(
+      runsOff.adapter,
+      runsOff.state,
+      frame("run:changed", { id: "chat-run-1", status: "completed", scope: "chat", chat_id: "chat-1" }),
+    );
+    await processRealtimeNotificationMessage(
+      runsOff.adapter,
+      runsOff.state,
+      frame("run:changed", { id: "chat-run-2", status: "failed", scope: "chat", chat_id: "chat-1" }),
+    );
+    assert.deepEqual(runsOff.notifications.map(n => n.title), ["chat-completed", "chat-failed"]);
+
+    const repliesOff = createHarness({
+      preferences: { ...allEnabled, chatReplies: false },
+    });
+    for (const [id, status] of [["chat-run-3", "completed"], ["chat-run-4", "failed"]]) {
+      await processRealtimeNotificationMessage(
+        repliesOff.adapter,
+        repliesOff.state,
+        frame("run:changed", { id, status, scope: "chat", chat_id: "chat-1" }),
+      );
+    }
+    await processRealtimeNotificationMessage(
+      repliesOff.adapter,
+      repliesOff.state,
+      frame("run:changed", { id: "issue-run-1", status: "completed", scope: "issue", issue_id: "iss-1" }),
+    );
+    assert.deepEqual(repliesOff.notifications.map(n => n.title), ["run-completed:ACM-42"]);
   });
 
   it("gates review gate notifications with reviewRequested and avoids double-notifying issueAssigned", async () => {

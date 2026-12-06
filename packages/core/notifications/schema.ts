@@ -7,6 +7,8 @@ export const NotificationPreferencesSchema = z.object({
   review_requested: z.boolean(),
   comment_mentions: z.boolean(),
   issue_assigned: z.boolean(),
+  // Servers from before this switch leave it out; chat replies then stay on.
+  chat_replies: z.boolean().default(true),
 }).transform(({
   desktop_enabled,
   run_completed,
@@ -14,6 +16,7 @@ export const NotificationPreferencesSchema = z.object({
   review_requested,
   comment_mentions,
   issue_assigned,
+  chat_replies,
 }) => ({
   desktopEnabled: desktop_enabled,
   runCompleted: run_completed,
@@ -21,6 +24,7 @@ export const NotificationPreferencesSchema = z.object({
   reviewRequested: review_requested,
   commentMentions: comment_mentions,
   issueAssigned: issue_assigned,
+  chatReplies: chat_replies,
 }));
 
 export type NotificationPreferences = z.infer<typeof NotificationPreferencesSchema>;
@@ -32,6 +36,7 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   reviewRequested: true,
   commentMentions: true,
   issueAssigned: true,
+  chatReplies: true,
 };
 
 export type UpdateNotificationPreferencesInput = Partial<NotificationPreferences>;
@@ -44,6 +49,7 @@ export function updateNotificationPreferencesBody(input: UpdateNotificationPrefe
     ...(input.reviewRequested !== undefined ? { review_requested: input.reviewRequested } : {}),
     ...(input.commentMentions !== undefined ? { comment_mentions: input.commentMentions } : {}),
     ...(input.issueAssigned !== undefined ? { issue_assigned: input.issueAssigned } : {}),
+    ...(input.chatReplies !== undefined ? { chat_replies: input.chatReplies } : {}),
   };
 }
 

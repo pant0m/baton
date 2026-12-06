@@ -289,10 +289,13 @@ async function handleRunChangedEvent(
     return;
   }
 
-  if (isCompleted && !ctx.preferences.runCompleted) {
-    return;
-  }
-  if (isFailed && !ctx.preferences.runFailed) {
+  const scope = readOptionalString(payload, "scope");
+  const chatId = readOptionalString(payload, "chat_id");
+  const issueId = readOptionalString(payload, "issue_id");
+  const isChat = scope === "chat" || chatId !== null;
+
+  // A finished or failed chat run is a chat reply, which has its own switch.
+  if (isChat ? !ctx.preferences.chatReplies : isCompleted ? !ctx.preferences.runCompleted : !ctx.preferences.runFailed) {
     return;
   }
 
@@ -301,11 +304,7 @@ async function handleRunChangedEvent(
     return;
   }
 
-  const scope = readOptionalString(payload, "scope");
-  const chatId = readOptionalString(payload, "chat_id");
-  const issueId = readOptionalString(payload, "issue_id");
-
-  if (scope === "chat" || chatId !== null) {
+  if (isChat) {
     if (!chatId) return;
     const route = ctx.buildChatRoute(ctx.workspaceSlug, chatId);
     if (!shouldDeliverNotification(ctx, route, actorType, actorId)) {
