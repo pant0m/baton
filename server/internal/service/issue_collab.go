@@ -148,7 +148,7 @@ func (s *IssueService) SaveLiveDescription(ctx context.Context, wsID, id uuid.UU
 				IssueTypeKey:       row.IssueTypeKey, CustomFields: row.CustomFields, OwnerID: row.OwnerID,
 				StatusKey: row.StatusKey, Priority: row.Priority, AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID,
 				ProjectID: row.ProjectID, ParentID: row.ParentID, StartDate: row.StartDate, DueDate: row.DueDate,
-				Position: row.Position, UpdatedAt: updatedAt, AttachmentsChanged: attachmentsChanged,
+				Position: row.Position, SelfCompleted: row.SelfCompleted, UpdatedAt: updatedAt, AttachmentsChanged: attachmentsChanged,
 			})
 			if err != nil {
 				return fmt.Errorf("save live issue description: %w", err)

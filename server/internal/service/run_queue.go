@@ -44,6 +44,11 @@ func withAppActor(ctx context.Context, actor Actor) context.Context {
 type heldStartReleaseKey struct{}
 
 func enqueueRun(ctx context.Context, q *db.Queries, params db.EnqueueRunParams) (db.Run, error) {
+	if !params.ParentRunID.Valid {
+		if source, ok := RunPrincipalFrom(ctx); ok && source.RunID != uuid.Nil {
+			params.ParentRunID = pgconv.UUID(source.RunID)
+		}
+	}
 	startedByMember := params.TriggeredByType == ActorMember && params.IssueID.Valid &&
 		memberStartedRunKinds[params.TriggerKind] && ctx.Value(heldStartReleaseKey{}) == nil
 	member := params.TriggeredByID

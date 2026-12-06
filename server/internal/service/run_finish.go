@@ -715,6 +715,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 						WakeupID:               row.WakeupID,
 						RouteIndex:             nextIdx,
 						RoutedFromRunID:        pgconv.UUID(row.ID),
+						ParentRunID:            pgconv.UUID(row.ID),
 						RouteReason:            reason,
 						EffectiveModel:         hop.Model,
 						EffectiveThinkingLevel: hop.ThinkingLevel,
@@ -764,7 +765,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				if err == nil {
 					escalated, err = enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: wsID, IssueID: row.IssueID, SquadID: row.SquadID, IsGuest: row.IsGuest,
 						AgentID: leader.ID, RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation", TriggeredByType: ActorAgent, TriggeredByID: row.AgentID,
-						Attempt: 1, CreatedAt: now, RunMode: "rpc", TriggerContext: []byte("{}")})
+						ParentRunID: pgconv.UUID(row.ID), Attempt: 1, CreatedAt: now, RunMode: "rpc", TriggerContext: []byte("{}")})
 					return err
 				}
 				return nil
@@ -1087,6 +1088,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 						WakeupID:               row.WakeupID,
 						RouteIndex:             nextIdx,
 						RoutedFromRunID:        pgconv.UUID(row.ID),
+						ParentRunID:            pgconv.UUID(row.ID),
 						RouteReason:            reason,
 						EffectiveModel:         hop.Model,
 						EffectiveThinkingLevel: hop.ThinkingLevel,
@@ -1128,7 +1130,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 					escalated, err = enqueueRun(ctx, q, db.EnqueueRunParams{
 						WorkspaceID: wsID, IssueID: row.IssueID, SquadID: row.SquadID, IsGuest: row.IsGuest,
 						AgentID: leader.ID, RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation",
-						TriggeredByType: ActorAgent, TriggeredByID: row.AgentID,
+						TriggeredByType: ActorAgent, TriggeredByID: row.AgentID, ParentRunID: pgconv.UUID(row.ID),
 						Attempt: 1, CreatedAt: now, RunMode: "rpc", TriggerContext: []byte("{}"),
 					})
 					return err
@@ -1472,7 +1474,7 @@ func enqueueChildFailure(ctx context.Context, q *db.Queries, root, child db.Issu
 	if err != nil {
 		return db.Run{}, err
 	}
-	return enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: root.WorkspaceID, IssueID: pgconv.UUID(root.ID), AgentID: leader.ID, SquadID: pgconv.UUID(squad.ID), RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation", TriggeredByType: ActorAgent, TriggeredByID: failed.AgentID, TriggerContext: payload, RunMode: "rpc", Attempt: 1, CreatedAt: now})
+	return enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: root.WorkspaceID, IssueID: pgconv.UUID(root.ID), AgentID: leader.ID, SquadID: pgconv.UUID(squad.ID), RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation", TriggeredByType: ActorAgent, TriggeredByID: failed.AgentID, ParentRunID: pgconv.UUID(failed.ID), TriggerContext: payload, RunMode: "rpc", Attempt: 1, CreatedAt: now})
 }
 
 func enqueueRunRetry(ctx context.Context, q *db.Queries, row db.Run, agent db.Agent, actor Actor, now time.Time) (db.Run, error) {
@@ -1480,7 +1482,7 @@ func enqueueRunRetry(ctx context.Context, q *db.Queries, row db.Run, agent db.Ag
 		WorkspaceID: row.WorkspaceID, IssueID: row.IssueID, ChatID: row.ChatID, ChatTurnSeq: row.ChatTurnSeq,
 		SquadID: row.SquadID, IsGuest: row.IsGuest, WorkflowStep: row.WorkflowStep, TriggerContext: row.TriggerContext,
 		AgentID: row.AgentID, RuntimeID: agent.RuntimeID, TriggerKind: "retry", TriggeredByType: actor.Type, TriggeredByID: actor.ID,
-		Attempt: row.Attempt + 1, RetryOfRunID: pgconv.UUID(row.ID), CreatedAt: now, RunMode: "rpc", WakeupID: row.WakeupID,
+		Attempt: row.Attempt + 1, RetryOfRunID: pgconv.UUID(row.ID), ParentRunID: pgconv.UUID(row.ID), CreatedAt: now, RunMode: "rpc", WakeupID: row.WakeupID,
 	})
 }
 
@@ -1524,7 +1526,7 @@ func maybeEnqueueSquadSynthesis(ctx context.Context, q *db.Queries, wsID uuid.UU
 		WorkflowStep: row.WorkflowStep, TriggerContext: row.TriggerContext,
 		AgentID: leader.ID, RuntimeID: leader.RuntimeID,
 		TriggerKind: "squad_synthesis", TriggeredByType: ActorAgent, TriggeredByID: row.AgentID,
-		Attempt: 1, CreatedAt: now, RunMode: "rpc",
+		ParentRunID: pgconv.UUID(row.ID), Attempt: 1, CreatedAt: now, RunMode: "rpc",
 	})
 	if err != nil {
 		return db.Run{}, err
@@ -1570,7 +1572,7 @@ func maybeEnqueueMakerCheckerReview(ctx context.Context, q *db.Queries, wsID uui
 		WorkflowStep: row.WorkflowStep, TriggerContext: row.TriggerContext,
 		AgentID: leader.ID, RuntimeID: leader.RuntimeID,
 		TriggerKind: "squad_review", TriggeredByType: ActorAgent, TriggeredByID: row.AgentID,
-		Attempt: 1, CreatedAt: now, RunMode: "rpc",
+		ParentRunID: pgconv.UUID(row.ID), Attempt: 1, CreatedAt: now, RunMode: "rpc",
 	})
 	if err != nil {
 		return db.Run{}, err
@@ -1656,6 +1658,7 @@ func maybeEnqueueContinuationRun(ctx context.Context, q *db.Queries, wsID uuid.U
 		ContinuationHop: nextHop,
 		WakeupID:        row.WakeupID,
 		AppUserID:       row.AppUserID,
+		ParentRunID:     pgconv.UUID(row.ID),
 		CreatedAt:       now,
 	})
 	if err != nil {

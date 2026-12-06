@@ -256,7 +256,7 @@ func (s *IssueService) ReassignReview(ctx context.Context, ws uuid.UUID, ref str
 		}
 		now := s.now()
 		current, err := q.MoveIssue(ctx, db.MoveIssueParams{WorkspaceID: ws, ID: row.ID, StatusKey: row.StatusKey, Position: row.Position,
-			AssigneeType: pgconv.Text(ActorMember), AssigneeID: pgconv.UUID(reviewer), UpdatedAt: now})
+			AssigneeType: pgconv.Text(ActorMember), AssigneeID: pgconv.UUID(reviewer), SelfCompleted: row.SelfCompleted, UpdatedAt: now})
 		if err != nil {
 			return err
 		}
@@ -615,7 +615,7 @@ func (s *IssueService) resubmitMemberReview(ctx context.Context, q *db.Queries, 
 
 // A new round keeps a decision submitted against the older snapshot from signing the replacement.
 func (s *IssueService) resubmitRunReview(ctx context.Context, q *db.Queries, issue db.Issue, principal RunPrincipal, commentID *uuid.UUID) (*db.IssueReview, error) {
-	if principal.IssueID != issue.ID {
+	if principal.IssueID != issue.ID && !principal.IsChiefOfStaff {
 		return nil, nil
 	}
 	rounds, err := q.ListLatestIssueReview(ctx, db.ListLatestIssueReviewParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
@@ -626,7 +626,7 @@ func (s *IssueService) resubmitRunReview(ctx context.Context, q *db.Queries, iss
 		return nil, nil
 	}
 	prior := rounds[0]
-	if prior.SubmittedByType != ActorAgent || prior.SubmittedByID != principal.AgentID || !prior.SourceCommentID.Valid {
+	if prior.SubmittedByType != ActorAgent || prior.SubmittedByID != principal.AgentID {
 		return nil, nil
 	}
 	comment, err := reviewDeliveryComment(ctx, q, issue, commentID)
@@ -639,18 +639,20 @@ func (s *IssueService) resubmitRunReview(ctx context.Context, q *db.Queries, iss
 	if err != nil {
 		return nil, fmt.Errorf("read revised delivery comment: %w", err)
 	}
-	if prior.SourceCommentID == pgconv.UUID(comment.ID) {
-		if comment.Revision <= prior.CommentRevision.Int32 {
-			return nil, nil
-		}
-	} else {
-		previous, err := q.GetComment(ctx, db.GetCommentParams{WorkspaceID: issue.WorkspaceID, ID: prior.SourceCommentID.Bytes})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("read previous delivery comment: %w", err)
-		}
-		if err == nil && (comment.CreatedAt.Before(previous.CreatedAt) ||
-			comment.CreatedAt.Equal(previous.CreatedAt) && slices.Compare(comment.ID[:], previous.ID[:]) < 0) {
-			return nil, nil
+	if prior.SourceCommentID.Valid {
+		if prior.SourceCommentID == pgconv.UUID(comment.ID) {
+			if comment.Revision <= prior.CommentRevision.Int32 {
+				return nil, nil
+			}
+		} else {
+			previous, err := q.GetComment(ctx, db.GetCommentParams{WorkspaceID: issue.WorkspaceID, ID: prior.SourceCommentID.Bytes})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return nil, fmt.Errorf("read previous delivery comment: %w", err)
+			}
+			if err == nil && (comment.CreatedAt.Before(previous.CreatedAt) ||
+				comment.CreatedAt.Equal(previous.CreatedAt) && slices.Compare(comment.ID[:], previous.ID[:]) < 0) {
+				return nil, nil
+			}
 		}
 	}
 	now := s.now()
@@ -739,19 +741,27 @@ func reviewerCanOpenIssue(ctx context.Context, q *db.Queries, issue db.Issue, id
 	return q.MemberCanOpenIssue(ctx, db.MemberCanOpenIssueParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, UserID: id})
 }
 
+type reviewTransitionOutcome struct {
+	fallback          *Actor
+	submitted         *db.IssueReview
+	deliverySubmitted bool
+	hasApprovedReview bool
+}
+
 // Called after locking the issue and before enqueueing an assignee. Decisions, handoffs and snapshots commit together.
-func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, actor Actor, before, after db.Issue, delivery ReviewDelivery, decision *ReviewDecision) (*Actor, *db.IssueReview, error) {
+func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, actor Actor, before, after db.Issue, delivery ReviewDelivery, decision *ReviewDecision, plan *agentCompletionPlan) (reviewTransitionOutcome, error) {
+	var out reviewTransitionOutcome
 	workflowID, err := applicableIssueWorkflowID(ctx, q, after.WorkspaceID, after.ProjectID, after.IssueTypeKey)
 	if err != nil {
-		return nil, nil, err
+		return out, err
 	}
 	steps, err := issueWorkflowSteps(ctx, q, after.WorkspaceID, workflowID)
 	if err != nil {
-		return nil, nil, err
+		return out, err
 	}
 	target, ok := findIssueStep(steps, after.StatusKey)
 	if !ok {
-		return nil, nil, ErrStatusNotInWorkflow
+		return out, ErrStatusNotInWorkflow
 	}
 	oldWorkflow := workflowID
 	projectChanged := before.ProjectID != after.ProjectID
@@ -759,58 +769,81 @@ func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, acto
 	if placementChanged {
 		oldWorkflow, err = applicableIssueWorkflowID(ctx, q, before.WorkspaceID, before.ProjectID, before.IssueTypeKey)
 		if err != nil {
-			return nil, nil, err
+			return out, err
 		}
 	}
 	workflowChanged := oldWorkflow != workflowID
-	if !projectChanged && !workflowChanged && target.StatusKey == before.StatusKey && decision == nil {
-		return nil, nil, nil
+	if plan == nil && !projectChanged && !workflowChanged && target.StatusKey == before.StatusKey && decision == nil {
+		return out, nil
 	}
 	var automatic *Actor
-	if _, run := RunPrincipalFrom(ctx); run && before.StatusKey != after.StatusKey && (target.Category == "done" || target.StatusKey == "in_review") {
-		automatic, err = deliveryReviewer(ctx, q, after, steps)
-		if err != nil {
-			return nil, nil, err
-		}
-		if automatic != nil {
-			if target.Category == "done" {
-				return nil, nil, ErrDeliveryRequired
+	if plan == nil {
+		if _, run := RunPrincipalFrom(ctx); run && before.StatusKey != after.StatusKey && (target.Category == "done" || target.StatusKey == "in_review") {
+			automatic, err = deliveryReviewer(ctx, q, after, steps)
+			if err != nil {
+				return out, err
 			}
-			target.RequiresReview = true
-			target.Handler = StepHandler{Type: ActorMember, ID: &automatic.ID}
-			if prior, ok := findIssueStep(steps, before.StatusKey); ok && prior.Position < target.Position && reviewReturnTarget(prior) {
-				target.BackStatusKey = &prior.StatusKey
+			if automatic == nil && target.StatusKey == "in_review" && !after.ParentID.Valid {
+				if gate, hasGate := findIssueStep(steps, "in_review"); hasGate && !gate.RequiresReview && gate.Handler.Type == "none" && gate.EffectiveNextStatusKey != nil {
+					wsRow, wsErr := issueWorkspace(ctx, q, after.WorkspaceID)
+					if wsErr != nil {
+						return out, wsErr
+					}
+					var evidence string
+					if NormalizeAgentIssueCompletion(wsRow.AgentIssueCompletion) == AgentIssueCompletionChecked {
+						evidence, err = latestFinishedIssueRunEvidence(ctx, q, after.WorkspaceID, after.ID)
+						if err != nil {
+							return out, err
+						}
+					}
+					if gated, _ := ShouldGateAgentIssueCompletion(wsRow.AgentIssueCompletion, true, false, true, "done", false, evidence); gated {
+						revID, _, revErr := resolveAgentCompletionReviewer(ctx, q, after)
+						if revErr != nil {
+							return out, revErr
+						}
+						automatic = &Actor{Type: ActorMember, ID: revID}
+					}
+				}
+			}
+			if automatic != nil {
+				if target.Category == "done" {
+					return out, ErrDeliveryRequired
+				}
+				target.RequiresReview = true
+				target.Handler = StepHandler{Type: ActorMember, ID: &automatic.ID}
+				if prior, ok := findIssueStep(steps, before.StatusKey); ok && prior.Position < target.Position && reviewReturnTarget(prior) {
+					target.BackStatusKey = &prior.StatusKey
+				}
 			}
 		}
 	}
 	rounds, err := q.ListIssueReviews(ctx, db.ListIssueReviewsParams{WorkspaceID: after.WorkspaceID, IssueID: after.ID})
 	if err != nil {
-		return nil, nil, err
+		return out, err
 	}
 	if workflowChanged {
 		oldSteps, err := issueWorkflowSteps(ctx, q, before.WorkspaceID, oldWorkflow)
 		if err != nil {
-			return nil, nil, err
+			return out, err
 		}
 		if abandonsReview(oldSteps, steps, before.StatusKey, target, oldWorkflow, workflowID, rounds) {
-			return nil, nil, ErrReviewRequired
+			return out, ErrReviewRequired
 		}
 	}
-	var fallback *Actor
 	if len(rounds) > 0 && rounds[0].State == "pending" {
 		prior := rounds[0]
-		if decision == nil || before.StatusKey != prior.StatusKey || projectChanged || workflowChanged {
-			return nil, nil, ErrReviewRequired
+		if plan != nil || decision == nil || before.StatusKey != prior.StatusKey || projectChanged || workflowChanged {
+			return out, ErrReviewRequired
 		}
 		rounds[0], err = signReview(ctx, q, actor, before, prior, target, steps, *decision, s.now())
 		if err != nil {
-			return nil, nil, err
+			return out, err
 		}
 		if decision.State == "returned" && (prior.Automatic || target.Handler.Type == "none") {
-			fallback = &Actor{Type: prior.ReturnToType, ID: prior.ReturnToID}
+			out.fallback = &Actor{Type: prior.ReturnToType, ID: prior.ReturnToID}
 		}
 	} else if decision != nil {
-		return nil, nil, ErrReviewConflict
+		return out, ErrReviewConflict
 	}
 	var invalidate []string
 	if workflowChanged {
@@ -823,7 +856,7 @@ func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, acto
 		rounds = nil
 	}
 	if err := checkReviewPosition(steps, target, workflowID, rounds); err != nil {
-		return nil, nil, err
+		return out, err
 	}
 	for _, gate := range steps {
 		if (target.Position <= gate.Position || target.Category == "closed") && approvedReview(rounds, workflowID, gate.StatusKey) {
@@ -832,21 +865,39 @@ func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, acto
 	}
 	if len(invalidate) > 0 {
 		if err := q.InvalidateReviewApprovals(ctx, db.InvalidateReviewApprovalsParams{WorkspaceID: after.WorkspaceID, IssueID: after.ID, Keys: invalidate, InvalidatedAt: pgconv.Timestamptz(s.now())}); err != nil {
-			return nil, nil, err
+			return out, err
 		}
+	}
+	for _, step := range steps {
+		if !slices.Contains(invalidate, step.StatusKey) && approvedReview(rounds, workflowID, step.StatusKey) {
+			out.hasApprovedReview = true
+			break
+		}
+	}
+	if decision != nil && decision.State == "approved" {
+		out.hasApprovedReview = true
+	}
+	var latest *db.IssueReview
+	if len(rounds) > 0 {
+		latest = &rounds[0]
+	}
+	if plan != nil {
+		fallback, submitted, deliverySubmitted, err := submitRedirectedCompletionReview(ctx, q, actor, before, after, workflowID, steps, plan, delivery, latest, s.now())
+		out.fallback = fallback
+		out.submitted = submitted
+		out.deliverySubmitted = deliverySubmitted
+		return out, err
 	}
 	if target.RequiresReview {
-		var latest *db.IssueReview
-		if len(rounds) > 0 {
-			latest = &rounds[0]
-		}
 		if automatic != nil {
-			fallback = automatic
+			out.fallback = automatic
 		}
 		submitted, err := submitReview(ctx, q, actor, before, after, target, workflowID, delivery, latest, decision != nil && decision.State == "approved", automatic != nil, s.now())
-		return fallback, submitted, err
+		out.submitted = submitted
+		out.deliverySubmitted = submitted != nil
+		return out, err
 	}
-	return fallback, nil, nil
+	return out, nil
 }
 
 func (s *IssueService) notifyReviewRequestedInbox(ctx context.Context, wsID, reviewerID uuid.UUID, issue Issue, actor Actor, summary string, submitted *db.IssueReview) {

@@ -40,6 +40,13 @@ type issueRow struct {
 		Emoji string `json:"emoji"`
 		Count int    `json:"count"`
 	} `json:"reactions"`
+	CompletionReview *struct {
+		Rule               string `json:"rule"`
+		RequestedStatusKey string `json:"requested_status_key"`
+		StatusKey          string `json:"status_key"`
+		DeliverySubmitted  bool   `json:"delivery_submitted"`
+		NextStep           string `json:"next_step"`
+	} `json:"completion_review"`
 }
 
 type apiPerson struct {
@@ -109,6 +116,11 @@ func issueTablePrinter(cmd *cobra.Command, client *Client, showDescription bool)
 				parts = append(parts, fmt.Sprintf("%s %d", tableText(r.Emoji), r.Count))
 			}
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\nReactions: %s\n", strings.Join(parts, ", ")); err != nil {
+				return err
+			}
+		}
+		if cr := rows[0].CompletionReview; cr != nil && cr.NextStep != "" {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\n%s\n", cr.NextStep); err != nil {
 				return err
 			}
 		}

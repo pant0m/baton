@@ -1948,19 +1948,20 @@ func (q *Queries) LockProjectIssues(ctx context.Context, arg LockProjectIssuesPa
 const moveIssue = `-- name: MoveIssue :one
 UPDATE issues
 SET status_key = $1, position = $2, assignee_type = $3,
-    assignee_id = $4, updated_at = $5
-WHERE workspace_id = $6 AND id = $7
+    assignee_id = $4, self_completed = $5, updated_at = $6
+WHERE workspace_id = $7 AND id = $8
 RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks, self_completed
 `
 
 type MoveIssueParams struct {
-	StatusKey    string      `json:"status_key"`
-	Position     float64     `json:"position"`
-	AssigneeType pgtype.Text `json:"assignee_type"`
-	AssigneeID   pgtype.UUID `json:"assignee_id"`
-	UpdatedAt    time.Time   `json:"updated_at"`
-	WorkspaceID  uuid.UUID   `json:"workspace_id"`
-	ID           uuid.UUID   `json:"id"`
+	StatusKey     string      `json:"status_key"`
+	Position      float64     `json:"position"`
+	AssigneeType  pgtype.Text `json:"assignee_type"`
+	AssigneeID    pgtype.UUID `json:"assignee_id"`
+	SelfCompleted bool        `json:"self_completed"`
+	UpdatedAt     time.Time   `json:"updated_at"`
+	WorkspaceID   uuid.UUID   `json:"workspace_id"`
+	ID            uuid.UUID   `json:"id"`
 }
 
 func (q *Queries) MoveIssue(ctx context.Context, arg MoveIssueParams) (Issue, error) {
@@ -1969,6 +1970,7 @@ func (q *Queries) MoveIssue(ctx context.Context, arg MoveIssueParams) (Issue, er
 		arg.Position,
 		arg.AssigneeType,
 		arg.AssigneeID,
+		arg.SelfCompleted,
 		arg.UpdatedAt,
 		arg.WorkspaceID,
 		arg.ID,
@@ -2155,7 +2157,13 @@ func (q *Queries) SetIssueDoneChecks(ctx context.Context, arg SetIssueDoneChecks
 }
 
 const setWorkflowRemapIssuePositions = `-- name: SetWorkflowRemapIssuePositions :exec
-UPDATE issues i SET status_key = $1, position = ($2::double precision[])[moved.slot], updated_at = $3
+UPDATE issues i
+SET status_key = $1,
+    position = ($2::double precision[])[moved.slot],
+    self_completed = i.self_completed AND EXISTS (
+        SELECT 1 FROM issue_statuses s WHERE s.workspace_id = i.workspace_id AND s.key = $1 AND s.category = 'done'
+    ),
+    updated_at = $3
 FROM unnest($5::uuid[]) WITH ORDINALITY AS moved(id, slot)
 WHERE i.workspace_id = $4 AND i.id = moved.id
 `
@@ -2248,11 +2256,12 @@ SET title = $1, description = $2, status_key = $3, priority = $4,
     issue_type_key = $6, custom_fields = $7, owner_id = $8,
     assignee_type = $9, assignee_id = $10, project_id = $11,
     parent_id = $12, start_date = $13, due_date = $14, position = $15,
-    revision = revision + CASE WHEN title <> $1 OR description <> $2 OR $16::boolean THEN 1 ELSE 0 END,
+    self_completed = $16,
+    revision = revision + CASE WHEN title <> $1 OR description <> $2 OR $17::boolean THEN 1 ELSE 0 END,
     title_revision = title_revision + CASE WHEN title <> $1 THEN 1 ELSE 0 END,
-    description_revision = description_revision + CASE WHEN description <> $2 OR $16::boolean THEN 1 ELSE 0 END,
-    updated_at = $17
-WHERE workspace_id = $18 AND id = $19
+    description_revision = description_revision + CASE WHEN description <> $2 OR $17::boolean THEN 1 ELSE 0 END,
+    updated_at = $18
+WHERE workspace_id = $19 AND id = $20
 RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks, self_completed
 `
 
@@ -2272,6 +2281,7 @@ type UpdateIssueParams struct {
 	StartDate          pgtype.Date `json:"start_date"`
 	DueDate            pgtype.Date `json:"due_date"`
 	Position           float64     `json:"position"`
+	SelfCompleted      bool        `json:"self_completed"`
 	AttachmentsChanged bool        `json:"attachments_changed"`
 	UpdatedAt          time.Time   `json:"updated_at"`
 	WorkspaceID        uuid.UUID   `json:"workspace_id"`
@@ -2295,6 +2305,7 @@ func (q *Queries) UpdateIssue(ctx context.Context, arg UpdateIssueParams) (Issue
 		arg.StartDate,
 		arg.DueDate,
 		arg.Position,
+		arg.SelfCompleted,
 		arg.AttachmentsChanged,
 		arg.UpdatedAt,
 		arg.WorkspaceID,

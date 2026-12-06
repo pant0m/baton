@@ -52,6 +52,7 @@ type issueResponse struct {
 	SubIssueDoneCount     int64                  `json:"sub_issue_done_count"`
 	WaitingCount          int64                  `json:"waiting_count"`
 	StartDeferred         bool                   `json:"start_deferred,omitempty"`
+	SelfCompleted         bool                   `json:"self_completed,omitempty"`
 	HasCancelledBlocker   bool                   `json:"has_cancelled_blocker"`
 	HasPendingWakeup      bool                   `json:"has_pending_wakeup,omitempty"`
 	Labels                []labelSummaryResponse `json:"labels"`
@@ -73,6 +74,7 @@ type issueDetailResponse struct {
 	Reactions          []service.IssueReactionSummary  `json:"reactions"`
 	Duplicates         []service.IssueDuplicateSummary `json:"duplicates"`
 	DoneChecks         []service.IssueDoneCheckStatus  `json:"done_checks"`
+	CompletionReview   *service.CompletionReviewOutcome `json:"completion_review,omitempty"`
 }
 
 func toIssueDetailResponse(row service.Issue) issueDetailResponse {
@@ -91,6 +93,7 @@ func toIssueDetailResponse(row service.Issue) issueDetailResponse {
 		Reactions:          reactions,
 		Duplicates:         duplicates,
 		DoneChecks:         row.DoneCheckStatuses,
+		CompletionReview:   row.CompletionReview,
 	}
 	if out.DoneChecks == nil {
 		out.DoneChecks = service.IssueDoneCheckDefinitions(row.Issue)
@@ -121,7 +124,7 @@ func toIssueResponse(row service.Issue) issueResponse {
 		Position: row.Position, Revision: row.Revision, TitleRevision: row.TitleRevision, DescriptionRevision: row.DescriptionRevision,
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		SubIssueCount: row.SubIssueCount, SubIssueDoneCount: row.SubIssueDoneCount,
-		WaitingCount: row.WaitingCount, HasCancelledBlocker: row.HasCancelledBlocker, HasPendingWakeup: row.HasPendingWakeup, StartDeferred: row.StartDeferred,
+		WaitingCount: row.WaitingCount, HasCancelledBlocker: row.HasCancelledBlocker, HasPendingWakeup: row.HasPendingWakeup, StartDeferred: row.StartDeferred, SelfCompleted: row.SelfCompleted,
 		Labels: toLabelSummaryResponses(row.Labels), PropertyValues: propertyValuesResponse(row.PropertyValues),
 	}
 	if row.IssueTypeKey != "" && row.IssueTypeKey != service.DefaultIssueTypeKey {
@@ -848,8 +851,9 @@ func (h *Handler) moveIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, struct {
 		issueResponse
-		Rebalanced bool `json:"rebalanced"`
-	}{issueResponse: toIssueResponse(result.Issue), Rebalanced: result.Rebalanced})
+		Rebalanced       bool                             `json:"rebalanced"`
+		CompletionReview *service.CompletionReviewOutcome `json:"completion_review,omitempty"`
+	}{issueResponse: toIssueResponse(result.Issue), Rebalanced: result.Rebalanced, CompletionReview: result.CompletionReview})
 }
 
 func (h *Handler) startDeferredIssue(w http.ResponseWriter, r *http.Request) {
@@ -1132,6 +1136,7 @@ func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err erro
 		conflictError(service.ErrRuntimeOffline, "runtime_offline"),
 		conflictError(service.ErrRPCTimeout, "rpc_timeout"),
 		forbiddenError(service.ErrDeliveryRequired),
+		conflictError(service.ErrAgentCompletionReviewRequired, "review_required"),
 		conflictError(service.ErrReviewRequired, "review_required"),
 		conflictError(service.ErrReviewConflict, "review_conflict"),
 		forbiddenError(service.ErrReviewForbidden),

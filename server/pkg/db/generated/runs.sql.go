@@ -430,11 +430,11 @@ const enqueueContinuationRun = `-- name: EnqueueContinuationRun :one
 INSERT INTO runs (
     workspace_id, issue_id, squad_id, is_guest, workflow_step, trigger_context,
     run_mode, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id,
-    status, attempt, continuation_hop, created_at, updated_at, delivery_tracking_enabled, wakeup_id, app_user_id
+    status, attempt, continuation_hop, created_at, updated_at, delivery_tracking_enabled, wakeup_id, app_user_id, parent_run_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, 'checkpoint_continue', $10, $11,
-    'queued', 1, $12, $13, $13, true, $14, $15
+    'queued', 1, $12, $13, $13, true, $14, $15, $16
 )
 RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note, transcript_purged_at, transcript_purged_by, app_user_id, evidence, evidence_checks, failed_changed_files, parent_run_id
 `
@@ -455,6 +455,7 @@ type EnqueueContinuationRunParams struct {
 	CreatedAt       time.Time   `json:"created_at"`
 	WakeupID        pgtype.UUID `json:"wakeup_id"`
 	AppUserID       pgtype.UUID `json:"app_user_id"`
+	ParentRunID     pgtype.UUID `json:"parent_run_id"`
 }
 
 func (q *Queries) EnqueueContinuationRun(ctx context.Context, arg EnqueueContinuationRunParams) (Run, error) {
@@ -474,6 +475,7 @@ func (q *Queries) EnqueueContinuationRun(ctx context.Context, arg EnqueueContinu
 		arg.CreatedAt,
 		arg.WakeupID,
 		arg.AppUserID,
+		arg.ParentRunID,
 	)
 	var i Run
 	err := row.Scan(
@@ -543,12 +545,12 @@ INSERT INTO runs (
     workspace_id, issue_id, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context,
     run_mode, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status,
     attempt, retry_of_run_id, route_index, routed_from_run_id, route_reason,
-    effective_model, effective_thinking_level, created_at, updated_at, delivery_tracking_enabled, wakeup_id, app_user_id
+    effective_model, effective_thinking_level, created_at, updated_at, delivery_tracking_enabled, wakeup_id, app_user_id, parent_run_id
 ) VALUES (
     $1, $2::uuid, $3, $4, $5, $6, $7, $8,
     $9, $10, $11, $12, $13, $14, 'queued',
     $15, $16, $17, $18, $19,
-    $20, $21, $22, $22, $2::uuid IS NOT NULL, $23, $24
+    $20, $21, $22, $22, $2::uuid IS NOT NULL, $23, $24, $25
 )
 RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note, transcript_purged_at, transcript_purged_by, app_user_id, evidence, evidence_checks, failed_changed_files, parent_run_id
 `
@@ -578,6 +580,7 @@ type EnqueueFailoverRunParams struct {
 	CreatedAt              time.Time   `json:"created_at"`
 	WakeupID               pgtype.UUID `json:"wakeup_id"`
 	AppUserID              pgtype.UUID `json:"app_user_id"`
+	ParentRunID            pgtype.UUID `json:"parent_run_id"`
 }
 
 func (q *Queries) EnqueueFailoverRun(ctx context.Context, arg EnqueueFailoverRunParams) (Run, error) {
@@ -606,6 +609,7 @@ func (q *Queries) EnqueueFailoverRun(ctx context.Context, arg EnqueueFailoverRun
 		arg.CreatedAt,
 		arg.WakeupID,
 		arg.AppUserID,
+		arg.ParentRunID,
 	)
 	var i Run
 	err := row.Scan(
@@ -674,11 +678,11 @@ const enqueueRun = `-- name: EnqueueRun :one
 INSERT INTO runs (
     workspace_id, issue_id, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context,
     run_mode, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status,
-    attempt, retry_of_run_id, created_at, updated_at, delivery_tracking_enabled, wakeup_id, app_user_id
+    attempt, retry_of_run_id, created_at, updated_at, delivery_tracking_enabled, wakeup_id, app_user_id, parent_run_id
 ) VALUES (
     $1, $2::uuid, $3, $4, $5, $6, $7, $8,
     $9, $10, $11, $12, $13, $14, 'queued',
-    $15, $16, $17, $17, $2::uuid IS NOT NULL, $18, $19
+    $15, $16, $17, $17, $2::uuid IS NOT NULL, $18, $19, $20
 )
 RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note, transcript_purged_at, transcript_purged_by, app_user_id, evidence, evidence_checks, failed_changed_files, parent_run_id
 `
@@ -703,6 +707,7 @@ type EnqueueRunParams struct {
 	CreatedAt       time.Time   `json:"created_at"`
 	WakeupID        pgtype.UUID `json:"wakeup_id"`
 	AppUserID       pgtype.UUID `json:"app_user_id"`
+	ParentRunID     pgtype.UUID `json:"parent_run_id"`
 }
 
 func (q *Queries) EnqueueRun(ctx context.Context, arg EnqueueRunParams) (Run, error) {
@@ -726,6 +731,7 @@ func (q *Queries) EnqueueRun(ctx context.Context, arg EnqueueRunParams) (Run, er
 		arg.CreatedAt,
 		arg.WakeupID,
 		arg.AppUserID,
+		arg.ParentRunID,
 	)
 	var i Run
 	err := row.Scan(
@@ -999,6 +1005,35 @@ func (q *Queries) GetIssueDoneCheckBaselineRun(ctx context.Context, arg GetIssue
 	return i, err
 }
 
+const getLatestFinishedIssueRunEvidence = `-- name: GetLatestFinishedIssueRunEvidence :one
+SELECT id, status, evidence
+FROM runs
+WHERE workspace_id = $1
+    AND issue_id = $2::uuid
+    AND chat_id IS NULL
+    AND status IN ('completed', 'failed', 'cancelled')
+ORDER BY finished_at DESC NULLS LAST, created_at DESC, id DESC
+LIMIT 1
+`
+
+type GetLatestFinishedIssueRunEvidenceParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+}
+
+type GetLatestFinishedIssueRunEvidenceRow struct {
+	ID       uuid.UUID `json:"id"`
+	Status   string    `json:"status"`
+	Evidence string    `json:"evidence"`
+}
+
+func (q *Queries) GetLatestFinishedIssueRunEvidence(ctx context.Context, arg GetLatestFinishedIssueRunEvidenceParams) (GetLatestFinishedIssueRunEvidenceRow, error) {
+	row := q.db.QueryRow(ctx, getLatestFinishedIssueRunEvidence, arg.WorkspaceID, arg.IssueID)
+	var i GetLatestFinishedIssueRunEvidenceRow
+	err := row.Scan(&i.ID, &i.Status, &i.Evidence)
+	return i, err
+}
+
 const getLatestIssueCIFixRun = `-- name: GetLatestIssueCIFixRun :one
 SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref, r.context_receipt, r.first_delivery_at, r.delivery_tracking_enabled, r.directory_wait_blocker_id, r.pr_url, r.verification_results, r.route_index, r.routed_from_run_id, r.route_reason, r.effective_model, r.effective_thinking_level, r.context_seq, r.continuation_summary, r.continuation_fresh_session, r.continuation_hop, r.wakeup_id, r.silent_checkin_at, r.silent_checkin_note, r.transcript_purged_at, r.transcript_purged_by, r.app_user_id, r.evidence, r.evidence_checks, r.failed_changed_files, r.parent_run_id, ri.body AS ci_report
 FROM runs r
@@ -1243,6 +1278,26 @@ func (q *Queries) GetRun(ctx context.Context, arg GetRunParams) (Run, error) {
 		&i.ParentRunID,
 	)
 	return i, err
+}
+
+const getRunInitialSourceRunID = `-- name: GetRunInitialSourceRunID :one
+SELECT source_run_id
+FROM run_inputs
+WHERE workspace_id = $1 AND run_id = $2 AND source_run_id IS NOT NULL
+ORDER BY created_at ASC, id ASC
+LIMIT 1
+`
+
+type GetRunInitialSourceRunIDParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	RunID       uuid.UUID `json:"run_id"`
+}
+
+func (q *Queries) GetRunInitialSourceRunID(ctx context.Context, arg GetRunInitialSourceRunIDParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, getRunInitialSourceRunID, arg.WorkspaceID, arg.RunID)
+	var source_run_id pgtype.UUID
+	err := row.Scan(&source_run_id)
+	return source_run_id, err
 }
 
 const getRunInternal = `-- name: GetRunInternal :one

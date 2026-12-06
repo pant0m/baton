@@ -866,7 +866,7 @@ func (s *IssueService) MarkDuplicate(ctx context.Context, wsID uuid.UUID, ref st
 					if _, hasCancelled := findIssueStep(steps, "cancelled"); hasCancelled {
 						preview := row
 						preview.StatusKey = "cancelled"
-						if _, _, revErr := s.transitionReview(ctx, q, actor, before, preview, ReviewDelivery{}, nil); revErr == nil {
+						if _, revErr := s.transitionReview(ctx, q, actor, before, preview, ReviewDelivery{}, nil, nil); revErr == nil {
 							pos, posErr := IssuePositionAtTop(ctx, q, wsID, "cancelled")
 							if posErr != nil {
 								return posErr

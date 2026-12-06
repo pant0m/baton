@@ -400,13 +400,14 @@ func (r *commentRoutingContext) maybeAutoAssignIssue(ctx context.Context, q *db.
 	}
 	before := r.issue
 	updated, err := q.MoveIssue(ctx, db.MoveIssueParams{
-		WorkspaceID:  r.issue.WorkspaceID,
-		ID:           r.issue.ID,
-		StatusKey:    r.issue.StatusKey,
-		Position:     r.issue.Position,
-		AssigneeType: pgconv.Text(assignee.Type),
-		AssigneeID:   pgconv.UUID(assignee.ID),
-		UpdatedAt:    now,
+		WorkspaceID:   r.issue.WorkspaceID,
+		ID:            r.issue.ID,
+		StatusKey:     r.issue.StatusKey,
+		Position:      r.issue.Position,
+		AssigneeType:  pgconv.Text(assignee.Type),
+		AssigneeID:    pgconv.UUID(assignee.ID),
+		SelfCompleted: r.issue.SelfCompleted,
+		UpdatedAt:     now,
 	})
 	if err != nil {
 		return fmt.Errorf("auto-assign issue from comment: %w", err)
