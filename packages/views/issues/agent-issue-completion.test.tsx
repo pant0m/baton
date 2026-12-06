@@ -1,4 +1,4 @@
-import { createApiClient, createMemoryStorage, type IssueViewFilters } from "@baton/core";
+import { createApiClient, createMemoryStorage, ProjectSchema, type IssueViewFilters } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { expect, test, vi } from "vitest";
@@ -114,7 +114,7 @@ test("project insights shows self-completed count and filters tasks on click", a
   mountProject(
     <IssueViewProvider storage={createMemoryStorage()}>
       <ProjectInsightsPanel
-        project={{ ...sampleProject, progress: { done: 2, total: 3, cancelled: 0, percent: 67 } }}
+        project={ProjectSchema.parse({ ...sampleProject, progress: { done: 2, total: 3, cancelled: 0, percent: 67 } })}
         deleting={false}
         showRecentActivity={false}
         onFilterTasks={onFilterTasks}

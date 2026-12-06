@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { createMemoryStorage } from "../platform/storage";
 import { SavedIssueViewSchema, sameIssueViewSnapshot, savedIssueViewBody } from "../issue-views/schema";
 import { matchesIssue } from "./cache";
-import { IssueSchema, issueListParams } from "./schema";
+import { IssueSchema, issueListParams, normalizeIssueFilters } from "./schema";
 import { createIssueViewStore, DEFAULT_CARD_PROPERTIES } from "./view-store";
 
 test("issueListParams serializes multi-dimensional filters, include_subtasks=false, and filter_rules", () => {
@@ -161,9 +161,9 @@ test("self_completed issue field and filter facet round-trip across schemas, par
     conditions: [{ field: "self_completed", op: "is", value: "true" }],
   });
 
-  expect(matchesIssue(selfDone, { statusKey: [], selfCompleted: true })).toBe(true);
-  expect(matchesIssue(normal, { statusKey: [], selfCompleted: true })).toBe(false);
-  expect(matchesIssue(normal, { statusKey: [], selfCompleted: false })).toBe(true);
+  expect(matchesIssue(selfDone, normalizeIssueFilters({ selfCompleted: true }))).toBe(true);
+  expect(matchesIssue(normal, normalizeIssueFilters({ selfCompleted: true }))).toBe(false);
+  expect(matchesIssue(normal, normalizeIssueFilters({ selfCompleted: false }))).toBe(true);
 
   const now = "2026-01-01T00:00:00Z";
   const view = SavedIssueViewSchema.parse({
