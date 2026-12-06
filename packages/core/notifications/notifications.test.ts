@@ -29,6 +29,7 @@ test("NotificationPreferencesSchema maps fields and DEFAULT_NOTIFICATION_PREFERE
     commentMentions: true,
     issueAssigned: true,
     chatReplies: true,
+    autoArchive: "done_or_trigger",
   });
 
   // A server from before the chat replies switch leaves it out, so it stays on.
@@ -40,9 +41,13 @@ test("NotificationPreferencesSchema maps fields and DEFAULT_NOTIFICATION_PREFERE
     commentMentions: false,
     issueAssigned: true,
     chatReplies: true,
+    autoArchive: "done_or_trigger",
   });
   expect(NotificationPreferencesSchema.parse({ ...wirePrefs, chat_replies: false }).chatReplies).toBe(false);
   expect(updateNotificationPreferencesBody({ chatReplies: false })).toEqual({ chat_replies: false });
+  expect(NotificationPreferencesSchema.parse({ ...wirePrefs, auto_archive: "never" }).autoArchive).toBe("never");
+  expect(NotificationPreferencesSchema.parse({ ...wirePrefs, auto_archive: "later" }).autoArchive).toBe("done_or_trigger");
+  expect(updateNotificationPreferencesBody({ autoArchive: "done" })).toEqual({ auto_archive: "done" });
 
   expect(() => NotificationPreferencesSchema.parse({})).toThrow();
 });

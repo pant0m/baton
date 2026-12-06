@@ -223,6 +223,16 @@ export function HistoryIcon() {
   </Icon>;
 }
 
+export function ArchiveIcon() {
+  return <Icon><rect x="3.5" y="4.5" width="17" height="4" rx="1" />
+    <path d="M5 8.5v9.5a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5V8.5M10 12.5h4" />
+  </Icon>;
+}
+
+export function ClockIcon() {
+  return <Icon><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></Icon>;
+}
+
 export function ChevronsUpDownIcon() {
   return <Icon className="size-3.5 shrink-0"><path d="m8 9 4-4 4 4m-8 6 4 4 4-4" /></Icon>;
 }

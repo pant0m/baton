@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+export const AutoArchiveLevels = ["never", "done", "done_or_trigger"] as const;
+export type AutoArchiveLevel = typeof AutoArchiveLevels[number];
+
 export const NotificationPreferencesSchema = z.object({
   desktop_enabled: z.boolean(),
   run_completed: z.boolean(),
@@ -9,6 +12,8 @@ export const NotificationPreferencesSchema = z.object({
   issue_assigned: z.boolean(),
   // Servers from before this switch leave it out; chat replies then stay on.
   chat_replies: z.boolean().default(true),
+  // Older servers leave it out and a newer one may add a level; both fall back to the server default.
+  auto_archive: z.enum(AutoArchiveLevels).catch("done_or_trigger").default("done_or_trigger"),
 }).transform(({
   desktop_enabled,
   run_completed,
@@ -17,6 +22,7 @@ export const NotificationPreferencesSchema = z.object({
   comment_mentions,
   issue_assigned,
   chat_replies,
+  auto_archive,
 }) => ({
   desktopEnabled: desktop_enabled,
   runCompleted: run_completed,
@@ -25,6 +31,7 @@ export const NotificationPreferencesSchema = z.object({
   commentMentions: comment_mentions,
   issueAssigned: issue_assigned,
   chatReplies: chat_replies,
+  autoArchive: auto_archive,
 }));
 
 export type NotificationPreferences = z.infer<typeof NotificationPreferencesSchema>;
@@ -37,6 +44,7 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   commentMentions: true,
   issueAssigned: true,
   chatReplies: true,
+  autoArchive: "done_or_trigger",
 };
 
 export type UpdateNotificationPreferencesInput = Partial<NotificationPreferences>;
@@ -50,6 +58,7 @@ export function updateNotificationPreferencesBody(input: UpdateNotificationPrefe
     ...(input.commentMentions !== undefined ? { comment_mentions: input.commentMentions } : {}),
     ...(input.issueAssigned !== undefined ? { issue_assigned: input.issueAssigned } : {}),
     ...(input.chatReplies !== undefined ? { chat_replies: input.chatReplies } : {}),
+    ...(input.autoArchive !== undefined ? { auto_archive: input.autoArchive } : {}),
   };
 }
 

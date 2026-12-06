@@ -306,10 +306,7 @@ func TestDeliveryCreatesOnlyReviewRequestInboxItem(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	creatorInbox, err := inbox.List(creatorCtx, f.ws, creator, "inbox", 50)
-	if err != nil {
-		t.Fatal(err)
-	}
+	creatorInbox := service.InboxListResult{Items: openInboxNotifications(t, f.pool, f.ws, creator)}
 	var deliveryItems []service.InboxItemView
 	foundRunMention := false
 	foundEarlierMention := false
@@ -414,24 +411,22 @@ func TestDeliveryInboxWriteOrder(t *testing.T) {
 			if err != nil || readItem.ID == uuid.Nil {
 				t.Fatalf("completion without delivered request: %v, %v", readItem.ID, err)
 			}
-			if _, err := inbox.MarkRead(ctx, f.ws, f.owner, readItem.ID); err != nil {
+			// Inbox actions cover the whole issue, so each notice gets its handled state directly.
+			if _, err := f.pool.Exec(ctx, `UPDATE inbox_items SET read_at = $2 WHERE id = $1`, readItem.ID, statusClock()); err != nil {
 				t.Fatal(err)
 			}
 			unreadItem, err := inbox.CreateInboxItem(ctx, comment)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := inbox.MarkRead(ctx, f.ws, f.owner, unreadItem.ID); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := inbox.MarkUnread(ctx, f.ws, f.owner, unreadItem.ID); err != nil {
+			if _, err := f.pool.Exec(ctx, `UPDATE inbox_items SET details = details || '{"marked_unread": true}' WHERE id = $1`, unreadItem.ID); err != nil {
 				t.Fatal(err)
 			}
 			snoozed, err := inbox.CreateInboxItem(ctx, comment)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := inbox.Snooze(ctx, f.ws, f.owner, snoozed.ID, statusClock().Add(time.Hour)); err != nil {
+			if _, err := f.pool.Exec(ctx, `UPDATE inbox_items SET snoozed_until = $2, returned_at = $2 WHERE id = $1`, snoozed.ID, statusClock().Add(time.Hour)); err != nil {
 				t.Fatal(err)
 			}
 			items := []service.CreateInboxItemInput{completed, comment, review}
@@ -458,13 +453,10 @@ func TestDeliveryInboxWriteOrder(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			list, err := inbox.List(ctx, f.ws, f.owner, "inbox", 50)
-			if err != nil {
-				t.Fatal(err)
-			}
-			snoozedList, err := inbox.List(ctx, f.ws, f.owner, "snoozed", 50)
-			if err != nil || !slices.ContainsFunc(snoozedList.Items, func(item service.InboxItemView) bool { return item.ID == snoozed.ID }) {
-				t.Fatal("lost snoozed delivery notice", err)
+			list := service.InboxListResult{Items: openInboxNotifications(t, f.pool, f.ws, f.owner)}
+			// The review request ends the snooze; the snoozed notice itself must survive.
+			if !slices.ContainsFunc(list.Items, func(item service.InboxItemView) bool { return item.ID == snoozed.ID }) {
+				t.Fatal("lost snoozed delivery notice")
 			}
 			if !slices.ContainsFunc(list.Items, func(item service.InboxItemView) bool { return item.ID == readItem.ID && item.ReadAt != nil }) {
 				t.Fatal("lost read completion notice")
@@ -477,7 +469,7 @@ func TestDeliveryInboxWriteOrder(t *testing.T) {
 				if item.IssueID != nil && *item.IssueID == issue.ID && item.Kind == "review_requested" {
 					count++
 				}
-				if item.IssueID != nil && *item.IssueID == issue.ID && item.Kind != "review_requested" && item.ID != readItem.ID && item.ID != unreadItem.ID {
+				if item.IssueID != nil && *item.IssueID == issue.ID && item.Kind != "review_requested" && item.ID != readItem.ID && item.ID != unreadItem.ID && item.ID != snoozed.ID {
 					t.Errorf("extra %s", item.Kind)
 				}
 			}

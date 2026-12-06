@@ -37,11 +37,12 @@ func TestInboxAndReviewQueueFollowProjectMembership(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Inbox actions cover the whole issue, so each notification is put in its tab directly.
 		switch tab {
 		case "archived":
-			_, err = inbox.Archive(ctx, f.ws, member, item.ID)
+			_, err = f.pool.Exec(ctx, `UPDATE inbox_items SET archived_at = $2 WHERE id = $1`, item.ID, statusClock())
 		case "snoozed":
-			_, err = inbox.Snooze(ctx, f.ws, member, item.ID, statusClock().Add(time.Hour))
+			_, err = f.pool.Exec(ctx, `UPDATE inbox_items SET snoozed_until = $2 WHERE id = $1`, item.ID, statusClock().Add(time.Hour))
 		}
 		if err != nil {
 			t.Fatal(err)

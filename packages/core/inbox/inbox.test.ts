@@ -78,7 +78,19 @@ test("inbox schemas map snake_case fields and safe nullable defaults", () => {
     snoozedUntil: null,
     returnedAt: null,
     createdAt: now,
+    itemsCount: 1,
+    unread: true,
+    snoozeArrivals: 0,
+    issueStatusKey: "",
+    assignedToMe: false,
   });
+
+  // A row stands for the member's notifications on one issue.
+  expect(InboxItemSchema.parse({
+    ...wireItem, read_at: now, items_count: 4, unread: true, snooze_arrivals: 2, issue_status_key: "in_review", assigned_to_me: true,
+  })).toMatchObject({ itemsCount: 4, unread: true, snoozeArrivals: 2, issueStatusKey: "in_review", assignedToMe: true });
+  // Servers from before rows grouped by issue send one notification per row.
+  expect(InboxItemSchema.parse({ ...wireItem, read_at: now })).toMatchObject({ itemsCount: 1, unread: false });
 
   expect(InboxItemSchema.parse({
     id: "inb-2",

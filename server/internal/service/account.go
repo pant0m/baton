@@ -416,16 +416,29 @@ type NotificationPreferences struct {
 	CommentMentions bool `json:"comment_mentions"`
 	IssueAssigned   bool `json:"issue_assigned"`
 	ChatReplies     bool `json:"chat_replies"`
+	// AutoArchive says when the member's own inbox notifications about an issue they handled are archived.
+	AutoArchive string `json:"auto_archive"`
+}
+
+const (
+	AutoArchiveNever         = "never"
+	AutoArchiveDone          = "done"
+	AutoArchiveDoneOrTrigger = "done_or_trigger"
+)
+
+func validAutoArchive(level string) bool {
+	return level == AutoArchiveNever || level == AutoArchiveDone || level == AutoArchiveDoneOrTrigger
 }
 
 type UpdateNotificationPreferencesInput struct {
-	DesktopEnabled  *bool `json:"desktop_enabled"`
-	RunCompleted    *bool `json:"run_completed"`
-	RunFailed       *bool `json:"run_failed"`
-	ReviewRequested *bool `json:"review_requested"`
-	CommentMentions *bool `json:"comment_mentions"`
-	IssueAssigned   *bool `json:"issue_assigned"`
-	ChatReplies     *bool `json:"chat_replies"`
+	DesktopEnabled  *bool   `json:"desktop_enabled"`
+	RunCompleted    *bool   `json:"run_completed"`
+	RunFailed       *bool   `json:"run_failed"`
+	ReviewRequested *bool   `json:"review_requested"`
+	CommentMentions *bool   `json:"comment_mentions"`
+	IssueAssigned   *bool   `json:"issue_assigned"`
+	ChatReplies     *bool   `json:"chat_replies"`
+	AutoArchive     *string `json:"auto_archive"`
 }
 
 func defaultNotificationPreferences() NotificationPreferences {
@@ -437,6 +450,7 @@ func defaultNotificationPreferences() NotificationPreferences {
 		CommentMentions: true,
 		IssueAssigned:   true,
 		ChatReplies:     true,
+		AutoArchive:     AutoArchiveDoneOrTrigger,
 	}
 }
 
@@ -444,6 +458,9 @@ func decodeNotificationPreferences(raw []byte) NotificationPreferences {
 	prefs := defaultNotificationPreferences()
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &prefs)
+	}
+	if !validAutoArchive(prefs.AutoArchive) {
+		prefs.AutoArchive = AutoArchiveDoneOrTrigger
 	}
 	return prefs
 }
@@ -457,6 +474,9 @@ func (s *AccountService) GetNotificationPreferences(ctx context.Context, userID 
 }
 
 func (s *AccountService) UpdateNotificationPreferences(ctx context.Context, userID uuid.UUID, in UpdateNotificationPreferencesInput) (NotificationPreferences, error) {
+	if in.AutoArchive != nil && !validAutoArchive(*in.AutoArchive) {
+		return NotificationPreferences{}, ErrValidation{Field: "auto_archive", Message: "auto_archive must be never, done or done_or_trigger"}
+	}
 	var result NotificationPreferences
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -488,6 +508,9 @@ func (s *AccountService) UpdateNotificationPreferences(ctx context.Context, user
 		}
 		if in.ChatReplies != nil {
 			prefs.ChatReplies = *in.ChatReplies
+		}
+		if in.AutoArchive != nil {
+			prefs.AutoArchive = *in.AutoArchive
 		}
 		encoded, err := json.Marshal(prefs)
 		if err != nil {

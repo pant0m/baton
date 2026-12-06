@@ -22,6 +22,7 @@ const allEnabled: NotificationPreferences = {
   commentMentions: true,
   issueAssigned: true,
   chatReplies: true,
+  autoArchive: "done_or_trigger",
 };
 
 const testCopy: DesktopNotificationCopy = {

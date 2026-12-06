@@ -198,7 +198,7 @@ test("inbox context menu opens via keyboard and supports snooze submenu", async 
   await waitFor(() => expect(requests.some(r => r.path === "/api/inbox/inb-1/snooze" && r.method === "POST")).toBe(true));
 });
 
-test("Inbox shortcuts operate on the selected preview and leave focused editors alone", async () => {
+test("Inbox shortcuts operate on the open issue and leave focused editors alone", async () => {
   const { requests, navigation } = mountInbox({ inbox: [
     wireItem({ id: "first" }),
     wireItem({
@@ -213,8 +213,8 @@ test("Inbox shortcuts operate on the selected preview and leave focused editors 
   expect(screen.getByText("由智能体代你关注")).toBeTruthy();
   fireEvent.keyDown(window, { key: "j" });
   fireEvent.keyDown(window, { key: "ArrowDown" });
-  const preview = within(await screen.findByRole("region", { name: "通知预览" }));
-  await preview.findByText("Current issue context");
+  const detail = within(await screen.findByRole("region", { name: t("inboxIssuePane") }));
+  await detail.findByText("Current issue context");
   fireEvent.keyDown(window, { key: "h" });
   fireEvent.click(await screen.findByRole("menuitem", { name: t("inboxSnooze3h") }));
   await waitFor(() => expect(requests.some(request => request.path === "/api/inbox/next/snooze")).toBe(true));

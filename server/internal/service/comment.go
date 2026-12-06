@@ -523,6 +523,7 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 // The inbox is for comments a person has to answer: the ones that @-mention them and direct replies
 // to their own comment. Other activity on an issue stays on the issue.
 func (s *CommentService) notifyCommentInbox(ctx context.Context, wsID uuid.UUID, prefix string, issue db.Issue, actor Actor, comment Comment, parentAuthor *Actor) {
+	// The value says whether the comment @-mentions the recipient rather than only replying to them.
 	recipients := make(map[uuid.UUID]bool)
 	for _, m := range comment.Mentions {
 		if m.Type == ActorMember && m.ID != uuid.Nil {
@@ -532,7 +533,9 @@ func (s *CommentService) notifyCommentInbox(ctx context.Context, wsID uuid.UUID,
 		}
 	}
 	if parentAuthor != nil && parentAuthor.Type == ActorMember && parentAuthor.ID != uuid.Nil {
-		recipients[parentAuthor.ID] = true
+		if _, mentioned := recipients[parentAuthor.ID]; !mentioned {
+			recipients[parentAuthor.ID] = false
+		}
 	}
 	if actor.Type == ActorMember {
 		delete(recipients, actor.ID)
@@ -562,7 +565,7 @@ func (s *CommentService) notifyCommentInbox(ctx context.Context, wsID uuid.UUID,
 			Body:            comment.Body,
 			ActorType:       actor.Type,
 			ActorID:         &actorID,
-			Details:         map[string]any{"comment_id": comment.ID},
+			Details:         map[string]any{"comment_id": comment.ID, "mentioned": recipients[userID]},
 		})
 	}
 }

@@ -181,8 +181,10 @@ function useIssueRunHistory(issueId: string) {
   return { runs: [...rows.values()], history, active };
 }
 
-export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assignee, waitReason, review, subscription, ...names }: Names & {
+export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assignee, waitReason, review, subscription, focusCommentId, ...names }: Names & {
   issueId: string;
+  /** Highlights this comment when the address names none. */
+  focusCommentId?: string;
   issueIdentifier?: string;
   projectId?: string | null;
   apiBase: string;
@@ -225,7 +227,7 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
   const pinned = pinnedComments(comments.data?.comments ?? []);
 
   useEffect(() => {
-    const syncHash = () => setHighlightedComment(readCommentHash(window.location.hash));
+    const syncHash = () => setHighlightedComment(readCommentHash(window.location.hash) ?? (focusCommentId ? { id: focusCommentId } : null));
     const onHashChange = (event: HashChangeEvent) => {
       const target = new URL(event.newURL || window.location.href);
       if (target.pathname === window.location.pathname) setHighlightedComment(readCommentHash(target.hash));
@@ -237,7 +239,7 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
       window.removeEventListener("hashchange", onHashChange);
       window.removeEventListener("popstate", syncHash);
     };
-  }, [issueId]);
+  }, [issueId, focusCommentId]);
 
   useEffect(() => {
     const sentinel = bottomSentinelRef.current;

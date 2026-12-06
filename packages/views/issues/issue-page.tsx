@@ -12,7 +12,7 @@ import {
   ExpandSidebarIcon, IconButton,
 } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { t, useLanguage } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { useApi } from "../platform/api-context";
@@ -49,8 +49,17 @@ const IssueHandoffSection = lazy(() => import("./issue-handoff-section"));
 const IssueDeliverablesSection = lazy(() => import("./issue-deliverables-section").then(module => ({ default: module.IssueDeliverablesSection })));
 const IssueDetailQuickDialogs = lazy(() => import("./issue-detail-quick-dialogs").then(module => ({ default: module.IssueDetailQuickDialogs })));
 
-function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
-  issue: IssueDetail; routeRef: string; apiBase: string;
+/** Lets another page show the issue inside its own layout. */
+export type IssueDetailFrame = {
+  /** Takes the breadcrumb's place. */
+  header: ReactNode;
+  /** Floats over the bottom of the view with the issue's status, assignee and quick actions. */
+  bar?: (fields: ReactNode) => ReactNode;
+  focusCommentId?: string;
+};
+
+function IssueDetailView({ issue, routeRef, apiBase, frame, onDeleting, onDeleted }: {
+  issue: IssueDetail; routeRef: string; apiBase: string; frame?: IssueDetailFrame;
   onDeleting: (value: boolean) => void; onDeleted: () => void;
 }) {
   const api = useApi();
@@ -98,9 +107,10 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
   const agents = agentQuery.data?.agents;
   const projects = useQuery(projectsQueryOptions(api, id));
   const parentIssue = useQuery({ ...issueQueryOptions(api, id, issue.parentId ?? ""), enabled: !!issue.parentId });
-  const squadsQuery = useWorkspaceSquads(!sidebarOpen);
-  const workload = useAgentWorkload(!sidebarOpen);
-  const issueTypesQuery = useWorkspaceIssueTypes(!sidebarOpen);
+  const chipsShown = !sidebarOpen || Boolean(frame?.bar);
+  const squadsQuery = useWorkspaceSquads(chipsShown);
+  const workload = useAgentWorkload(chipsShown);
+  const issueTypesQuery = useWorkspaceIssueTypes(chipsShown);
 
   const references = {
     statuses: statuses.data?.statuses ?? [],
@@ -136,6 +146,46 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
     adoptIssueText(cache, id, [routeRef, issue.id, issue.identifier], current);
   }
 
+  const fieldChips = <>
+    <IssueStatusProperty
+      issue={issue}
+      issueTypes={issueTypesQuery.data?.issueTypes}
+      statuses={references.statuses}
+      agents={agents}
+      squads={squadsQuery.data?.squads}
+      members={members.data ? references.members : undefined}
+      membersTruncated={references.membersTruncated}
+      save={save}
+      projectPending={false}
+      variant="chip"
+      align="end"
+    />
+    <IssueAssigneeProperty
+      issue={issue}
+      statuses={references.statuses}
+      members={members.data ? references.members : undefined}
+      membersTruncated={references.membersTruncated}
+      agents={agents}
+      squads={squadsQuery.data?.squads}
+      workload={workload}
+      save={save}
+      variant="chip"
+      align="end"
+    />
+    {!guest && <IssueQuickActionsMenu
+      issue={issue}
+      issueTypes={issueTypesQuery.data?.issueTypes}
+      statuses={references.statuses}
+      agents={agents}
+      squads={squadsQuery.data?.squads}
+      onDone={message => {
+        setQuickActionError(undefined);
+        setCopiedNotice(message);
+      }}
+      onError={setQuickActionError}
+    />}
+  </>;
+
   const sidebarLookupFeedback = (
     <LoadFeedback queries={[statuses, members, projects, ...(agentQuery.isError ? [agentQuery] : [])]} />
   );
@@ -144,6 +194,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
     <CommentAnnotationTrayProvider value={annotationTray}>
       <div ref={rootRef} className="@container mx-auto grid max-w-7xl gap-5">
         <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-divider/70 pb-3">
+          {frame ? <div className="flex min-w-0 flex-wrap items-center gap-2 text-control">{frame.header}</div> : (
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-control">
             <NavigationLink variant="title" href={paths.issues(slug)} className="text-muted! hover:text-ink!">{t("issues")}</NavigationLink>
             {parentIssue.data ? (
@@ -175,6 +226,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
               {issue.identifier}
             </span>
           </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-end gap-1.5">
             {copiedNotice && (
@@ -191,46 +243,10 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
               membersTruncated={references.membersTruncated}
               agents={agents}
             />
-            {!sidebarOpen && (
+            {!sidebarOpen && !frame?.bar && (
               <div className="hidden @4xl:flex items-center gap-1.5">
                 <IssueWaitingBadge issue={issue} align="end" />
-                <IssueStatusProperty
-                  issue={issue}
-                  issueTypes={issueTypesQuery.data?.issueTypes}
-                  statuses={references.statuses}
-                  agents={agents}
-                  squads={squadsQuery.data?.squads}
-                  members={members.data ? references.members : undefined}
-                  membersTruncated={references.membersTruncated}
-                  save={save}
-                  projectPending={false}
-                  variant="chip"
-                  align="end"
-                />
-                <IssueAssigneeProperty
-                  issue={issue}
-                  statuses={references.statuses}
-                  members={members.data ? references.members : undefined}
-                  membersTruncated={references.membersTruncated}
-                  agents={agents}
-                  squads={squadsQuery.data?.squads}
-                  workload={workload}
-                  save={save}
-                  variant="chip"
-                  align="end"
-                />
-                {!guest && <IssueQuickActionsMenu
-                  issue={issue}
-                  issueTypes={issueTypesQuery.data?.issueTypes}
-                  statuses={references.statuses}
-                  agents={agents}
-                  squads={squadsQuery.data?.squads}
-                  onDone={message => {
-                    setQuickActionError(undefined);
-                    setCopiedNotice(message);
-                  }}
-                  onError={setQuickActionError}
-                />}
+                {fieldChips}
               </div>
             )}
             <Button
@@ -268,7 +284,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
         {Boolean(pinError) && (
           <Callout tone="warning" role="alert">{errorMessage(pinError)}</Callout>
         )}
-        {quickActionError !== undefined && !sidebarOpen && (
+        {quickActionError !== undefined && (!sidebarOpen || frame?.bar) && (
           <Callout tone="warning" role="alert">{errorMessage(quickActionError)}</Callout>
         )}
 
@@ -320,6 +336,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
             </div>
             <Timeline
               issueId={issue.id}
+              focusCommentId={frame?.focusCommentId}
               issueIdentifier={issue.identifier}
               projectId={issue.projectId}
               assignee={issue.assignee}
@@ -364,6 +381,8 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
           )}
         </div>
 
+        {frame?.bar?.(fieldChips)}
+
         {mobileSidebarOpen && (
           <Drawer
             id="issue-properties-drawer-dialog"
@@ -407,6 +426,35 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
   );
 }
 
+function useMarkIssueViewed(details: IssueDetail | undefined, skip: boolean) {
+  const api = useApi();
+  const { id } = useWorkspace();
+  const markRead = useMarkIssueReadMutation(api, id);
+  const markedReadRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!details || skip || !details.unread) return;
+    if (markedReadRef.current === details.id) return;
+    if (typeof (api as { markIssueRead?: unknown }).markIssueRead !== "function") return;
+    markedReadRef.current = details.id;
+    markRead.mutate(details.id);
+  }, [api, skip, details, markRead]);
+}
+
+/** The issue detail inside another page, such as the inbox. */
+export function EmbeddedIssueDetail({ issueRef, apiBase = "", frame, onDeleted }: {
+  issueRef: string; apiBase?: string; frame: IssueDetailFrame; onDeleted: () => void;
+}) {
+  const api = useApi();
+  const { id } = useWorkspace();
+  const { me } = useAuth();
+  const [deleting, setDeleting] = useState(false);
+  const query = useQuery({ ...issueQueryOptions(api, id, issueRef), enabled: !deleting });
+  useMarkIssueViewed(query.data, deleting);
+  if (!query.data) return <LoadFeedback queries={[query]} />;
+  return <IssueDetailView key={`${me.user.id}/${id}/${query.data.id}`} issue={query.data} routeRef={issueRef} apiBase={apiBase}
+    frame={frame} onDeleting={setDeleting} onDeleted={onDeleted} />;
+}
+
 export function IssuePage({ issue, apiBase = "" }: { issue: string; apiBase?: string }) {
   useLanguage();
   const api = useApi();
@@ -422,16 +470,7 @@ export function IssuePage({ issue, apiBase = "" }: { issue: string; apiBase?: st
   const recovery = unavailable && !deleting ? drafts.find(issue) : undefined;
   const { me } = useAuth();
   const notFound = query.error instanceof ApiError && query.error.status === 404;
-  const markRead = useMarkIssueReadMutation(api, id);
-  const markedReadRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (!details || deleting || !details.unread) return;
-    if (markedReadRef.current === details.id) return;
-    if (typeof (api as { markIssueRead?: unknown }).markIssueRead !== "function") return;
-    markedReadRef.current = details.id;
-    markRead.mutate(details.id);
-  }, [api, deleting, details, markRead]);
+  useMarkIssueViewed(details, deleting);
 
   useEffect(() => {
     if (!details || unavailable || deleting || details.identifier === issue) return;

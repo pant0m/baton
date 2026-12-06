@@ -40,7 +40,13 @@ func withAppActor(ctx context.Context, actor Actor) context.Context {
 	return context.WithValue(ctx, appTriggerMemberKey{}, member)
 }
 
+// heldStartReleaseKey marks a run that a dependency release starts on a member's earlier behalf.
+type heldStartReleaseKey struct{}
+
 func enqueueRun(ctx context.Context, q *db.Queries, params db.EnqueueRunParams) (db.Run, error) {
+	startedByMember := params.TriggeredByType == ActorMember && params.IssueID.Valid &&
+		memberStartedRunKinds[params.TriggerKind] && ctx.Value(heldStartReleaseKey{}) == nil
+	member := params.TriggeredByID
 	if member, ok := ctx.Value(appTriggerMemberKey{}).(uuid.UUID); ok {
 		params.AppUserID = pgconv.UUIDPtr(nil)
 		if member != uuid.Nil {
@@ -65,6 +71,11 @@ func enqueueRun(ctx context.Context, q *db.Queries, params db.EnqueueRunParams) 
 	row, err := q.EnqueueRun(ctx, params)
 	if err != nil {
 		return db.Run{}, fmt.Errorf("enqueue run: %w", err)
+	}
+	if startedByMember {
+		if err := archiveHandledIssueInboxTx(ctx, q, params.WorkspaceID, params.IssueID.Bytes, &member, handledByStartingAgent, false, params.CreatedAt); err != nil {
+			return db.Run{}, err
+		}
 	}
 	return row, nil
 }

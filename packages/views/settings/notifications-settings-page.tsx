@@ -1,10 +1,10 @@
 "use client";
 
 import {
-  notificationPreferencesQueryOptions, useUpdateNotificationPreferencesMutation,
-  type NotificationPreferences,
+  AutoArchiveLevels, notificationPreferencesQueryOptions, useUpdateNotificationPreferencesMutation,
+  type AutoArchiveLevel, type NotificationPreferences,
 } from "@baton/core";
-import { Button, Callout } from "@baton/ui";
+import { Button, Callout, Field, Select } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { t, type MessageKey } from "../i18n";
@@ -12,10 +12,19 @@ import { useApi } from "../platform/api-context";
 import { useDesktopBridge, useDesktopState } from "../platform/desktop-bridge";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
+import { setInboxActionBarHidden, useInboxActionBarHidden } from "../shared/inbox-action-bar-preference";
 import { SavedStatus, SettingsCard, ToggleSwitch } from "./settings-controls";
 
+type NotificationSwitch = Exclude<keyof NotificationPreferences, "autoArchive">;
+
+const autoArchiveLabels: Record<AutoArchiveLevel, MessageKey> = {
+  never: "notifAutoArchiveNever",
+  done: "notifAutoArchiveDone",
+  done_or_trigger: "notifAutoArchiveDoneOrTrigger",
+};
+
 const preferenceItems: readonly {
-  key: keyof NotificationPreferences;
+  key: NotificationSwitch;
   labelKey: MessageKey;
   descKey: MessageKey;
 }[] = [
@@ -43,7 +52,11 @@ export function NotificationsSettingsPage() {
     desktopBridge && desktopState && preferences && desktopState.notificationsEnabled !== preferences.desktopEnabled,
   );
 
-  async function toggle(key: keyof NotificationPreferences, checked: boolean) {
+  const barHidden = useInboxActionBarHidden();
+  const [inboxSaved, setInboxSaved] = useState(false);
+  const [inboxError, setInboxError] = useState<string>();
+
+  async function toggle(key: NotificationSwitch, checked: boolean) {
     if (update.isPending) return;
     setSaved(false);
     setDesktopSynced(false);
@@ -56,6 +69,18 @@ export function NotificationsSettingsPage() {
       setSaved(true);
     } catch (cause) {
       setSaveError(errorMessage(cause));
+    }
+  }
+
+  async function changeAutoArchive(autoArchive: AutoArchiveLevel) {
+    if (update.isPending) return;
+    setInboxSaved(false);
+    setInboxError(undefined);
+    try {
+      await update.mutateAsync({ autoArchive });
+      setInboxSaved(true);
+    } catch (cause) {
+      setInboxError(errorMessage(cause));
     }
   }
 
@@ -130,6 +155,30 @@ export function NotificationsSettingsPage() {
               );
             })}
           </ul>
+        </SettingsCard>
+      )}
+      {preferences && (
+        <SettingsCard title={t("inboxSettingsTitle")} footer={<SavedStatus visible={inboxSaved} />}>
+          {inboxError && <Callout tone="warning" role="alert">{inboxError}</Callout>}
+          <div className="grid gap-4">
+            <Field label={t("notifAutoArchiveLabel")}>
+              {control => <Select {...control} value={preferences.autoArchive} disabled={update.isPending}
+                onChange={event => {
+                  const level = AutoArchiveLevels.find(value => value === event.currentTarget.value);
+                  if (level) void changeAutoArchive(level);
+                }}>
+                {AutoArchiveLevels.map(level => <option key={level} value={level}>{t(autoArchiveLabels[level])}</option>)}
+              </Select>}
+            </Field>
+            <div className="flex items-start justify-between gap-4 border-t border-divider pt-3.5">
+              <div className="grid min-w-0 gap-0.5">
+                <span className="text-body font-medium text-ink">{t("inboxActionBarSettingLabel")}</span>
+                <span className="text-caption text-muted">{t("inboxActionBarSettingDesc")}</span>
+              </div>
+              <ToggleSwitch label={t("inboxActionBarSettingLabel")} checked={!barHidden}
+                onChange={checked => setInboxActionBarHidden(!checked)} />
+            </div>
+          </div>
         </SettingsCard>
       )}
     </section>

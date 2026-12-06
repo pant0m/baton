@@ -259,36 +259,36 @@ func TestUnifiedInboxLifecycleTabsSnoozeAndAutoHooks(t *testing.T) {
 		t.Fatalf("first item = %+v", firstItem)
 	}
 
-	// 2. Snooze hides item from inbox tab and shows it in snoozed tab.
+	// 2. Snooze hides the issue from the inbox tab and shows it in the snoozed tab.
 	advance(time.Minute)
 	snoozeUntil := clock().Add(10 * time.Minute)
 	if _, err := inbox.Snooze(memberCtx, f.ws, member, firstItem.ID, snoozeUntil); err != nil {
 		t.Fatal(err)
 	}
-	// Create a second newer item (comment mention) while first is snoozed.
+	snoozedList, err := inbox.List(memberCtx, f.ws, member, "snoozed", 50)
+	if err != nil || len(snoozedList.Items) != 1 || snoozedList.Items[0].ID != firstItem.ID {
+		t.Fatalf("snoozed tab = %+v, %v", snoozedList, err)
+	}
+	// An @-mention on the snoozed issue brings it back with both notifications in one row.
 	advance(time.Minute)
 	if _, err := comments.Create(ownerCtx, f.ws, issue.Identifier, f.actor, service.CreateCommentInput{
 		Body: fmt.Sprintf("Please check this update [@Member](mention://member/%s)", member),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	inboxDuringSnooze, err := inbox.List(memberCtx, f.ws, member, "inbox", 50)
-	if err != nil || len(inboxDuringSnooze.Items) != 1 || inboxDuringSnooze.Items[0].Kind != "comment_mention" {
-		t.Fatalf("inbox during snooze = %+v, %v", inboxDuringSnooze, err)
-	}
-	snoozedList, err := inbox.List(memberCtx, f.ws, member, "snoozed", 50)
-	if err != nil || len(snoozedList.Items) != 1 || snoozedList.Items[0].ID != firstItem.ID {
-		t.Fatalf("snoozed tab = %+v, %v", snoozedList, err)
+	woken, err := inbox.List(memberCtx, f.ws, member, "inbox", 50)
+	if err != nil || len(woken.Items) != 1 || woken.Items[0].Kind != "comment_mention" || woken.Items[0].ItemsCount != 2 {
+		t.Fatalf("inbox after mention = %+v, %v", woken, err)
 	}
 
-	// 3. Once snooze expires, firstItem automatically returns and bubbles ABOVE the newer comment_mention via returned_at!
+	// 3. Once a new snooze expires, the issue returns on its own with returned_at set.
+	if _, err := inbox.Snooze(memberCtx, f.ws, member, woken.Items[0].ID, clock().Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
 	advance(15 * time.Minute)
 	afterReturn, err := inbox.List(memberCtx, f.ws, member, "inbox", 50)
-	if err != nil || len(afterReturn.Items) != 2 {
+	if err != nil || len(afterReturn.Items) != 1 || afterReturn.Items[0].ReturnedAt == nil || !afterReturn.Items[0].Unread {
 		t.Fatalf("after snooze return = %+v, %v", afterReturn, err)
-	}
-	if afterReturn.Items[0].ID != firstItem.ID || afterReturn.Items[0].ReturnedAt == nil {
-		t.Fatalf("expected returned item first with returned_at set, got %+v", afterReturn.Items)
 	}
 
 	// 4. Isolation: owner cannot mutate member's inbox item.
@@ -301,15 +301,17 @@ func TestUnifiedInboxLifecycleTabsSnoozeAndAutoHooks(t *testing.T) {
 	if err != nil || readItem.ReadAt == nil {
 		t.Fatalf("mark read = %+v, %v", readItem, err)
 	}
-	unreadItem, err := inbox.MarkUnread(memberCtx, f.ws, member, firstItem.ID)
-	if err != nil || unreadItem.ReadAt != nil {
-		t.Fatalf("mark unread = %+v, %v", unreadItem, err)
+	if unread, err := inbox.MarkUnread(memberCtx, f.ws, member, firstItem.ID); err != nil || unread.Changed != 1 {
+		t.Fatalf("mark unread = %+v, %v", unread, err)
+	}
+	if rows, err := inbox.List(memberCtx, f.ws, member, "inbox", 50); err != nil || len(rows.Items) != 1 || !rows.Items[0].Unread {
+		t.Fatalf("row after mark unread = %+v, %v", rows, err)
 	}
 	if _, err := inbox.Archive(memberCtx, f.ws, member, firstItem.ID); err != nil {
 		t.Fatal(err)
 	}
 	archived, err := inbox.List(memberCtx, f.ws, member, "archived", 50)
-	if err != nil || len(archived.Items) != 1 || archived.Items[0].ID != firstItem.ID {
+	if err != nil || len(archived.Items) != 1 || archived.Items[0].ItemsCount != 2 {
 		t.Fatalf("archived tab = %+v, %v", archived, err)
 	}
 	if _, err := inbox.Unarchive(memberCtx, f.ws, member, firstItem.ID); err != nil {
