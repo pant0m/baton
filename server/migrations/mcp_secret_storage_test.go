@@ -14,6 +14,7 @@ import (
 	"baton/server/internal/migrations"
 	"baton/server/internal/testutil"
 	schema "baton/server/migrations"
+
 	"github.com/google/uuid"
 )
 
@@ -39,7 +40,7 @@ func TestMCPSecretStorageUpgrade(t *testing.T) {
 	nonce := make([]byte, gcm.NonceSize())
 	rand.Read(nonce)
 	old := base64.StdEncoding.EncodeToString(gcm.Seal(nonce, nonce, []byte("legacy-token"), nil))
-	_, err = pool.Exec(ctx, `INSERT INTO mcp_servers(id,workspace_id,name,normalized_name,transport,headers,oauth_access_token_enc,created_by,created_at,updated_at) VALUES($1,$2,'remote','remote','http','{"X-Key":"original"}',$3,gen_random_uuid(),now(),now())`, id, ws, old)
+	_, err = pool.Exec(ctx, `INSERT INTO mcp_servers(id,workspace_id,name,normalized_name,transport,headers,oauth_access_token_enc,oauth_last_error,created_by,created_at,updated_at) VALUES($1,$2,'remote','remote','http','{"X-Key":"original"}',$3,'legacy provider diagnostic',gen_random_uuid(),now(),now())`, id, ws, old)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,14 +53,17 @@ func TestMCPSecretStorageUpgrade(t *testing.T) {
 	if _, err = migrations.Up(ctx, pool, through); err != nil {
 		t.Fatal(err)
 	}
-	var h, a string
+	var h, a, diagnostic string
 	read := func() {
 		t.Helper()
-		if err := pool.QueryRow(ctx, `SELECT headers->>'X-Key',oauth_access_token_enc FROM mcp_servers WHERE workspace_id=$1 AND id=$2`, ws, id).Scan(&h, &a); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT headers->>'X-Key',oauth_access_token_enc,oauth_last_error FROM mcp_servers WHERE workspace_id=$1 AND id=$2`, ws, id).Scan(&h, &a, &diagnostic); err != nil {
 			t.Fatal(err)
 		}
 	}
 	read()
+	if diagnostic != "" {
+		t.Fatal("legacy provider diagnostic remains visible")
+	}
 	if h == "original" || a == old {
 		t.Fatal("legacy values survived migration")
 	}

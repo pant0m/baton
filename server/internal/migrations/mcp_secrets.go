@@ -41,7 +41,10 @@ func migrateMCPCredentials(ctx context.Context, tx pgx.Tx, up bool) error {
 				return dek.Encrypt, workspacekey.Reencrypt(legacy[:], dek), nil
 			}
 			if old == 0 {
-				return nil, nil, nil
+				missing := func(string) (string, error) {
+					return "", errors.New("missing workspace key version for stored MCP credential")
+				}
+				return missing, missing, nil
 			}
 			key, err := workspacekey.Load(ctx, q, ws, old, master)
 			return workspacekey.Key(key).Decrypt, workspacekey.Reencrypt(key, legacy[:]), err

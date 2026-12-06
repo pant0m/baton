@@ -2,7 +2,6 @@
 package workspacekey
 
 import (
-	db "baton/server/pkg/db/generated"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -11,10 +10,13 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"io"
 	"time"
+
+	db "baton/server/pkg/db/generated"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 func KEK(secret []byte) []byte {
