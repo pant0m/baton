@@ -669,15 +669,15 @@ func inboxCommand(deps Deps) *cobra.Command {
 				if len(args) == 1 {
 					var raw json.RawMessage
 					if err := client.Do(cmd.Context(), http.MethodPost, "/api/inbox/"+url.PathEscape(args[0])+"/"+suffix, nil, &raw); err != nil {
-						return err
+						return fmt.Errorf("inbox %s failed on %s (0 of 1 applied): %w", use, terminalText(args[0]), err)
 					}
 					return printJSON(cmd, client, raw)
 				}
 				items := make([]json.RawMessage, 0, len(args))
-				for _, id := range args {
+				for i, id := range args {
 					var raw json.RawMessage
 					if err := client.Do(cmd.Context(), http.MethodPost, "/api/inbox/"+url.PathEscape(id)+"/"+suffix, nil, &raw); err != nil {
-						return err
+						return fmt.Errorf("inbox %s failed on %s (%d of %d applied): %w", use, terminalText(id), i, len(args), err)
 					}
 					items = append(items, raw)
 				}
@@ -705,15 +705,15 @@ func inboxCommand(deps Deps) *cobra.Command {
 			if len(args) == 1 {
 				var raw json.RawMessage
 				if err := client.Do(cmd.Context(), http.MethodPost, "/api/inbox/"+url.PathEscape(args[0])+"/snooze", payload, &raw); err != nil {
-					return err
+					return fmt.Errorf("inbox snooze failed on %s (0 of 1 applied): %w", terminalText(args[0]), err)
 				}
 				return printJSON(cmd, client, raw)
 			}
 			items := make([]json.RawMessage, 0, len(args))
-			for _, id := range args {
+			for i, id := range args {
 				var raw json.RawMessage
 				if err := client.Do(cmd.Context(), http.MethodPost, "/api/inbox/"+url.PathEscape(id)+"/snooze", payload, &raw); err != nil {
-					return err
+					return fmt.Errorf("inbox snooze failed on %s (%d of %d applied): %w", terminalText(id), i, len(args), err)
 				}
 				items = append(items, raw)
 			}

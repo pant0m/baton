@@ -296,15 +296,52 @@ func quickActionRunCommand(deps Deps) *cobra.Command {
 			var res struct {
 				CommentID      string `json:"comment_id"`
 				MovedStatusKey string `json:"moved_status_key"`
+				RunQueued      *bool  `json:"run_queued"`
+				RunID          string `json:"run_id"`
+				TriggeredRunID string `json:"triggered_run_id"`
+				TriggeredRuns  *[]struct {
+					ID     string `json:"id"`
+					Status string `json:"status"`
+				} `json:"triggered_runs"`
+				RunInputs *[]struct {
+					RunID string `json:"run_id"`
+					Kind  string `json:"kind"`
+				} `json:"run_inputs"`
 			}
 			if err := json.Unmarshal(raw, &res); err != nil {
 				return err
 			}
+			parts := []string{"comment " + terminalText(res.CommentID)}
 			if res.MovedStatusKey != "" {
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Ran quick action (comment %s, moved to %s)\n", res.CommentID, terminalText(res.MovedStatusKey))
-			} else {
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Ran quick action (comment %s)\n", res.CommentID)
+				parts = append(parts, "moved to "+terminalText(res.MovedStatusKey))
 			}
+			switch {
+			case res.TriggeredRuns != nil && len(*res.TriggeredRuns) > 0:
+				ids := make([]string, 0, len(*res.TriggeredRuns))
+				for _, r := range *res.TriggeredRuns {
+					ids = append(ids, terminalText(r.ID))
+				}
+				if len(ids) == 1 {
+					parts = append(parts, "queued run "+ids[0])
+				} else {
+					parts = append(parts, "queued runs "+strings.Join(ids, ", "))
+				}
+			case res.TriggeredRunID != "":
+				parts = append(parts, "queued run "+terminalText(res.TriggeredRunID))
+			case res.RunID != "":
+				parts = append(parts, "queued run "+terminalText(res.RunID))
+			case res.RunInputs != nil && len(*res.RunInputs) > 0:
+				parts = append(parts, "queued input for run "+terminalText((*res.RunInputs)[0].RunID))
+			case res.RunQueued != nil:
+				if *res.RunQueued {
+					parts = append(parts, "run queued")
+				} else {
+					parts = append(parts, "no run queued")
+				}
+			case res.TriggeredRuns != nil || res.RunInputs != nil:
+				parts = append(parts, "no run queued")
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Ran quick action (%s)\n", strings.Join(parts, ", "))
 			return err
 		},
 	}

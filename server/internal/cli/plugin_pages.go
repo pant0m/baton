@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -68,7 +69,11 @@ func pluginCommand(deps Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return putPluginData(cmd.Context(), client, args[0], args[1], pluginDataWrite{ProjectID: project, Value: json.RawMessage(value)})
+			if err := putPluginData(cmd.Context(), client, args[0], args[1], pluginDataWrite{ProjectID: project, Value: json.RawMessage(value)}); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Stored plugin data key %q for plugin %s\n", terminalText(args[1]), terminalText(args[0]))
+			return err
 		}}
 	put.Flags().StringVar(&project, "project", "", "Project UUID for a project-scoped key")
 	put.Flags().StringVar(&value, "value", "", "JSON object or array of rows")
@@ -79,7 +84,11 @@ func pluginCommand(deps Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return deletePluginData(cmd.Context(), client, args[0], args[1], deleteProject)
+			if err := deletePluginData(cmd.Context(), client, args[0], args[1], deleteProject); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Deleted plugin data key %q for plugin %s\n", terminalText(args[1]), terminalText(args[0]))
+			return err
 		}}
 	remove.Flags().StringVar(&deleteProject, "project", "", "Project UUID of a project-scoped key")
 	data.AddCommand(put, remove)

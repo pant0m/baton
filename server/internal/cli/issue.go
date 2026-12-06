@@ -589,6 +589,13 @@ func issueBatchCommand(deps Deps) *cobra.Command {
 			if err := client.Do(cmd.Context(), http.MethodPost, issuesPath+"/batch", payload, &raw); err != nil {
 				return err
 			}
+			if jsonOutput(cmd) {
+				return printJSON(cmd, client, raw)
+			}
+			if summary, ok := formatBatchUpdateSummary(raw, client.redact); ok {
+				_, err := fmt.Fprint(cmd.OutOrStdout(), summary)
+				return err
+			}
 			return printJSON(cmd, client, raw)
 		},
 	}
@@ -599,6 +606,33 @@ func issueBatchCommand(deps Deps) *cobra.Command {
 	updateCmd.Flags().StringArrayVar(&addLabels, "add-label", nil, "Label UUID to attach (repeatable)")
 	cmd.AddCommand(updateCmd)
 	return cmd
+}
+
+func formatBatchUpdateSummary(raw json.RawMessage, redact func(string) string) (string, bool) {
+	var res struct {
+		UpdatedIDs []string `json:"updated_ids"`
+		Skipped    []struct {
+			ID         string `json:"id"`
+			Identifier string `json:"identifier"`
+			Reason     string `json:"reason"`
+		} `json:"skipped"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil || (res.UpdatedIDs == nil && res.Skipped == nil) {
+		return "", false
+	}
+	if redact == nil {
+		redact = redactTokens
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Updated %d, skipped %d\n", len(res.UpdatedIDs), len(res.Skipped))
+	for _, sk := range res.Skipped {
+		ref := strings.TrimSpace(sk.Identifier)
+		if ref == "" {
+			ref = strings.TrimSpace(sk.ID)
+		}
+		fmt.Fprintf(&b, "Skipped %s: %s\n", terminalText(redact(ref)), terminalText(redact(sk.Reason)))
+	}
+	return b.String(), true
 }
 
 func issueCommand(deps Deps) *cobra.Command {

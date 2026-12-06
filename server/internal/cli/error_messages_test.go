@@ -683,4 +683,348 @@ func TestMCPToolParameterDescriptionsFormatsAndEnums(t *testing.T) {
 	}
 }
 
+func TestCommandSuccessOutputsReportOutcomes(t *testing.T) {
+	const (
+		issue1ID = "11111111-1111-1111-1111-111111111111"
+		issue2ID = "22222222-2222-2222-2222-222222222222"
+		run1ID   = "33333333-3333-3333-3333-333333333333"
+		run2ID   = "44444444-4444-4444-4444-444444444444"
+		pluginID = "55555555-5555-5555-5555-555555555555"
+		qaID     = "66666666-6666-6666-6666-666666666666"
+	)
+
+	t.Run("comment add table mode prints triggered runs and run inputs", func(t *testing.T) {
+		var commentCall int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodPost && r.URL.Path == "/api/issues/ALP-12/comments":
+				commentCall++
+				w.WriteHeader(http.StatusCreated)
+				if commentCall == 1 {
+					_, _ = w.Write([]byte(`{"comment":{"id":"c1","body":"Ping @bot"},"triggered_runs":[{"id":"` + run1ID + `","status":"queued"}],"run_inputs":[{"id":"in-1","run_id":"` + run2ID + `","kind":"steer","status":"queued"}]}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"comment":{"id":"c2","body":"Plain note"},"triggered_runs":[],"run_inputs":[]}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		cfgPath := testHome(t)
+		t.Setenv("BATON_RUN_ENV_FILE", "")
+		writeTestConfig(t, cfgPath, Config{ServerURL: srv.URL, Token: testToken, WorkspaceID: workspaceID})
+
+		out, err := runCLI(t.Context(), Deps{}, "", "issue", "comment", "add", "ALP-12", "--body", "Ping @bot")
+		if err != nil {
+			t.Fatalf("comment add with runs: %v", err)
+		}
+		for _, sub := range []string{"Triggered runs:", run1ID, "queued", "Run inputs:", run2ID, "steer"} {
+			if !strings.Contains(out, sub) {
+				t.Errorf("comment add output = %q, missing %q", out, sub)
+			}
+		}
+
+		outNone, err := runCLI(t.Context(), Deps{}, "", "issue", "comment", "add", "ALP-12", "--body", "Plain note")
+		if err != nil {
+			t.Fatalf("comment add without runs: %v", err)
+		}
+		if !strings.Contains(outNone, "Triggered runs: none") {
+			t.Errorf("comment add output with empty runs = %q, want 'Triggered runs: none'", outNone)
+		}
+	})
+
+	t.Run("issue batch update and baton_batch_update_issues print summary and skipped reasons", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodPost && r.URL.Path == "/api/issues/batch" {
+				_, _ = w.Write([]byte(`{"updated_ids":[],"deleted_ids":[],"skipped":[{"id":"` + issue1ID + `","identifier":"ALP-1","reason":"review is required"},{"id":"` + issue2ID + `","identifier":"ALP-2","reason":"status not in workflow"}]}`))
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer srv.Close()
+
+		cfgPath := testHome(t)
+		t.Setenv("BATON_RUN_ENV_FILE", "")
+		writeTestConfig(t, cfgPath, Config{ServerURL: srv.URL, Token: testToken, WorkspaceID: workspaceID})
+
+		out, err := runCLI(t.Context(), Deps{}, "", "issue", "batch", "update", issue1ID, issue2ID, "--status", "done")
+		if err != nil {
+			t.Fatalf("issue batch update should exit 0 even when all skipped, got err=%v", err)
+		}
+		for _, sub := range []string{"Updated 0, skipped 2", "ALP-1", "review is required", "ALP-2", "status not in workflow"} {
+			if !strings.Contains(out, sub) {
+				t.Errorf("CLI batch update output = %q, missing %q", out, sub)
+			}
+		}
+
+		mcpSrv := &mcpStdioServer{deps: Deps{}}
+		params, _ := json.Marshal(map[string]any{
+			"name":      "baton_batch_update_issues",
+			"arguments": map[string]any{"issues": []string{issue1ID, issue2ID}, "status_key": "done"},
+		})
+		rpcResp := mcpSrv.handleToolsCall(t.Context(), jsonRPCRequest{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: "tools/call", Params: params})
+		res, ok := rpcResp.Result.(mcpCallToolResult)
+		if !ok || res.IsError || len(res.Content) == 0 {
+			t.Fatalf("expected MCP batch success result, got %+v", rpcResp)
+		}
+		for _, sub := range []string{"Updated 0, skipped 2", "ALP-1", "review is required", "ALP-2", "status not in workflow"} {
+			if !strings.Contains(res.Content[0].Text, sub) {
+				t.Errorf("MCP batch update output = %q, missing %q", res.Content[0].Text, sub)
+			}
+		}
+	})
+
+	t.Run("inbox batch actions report failing ID and applied count", func(t *testing.T) {
+		for _, action := range []string{"read", "unread", "archive", "unarchive"} {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodPost && r.URL.Path == "/api/inbox/item-1/"+action {
+					_, _ = w.Write([]byte(`{"id":"item-1"}`))
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"inbox item not found"}}`))
+			}))
+
+			cfgPath := testHome(t)
+			t.Setenv("BATON_RUN_ENV_FILE", "")
+			writeTestConfig(t, cfgPath, Config{ServerURL: srv.URL, Token: testToken, WorkspaceID: workspaceID})
+
+			_, err := runCLI(t.Context(), Deps{}, "", "inbox", action, "item-1", "item-2", "item-3")
+			srv.Close()
+			if ExitCode(err) != ExitNotFound {
+				t.Fatalf("inbox %s ExitCode(%v) = %d, want %d", action, err, ExitCode(err), ExitNotFound)
+			}
+			for _, sub := range []string{"item-2", "1 of 3 applied", "inbox item not found"} {
+				if !strings.Contains(err.Error(), sub) {
+					t.Errorf("inbox %s error = %q, missing %q", action, err.Error(), sub)
+				}
+			}
+		}
+	})
+
+	t.Run("plugin data put and delete confirm on stdout", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer srv.Close()
+
+		cfgPath := testHome(t)
+		t.Setenv("BATON_RUN_ENV_FILE", "")
+		writeTestConfig(t, cfgPath, Config{ServerURL: srv.URL, Token: testToken, WorkspaceID: workspaceID})
+
+		putOut, err := runCLI(t.Context(), Deps{}, "", "plugin", "data", "put", pluginID, "daily-report", "--value", `{"ok":true}`)
+		if err != nil {
+			t.Fatalf("plugin data put: %v", err)
+		}
+		if strings.TrimSpace(putOut) == "" || strings.Count(strings.TrimSpace(putOut), "\n") != 0 || !strings.Contains(putOut, "daily-report") {
+			t.Errorf("plugin data put output = %q, expected one-line confirmation naming key", putOut)
+		}
+
+		delOut, err := runCLI(t.Context(), Deps{}, "", "plugin", "data", "delete", pluginID, "daily-report")
+		if err != nil {
+			t.Fatalf("plugin data delete: %v", err)
+		}
+		if strings.TrimSpace(delOut) == "" || strings.Count(strings.TrimSpace(delOut), "\n") != 0 || !strings.Contains(delOut, "daily-report") {
+			t.Errorf("plugin data delete output = %q, expected one-line confirmation naming key", delOut)
+		}
+	})
+
+	t.Run("quick-action run reports whether a run was queued when response tells it", func(t *testing.T) {
+		var call int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			call++
+			switch call {
+			case 1:
+				_, _ = w.Write([]byte(`{"comment_id":"c-1","moved_status_key":"in_review","triggered_runs":[{"id":"` + run1ID + `","status":"queued"}]}`))
+			case 2:
+				_, _ = w.Write([]byte(`{"comment_id":"c-2","triggered_runs":[]}`))
+			default:
+				_, _ = w.Write([]byte(`{"comment_id":"c-3","moved_status_key":"todo"}`))
+			}
+		}))
+		defer srv.Close()
+
+		cfgPath := testHome(t)
+		t.Setenv("BATON_RUN_ENV_FILE", "")
+		writeTestConfig(t, cfgPath, Config{ServerURL: srv.URL, Token: testToken, WorkspaceID: workspaceID})
+
+		outQueued, err := runCLI(t.Context(), Deps{}, "", "quick-action", "run", qaID, "ALP-12")
+		if err != nil {
+			t.Fatalf("quick-action run queued: %v", err)
+		}
+		for _, sub := range []string{"comment c-1", "moved to in_review", "queued run " + run1ID} {
+			if !strings.Contains(outQueued, sub) {
+				t.Errorf("quick-action run queued output = %q, missing %q", outQueued, sub)
+			}
+		}
+
+		outNoRun, err := runCLI(t.Context(), Deps{}, "", "quick-action", "run", qaID, "ALP-12")
+		if err != nil {
+			t.Fatalf("quick-action run no run: %v", err)
+		}
+		if !strings.Contains(outNoRun, "no run queued") {
+			t.Errorf("quick-action run no-run output = %q, missing 'no run queued'", outNoRun)
+		}
+
+		outLegacy, err := runCLI(t.Context(), Deps{}, "", "quick-action", "run", qaID, "ALP-12")
+		if err != nil {
+			t.Fatalf("quick-action run legacy: %v", err)
+		}
+		if outLegacy != "Ran quick action (comment c-3, moved to todo)\n" {
+			t.Errorf("quick-action run legacy output = %q", outLegacy)
+		}
+	})
+}
+
+func TestMCPDecodeErrorsNameToolArgumentExpectedTypeAndAcceptedArgs(t *testing.T) {
+	mcpSrv := &mcpStdioServer{deps: Deps{}}
+
+	cases := []struct {
+		name       string
+		tool       string
+		rawArgs    string
+		wantSubstr []string
+		forbid     []string
+	}{
+		{
+			name:    "unknown argument on standard tool lists accepted arguments",
+			tool:    "baton_get_issue",
+			rawArgs: `{"issue_id":"ALP-12"}`,
+			wantSubstr: []string{
+				"baton_get_issue",
+				`"issue_id"`,
+				"accepted arguments: issue, workspace",
+			},
+			forbid: []string{"json: unknown field"},
+		},
+		{
+			name:    "unknown argument on shared docArguments tool lists only that tool's accepted arguments",
+			tool:    "baton_doc_search",
+			rawArgs: `{"pattern":"hello"}`,
+			wantSubstr: []string{
+				"baton_doc_search",
+				`"pattern"`,
+				"accepted arguments: query, workspace",
+			},
+			forbid: []string{"json: unknown field", "doc_id", "replace_all", "parent"},
+		},
+		{
+			name:    "unknown argument on zero-arg tool says it accepts no arguments",
+			tool:    "baton_list_workspaces",
+			rawArgs: `{"workspace":"acme"}`,
+			wantSubstr: []string{
+				"baton_list_workspaces",
+				`"workspace"`,
+				"accepts no arguments",
+			},
+			forbid: []string{"json: unknown field"},
+		},
+		{
+			name:    "unknown field inside nested object lists accepted nested fields",
+			tool:    "baton_wakeup_schedule",
+			rawArgs: `{"condition":{"type":"issue_status","wait_status":"done"}}`,
+			wantSubstr: []string{
+				"baton_wakeup_schedule",
+				`"wait_status"`,
+				`"condition"`,
+				"statuses",
+			},
+			forbid: []string{"json: unknown field"},
+		},
+		{
+			name:    "wrong type for integer field",
+			tool:    "baton_list_issues",
+			rawArgs: `{"limit":"ten"}`,
+			wantSubstr: []string{
+				"baton_list_issues",
+				`"limit"`,
+				"integer",
+				"string",
+			},
+			forbid: []string{"cannot unmarshal", "Go struct field"},
+		},
+		{
+			name:    "wrong type for array of strings field",
+			tool:    "baton_batch_update_issues",
+			rawArgs: `{"issues":"ALP-1"}`,
+			wantSubstr: []string{
+				"baton_batch_update_issues",
+				`"issues"`,
+				"array of strings",
+				"string",
+			},
+			forbid: []string{"cannot unmarshal", "Go struct field"},
+		},
+		{
+			name:    "wrong type for array of objects field hides Go struct type name",
+			tool:    "baton_create_issue",
+			rawArgs: `{"title":"Task","done_checks":"go test ./..."}`,
+			wantSubstr: []string{
+				"baton_create_issue",
+				`"done_checks"`,
+				"array of objects",
+				"string",
+			},
+			forbid: []string{"cannot unmarshal", "Go struct field", "issueDoneCheck", "cli."},
+		},
+		{
+			name:    "non-object arguments value",
+			tool:    "baton_update_agent",
+			rawArgs: `["bad"]`,
+			wantSubstr: []string{
+				"baton_update_agent",
+				"JSON object",
+				"array",
+			},
+			forbid: []string{"cannot unmarshal", "interface {}"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			params := []byte(`{"name":"` + tc.tool + `","arguments":` + tc.rawArgs + `}`)
+			rpcResp := mcpSrv.handleToolsCall(t.Context(), jsonRPCRequest{
+				JSONRPC: "2.0",
+				ID:      json.RawMessage("1"),
+				Method:  "tools/call",
+				Params:  params,
+			})
+			res, ok := rpcResp.Result.(mcpCallToolResult)
+			if !ok || !res.IsError || len(res.Content) == 0 {
+				t.Fatalf("expected MCP decode error result, got %+v", rpcResp)
+			}
+			got := res.Content[0].Text
+			for _, sub := range tc.wantSubstr {
+				if !strings.Contains(got, sub) {
+					t.Errorf("decode error = %q, missing %q", got, sub)
+				}
+			}
+			for _, bad := range tc.forbid {
+				if strings.Contains(got, bad) {
+					t.Errorf("decode error = %q, must not contain %q", got, bad)
+				}
+			}
+		})
+	}
+
+	var dst struct {
+		Issue string `json:"issue"`
+	}
+	if err := decodeToolArgs(json.RawMessage(`{"issue":}`), &dst); err == nil {
+		t.Fatal("expected syntax error from decodeToolArgs")
+	} else {
+		var de *mcpArgDecodeError
+		if !strings.Contains(formatMCPDecodeError("baton_get_issue", &mcpArgDecodeError{raw: json.RawMessage(`{"issue":}`), cause: err}), "malformed JSON") {
+			t.Errorf("syntax decode error = %q", err.Error())
+		}
+		_ = de
+	}
+}
+
+
 

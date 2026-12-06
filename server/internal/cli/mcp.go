@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -138,8 +139,9 @@ type mcpTextContent struct {
 }
 
 type mcpCallToolResult struct {
-	Content []mcpTextContent `json:"content"`
-	IsError bool             `json:"isError"`
+	Content   []mcpTextContent   `json:"content"`
+	IsError   bool               `json:"isError"`
+	decodeErr *mcpArgDecodeError
 }
 
 type mcpStdioServer struct {
@@ -1452,13 +1454,30 @@ func toolSuccessResult(value any) mcpCallToolResult {
 	}
 }
 
+type mcpArgDecodeError struct {
+	raw      json.RawMessage
+	cause    error
+	trailing bool
+}
+
+func (e *mcpArgDecodeError) Error() string {
+	return formatMCPDecodeError("", e)
+}
+
+func (e *mcpArgDecodeError) Unwrap() error {
+	return e.cause
+}
+
 func toolErrorResult(err error) mcpCallToolResult {
+	var decodeErr *mcpArgDecodeError
+	errors.As(err, &decodeErr)
 	return mcpCallToolResult{
 		Content: []mcpTextContent{{
 			Type: "text",
 			Text: redactTokens(err.Error()),
 		}},
-		IsError: true,
+		IsError:   true,
+		decodeErr: decodeErr,
 	}
 }
 
@@ -1470,12 +1489,204 @@ func decodeToolArgs[T any](raw json.RawMessage, dst *T) error {
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		return fmt.Errorf("invalid tool arguments: %w", err)
+		return &mcpArgDecodeError{raw: trimmed, cause: err}
 	}
 	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
-		return errors.New("invalid tool arguments: unexpected trailing data")
+		return &mcpArgDecodeError{raw: trimmed, cause: err, trailing: true}
 	}
 	return nil
+}
+
+func lookupMCPToolInputSchema(toolName string) map[string]any {
+	if toolName == "" {
+		return nil
+	}
+	for _, t := range batonMCPTools() {
+		if t.Name == toolName {
+			return t.InputSchema
+		}
+	}
+	return nil
+}
+
+func sortedSchemaPropertyNames(schema map[string]any) []string {
+	if schema == nil {
+		return nil
+	}
+	props, ok := schema["properties"].(map[string]any)
+	if !ok || len(props) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(props))
+	for name := range props {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+func findNestedUnknownFieldAccepted(raw json.RawMessage, schema map[string]any, fieldName string) (string, []string) {
+	if schema == nil {
+		return "", nil
+	}
+	var top map[string]json.RawMessage
+	if json.Unmarshal(raw, &top) != nil {
+		return "", nil
+	}
+	props, _ := schema["properties"].(map[string]any)
+	keys := make([]string, 0, len(top))
+	for k := range top {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		propSchema, _ := props[k].(map[string]any)
+		if propSchema == nil {
+			continue
+		}
+		var nestedObj map[string]json.RawMessage
+		if json.Unmarshal(top[k], &nestedObj) == nil {
+			if _, ok := nestedObj[fieldName]; ok {
+				return k, sortedSchemaPropertyNames(propSchema)
+			}
+		}
+		var nestedArr []map[string]json.RawMessage
+		if json.Unmarshal(top[k], &nestedArr) == nil {
+			itemSchema, _ := propSchema["items"].(map[string]any)
+			for _, elem := range nestedArr {
+				if _, ok := elem[fieldName]; ok {
+					return k, sortedSchemaPropertyNames(itemSchema)
+				}
+			}
+		}
+	}
+	return "", nil
+}
+
+func describeMCPExpectedType(schema map[string]any, fieldPath string, goType reflect.Type) string {
+	cur := schema
+	for _, seg := range strings.Split(fieldPath, ".") {
+		if cur == nil {
+			break
+		}
+		if t, _ := cur["type"].(string); t == "array" {
+			cur, _ = cur["items"].(map[string]any)
+			if cur == nil {
+				break
+			}
+		}
+		props, _ := cur["properties"].(map[string]any)
+		cur, _ = props[seg].(map[string]any)
+	}
+	if cur != nil {
+		switch t, _ := cur["type"].(string); t {
+		case "string", "integer", "number", "boolean":
+			return t
+		case "object":
+			return "JSON object"
+		case "array":
+			if items, ok := cur["items"].(map[string]any); ok {
+				switch it, _ := items["type"].(string); it {
+				case "string":
+					return "array of strings"
+				case "integer":
+					return "array of integers"
+				case "number":
+					return "array of numbers"
+				case "boolean":
+					return "array of booleans"
+				case "object":
+					return "array of objects"
+				}
+			}
+			return "array"
+		}
+	}
+	for goType != nil && goType.Kind() == reflect.Pointer {
+		goType = goType.Elem()
+	}
+	if goType == nil {
+		return "valid JSON value"
+	}
+	switch goType.Kind() {
+	case reflect.String:
+		return "string"
+	case reflect.Bool:
+		return "boolean"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return "integer"
+	case reflect.Float32, reflect.Float64:
+		return "number"
+	case reflect.Slice, reflect.Array:
+		elem := goType.Elem()
+		for elem.Kind() == reflect.Pointer {
+			elem = elem.Elem()
+		}
+		switch elem.Kind() {
+		case reflect.String:
+			return "array of strings"
+		case reflect.Struct, reflect.Map:
+			return "array of objects"
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			return "array of integers"
+		default:
+			return "array"
+		}
+	case reflect.Struct, reflect.Map:
+		return "JSON object"
+	default:
+		return "valid JSON value"
+	}
+}
+
+func formatMCPDecodeError(toolName string, de *mcpArgDecodeError) string {
+	forTool := ""
+	if toolName != "" {
+		forTool = " for tool " + toolName
+	}
+	if de.trailing {
+		return "invalid arguments" + forTool + ": unexpected trailing JSON data after arguments object"
+	}
+	schema := lookupMCPToolInputSchema(toolName)
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(de.cause, &typeErr) {
+		if typeErr.Field == "" {
+			return fmt.Sprintf("invalid arguments%s: expected a JSON object, got %s", forTool, typeErr.Value)
+		}
+		expected := describeMCPExpectedType(schema, typeErr.Field, typeErr.Type)
+		return fmt.Sprintf("invalid argument %q%s: expected %s, got %s", typeErr.Field, forTool, expected, typeErr.Value)
+	}
+	if rest, ok := strings.CutPrefix(de.cause.Error(), "json: unknown field "); ok {
+		fieldName := strings.Trim(rest, `"`)
+		if unq, err := strconv.Unquote(rest); err == nil {
+			fieldName = unq
+		}
+		var top map[string]json.RawMessage
+		_, isTop := top[fieldName]
+		if json.Unmarshal(de.raw, &top) == nil {
+			_, isTop = top[fieldName]
+		}
+		if !isTop && len(top) > 0 {
+			if parentProp, nestedAccepted := findNestedUnknownFieldAccepted(de.raw, schema, fieldName); parentProp != "" && len(nestedAccepted) > 0 {
+				return fmt.Sprintf("unknown field %q in argument %q%s; accepted fields: %s", fieldName, parentProp, forTool, strings.Join(nestedAccepted, ", "))
+			}
+		}
+		accepted := sortedSchemaPropertyNames(schema)
+		if schema != nil && len(accepted) == 0 {
+			return fmt.Sprintf("unknown argument %q%s: this tool accepts no arguments", fieldName, forTool)
+		}
+		if len(accepted) > 0 {
+			return fmt.Sprintf("unknown argument %q%s; accepted arguments: %s", fieldName, forTool, strings.Join(accepted, ", "))
+		}
+		return fmt.Sprintf("unknown argument %q%s", fieldName, forTool)
+	}
+	var synErr *json.SyntaxError
+	if errors.As(de.cause, &synErr) || errors.Is(de.cause, io.ErrUnexpectedEOF) {
+		return fmt.Sprintf("invalid arguments%s: malformed JSON", forTool)
+	}
+	return fmt.Sprintf("invalid arguments%s: %s", forTool, de.cause.Error())
 }
 
 func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest) jsonRPCResponse {
@@ -1582,6 +1793,15 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 	}
 	if !known {
 		return newJSONRPCErrorResponse(req.ID, jsonRPCInvalidParams, fmt.Sprintf("Unknown tool: %s", params.Name))
+	}
+	if result.decodeErr != nil {
+		result = mcpCallToolResult{
+			Content: []mcpTextContent{{
+				Type: "text",
+				Text: redactTokens(formatMCPDecodeError(params.Name, result.decodeErr)),
+			}},
+			IsError: true,
+		}
 	}
 	return jsonRPCResponse{
 		JSONRPC: "2.0",

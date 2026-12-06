@@ -2241,7 +2241,11 @@ func (s *mcpStdioServer) callBatchUpdateIssues(ctx context.Context, raw json.Raw
 	if err := client.Do(ctx, http.MethodPost, issuesPath+"/batch", payload, &out); err != nil {
 		return toolErrorResult(err)
 	}
-	return toolSuccessResult(out)
+	res := toolSuccessResult(out)
+	if summary, ok := formatBatchUpdateSummary(out, redactTokens); ok && len(res.Content) > 0 {
+		res.Content[0].Text = strings.TrimRight(summary, "\n") + "\n\n" + res.Content[0].Text
+	}
+	return res
 }
 
 func (s *mcpStdioServer) callCopyAgent(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
