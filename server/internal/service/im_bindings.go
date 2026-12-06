@@ -21,8 +21,9 @@ import (
 )
 
 var (
-	ErrIMBindingNotFound = errors.New("binding link or binding not found")
-	errIMDuplicate       = errors.New("IM event already processed")
+	ErrIMBindingNotFound       = errors.New("binding link or binding not found")
+	ErrIMBindingAgentForbidden = errors.New("you cannot use this channel's agent, so this chat account cannot be linked to you")
+	errIMDuplicate             = errors.New("IM event already processed")
 )
 
 func (s *IMChannelService) BindSender(ctx context.Context, ws, user uuid.UUID, code string) error {
@@ -53,7 +54,11 @@ func (s *IMChannelService) BindSender(ctx context.Context, ws, user uuid.UUID, c
 		if err != nil {
 			return err
 		}
-		if _, err := imMemberAgent(ctx, q, row, user); err != nil {
+		_, err = imMemberAgent(ctx, q, row, user)
+		if errors.Is(err, ErrMessagingChannelForbidden) {
+			return ErrIMBindingAgentForbidden
+		}
+		if err != nil {
 			return err
 		}
 		count, err := q.CreateIMSenderBinding(ctx, db.CreateIMSenderBindingParams{WorkspaceID: ws, ChannelID: c.ChannelID, SenderID: c.SenderID, UserID: user, CreatedAt: now})

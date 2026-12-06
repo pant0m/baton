@@ -125,7 +125,7 @@ func TestBotMemberIdentityAndIssueDraft(t *testing.T) {
 		t.Fatalf("expired code: %v", err)
 	}
 	c := code("U3")
-	if err := s.BindSender(ctx, f.ws, guest, c); !errors.Is(err, service.ErrMessagingChannelForbidden) {
+	if err := s.BindSender(ctx, f.ws, guest, c); !errors.Is(err, service.ErrIMBindingAgentForbidden) || strings.Contains(err.Error(), "channel owner") {
 		t.Fatalf("guest bind: %v", err)
 	}
 	if c, m, r := countChatActivity(); c != beforeChats || m != beforeMessages || r != beforeRuns {
