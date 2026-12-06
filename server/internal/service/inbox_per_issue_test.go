@@ -176,3 +176,64 @@ func TestStartingAnAgentArchivesOnlyTheActingMembersNotifications(t *testing.T) 
 		t.Fatalf("starting an agent archived notifications of a member who only archives on done: %+v", rows)
 	}
 }
+
+func TestAReviewRequestWakesASnoozedIssueAndWaitsForTheDecision(t *testing.T) {
+	f := newRunFixture(t)
+	inbox := service.NewInboxService(f.pool, f.q, statusClock)
+	f.issues.Inbox = inbox
+	f.runs.Inbox = inbox
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	reviewer := createWorkspaceUser(t, f.q, "inbox-reviewer@example.test")
+	testutil.AddWorkspaceMember(t, f.pool, f.ws, reviewer, service.RoleMember)
+	reviewerCtx := service.WithMemberActor(t.Context(), reviewer)
+
+	workflow := f.defaultWorkflow(t)
+	for i := range workflow.Steps {
+		if step := &workflow.Steps[i]; step.StatusKey == "in_review" {
+			step.RequiresReview = true
+			step.Handler = service.StepHandler{Type: service.ActorMember, ID: &reviewer}
+		}
+	}
+	if _, err := f.WorkflowService.Update(ctx, f.ws, workflow.ID, service.WorkflowInput{Name: workflow.Name, Steps: workflow.Steps}); err != nil {
+		t.Fatal(err)
+	}
+	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+		Title: new("Needs a review"), StatusKey: new("in_progress"), Assignee: &f.actor, SetAssignee: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := notifyIssue(t, inbox, f.ws, reviewer, issue.ID, "comment_mention", nil)
+	if _, err := inbox.Snooze(ctx, f.ws, reviewer, waiting, statusNow.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.issues.Move(ctx, f.ws, issue.Identifier, service.IssueMoveInput{
+		StatusKey: "in_review", Delivery: service.ReviewDelivery{Summary: "Ready"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows := inboxRowsByTab(t, inbox, f.ws, reviewer, "inbox")
+	if len(rows) != 1 || rows[0].ItemsCount != 2 || rows[0].ReturnedAt == nil {
+		t.Fatalf("reviewer rows after the review request = %+v, want the snoozed issue back with the request", rows)
+	}
+	if snoozed := inboxRowsByTab(t, inbox, f.ws, reviewer, "snoozed"); len(snoozed) != 0 {
+		t.Fatalf("part of the issue stayed snoozed: %+v", snoozed)
+	}
+
+	// Asking an agent to look at the issue is handling it, but the review is still open.
+	comments := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})
+	comments.Inbox = inbox
+	comments.Runs = f.runs
+	if _, err := comments.Create(reviewerCtx, f.ws, issue.Identifier, service.Actor{Type: service.ActorMember, ID: reviewer},
+		service.CreateCommentInput{Body: "[@Runner](mention://agent/" + f.agent.String() + ") check the delivery"}); err != nil {
+		t.Fatal(err)
+	}
+	if runs := f.listIssueRuns(t, issue.ID); len(runs) != 1 {
+		t.Fatalf("the reviewer's comment started %d runs", len(runs))
+	}
+	open := openInboxNotifications(t, f.pool, f.ws, reviewer)
+	if len(open) != 1 || open[0].Kind != "review_requested" {
+		t.Fatalf("reviewer notifications before the decision = %+v, want only the review request", open)
+	}
+}

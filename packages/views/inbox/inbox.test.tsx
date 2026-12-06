@@ -592,6 +592,17 @@ test("confirming a picked snooze time returns focus to the list", async () => {
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Second" })));
 });
 
+test("a notification without an issue opens the preview card", async () => {
+  mountInbox({ inbox: [wireItem({ id: "doc", kind: "app_connection_required", issue_id: null, issue_identifier: "", issue_title: "",
+    title: "Connect Calendar", body: "The calendar app needs you to sign in again", details: { app_id: "calendar" } })] });
+  fireEvent.click(await screen.findByRole("button", { name: "Connect Calendar" }));
+  const preview = within(await screen.findByRole("region", { name: t("inboxPreview") }));
+  expect(preview.getByRole("heading", { name: "Connect Calendar" })).toBeTruthy();
+  expect(preview.getByText("The calendar app needs you to sign in again")).toBeTruthy();
+  expect(preview.getByRole("link", { name: t("appOpenApps") }).getAttribute("href")).toBe(paths.apps(workspace.slug) + "?app=calendar");
+  expect(screen.queryByRole("region", { name: t("inboxIssuePane") })).toBeNull();
+});
+
 test("a row summary shows a mentioned member by their current name", async () => {
   const member = "6f1c2b9e-1d2a-4c3b-8e4f-5a6b7c8d9e0f";
   mountInbox({
