@@ -25,6 +25,17 @@ func projectArchivedError(project db.Project) error {
 	return wrapSentinelReason(ErrProjectArchived, fmt.Sprintf("project %q (%s) is archived; restore it with \"baton project restore %s\" or choose another active project", project.Name, project.ID, project.ID))
 }
 
+// archivedProjectRefusal names the project only to a caller who can see it; anyone else gets the bare refusal.
+func archivedProjectRefusal(ctx context.Context, q *db.Queries, project db.Project) error {
+	if err := ensureProjectVisible(ctx, q, project, ErrProjectNotFound); err != nil {
+		if errors.Is(err, ErrProjectNotFound) {
+			return ErrProjectArchived
+		}
+		return err
+	}
+	return projectArchivedError(project)
+}
+
 const (
 	ProjectActivityArchived = "project_archived"
 	ProjectActivityRestored = "project_restored"

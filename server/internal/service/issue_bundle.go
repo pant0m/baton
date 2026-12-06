@@ -198,7 +198,7 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 				return fmt.Errorf("read project for issue bundle: %w", err)
 			}
 			if project.ArchivedAt.Valid {
-				return projectArchivedError(project)
+				return archivedProjectRefusal(ctx, q, project)
 			}
 		}
 		parentRow := db.Issue{
