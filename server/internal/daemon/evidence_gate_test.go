@@ -145,3 +145,42 @@ func TestRequiredEvidenceGate(t *testing.T) {
 		}
 	})
 }
+
+func TestVerificationRepairStopsOnRepeatedFailure(t *testing.T) {
+	policy := func(command string) *protocol.VerificationPolicy {
+		return &protocol.VerificationPolicy{MaxRepairAttempts: 2, BlockOnFailure: true, Checks: []protocol.VerificationCheck{
+			{Name: "unit", Command: command, TimeoutSeconds: 10},
+		}}
+	}
+
+	t.Run("same failure twice stops repairing", func(t *testing.T) {
+		// The timestamp differs on every attempt; the fingerprint ignores it.
+		got := runEvidenceFixture(t, nil, policy(`echo "[$(cat stamp.txt)] want 3, got 2"; exit 1`), func(i int, dir string) {
+			writeFile(t, dir, "stamp.txt", []string{"10:15:30.120", "10:16:02.981", "10:17:44.003"}[i]+"\n")
+		})
+		if got.fin.Outcome != "failed" || got.fin.FailureCode != FailureCodeVerificationRepeated || got.fin.FailureKind != agent.FailurePermanent {
+			t.Fatalf("finish = %+v, want permanent %s", got.fin, FailureCodeVerificationRepeated)
+		}
+		if got.starts != 2 {
+			t.Fatalf("agent turns = %d, want the main turn and one repair", got.starts)
+		}
+		if len(got.fin.ChangedFiles) != 1 || got.fin.ChangedFiles[0] != "stamp.txt" {
+			t.Fatalf("changed files = %v, want stamp.txt", got.fin.ChangedFiles)
+		}
+	})
+
+	t.Run("different failures continue to the cap", func(t *testing.T) {
+		got := runEvidenceFixture(t, nil, policy(`echo "failing case $(cat attempt.txt)"; exit 1`), func(i int, dir string) {
+			writeFile(t, dir, "attempt.txt", strings.Repeat("x", i+1)+"\n")
+		})
+		if got.fin.Outcome != "failed" || got.fin.FailureCode != FailureCodeVerificationFailed {
+			t.Fatalf("finish = %+v, want %s", got.fin, FailureCodeVerificationFailed)
+		}
+		if got.starts != 3 {
+			t.Fatalf("agent turns = %d, want the main turn and two repairs", got.starts)
+		}
+		if len(got.fin.ChangedFiles) != 1 || got.fin.ChangedFiles[0] != "attempt.txt" {
+			t.Fatalf("changed files = %v", got.fin.ChangedFiles)
+		}
+	})
+}

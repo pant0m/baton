@@ -510,8 +510,9 @@ func TestPluginHooksBlockingFailurePreventsShip(t *testing.T) {
 	})
 
 	fin := receive(t, mockSrv.finishedCh)
-	if fin.Outcome != "failed" || fin.FailureKind != agent.FailurePermanent || fin.FailureCode != FailureCodeVerificationFailed {
-		t.Fatalf("FinishRunRequest = %+v, want failed / permanent / %q", fin, FailureCodeVerificationFailed)
+	// The hook fails identically before and after the repair turn.
+	if fin.Outcome != "failed" || fin.FailureKind != agent.FailurePermanent || fin.FailureCode != FailureCodeVerificationRepeated {
+		t.Fatalf("FinishRunRequest = %+v, want failed / permanent / %q", fin, FailureCodeVerificationRepeated)
 	}
 	if startCount.Load() != 2 {
 		t.Fatalf("adapter.Start calls = %d, want 2 (1 main + 1 default repair for blocking plugin hook)", startCount.Load())

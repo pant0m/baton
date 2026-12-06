@@ -3,7 +3,10 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"baton/server/pkg/agent"
 	"baton/server/pkg/protocol"
@@ -66,4 +69,56 @@ func hasPassedCommandCheck(results []protocol.VerificationCheckResult) bool {
 		}
 	}
 	return false
+}
+
+const (
+	FailureCodeVerificationRepeated = "verification_repeated"
+
+	maxReportedChangedFiles = 100
+)
+
+// repeatedFailure reports whether the failing checks of this verification pass
+// fail the same way as the previous pass, and returns this pass's fingerprint.
+func repeatedFailure(failing []protocol.VerificationCheckResult, previous string) (bool, string) {
+	fingerprint := protocol.FailureFingerprint(failing, "")
+	return fingerprint != "" && fingerprint == previous, fingerprint
+}
+
+// worktreeChangedFiles lists the files a run changed against its baseline, so
+// the next run on the issue knows where the failed attempt left off.
+func worktreeChangedFiles(ctx context.Context, cfg WorkspaceConfig, work *workspace) []string {
+	if work == nil {
+		return nil
+	}
+	baseCommit := work.initialCommit
+	if work.localWorktree != nil && work.localWorktree.baseCommit != "" {
+		baseCommit = work.localWorktree.baseCommit
+	}
+	dir := work.Name()
+	if baseCommit == "" || dir == "" || !isGitRepository(ctx, dir) {
+		return nil
+	}
+	runner := localGit(cfg)
+	tracked, err := runner.Output(ctx, dir, "diff", "--name-only", "-z", baseCommit)
+	if err != nil {
+		return nil
+	}
+	untracked, err := runner.Output(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var files []string
+	for _, name := range strings.Split(tracked+"\x00"+untracked, "\x00") {
+		if name == "" || seen[name] || !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) || len(name) > 1024 {
+			continue
+		}
+		seen[name] = true
+		files = append(files, name)
+	}
+	slices.Sort(files)
+	if len(files) > maxReportedChangedFiles {
+		files = files[:maxReportedChangedFiles]
+	}
+	return files
 }

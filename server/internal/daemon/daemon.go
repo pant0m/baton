@@ -1344,6 +1344,7 @@ func (d *daemon) execute(parent, ctx context.Context, bundle *protocol.RunExecut
 		UnmergedSources: result.UnmergedSources, UndeterminedSources: result.UndeterminedSources,
 		PRURL:        result.PRURL,
 		Verification: result.Verification,
+		ChangedFiles: result.ChangedFiles,
 	}
 	in = fitFinishRunRequest(in, maxFinalTextBytes, maxFinishRequestBytes)
 	var accepted protocol.FinishRunResponse
@@ -1446,6 +1447,7 @@ type runExecutionOutcome struct {
 	LeftoverRef  string
 	PRURL        string
 	Verification []protocol.VerificationCheckResult
+	ChangedFiles []string
 }
 
 func safePreparationFailureCode(kind string) string {

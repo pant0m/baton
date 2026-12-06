@@ -116,6 +116,8 @@ func (d *daemon) runPreCompleteVerification(
 	var allResults []protocol.VerificationCheckResult
 	var lastRepairableFailing []protocol.VerificationCheckResult
 	var lastBlockingFailing []protocol.VerificationCheckResult
+	var previousFingerprint string
+	repeated := false
 
 	for attempt := 1; attempt <= maxRepairs+1; attempt++ {
 		if ctx.Err() != nil {
@@ -215,6 +217,9 @@ func (d *daemon) runPreCompleteVerification(
 			}
 		}
 
+		if repeated, previousFingerprint = repeatedFailure(lastRepairableFailing, previousFingerprint); repeated {
+			break
+		}
 		if len(lastRepairableFailing) == 0 || attempt > maxRepairs {
 			break
 		}
@@ -237,6 +242,10 @@ func (d *daemon) runPreCompleteVerification(
 		outcome.FailureCode = FailureCodeVerificationFailed
 		outcome.FailureMessage = sanitizeRunText(fmt.Sprintf("verification failed: %s", strings.Join(names, ", ")), runRedactor)
 		outcome.FinalText = ""
+		if repeated {
+			outcome.FailureCode = FailureCodeVerificationRepeated
+		}
+		outcome.ChangedFiles = worktreeChangedFiles(ctx, WorkspaceConfig{AllowFileGitURLs: d.cfg.AllowFileGitURLs}, work)
 	}
 	return ranRepair
 }
