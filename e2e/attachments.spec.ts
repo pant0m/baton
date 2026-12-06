@@ -21,6 +21,8 @@ async function openIssue(page: Page) {
   const owner = await workspace(page);
   await createIssue(page, "Attachment review");
   await issueLink(page, "Attachment review").click();
+  // The click navigates on the client; callers reuse page.url() for a second tab.
+  await expect(description(page)).toBeVisible();
   return owner;
 }
 

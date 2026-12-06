@@ -309,6 +309,8 @@ baton daemon autostart status
 baton daemon autostart disable
 ```
 
+When a Codex warm turn fails, `baton daemon logs` shows the turn error and the redacted tail of stderr, including diagnostics written during shutdown. Codex quota exhaustion is a permanent failure.
+
 Key flags for `baton daemon start`:
 - `-d`, `--background`: Run detached in the background.
 - `--machine-name`: Display name in the **Runtimes** UI (defaults to OS hostname). A name set on the **Runtimes** page or with `baton runtime rename` takes precedence.

@@ -72,6 +72,7 @@ async function launchDaemon<T>(page: Page, workspaceId: string, launch: Launch<T
     child.on("error", error => { spawnError = error; });
 
     let ready: T | undefined;
+    let online: RuntimeRow[] = [];
     await expect.poll(async () => {
       if (spawnError || child.exitCode !== null || child.signalCode !== null) {
         throw spawnError ?? new Error("baton daemon exited before coming online");
@@ -79,8 +80,18 @@ async function launchDaemon<T>(page: Page, workspaceId: string, launch: Launch<T
       const response = await page.request.get("/api/runtimes", { headers: { "X-Workspace-ID": workspaceId } });
       expect(response.status()).toBe(200);
       const { runtimes } = await response.json() as { runtimes: RuntimeRow[] };
-      ready = launch.ready(runtimes.filter(runtime => runtime.machine_name === machineName && runtime.online));
+      online = runtimes.filter(runtime => runtime.machine_name === machineName && runtime.online);
+      ready = launch.ready(online);
       return ready !== undefined;
+    }, { timeout: 15_000 }).toBe(true);
+    // Registration marks a runtime online before the daemon's control socket connects, and
+    // requests that reach the machine fail with runtime_offline until it does.
+    await expect.poll(async () => {
+      for (const runtime of online) {
+        const probe = await write(page, "POST", `/api/runtimes/${runtime.id}/browse-dirs`, workspaceId, { path: "" });
+        if (probe.status() === 409) return false;
+      }
+      return true;
     }, { timeout: 15_000 }).toBe(true);
     await use(ready!, { projectDir: await realpath(projectDir), markers });
   } catch (cause) {

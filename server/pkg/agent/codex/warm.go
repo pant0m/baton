@@ -790,16 +790,10 @@ func (s *codexWarmSession) runTurn(opts agent.RunOptions, model, mappedEffort, p
 		s.markSettled()
 
 		var waitErr error
-		var stderr string
-		if !s.entry.Alive() {
-			select {
-			case <-s.entry.proc.Exited():
-				waitErr = s.entry.proc.WaitErr()
-			default:
-			}
-			stderr = s.entry.proc.Stderr(s.redactor)
-		} else if !completedTurn || turnErr != nil || s.stream.hasFailure() {
-			stderr = s.entry.proc.Stderr(s.redactor)
+		select {
+		case <-s.entry.proc.Exited():
+			waitErr = s.entry.proc.WaitErr()
+		default:
 		}
 
 		if turnErr != nil && ctxErr == nil && !cancelled && !turnAborted {
@@ -809,7 +803,7 @@ func (s *codexWarmSession) runTurn(opts agent.RunOptions, model, mappedEffort, p
 			s.stream.markCancelled()
 		}
 
-		verdict := s.stream.Verdict(s.turn.Emitter(), waitErr, stderr)
+		verdict := s.stream.Verdict(s.turn.Emitter(), waitErr, "")
 		cleanSuccess := completedTurn &&
 			!turnAborted &&
 			ctxErr == nil &&
@@ -820,6 +814,7 @@ func (s *codexWarmSession) runTurn(opts agent.RunOptions, model, mappedEffort, p
 			threadID != "" &&
 			s.entry.Alive()
 
+		var stderr string
 		if cleanSuccess {
 			s.entry.mu.Lock()
 			s.entry.threadID = threadID
@@ -837,6 +832,8 @@ func (s *codexWarmSession) runTurn(opts agent.RunOptions, model, mappedEffort, p
 			}
 		} else {
 			_ = s.entry.Close()
+			// Close drains stderr, including diagnostics written during shutdown.
+			stderr = s.entry.proc.Stderr(s.redactor)
 		}
 
 		s.turn.Complete(engine.DisplayName, s.stream, waitErr, ctxErr, cancelled || turnAborted, stderr)
@@ -1083,12 +1080,6 @@ func (p *codexWarmParser) setFailure(msg string) {
 		p.failure = strings.TrimSpace(msg)
 	}
 	p.mu.Unlock()
-}
-
-func (p *codexWarmParser) hasFailure() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.failure != ""
 }
 
 func (p *codexWarmParser) markCancelled() {

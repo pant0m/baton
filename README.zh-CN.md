@@ -461,6 +461,8 @@ baton daemon autostart disable
 - `baton daemon stop`：停止后台执行端。
 - `baton daemon autostart enable|disable|status`：启用、停用或查看系统登录/开机自动启动（macOS 配置 LaunchAgent，Linux 配置用户级 systemd 服务）。
 
+Codex 热会话的一轮运行失败时，可用 `baton daemon logs` 查看本轮错误和已脱敏的标准错误输出末尾，包括进程退出时写入的诊断。Codex 配额耗尽属于永久性失败。
+
 | 参数 | 说明 |
 | --- | --- |
 | `-d`, `--background` | 将执行端放入后台作为守护进程运行。 |

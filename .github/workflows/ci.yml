@@ -12,9 +12,85 @@ concurrency:
 permissions:
   contents: read
 
+# The jobs share no state, so they run in parallel and each gets its own time limit.
 jobs:
-  check:
-    name: Check
+  go:
+    name: Go tests
+    runs-on: ubuntu-latest
+    # make test gives each package 20 minutes; the job limit leaves room for setup and the
+    # failing package's own timeout report.
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: baton
+          POSTGRES_PASSWORD: baton
+          POSTGRES_DB: baton
+        ports:
+          - "127.0.0.1:5433:5432"
+        options: >-
+          --health-cmd="pg_isready -U baton -d baton"
+          --health-interval=2s
+          --health-timeout=3s
+          --health-retries=30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Some agent adapter tests drive fake CLIs written for Node.
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Run Go tests
+        run: make test
+
+  web:
+    name: Frontend checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      # The editor tests run Go fixtures that share the server's document merge code.
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Run unit and boundary tests
+        run: pnpm test
+
+  e2e:
+    name: End-to-end tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -50,20 +126,14 @@ jobs:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
 
+      # The end-to-end setup builds the server with GOPROXY=off, and no Go test run
+      # downloads the modules in this job.
+      - name: Download Go modules
+        working-directory: server
+        run: go mod download
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-
-      - name: Run Go tests
-        run: make test
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Lint
-        run: pnpm lint
-
-      - name: Run unit and boundary tests
-        run: pnpm test
 
       - name: Build web application
         run: pnpm build
@@ -73,3 +143,14 @@ jobs:
 
       - name: Run end-to-end tests
         run: pnpm test:e2e
+
+      - name: Upload Playwright results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: |
+            test-results/
+            .baton-e2e/*.log
+          retention-days: 7
+          if-no-files-found: ignore
