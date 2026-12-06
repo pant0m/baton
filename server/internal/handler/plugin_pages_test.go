@@ -59,13 +59,22 @@ func TestPluginDataErrorsExplainTheRequirement(t *testing.T) {
 	if resp, _ := f.bearer(t, f.pat, "PUT", path, `{"value":{"value":7}}`, f.ws.String()); resp.StatusCode != 204 {
 		t.Fatalf("personal token write: %d", resp.StatusCode)
 	}
+	project := "8d3f2b9e-6a41-4c55-9b0e-2f7a1c3d4e5f"
+	if resp, body := f.bearer(t, f.pat, "DELETE", path, `{"project_id":"`+project+`"}`, f.ws.String()); resp.StatusCode != 400 ||
+		!strings.Contains(body, `"field":"project_id"`) || !strings.Contains(body, "query") {
+		t.Fatalf("delete with a body: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := cookie("GET", path, ""); resp.StatusCode != 200 || strings.TrimSpace(body) != `{"value":{"value":7}}` {
+		t.Fatalf("key after rejected delete: %d %s", resp.StatusCode, body)
+	}
 	if resp, body := f.bearer(t, f.pat, "DELETE", path, "", f.ws.String()); resp.StatusCode != 204 {
 		t.Fatalf("personal token delete: %d %s", resp.StatusCode, body)
 	}
 	if resp, body := cookie("GET", path, ""); resp.StatusCode != 200 || strings.TrimSpace(body) != `{"value":null}` {
 		t.Fatalf("deleted key: %d %s", resp.StatusCode, body)
 	}
-	if resp, body := cookie("POST", "/api/plugins/preview-ui", `{"content":"{\"version\":1,\"pages\":[}"}`); resp.StatusCode != 400 || !strings.Contains(body, "line 1, column 23") {
+	if resp, body := cookie("POST", "/api/plugins/preview-ui", `{"content":"{\"version\":1,\"pages\":[}"}`); resp.StatusCode != 400 || !strings.Contains(body, "line 1, column 23") ||
+		!strings.Contains(body, `"details":{"column":23,"line":1,"reason":"invalid_json"}`) {
 		t.Fatalf("syntax error preview: %d %s", resp.StatusCode, body)
 	}
 }

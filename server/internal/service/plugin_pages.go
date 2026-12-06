@@ -41,6 +41,21 @@ type PluginPageWarning struct {
 	Value string `json:"value"`
 }
 
+// PluginManifestError is an invalid page description with a reason code clients show in the UI language.
+type PluginManifestError struct {
+	ErrValidation
+	// Reason is invalid_json, too_large, expected_object, unexpected_field, invalid_text, invalid_link,
+	// unsafe_url, too_deep, invalid_count or invalid_value.
+	Reason string
+	Params map[string]int
+}
+
+func (e PluginManifestError) Unwrap() error { return e.ErrValidation }
+
+func manifestError(field, reason, message string, params map[string]int) error {
+	return PluginManifestError{ErrValidation: ErrValidation{Field: field, Message: message}, Reason: reason, Params: params}
+}
+
 type pluginPageRef struct {
 	field, code, value string
 }
@@ -76,13 +91,13 @@ func isJSONObject(raw []byte) bool {
 
 func decodePageObject(raw []byte, field string, target any, fields ...string) error {
 	if !isJSONObject(raw) {
-		return ErrValidation{Field: field, Message: "expected a JSON object"}
+		return manifestError(field, "expected_object", "expected a JSON object", nil)
 	}
 	if err := json.Unmarshal(raw, target); err != nil {
 		if e, ok := err.(*json.UnmarshalTypeError); ok && e.Field != "" {
 			field += "." + e.Field
 		}
-		return ErrValidation{Field: field, Message: err.Error()}
+		return manifestError(field, "invalid_value", err.Error(), nil)
 	}
 	// Go matches struct fields case-insensitively; the published JSON contract is case-sensitive.
 	switch v := target.(type) {
@@ -108,19 +123,19 @@ func decodePageObject(raw []byte, field string, target any, fields ...string) er
 		case "plugin_data":
 			fields = []string{"kind", "key"}
 		default:
-			return ErrValidation{Field: field + ".kind", Message: "unknown data source"}
+			return manifestError(field+".kind", "invalid_value", "unknown data source", nil)
 		}
 	}
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &object); err != nil {
-		return ErrValidation{Field: field, Message: "expected an object"}
+		return manifestError(field, "expected_object", "expected an object", nil)
 	}
 	for key, value := range object {
 		if !slices.Contains(fields, key) {
-			return ErrValidation{Field: field + "." + key, Message: "unexpected field"}
+			return manifestError(field+"."+key, "unexpected_field", "unexpected field", nil)
 		}
 		if bytes.Equal(value, []byte("null")) {
-			return ErrValidation{Field: field + "." + key, Message: "unexpected null"}
+			return manifestError(field+"."+key, "invalid_value", "unexpected null", nil)
 		}
 	}
 	return nil
@@ -150,7 +165,7 @@ func validLocalizedText(raw json.RawMessage, limit int) bool {
 }
 
 func localizedTextError(field string, limit int) error {
-	return ErrValidation{Field: field, Message: fmt.Sprintf("expected text of 1 to %d characters, or an object with zh-CN and/or en text", limit)}
+	return manifestError(field, "invalid_text", fmt.Sprintf("expected text of 1 to %d characters, or an object with zh-CN and/or en text", limit), map[string]int{"limit": limit})
 }
 
 func validPageLink(href string) bool {
@@ -180,18 +195,18 @@ func validIssueGroup(group string) bool {
 func blockType(raw json.RawMessage, path string) (string, error) {
 	var object map[string]json.RawMessage
 	if !isJSONObject(raw) || json.Unmarshal(raw, &object) != nil {
-		return "", ErrValidation{Field: path, Message: "expected a JSON object"}
+		return "", manifestError(path, "expected_object", "expected a JSON object", nil)
 	}
 	var kind string
 	if json.Unmarshal(object["type"], &kind) != nil || !pluginBlockType.MatchString(kind) {
-		return "", ErrValidation{Field: path + ".type", Message: "expected a block type of lowercase letters, digits or underscores"}
+		return "", manifestError(path+".type", "invalid_value", "expected a block type of lowercase letters, digits or underscores", nil)
 	}
 	return kind, nil
 }
 
 func validateTableColumns(columns []json.RawMessage, path string) error {
 	if len(columns) < 1 || len(columns) > 12 {
-		return ErrValidation{Field: path, Message: "expected 1 to 12 columns"}
+		return manifestError(path, "invalid_count", "expected 1 to 12 columns", map[string]int{"min": 1, "max": 12})
 	}
 	keys := map[string]bool{}
 	for i, raw := range columns {
@@ -204,7 +219,7 @@ func validateTableColumns(columns []json.RawMessage, path string) error {
 			return err
 		}
 		if !validPageText(column.Key, 64) || keys[column.Key] {
-			return ErrValidation{Field: field + ".key", Message: "expected a unique key of 1 to 64 characters"}
+			return manifestError(field+".key", "invalid_value", "expected a unique key of 1 to 64 characters", nil)
 		}
 		keys[column.Key] = true
 		if column.Label != nil && !validLocalizedText(column.Label, 80) {
@@ -220,6 +235,13 @@ func (m *pluginUIManifest) validateBlock(raw json.RawMessage, path string, proje
 		return err
 	}
 	if !slices.Contains(knownBlockTypes, kind) {
+		var content any
+		if err := json.Unmarshal(raw, &content); err != nil {
+			return manifestError(path, "expected_object", "expected a JSON object", nil)
+		}
+		if err := checkFutureBlock(content, path, 1); err != nil {
+			return err
+		}
 		m.Warnings = append(m.Warnings, PluginPageWarning{Field: path, Code: "unsupported_block", Value: kind})
 		return nil
 	}
@@ -241,7 +263,7 @@ func (m *pluginUIManifest) validateBlock(raw json.RawMessage, path string, proje
 		}
 	}
 	if b.Type == "link" && !validPageLink(b.Href) {
-		return ErrValidation{Field: path + ".href", Message: "expected a workspace path or an HTTP(S) link"}
+		return manifestError(path+".href", "invalid_link", "expected a workspace path or an HTTP(S) link", nil)
 	}
 	if b.Type == "text" || b.Type == "link" {
 		return nil
@@ -253,7 +275,7 @@ func (m *pluginUIManifest) validateBlock(raw json.RawMessage, path string, proje
 	}
 	if b.Columns != nil {
 		if s.Kind != "plugin_data" {
-			return ErrValidation{Field: path + ".columns", Message: "columns apply to plugin data tables"}
+			return manifestError(path+".columns", "unexpected_field", "columns apply to plugin data tables", nil)
 		}
 		if err := validateTableColumns(b.Columns, path+".columns"); err != nil {
 			return err
@@ -265,8 +287,7 @@ func (m *pluginUIManifest) validateBlock(raw json.RawMessage, path string, proje
 			filters, err := ParseIssueViewFilters(s.Filters, project)
 			if err != nil {
 				if e, ok := err.(ErrValidation); ok {
-					e.Field = sourcePath + "." + e.Field
-					return e
+					return manifestError(sourcePath+"."+e.Field, "invalid_value", e.Message, nil)
 				}
 				return err
 			}
@@ -281,10 +302,10 @@ func (m *pluginUIManifest) validateBlock(raw json.RawMessage, path string, proje
 			}
 		}
 		if s.Kind == "issues" && b.Type != "table" || s.Kind == "issue_stats" && b.Type != "number" && b.Type != "bar" {
-			return ErrValidation{Field: sourcePath + ".kind", Message: "incompatible issue source for this block"}
+			return manifestError(sourcePath+".kind", "invalid_value", "incompatible issue source for this block", nil)
 		}
 		if !validIssueGroup(s.GroupBy) || b.Type == "bar" && s.GroupBy == "" || b.Type != "bar" && s.GroupBy != "" {
-			return ErrValidation{Field: sourcePath + ".group_by", Message: "bar charts require one issue grouping dimension"}
+			return manifestError(sourcePath+".group_by", "invalid_value", "bar charts require one issue grouping dimension", nil)
 		}
 		if id, ok := strings.CutPrefix(s.GroupBy, "property:"); ok {
 			canonical, _ := parseIssueViewID(id)
@@ -292,22 +313,73 @@ func (m *pluginUIManifest) validateBlock(raw json.RawMessage, path string, proje
 		}
 	case "usage":
 		if b.Type != "number" && b.Type != "trend" {
-			return ErrValidation{Field: sourcePath + ".kind", Message: "usage requires a number or trend block"}
+			return manifestError(sourcePath+".kind", "invalid_value", "usage requires a number or trend block", nil)
 		}
 		if s.Range != "" {
 			if _, err := dashboardRangeDays(s.Range); err != nil {
-				return ErrValidation{Field: sourcePath + ".range", Message: "expected 7d, 30d or 90d"}
+				return manifestError(sourcePath+".range", "invalid_value", "expected 7d, 30d or 90d", nil)
 			}
 		}
 		if !slices.Contains([]string{"", "run_count", "total_tokens", "cost_usd", "duration_ms"}, s.Metric) {
-			return ErrValidation{Field: sourcePath + ".metric", Message: "unknown usage metric"}
+			return manifestError(sourcePath+".metric", "invalid_value", "unknown usage metric", nil)
 		}
 	case "plugin_data":
 		if !pluginNamePattern.MatchString(s.Key) {
-			return ErrValidation{Field: sourcePath + ".key", Message: "expected a plugin data key"}
+			return manifestError(sourcePath+".key", "invalid_value", "expected a plugin data key", nil)
 		}
 	}
 	return nil
+}
+
+// maxFutureBlockDepth bounds how deeply a block type this version does not know may nest objects and arrays.
+const maxFutureBlockDepth = 8
+
+// checkFutureBlock applies the checks that do not depend on a block's type; the Baton version that
+// knows the type validates the rest when the plugin is next installed or its pages next change.
+func checkFutureBlock(value any, path string, depth int) error {
+	if depth > maxFutureBlockDepth {
+		return manifestError(path, "too_deep", fmt.Sprintf("blocks nest at most %d levels", maxFutureBlockDepth), map[string]int{"max": maxFutureBlockDepth})
+	}
+	switch v := value.(type) {
+	case string:
+		if unsafeURLScheme(v) {
+			return manifestError(path, "unsafe_url", "javascript: and data: links are not allowed", nil)
+		}
+	case []any:
+		for i, child := range v {
+			if err := checkFutureBlock(child, fmt.Sprintf("%s[%d]", path, i), depth+1); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(v)) {
+			if err := checkFutureBlock(v[key], path+"."+key, depth+1); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// unsafeURLScheme reads a scheme the way browsers do: leading spaces and controls are skipped,
+// tabs and line breaks inside it are ignored, and letters match in any case.
+func unsafeURLScheme(text string) bool {
+	text = strings.TrimLeftFunc(text, func(r rune) bool { return r <= ' ' })
+	var scheme strings.Builder
+	for _, r := range text {
+		if r == '\t' || r == '\n' || r == '\r' {
+			continue
+		}
+		if r == ':' {
+			name := strings.ToLower(scheme.String())
+			return name == "javascript" || name == "data"
+		}
+		if scheme.Len() >= len("javascript") {
+			return false
+		}
+		scheme.WriteRune(r)
+	}
+	return false
 }
 
 // jsonSyntaxError points at the line and column where the JSON stops parsing.
@@ -316,13 +388,14 @@ func jsonSyntaxError(raw []byte, field string) error {
 	err := json.Unmarshal(raw, &v)
 	var syntax *json.SyntaxError
 	if !errors.As(err, &syntax) {
-		return ErrValidation{Field: field, Message: "expected a JSON object"}
+		return manifestError(field, "expected_object", "expected a JSON object", nil)
 	}
 	// Offset counts the offending byte.
 	before := raw[:min(max(int(syntax.Offset)-1, 0), len(raw))]
 	line := bytes.Count(before, []byte("\n")) + 1
 	column := utf8.RuneCount(before[bytes.LastIndexByte(before, '\n')+1:]) + 1
-	return ErrValidation{Field: field, Message: fmt.Sprintf("invalid JSON at line %d, column %d: %s", line, column, syntax.Error())}
+	return manifestError(field, "invalid_json", fmt.Sprintf("invalid JSON at line %d, column %d: %s", line, column, syntax.Error()),
+		map[string]int{"line": line, "column": column})
 }
 
 func pluginUIFromFiles(files []PluginFileInput) (pluginUIManifest, error) {
@@ -337,7 +410,7 @@ func pluginUIFromFiles(files []PluginFileInput) (pluginUIManifest, error) {
 func parsePluginUI(content string) (pluginUIManifest, error) {
 	const field = "baton-ui.json"
 	if len(content) > 64<<10 {
-		return pluginUIManifest{}, ErrValidation{Field: field, Message: "page manifest exceeds 64 KiB"}
+		return pluginUIManifest{}, manifestError(field, "too_large", "page manifest exceeds 64 KiB", nil)
 	}
 	if !json.Valid([]byte(content)) {
 		return pluginUIManifest{}, jsonSyntaxError([]byte(content), field)
@@ -350,10 +423,10 @@ func parsePluginUI(content string) (pluginUIManifest, error) {
 		return pluginUIManifest{}, err
 	}
 	if manifest.Version != 1 {
-		return pluginUIManifest{}, ErrValidation{Field: field + ".version", Message: "expected schema version 1"}
+		return pluginUIManifest{}, manifestError(field+".version", "invalid_value", "expected schema version 1", nil)
 	}
 	if manifest.Pages == nil || len(manifest.Pages) > 8 {
-		return pluginUIManifest{}, ErrValidation{Field: field + ".pages", Message: "expected an array of at most 8 pages"}
+		return pluginUIManifest{}, manifestError(field+".pages", "invalid_count", "expected an array of at most 8 pages", map[string]int{"min": 0, "max": 8})
 	}
 	out := pluginUIManifest{UI: json.RawMessage(content), Pages: len(manifest.Pages), Warnings: []PluginPageWarning{}}
 	ids := map[string]bool{}
@@ -370,25 +443,25 @@ func parsePluginUI(content string) (pluginUIManifest, error) {
 			return pluginUIManifest{}, err
 		}
 		if !pluginPageID.MatchString(page.ID) || ids[page.ID] {
-			return pluginUIManifest{}, ErrValidation{Field: path + ".id", Message: "expected a unique lowercase page identifier"}
+			return pluginUIManifest{}, manifestError(path+".id", "invalid_value", "expected a unique lowercase page identifier", nil)
 		}
 		ids[page.ID] = true
 		if !validLocalizedText(page.Title, 80) {
 			return pluginUIManifest{}, localizedTextError(path+".title", 80)
 		}
 		if page.Mount != "workspace" && page.Mount != "project" {
-			return pluginUIManifest{}, ErrValidation{Field: path + ".mount", Message: "expected workspace or project"}
+			return pluginUIManifest{}, manifestError(path+".mount", "invalid_value", "expected workspace or project", nil)
 		}
 		if !slices.Contains([]string{"", "chart", "table", "file"}, page.Icon) {
-			return pluginUIManifest{}, ErrValidation{Field: path + ".icon", Message: "unknown page icon"}
+			return pluginUIManifest{}, manifestError(path+".icon", "invalid_value", "unknown page icon", nil)
 		}
 		if len(page.Rows) < 1 || len(page.Rows) > 12 {
-			return pluginUIManifest{}, ErrValidation{Field: path + ".rows", Message: "expected 1 to 12 rows"}
+			return pluginUIManifest{}, manifestError(path+".rows", "invalid_count", "expected 1 to 12 rows", map[string]int{"min": 1, "max": 12})
 		}
 		for j, row := range page.Rows {
 			rowPath := fmt.Sprintf("%s.rows[%d]", path, j)
 			if len(row) < 1 || len(row) > 3 {
-				return pluginUIManifest{}, ErrValidation{Field: rowPath, Message: "expected 1 to 3 blocks"}
+				return pluginUIManifest{}, manifestError(rowPath, "invalid_count", "expected 1 to 3 blocks", map[string]int{"min": 1, "max": 3})
 			}
 			for k, block := range row {
 				if err := out.validateBlock(block, fmt.Sprintf("%s[%d]", rowPath, k), page.Mount == "project"); err != nil {
