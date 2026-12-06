@@ -139,7 +139,9 @@ export function InboxPage() {
   const [selection, setSelection] = useState<{ key: string; index: number; tab: InboxTab; item: InboxItem }>();
   const [snoozeRequest, setSnoozeRequest] = useState(0);
   const [snoozePicker, setSnoozePicker] = useState<string>();
-  const [lastAction, setLastAction] = useState<UndoableAction>();
+  // Undo steps of this visit, newest last; Z takes them back one at a time.
+  const [undoSteps, setUndoSteps] = useState<UndoableAction[]>([]);
+  const lastAction = undoSteps.at(-1);
   const [archiveAllRequest, setArchiveAllRequest] = useState<{ tab: Exclude<InboxTab, "archived">; ids: string[] }>();
   const contextMenuSeq = useRef(0);
   const [contextMenu, setContextMenu] = useState<{ seq: number; itemId: string; anchor: MenuAnchor; tab: InboxTab } | null>(null);
@@ -147,6 +149,8 @@ export function InboxPage() {
   const selectionButtons = useRef(new Map<string, HTMLButtonElement>());
   // Rows the member removed here; the next row opens in their place. Other departures keep the issue open.
   const leaving = useRef(new Set<string>());
+  // A row to focus once it is open and rendered: a key, or true for whichever row is open.
+  const pendingFocus = useRef<string | true>(undefined);
   const barHidden = useInboxActionBarHidden();
 
   if (selection && (showingReviews || selection.tab !== tab)) {
@@ -269,21 +273,25 @@ export function InboxPage() {
   const undoing = unarchive.isPending || unsnooze.isPending || setSubscribed.isPending;
 
   function recordUndo(request: Promise<void>, done: UndoableAction) {
-    void request.then(() => setLastAction(done), () => {});
+    void request.then(() => setUndoSteps(steps => [...steps, done]), () => {});
   }
 
   function undo() {
-    if (!lastAction || undoing) return;
-    const { kind, item, tab: origin } = lastAction;
+    const step = lastAction;
+    if (!step || undoing) return;
+    const { kind, item, tab: origin } = step;
     resetErrors();
     const request = kind === "archive" ? unarchive.mutateAsync(item.id)
       : kind === "snooze" ? unsnooze.mutateAsync(item.id)
         : setSubscribed.mutateAsync({ id: item.issueId ?? "", subscribed: true }).then(() => unarchive.mutateAsync(item.id));
     void request.then(() => {
-      setLastAction(current => current === lastAction ? undefined : current);
+      setUndoSteps(steps => steps.filter(entry => entry !== step));
       leaving.current.delete(rowKey(item));
       // The restored item is open again only where it came back to.
-      if (origin === tab) setSelection({ key: rowKey(item), index: 0, tab, item });
+      if (origin === tab) {
+        setSelection({ key: rowKey(item), index: 0, tab, item });
+        pendingFocus.current = rowKey(item);
+      }
     }, () => {});
   }
 
@@ -388,6 +396,14 @@ export function InboxPage() {
     const focused = document.activeElement;
     if (selectedKey && (!focused || focused === document.body)) selectionButtons.current.get(selectedKey)?.focus();
   }, [selectedKey]);
+  useEffect(() => {
+    const wanted = pendingFocus.current;
+    if (!wanted || !selectedKey || (wanted !== true && wanted !== selectedKey)) return;
+    const button = selectionButtons.current.get(selectedKey);
+    if (!button) return;
+    pendingFocus.current = undefined;
+    button.focus();
+  });
 
   useEffect(() => {
     if (showingReviews) return;
@@ -601,7 +617,10 @@ export function InboxPage() {
               resetErrors();
               const item = items?.find(row => row.id === snoozePicker);
               const request = snooze.mutateAsync({ id: snoozePicker, snoozedUntil });
-              void request.then(() => setSnoozePicker(undefined), () => {});
+              void request.then(() => {
+                setSnoozePicker(undefined);
+                pendingFocus.current = true;
+              }, () => {});
               if (item) recordUndo(request, { tab, kind: "snooze", item, until: snoozedUntil });
             }}
           />
@@ -619,6 +638,8 @@ export function InboxPage() {
               archiveAll.mutateAsync(archiveAllRequest).then(() => {
                 setArchiveAllRequest(undefined);
                 setSelection(undefined);
+                // Archive all cannot be undone, and an older step would bring back one row of the many.
+                setUndoSteps([]);
               }, () => {});
             }}
           />

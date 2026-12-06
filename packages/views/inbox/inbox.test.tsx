@@ -535,3 +535,59 @@ test("an emptied inbox says it is caught up and still undoes the last archive", 
   await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/only/unarchive", method: "POST", body: undefined }));
   await screen.findByRole("button", { name: "Only" });
 });
+
+test("Z undoes the recent row actions one after another and opens each restored row", async () => {
+  const { requests } = mountInbox({ inbox: notes("First", "Second", "Third", "Fourth"), stateful: true });
+  fireEvent.click(await screen.findByRole("button", { name: "First" }));
+  fireEvent.keyDown(window, { key: "e" });
+  await waitFor(() => expect(selectedTitle()).toEqual(["Second"]));
+  fireEvent.keyDown(window, { key: "e" });
+  await waitFor(() => expect(selectedTitle()).toEqual(["Third"]));
+  fireEvent.keyDown(window, { key: "h" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: t("inboxSnooze3h") }));
+  await waitFor(() => expect(selectedTitle()).toEqual(["Fourth"]));
+  const notice = () => screen.getByRole("status", { name: t("inboxUndoNoticeLabel") });
+  await waitFor(() => expect(notice().textContent).toContain("Third"));
+
+  for (const [title, path, next] of [
+    ["Third", "/api/inbox/third/unsnooze", t("inboxArchivedNotice", { title: "Second" })],
+    ["Second", "/api/inbox/second/unarchive", t("inboxArchivedNotice", { title: "First" })],
+    ["First", "/api/inbox/first/unarchive", undefined],
+  ] as const) {
+    fireEvent.keyDown(document.activeElement ?? window, { key: "z" });
+    await waitFor(() => expect(requests.some(request => request.path === path)).toBe(true));
+    await waitFor(() => expect(selectedTitle()).toEqual([title]));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: title })));
+    if (next) await waitFor(() => expect(within(notice()).getByText(next)).toBeTruthy());
+    else await waitFor(() => expect(screen.queryByRole("status", { name: t("inboxUndoNoticeLabel") })).toBeNull());
+  }
+});
+
+test("archive all is not undoable and drops earlier undo steps", async () => {
+  const { requests } = mountInbox({
+    inbox: notes("First", "Second"), stateful: true,
+    respond: (path, method) => path === "/api/inbox/archive-all" && method === "POST" ? Response.json({ archived: 1 }) : undefined,
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "First" }));
+  fireEvent.keyDown(window, { key: "e" });
+  await screen.findByRole("status", { name: t("inboxUndoNoticeLabel") });
+  fireEvent.click(screen.getByRole("button", { name: t("inboxArchiveAll") }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: t("inboxArchive") }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("status", { name: t("inboxUndoNoticeLabel") })).toBeNull());
+  fireEvent.keyDown(window, { key: "z" });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(requests.some(request => request.path.endsWith("/unarchive"))).toBe(false);
+});
+
+test("confirming a picked snooze time returns focus to the list", async () => {
+  mountInbox({ inbox: notes("First", "Second"), stateful: true });
+  fireEvent.click(await screen.findByRole("button", { name: "First" }));
+  const preview = within(await screen.findByRole("region", { name: t("inboxPreview") }));
+  fireEvent.click(preview.getByRole("button", { name: t("inboxSnooze") }));
+  fireEvent.click(within(screen.getByRole("menu", { name: t("inboxSnooze") })).getByRole("menuitem", { name: t("inboxSnoozeCustom") }));
+  const dialog = within(await screen.findByRole("dialog", { name: t("inboxSnooze") }));
+  fireEvent.click(dialog.getByRole("button", { name: t("inboxSnoozeConfirm") }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Second" })));
+});
