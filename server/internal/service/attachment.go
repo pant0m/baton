@@ -100,8 +100,14 @@ func checkRunUpload(ctx context.Context, wsID uuid.UUID, actor Actor) error {
 		return nil
 	}
 	ordinaryChat := run.Scope == "chat" && !run.IsChiefOfStaff && !run.IssueCreation && !run.IsDocDiscussion
-	if ordinaryChat || run.WorkspaceID != wsID || actor != (Actor{Type: ActorAgent, ID: run.AgentID}) {
-		return ErrRunForbidden
+	if run.WorkspaceID != wsID {
+		return runWorkspaceForbidden(run.WorkspaceID)
+	}
+	if ordinaryChat {
+		return RunForbidden(fmt.Sprintf("run token is scoped to ordinary chat %s and cannot upload attachments; only issue runs, document-discussion runs, or the Chief of Staff agent may upload files", run.ChatID))
+	}
+	if actor != (Actor{Type: ActorAgent, ID: run.AgentID}) {
+		return RunForbidden("run token can only upload attachments as its own agent")
 	}
 	return nil
 }
@@ -410,7 +416,7 @@ func bindAttachments(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID
 	}
 	// Removal deletes the file, and deleting attachments stays with members.
 	if _, fromRun := RunPrincipalFrom(ctx); fromRun && len(remove) > 0 {
-		return false, ErrRunForbidden
+		return false, RunForbidden(fmt.Sprintf("run tokens cannot remove existing attachments; include all current attachment IDs in %q", field))
 	}
 	if len(bind) > 0 {
 		if err := q.BindAttachments(ctx, db.BindAttachmentsParams{

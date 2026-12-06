@@ -42,9 +42,14 @@ func (s *CommentService) Pin(ctx context.Context, wsID uuid.UUID, ref string, id
 			return err
 		}
 		if principal, fromRun := RunPrincipalFrom(ctx); fromRun {
-			if wsID != principal.WorkspaceID || actor.Type != ActorAgent || actor.ID != principal.AgentID || principal.IsGuest ||
-				(!principal.IsChiefOfStaff && issue.ID != principal.IssueID) {
-				return ErrRunForbidden
+			if wsID != principal.WorkspaceID {
+				return runWorkspaceForbidden(principal.WorkspaceID)
+			}
+			if actor.Type != ActorAgent || actor.ID != principal.AgentID || principal.IsGuest {
+				return RunForbidden("guest or mismatched run token cannot pin or unpin comments")
+			}
+			if !principal.IsChiefOfStaff && issue.ID != principal.IssueID {
+				return runOtherIssueForbidden(ctx, q, ws, principal, issue, "pin comments on")
 			}
 		} else if actor.Type != ActorMember {
 			return ErrCommentForbidden

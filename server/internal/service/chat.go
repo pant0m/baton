@@ -527,8 +527,14 @@ func (s *ChatService) ListMessages(ctx context.Context, ws, userID, chatID uuid.
 	}
 	principal, fromRun := RunPrincipalFrom(ctx)
 	if fromRun {
-		if principal.WorkspaceID != ws || principal.Scope != "chat" || principal.ChatID != chatID {
-			return ChatHistoryPage{}, ErrRunForbidden
+		if principal.WorkspaceID != ws {
+			return ChatHistoryPage{}, runWorkspaceForbidden(principal.WorkspaceID)
+		}
+		if principal.Scope != "chat" || principal.ChatID != chatID {
+			if principal.Scope == "chat" {
+				return ChatHistoryPage{}, RunForbidden(fmt.Sprintf("run token is bound to chat %s and cannot read messages of chat %s", principal.ChatID, chatID))
+			}
+			return ChatHistoryPage{}, RunForbidden("issue-scoped run tokens cannot read private chat history; only a run on that chat may list its messages")
 		}
 	}
 	out := ChatHistoryPage{ChatID: chatID, Messages: []ChatHistoryMessageView{}}

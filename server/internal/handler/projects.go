@@ -359,9 +359,8 @@ func (h *Handler) archiveProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	originator, ok := originatorUserID(r.Context(), member)
+	originator, ok := requireOriginatorUserID(w, r, member, "archive or restore projects")
 	if !ok {
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	_, role := actorUserAndRole(r.Context(), member)
@@ -382,9 +381,8 @@ func (h *Handler) restoreProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	originator, ok := originatorUserID(r.Context(), member)
+	originator, ok := requireOriginatorUserID(w, r, member, "archive or restore projects")
 	if !ok {
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	_, role := actorUserAndRole(r.Context(), member)

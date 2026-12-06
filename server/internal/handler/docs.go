@@ -60,7 +60,7 @@ func effectiveDocActorRole(r *http.Request) string {
 func denyOrdinaryChatRunDocWrites(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := service.DenyOrdinaryChatRunForDoc(r.Context()); err != nil {
-			writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+			writeError(w, http.StatusForbidden, "forbidden", err.Error())
 			return
 		}
 		next.ServeHTTP(w, r)

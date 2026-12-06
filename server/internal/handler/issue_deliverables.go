@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -182,13 +183,13 @@ func (h *Handler) downloadDeliverable(w http.ResponseWriter, r *http.Request) {
 		if len(wsHeaders) == 1 && strings.TrimSpace(wsHeaders[0]) != "" {
 			parsedWS, err := uuid.Parse(strings.TrimSpace(wsHeaders[0]))
 			if err != nil || parsedWS != run.WorkspaceID {
-				writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+				writeError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("X-Workspace-ID does not match this run token's workspace (%s); omit X-Workspace-ID or pass %s", run.WorkspaceID, run.WorkspaceID))
 				return
 			}
 		}
 		if _, err := h.workspaces.GetForRun(r.Context(), run); err != nil {
 			if errors.Is(err, service.ErrNotMember) {
-				writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+				writeError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("run token's originating member no longer has access to workspace %s", run.WorkspaceID))
 				return
 			}
 			h.internalError(w, "verify run workspace for deliverable download", err)

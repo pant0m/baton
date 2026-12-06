@@ -365,7 +365,7 @@ func (s *AgentService) EnsureChiefOfStaff(ctx context.Context, wsID, createdBy u
 
 func (s *AgentService) EnableChiefOfStaff(ctx context.Context, wsID, actorID uuid.UUID) (AgentResponse, error) {
 	if _, run := RunPrincipalFrom(ctx); run {
-		return AgentResponse{}, ErrRunForbidden
+		return AgentResponse{}, RunForbidden("run tokens cannot enable the Chief of Staff; sign in as a workspace admin")
 	}
 	return s.ensureChiefOfStaff(ctx, wsID, actorID, true)
 }
@@ -447,7 +447,10 @@ func chiefName(preferred string, suffix int) string {
 
 func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in AgentInput) (AgentResponse, error) {
 	if _, run := RunPrincipalFrom(ctx); run && (in.EnvVars != nil || in.CustomArgs != nil) {
-		return AgentResponse{}, ErrRunForbidden
+		if in.EnvVars != nil {
+			return AgentResponse{}, RunForbidden("run tokens cannot set field \"env_vars\" on agents; sign in as a workspace admin to configure agent environment variables")
+		}
+		return AgentResponse{}, RunForbidden("run tokens cannot set field \"custom_args\" on agents; sign in as a workspace admin to configure custom CLI arguments")
 	}
 	if in.Name == nil {
 		return AgentResponse{}, ErrValidation{Field: "name", Message: "name is required"}
@@ -558,7 +561,10 @@ func (s *AgentService) Create(ctx context.Context, wsID, actor uuid.UUID, in Age
 
 func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentInput) (AgentResponse, error) {
 	if _, run := RunPrincipalFrom(ctx); run && (in.EnvVars != nil || in.CustomArgs != nil) {
-		return AgentResponse{}, ErrRunForbidden
+		if in.EnvVars != nil {
+			return AgentResponse{}, RunForbidden("run tokens cannot set field \"env_vars\" on agents; sign in as a workspace admin to configure agent environment variables")
+		}
+		return AgentResponse{}, RunForbidden("run tokens cannot set field \"custom_args\" on agents; sign in as a workspace admin to configure custom CLI arguments")
 	}
 	if err := validateAgentInput(&in); err != nil {
 		return AgentResponse{}, err
@@ -592,7 +598,7 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 		userID := agentRequester(ctx, actor)
 		if run, ok := RunPrincipalFrom(ctx); ok {
 			if !run.IsChiefOfStaff || !CanAdministerWorkspace(run.TriggerUserRole) {
-				return db.Agent{}, ErrRunForbidden
+				return db.Agent{}, RunForbidden("only a workspace admin or the Chief of Staff agent triggered by an admin may modify agents")
 			}
 		}
 		if in.RequireOwnedMembersAgent && (row.Visibility != AgentVisibilityMembers || row.CreatedBy != userID) {

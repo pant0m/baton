@@ -556,13 +556,16 @@ func (s *IssueService) SetSubscribed(ctx context.Context, wsID uuid.UUID, ref st
 func (s *IssueService) ManageSubscriber(ctx context.Context, wsID uuid.UUID, ref string, callerUserID uuid.UUID, callerRole string, targetUserID uuid.UUID, subscribed bool) (IssueSubscriberManageResult, error) {
 	principal, fromRun := RunPrincipalFrom(ctx)
 	if fromRun {
-		if !principal.IsChiefOfStaff || principal.IssueCreation || principal.WorkspaceID != wsID {
-			return IssueSubscriberManageResult{}, ErrRunForbidden
+		if principal.WorkspaceID != wsID {
+			return IssueSubscriberManageResult{}, runWorkspaceForbidden(principal.WorkspaceID)
+		}
+		if !principal.IsChiefOfStaff || principal.IssueCreation {
+			return IssueSubscriberManageResult{}, RunForbidden("only workspace members or the Chief of Staff agent may manage issue subscribers")
 		}
 	}
 	if callerUserID == uuid.Nil {
 		if fromRun {
-			return IssueSubscriberManageResult{}, ErrRunForbidden
+			return IssueSubscriberManageResult{}, RunForbidden("this run was not started by a workspace member and cannot manage issue subscribers")
 		}
 		return IssueSubscriberManageResult{}, errMissingActor
 	}
@@ -720,7 +723,7 @@ func (s *IssueService) MarkDuplicate(ctx context.Context, wsID uuid.UUID, ref st
 		return Issue{}, err
 	}
 	if principal, fromRun := RunPrincipalFrom(ctx); fromRun && !principal.IsChiefOfStaff {
-		return Issue{}, ErrRunForbidden
+		return Issue{}, RunForbidden("only workspace members or the Chief of Staff agent may mark an issue as duplicate")
 	}
 
 	var (

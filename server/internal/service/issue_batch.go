@@ -86,7 +86,7 @@ func (s *IssueService) Batch(ctx context.Context, wsID uuid.UUID, actor Actor, r
 		return BatchIssuesResult{}, err
 	}
 	if principal, fromRun := RunPrincipalFrom(ctx); fromRun && !principal.IsChiefOfStaff {
-		return BatchIssuesResult{}, ErrRunForbidden
+		return BatchIssuesResult{}, RunForbidden("only workspace members or the Chief of Staff agent may batch-update issues; update your assigned issue directly instead")
 	}
 	if actor.Type == "" || actor.ID == uuid.Nil {
 		return BatchIssuesResult{}, errMissingActor
@@ -114,7 +114,10 @@ func (s *IssueService) Batch(ctx context.Context, wsID uuid.UUID, actor Actor, r
 		return BatchIssuesResult{}, ErrValidation{Field: "defer_start", Message: "requires a status update"}
 	}
 	if _, run := RunPrincipalFrom(ctx); run && (in.DeferStart || action == "delete") {
-		return BatchIssuesResult{}, ErrRunForbidden
+		if action == "delete" {
+			return BatchIssuesResult{}, RunForbidden("run tokens cannot batch-delete issues; only workspace members may delete issues in batch")
+		}
+		return BatchIssuesResult{}, RunForbidden("run token cannot set field \"defer_start\" on batch updates; omit defer_start")
 	}
 
 	out := BatchIssuesResult{

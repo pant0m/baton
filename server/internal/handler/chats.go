@@ -104,7 +104,7 @@ func (h *Handler) listChatMessages(w http.ResponseWriter, r *http.Request) {
 	page, err := h.chats.ListMessages(r.Context(), ws.ID, member.UserID, id, in)
 	if err != nil {
 		if errors.Is(err, service.ErrRunForbidden) {
-			writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+			writeError(w, http.StatusForbidden, "forbidden", err.Error())
 			return
 		}
 		h.collaborationError(w, "list chat messages", err)

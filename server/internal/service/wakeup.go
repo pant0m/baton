@@ -164,14 +164,20 @@ func toWakeup(row db.Wakeup) Wakeup {
 // When the run completes, a silent check-in suppresses visible chat wakeup clutter.
 func (s *WakeupService) Checkin(ctx context.Context, wsID, wakeupID uuid.UUID, note string) (WakeupCheckinResult, error) {
 	principal, fromRun := RunPrincipalFrom(ctx)
-	if !fromRun || principal.WorkspaceID != wsID {
-		return WakeupCheckinResult{}, ErrRunForbidden
+	if !fromRun {
+		return WakeupCheckinResult{}, RunForbidden("wakeup check-in requires an active run token triggered by a wakeup")
+	}
+	if principal.WorkspaceID != wsID {
+		return WakeupCheckinResult{}, runWorkspaceForbidden(principal.WorkspaceID)
 	}
 	if wakeupID == uuid.Nil {
 		wakeupID = principal.WakeupID
 	}
-	if wakeupID == uuid.Nil || principal.WakeupID != wakeupID {
-		return WakeupCheckinResult{}, ErrRunForbidden
+	if principal.WakeupID == uuid.Nil {
+		return WakeupCheckinResult{}, RunForbidden(fmt.Sprintf("run %s was not triggered by a wakeup and cannot record a wakeup check-in", principal.RunID))
+	}
+	if principal.WakeupID != wakeupID {
+		return WakeupCheckinResult{}, RunForbidden(fmt.Sprintf("run token is bound to wakeup %s, not %s; omit wakeup_id or pass %s", principal.WakeupID, wakeupID, principal.WakeupID))
 	}
 	cleanedNote := strings.TrimSpace(strings.ReplaceAll(note, "\x00", ""))
 	if !utf8.ValidString(cleanedNote) || utf8.RuneCountInString(cleanedNote) > 1000 {
@@ -414,10 +420,13 @@ func (s *WakeupService) Close() {
 func checkIssueWakeupAccess(ctx context.Context, wsID, issueID uuid.UUID) error {
 	if principal, fromRun := RunPrincipalFrom(ctx); fromRun {
 		if principal.WorkspaceID != wsID {
-			return ErrRunForbidden
+			return runWorkspaceForbidden(principal.WorkspaceID)
 		}
 		if !principal.IsChiefOfStaff && (principal.Scope == "chat" || principal.IssueID != issueID) {
-			return ErrRunForbidden
+			if principal.Scope == "chat" {
+				return RunForbidden(fmt.Sprintf("run token is scoped to chat %s and cannot manage wakeups on issue %s", principal.ChatID, issueID))
+			}
+			return RunForbidden(fmt.Sprintf("run token is bound to issue %s and cannot manage wakeups on issue %s", principal.IssueID, issueID))
 		}
 	}
 	return nil
@@ -426,7 +435,7 @@ func checkIssueWakeupAccess(ctx context.Context, wsID, issueID uuid.UUID) error 
 func loadAccessibleWakeupChat(ctx context.Context, q *db.Queries, wsID, chatID uuid.UUID, lock bool) (db.Chat, error) {
 	if principal, fromRun := RunPrincipalFrom(ctx); fromRun {
 		if principal.WorkspaceID != wsID {
-			return db.Chat{}, ErrRunForbidden
+			return db.Chat{}, runWorkspaceForbidden(principal.WorkspaceID)
 		}
 		if principal.Scope == "chat" && principal.ChatID == chatID {
 			if lock {
@@ -456,7 +465,7 @@ func loadAccessibleWakeupChat(ctx context.Context, q *db.Queries, wsID, chatID u
 			}
 			return chat, chatLookupError(err)
 		}
-		return db.Chat{}, ErrRunForbidden
+		return db.Chat{}, RunForbidden(fmt.Sprintf("run token cannot access wakeups for chat %s; only a run on that chat or a member-triggered Chief of Staff run may do so", chatID))
 	}
 
 	actor, err := ActorFromContext(ctx)

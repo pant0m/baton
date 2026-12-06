@@ -324,7 +324,7 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 		}
 		if !(principal.IsChiefOfStaff && !principal.IssueCreation) && !managesChild {
 			if source.ChatID.Valid || source.IsGuest || source.IssueID.Bytes != before.ID {
-				return out, ErrRunForbidden
+				return out, runOtherIssueForbidden(ctx, q, db.Workspace{}, principal, *before, "advance or reassign")
 			}
 			if source.WorkflowStep != "" && before.StatusKey != source.WorkflowStep {
 				return out, ErrWorkflowStepMoved
@@ -334,7 +334,7 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 				owner = squadHasAgent(squadByID[source.SquadID.Bytes], membersBySquad[source.SquadID.Bytes], source.AgentID)
 			}
 			if !owner {
-				return out, ErrRunForbidden
+				return out, RunForbidden("issue is no longer assigned to this run's agent or squad; re-read the issue before changing its status")
 			}
 			if entered && before.AssigneeType.String == ActorSquad {
 				prevSquad := squadByID[before.AssigneeID.Bytes]

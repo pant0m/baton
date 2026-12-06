@@ -134,11 +134,17 @@ func (s *IssueService) changeDependency(ctx context.Context, ws uuid.UUID, ref, 
 			return err
 		}
 		if run, ok := RunPrincipalFrom(ctx); ok {
-			if run.WorkspaceID != ws || run.IsGuest || run.Scope == "chat" {
-				return ErrRunForbidden
+			if run.WorkspaceID != ws {
+				return runWorkspaceForbidden(run.WorkspaceID)
+			}
+			if run.Scope == "chat" {
+				return DenyChatRunPrincipal(ctx)
+			}
+			if run.IsGuest {
+				return RunForbidden("guest run tokens cannot modify issue dependencies")
 			}
 			if !run.IsChiefOfStaff && run.IssueID != issue.ID && !runManagesChild(run, issue) {
-				return ErrRunForbidden
+				return runOtherIssueForbidden(ctx, q, workspace, run, issue, "change dependencies on")
 			}
 		}
 		issueID = issue.ID

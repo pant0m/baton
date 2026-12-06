@@ -226,10 +226,26 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		return Issue{}, err
 	}
 	if principal.IssueCreation {
-		if principal.Scope != "chat" || principal.TriggerUserID == uuid.Nil || principal.WorkspaceID != wsID ||
-			actor.Type != ActorAgent || actor.ID != principal.AgentID || in.SetAssignee || in.OwnerID != nil ||
-			in.ParentID != nil || in.DependsOn != nil || in.ChatAttachmentIDs != nil || in.SetLabels {
-			return Issue{}, ErrRunForbidden
+		if principal.WorkspaceID != wsID {
+			return Issue{}, runWorkspaceForbidden(principal.WorkspaceID)
+		}
+		if principal.Scope != "chat" || principal.TriggerUserID == uuid.Nil || actor.Type != ActorAgent || actor.ID != principal.AgentID {
+			return Issue{}, RunForbidden("delegated issue-creation run token does not match the requesting agent or member")
+		}
+		allowed := []string{"title", "description", "description_attachment_ids", "priority", "status_key", "project_id", "issue_type_key", "custom_fields", "done_checks"}
+		switch {
+		case in.SetAssignee:
+			return Issue{}, runFieldForbidden("assignee", allowed...)
+		case in.OwnerID != nil:
+			return Issue{}, runFieldForbidden("owner_id", allowed...)
+		case in.ParentID != nil:
+			return Issue{}, runFieldForbidden("parent_id", allowed...)
+		case in.DependsOn != nil:
+			return Issue{}, runFieldForbidden("depends_on", allowed...)
+		case in.ChatAttachmentIDs != nil:
+			return Issue{}, runFieldForbidden("attachment_ids", allowed...)
+		case in.SetLabels:
+			return Issue{}, runFieldForbidden("label_ids", allowed...)
 		}
 		project := pgconv.NonNilUUID(principal.IssueCreationProjectID)
 		if in.ProjectID != nil && *in.ProjectID != project {
@@ -238,32 +254,43 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		in.ProjectID = &project
 	}
 	if in.ChatSource != nil && (fromRun || actor.Type != ActorMember) {
-		return Issue{}, ErrRunForbidden
+		return Issue{}, RunForbidden("run tokens cannot publish chat issue receipts; sign in as a workspace member")
 	}
 	if in.ChatAttachmentIDs != nil {
 		if in.ChatSource != nil {
 			return Issue{}, AttachmentIDsError("attachment_ids")
 		}
 		if run, ok := RunPrincipalFrom(ctx); ok && (run.Scope != "chat" || !run.IsChiefOfStaff) {
-			return Issue{}, ErrRunForbidden
+			return Issue{}, RunForbidden("run token cannot set field \"attachment_ids\"; only a Chief of Staff chat run may copy chat attachments")
 		}
 	}
 	if run, ok := RunPrincipalFrom(ctx); ok && !run.IsChiefOfStaff && !principal.IssueCreation {
+		allowed := []string{"title", "description", "description_attachment_ids", "priority", "status_key", "parent_id", "issue_type_key", "custom_fields", "done_checks"}
+		if run.IsSquadLeader && !run.IsGuest {
+			allowed = append(allowed, "assignee", "project_id", "depends_on")
+		}
 		isOwnChild := in.ParentID != nil && in.ParentID.Valid && in.ParentID.Bytes == run.IssueID
 		if in.ParentID != nil && !isOwnChild {
-			return Issue{}, ErrRunForbidden
+			bound := runBoundIssueIdentifier(ctx, s.queries, db.Workspace{}, run)
+			return Issue{}, RunForbidden(fmt.Sprintf("run token is bound to issue %s and may only set field \"parent_id\" to %s (or omit parent_id for a top-level follow-up issue)", bound, bound))
 		}
 		canManageChild := isOwnChild && run.IsSquadLeader && !run.IsGuest
 		if in.SetAssignee {
-			if !canManageChild || in.Assignee == nil {
-				return Issue{}, ErrRunForbidden
+			if !canManageChild {
+				return Issue{}, runFieldForbidden("assignee", allowed...)
+			}
+			if in.Assignee == nil {
+				return Issue{}, RunForbidden("squad leader run must specify a non-null assignee when setting field \"assignee\" on a sub-issue")
 			}
 			if in.Assignee.Type == ActorSquad && in.Assignee.ID == run.SquadID {
-				return Issue{}, ErrRunForbidden
+				return Issue{}, RunForbidden("squad leader run cannot assign a sub-issue back to its own squad; assign a squad member agent instead")
 			}
 		}
-		if (in.ProjectID != nil || in.DependsOn != nil) && !canManageChild {
-			return Issue{}, ErrRunForbidden
+		if in.ProjectID != nil && !canManageChild {
+			return Issue{}, runFieldForbidden("project_id", allowed...)
+		}
+		if in.DependsOn != nil && !canManageChild {
+			return Issue{}, runFieldForbidden("depends_on", allowed...)
 		}
 	}
 	if len(in.DependsOn) > maxIssueDependencies {
@@ -382,12 +409,13 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 				return fmt.Errorf("load issue parent: %w", err)
 			}
 			if run, fromRun := RunPrincipalFrom(ctx); fromRun && !run.IsChiefOfStaff {
+				parentIdent := FormatIssueIdentifier(workspace.IssuePrefix, parent.Number)
 				if in.ProjectID != nil && *in.ProjectID != parent.ProjectID {
-					return ErrRunForbidden
+					return RunForbidden(fmt.Sprintf("run token cannot set field \"project_id\" to a project different from parent issue %s; omit project_id to inherit %s's project", parentIdent, parentIdent))
 				}
 				if in.SetAssignee {
 					if parent.ParentID.Valid {
-						return ErrRunForbidden
+						return RunForbidden(fmt.Sprintf("run token cannot assign nested sub-issues under %s; create assigned sub-issues directly under the top-level issue", parentIdent))
 					}
 					counts, err := q.CountIssueChildren(ctx, db.CountIssueChildrenParams{WorkspaceID: wsID, ParentID: *in.ParentID})
 					if err != nil {
@@ -632,7 +660,7 @@ func (s *IssueService) EditDescription(ctx context.Context, wsID uuid.UUID, ref 
 	}
 	principal, run := RunPrincipalFrom(ctx)
 	if run && principal.IssueCreation {
-		return Issue{}, ErrRunForbidden
+		return Issue{}, RunForbidden("delegated issue-creation run token may only create the requested issue, not edit existing issue descriptions")
 	}
 	var issue Issue
 	var before, updated db.Issue
@@ -652,8 +680,11 @@ func (s *IssueService) EditDescription(ctx context.Context, wsID uuid.UUID, ref 
 			return err
 		}
 		if run {
-			if principal.WorkspaceID != wsID || (!principal.IsChiefOfStaff && (principal.Scope != "issue" || principal.IssueID != row.ID)) {
-				return ErrRunForbidden
+			if principal.WorkspaceID != wsID {
+				return runWorkspaceForbidden(principal.WorkspaceID)
+			}
+			if !principal.IsChiefOfStaff && (principal.Scope != "issue" || principal.IssueID != row.ID) {
+				return runOtherIssueForbidden(ctx, q, workspace, principal, row, "edit description of")
 			}
 			if err := fenceRunWrite(ctx, q, wsID, s.now); err != nil {
 				return err
@@ -734,7 +765,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 	// Chief of Staff runs (outside delegated issue-creation sessions) may update workspace issues; other runs are limited below.
 	principal, run := RunPrincipalFrom(ctx)
 	if run && in.DeferStart {
-		return Issue{}, ErrRunForbidden
+		return Issue{}, RunForbidden("run token cannot set field \"defer_start\"; only workspace members may defer starting an issue")
 	}
 	chiefWrite := run && principal.IsChiefOfStaff && !principal.IssueCreation
 	runWrite := run && !chiefWrite && !(batch && principal.IsChiefOfStaff)
@@ -814,14 +845,28 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		}
 		if chiefWrite {
 			if principal.WorkspaceID != wsID {
-				return ErrRunForbidden
+				return runWorkspaceForbidden(principal.WorkspaceID)
 			}
 		} else if runTextEdit {
-			if principal.WorkspaceID != wsID || !principal.IsChiefOfStaff && (principal.Scope != "issue" || principal.IssueID != row.ID) {
-				return ErrRunForbidden
+			if principal.WorkspaceID != wsID {
+				return runWorkspaceForbidden(principal.WorkspaceID)
+			}
+			if !principal.IsChiefOfStaff && (principal.Scope != "issue" || principal.IssueID != row.ID) {
+				return runOtherIssueForbidden(ctx, q, workspace, principal, row, "update")
 			}
 		} else if runWrite && (!runManagesChild(principal, row) || !reflect.DeepEqual(in, IssueInput{SetAssignee: true, Assignee: in.Assignee})) {
-			return ErrRunForbidden
+			if principal.WorkspaceID != wsID {
+				return runWorkspaceForbidden(principal.WorkspaceID)
+			}
+			if reflect.DeepEqual(in, IssueInput{SetAssignee: true, Assignee: in.Assignee}) {
+				if !principal.IsSquadLeader || principal.IsGuest {
+					return RunForbidden("run token cannot set field \"assignee\" unless acting as squad leader on the parent issue or as Chief of Staff; allowed fields: title, description, description_attachment_ids, revision, title_revision, description_revision")
+				}
+				bound := runBoundIssueIdentifier(ctx, q, workspace, principal)
+				targetIdent := FormatIssueIdentifier(workspace.IssuePrefix, row.Number)
+				return RunForbidden(fmt.Sprintf("run token is bound to issue %s and may only reassign direct sub-issues of %s, not %s", bound, bound, targetIdent))
+			}
+			return runIssueUpdateFieldForbidden(principal, in)
 		}
 		// A concurrent move can turn an echoed field into a change. Retry in lock order.
 		if !lockWorkspace && (changesPlacement(row) || changesSquadAssignee(row)) {
@@ -1110,8 +1155,15 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		}
 		principal, fromRun := RunPrincipalFrom(ctx)
 		if fromRun {
-			if principal.WorkspaceID != wsID || principal.IssueCreation || (principal.Scope == "issue" && principal.IssueID == row.ID) {
-				return ErrRunForbidden
+			if principal.WorkspaceID != wsID {
+				return runWorkspaceForbidden(principal.WorkspaceID)
+			}
+			if principal.IssueCreation {
+				return RunForbidden("delegated issue-creation run token cannot delete issues")
+			}
+			if principal.Scope == "issue" && principal.IssueID == row.ID {
+				ident := FormatIssueIdentifier(workspace.IssuePrefix, row.Number)
+				return RunForbidden(fmt.Sprintf("run token cannot delete its own active issue %s; move %s to cancelled instead", ident, ident))
 			}
 			if row.CreatorType != ActorAgent || row.CreatorID != principal.AgentID {
 				return ErrIssueDeleteForbidden
@@ -1480,5 +1532,46 @@ func applyIssueInput(row *db.Issue, in IssueInput) {
 	}
 	if in.SetAssignee {
 		setIssueAssignee(row, in.Assignee)
+	}
+}
+
+func runIssueUpdateFieldForbidden(principal RunPrincipal, in IssueInput) error {
+	allowed := []string{"title", "description", "description_attachment_ids", "revision", "title_revision", "description_revision"}
+	if principal.IsSquadLeader && !principal.IsGuest {
+		allowed = append(allowed, "assignee")
+	}
+	switch {
+	case in.StatusKey != nil:
+		return RunForbidden(fmt.Sprintf("run token cannot set field \"status_key\" on issue update; allowed fields: %s (use baton issue move to change status)", strings.Join(allowed, ", ")))
+	case in.Priority != nil:
+		return runFieldForbidden("priority", allowed...)
+	case in.SetAssignee:
+		return runFieldForbidden("assignee", allowed...)
+	case in.ProjectID != nil:
+		return runFieldForbidden("project_id", allowed...)
+	case in.ParentID != nil:
+		return runFieldForbidden("parent_id", allowed...)
+	case in.SetLabels || len(in.AddLabelIDs) > 0 || len(in.RemoveLabelIDs) > 0:
+		return runFieldForbidden("label_ids", allowed...)
+	case in.AcceptanceCriteria != nil:
+		return runFieldForbidden("acceptance_criteria", allowed...)
+	case in.OwnerID != nil:
+		return runFieldForbidden("owner_id", allowed...)
+	case in.StartDate != nil:
+		return runFieldForbidden("start_date", allowed...)
+	case in.DueDate != nil:
+		return runFieldForbidden("due_date", allowed...)
+	case in.IssueTypeKey != nil:
+		return runFieldForbidden("issue_type_key", allowed...)
+	case in.CustomFields != nil:
+		return runFieldForbidden("custom_fields", allowed...)
+	case in.Position != nil:
+		return runFieldForbidden("position", allowed...)
+	case in.ReviewDelivery.Summary != "":
+		return runFieldForbidden("review_summary", allowed...)
+	case in.ReviewDelivery.CommentID != nil:
+		return runFieldForbidden("review_comment_id", allowed...)
+	default:
+		return RunForbidden(fmt.Sprintf("run token must specify at least one allowed field to update; allowed fields: %s", strings.Join(allowed, ", ")))
 	}
 }

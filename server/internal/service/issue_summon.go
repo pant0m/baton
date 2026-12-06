@@ -61,7 +61,7 @@ func (s *IssueService) ListSummons(ctx context.Context, wsID, viewerID uuid.UUID
 
 func (s *IssueService) Summon(ctx context.Context, chats *ChatService, wsID, userID uuid.UUID, ref string, target Actor, prompt string) (IssueSummon, error) {
 	if _, run := RunPrincipalFrom(ctx); run {
-		return IssueSummon{}, ErrRunForbidden
+		return IssueSummon{}, RunForbidden("run tokens cannot summon collaborators; use peer asks (baton issue ask) from an issue run or sign in as a workspace member")
 	}
 	prompt = strings.TrimSpace(strings.ReplaceAll(prompt, "\x00", ""))
 	if prompt == "" || utf8.RuneCountInString(prompt) > 100_000 {

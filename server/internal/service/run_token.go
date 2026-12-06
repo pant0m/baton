@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -158,9 +159,70 @@ var (
 	ErrRunForbidden    = errors.New("forbidden")
 )
 
+// RunForbiddenError carries an actionable reason for a run-scope refusal while
+// still matching ErrRunForbidden via errors.Is.
+type RunForbiddenError struct {
+	Reason string
+}
+
+func (e RunForbiddenError) Error() string {
+	if e.Reason == "" {
+		return ErrRunForbidden.Error()
+	}
+	return e.Reason
+}
+
+func (e RunForbiddenError) Unwrap() error {
+	return ErrRunForbidden
+}
+
+func RunForbidden(reason string) error {
+	return RunForbiddenError{Reason: reason}
+}
+
+func runWorkspaceForbidden(ownWorkspaceID uuid.UUID) error {
+	return RunForbidden(fmt.Sprintf("run token belongs to workspace %s and cannot access another workspace; omit X-Workspace-ID or pass %s", ownWorkspaceID, ownWorkspaceID))
+}
+
+func runFieldForbidden(field string, allowed ...string) error {
+	return RunForbidden(fmt.Sprintf("run token cannot set field %q on this request; allowed fields: %s", field, strings.Join(allowed, ", ")))
+}
+
+func runBoundIssueIdentifier(ctx context.Context, q *db.Queries, workspace db.Workspace, principal RunPrincipal) string {
+	if principal.Scope != "issue" || principal.IssueID == uuid.Nil {
+		return ""
+	}
+	if q != nil && principal.WorkspaceID != uuid.Nil {
+		if workspace.IssuePrefix == "" {
+			if ws, err := issueWorkspace(ctx, q, principal.WorkspaceID); err == nil {
+				workspace = ws
+			}
+		}
+		if own, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: principal.WorkspaceID, ID: principal.IssueID}); err == nil && workspace.IssuePrefix != "" {
+			return FormatIssueIdentifier(workspace.IssuePrefix, own.Number)
+		}
+	}
+	return principal.IssueID.String()
+}
+
+func runOtherIssueForbidden(ctx context.Context, q *db.Queries, workspace db.Workspace, principal RunPrincipal, target db.Issue, action string) error {
+	if principal.WorkspaceID != target.WorkspaceID {
+		return runWorkspaceForbidden(principal.WorkspaceID)
+	}
+	targetIdent := target.ID.String()
+	if workspace.IssuePrefix != "" && target.Number > 0 {
+		targetIdent = FormatIssueIdentifier(workspace.IssuePrefix, target.Number)
+	}
+	if principal.Scope == "chat" {
+		return RunForbidden(fmt.Sprintf("run token is scoped to chat %s and cannot %s %s; only an issue run on %s or the Chief of Staff agent may do so", principal.ChatID, action, targetIdent, targetIdent))
+	}
+	bound := runBoundIssueIdentifier(ctx, q, workspace, principal)
+	return RunForbidden(fmt.Sprintf("run token is bound to issue %s and cannot %s %s; target %s instead", bound, action, targetIdent, bound))
+}
+
 func DenyChatRunPrincipal(ctx context.Context) error {
 	if run, ok := RunPrincipalFrom(ctx); ok && run.Scope == "chat" && !run.IsChiefOfStaff {
-		return ErrRunForbidden
+		return RunForbidden(fmt.Sprintf("run token is scoped to chat %s and cannot modify issues; only an issue run or the Chief of Staff agent may modify issues", run.ChatID))
 	}
 	return nil
 }
@@ -170,7 +232,7 @@ func DenyChatRunPrincipal(ctx context.Context) error {
 // Chief of Staff runs, document-discussion runs, and issue runs.
 func DenyOrdinaryChatRunForDoc(ctx context.Context) error {
 	if run, ok := RunPrincipalFrom(ctx); ok && run.Scope == "chat" && !run.IsChiefOfStaff && !run.IsDocDiscussion {
-		return ErrRunForbidden
+		return RunForbidden(fmt.Sprintf("run token is scoped to ordinary chat %s and cannot modify documents; only issue runs, document-discussion runs, or the Chief of Staff agent may modify documents", run.ChatID))
 	}
 	return nil
 }
@@ -189,7 +251,7 @@ func fenceRunTokenWrite(ctx context.Context, q *db.Queries, workspaceID uuid.UUI
 	}
 	run := authenticated.principal
 	if run.WorkspaceID != workspaceID {
-		return ErrRunForbidden
+		return runWorkspaceForbidden(run.WorkspaceID)
 	}
 	status, err := q.LockRunStatusForShare(ctx, db.LockRunStatusForShareParams{WorkspaceID: workspaceID, ID: run.RunID})
 	switch {
@@ -210,17 +272,20 @@ func fenceLockedRunWrite(ctx context.Context, q *db.Queries, locked db.Run, now 
 	}
 	principal := auth.principal
 	if principal.Scope == "chat" && !principal.IsChiefOfStaff {
-		return ErrRunForbidden
+		return DenyChatRunPrincipal(ctx)
 	}
 	if locked.ID != principal.RunID || !activeRun(locked.Status) {
 		return ErrRunTokenRevoked
 	}
+	if locked.WorkspaceID != principal.WorkspaceID {
+		return runWorkspaceForbidden(principal.WorkspaceID)
+	}
 	if principal.Scope == "chat" {
-		if !locked.ChatID.Valid || locked.ChatID.Bytes != principal.ChatID || locked.AgentID != principal.AgentID || locked.WorkspaceID != principal.WorkspaceID {
-			return ErrRunForbidden
+		if !locked.ChatID.Valid || locked.ChatID.Bytes != principal.ChatID || locked.AgentID != principal.AgentID {
+			return RunForbidden(fmt.Sprintf("run token is bound to chat %s on run %s and does not match the target run", principal.ChatID, principal.RunID))
 		}
-	} else if locked.ChatID.Valid || locked.AgentID != principal.AgentID || locked.WorkspaceID != principal.WorkspaceID || locked.IssueID.Bytes != principal.IssueID {
-		return ErrRunForbidden
+	} else if locked.ChatID.Valid || locked.AgentID != principal.AgentID || locked.IssueID.Bytes != principal.IssueID {
+		return RunForbidden(fmt.Sprintf("run token is bound to run %s and does not match the target issue run", principal.RunID))
 	}
 	return checkRunWriteToken(ctx, q, principal, auth.tokenHash, now)
 }

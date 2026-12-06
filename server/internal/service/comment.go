@@ -267,9 +267,16 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 			return issueLookupError("lock issue to add comment", err)
 		}
 		principal, fromRun := RunPrincipalFrom(ctx)
-		if fromRun && (wsID != principal.WorkspaceID || actor.Type != ActorAgent || actor.ID != principal.AgentID ||
-			(!(principal.IsChiefOfStaff && principal.Scope == "chat") && issue.ID != principal.IssueID && !runManagesChild(principal, issue))) {
-			return ErrRunForbidden
+		if fromRun {
+			if wsID != principal.WorkspaceID {
+				return runWorkspaceForbidden(principal.WorkspaceID)
+			}
+			if actor.Type != ActorAgent || actor.ID != principal.AgentID {
+				return RunForbidden(fmt.Sprintf("run token is bound to agent %s and cannot comment as another actor", principal.AgentID))
+			}
+			if !(principal.IsChiefOfStaff && principal.Scope == "chat") && issue.ID != principal.IssueID && !runManagesChild(principal, issue) {
+				return runOtherIssueForbidden(ctx, q, ws, principal, issue, "comment on")
+			}
 		}
 		if !lockWorkspace && hasSquadMention && !issue.AssigneeID.Valid && issue.StatusKey != "backlog" {
 			return errIssuePlacementChanged

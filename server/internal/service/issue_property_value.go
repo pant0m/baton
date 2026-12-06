@@ -42,8 +42,13 @@ func (s *IssueService) SetPropertyValue(ctx context.Context, wsID uuid.UUID, ref
 		return Issue{}, err
 	}
 	principal, run := RunPrincipalFrom(ctx)
-	if run && (principal.IssueCreation || principal.WorkspaceID != wsID) {
-		return Issue{}, ErrRunForbidden
+	if run {
+		if principal.WorkspaceID != wsID {
+			return Issue{}, runWorkspaceForbidden(principal.WorkspaceID)
+		}
+		if principal.IssueCreation {
+			return Issue{}, RunForbidden("delegated issue-creation run token cannot set properties on existing issues")
+		}
 	}
 	clearing := bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 	var issue Issue
@@ -59,7 +64,7 @@ func (s *IssueService) SetPropertyValue(ctx context.Context, wsID uuid.UUID, ref
 			return err
 		}
 		if run && !principal.IsChiefOfStaff && (principal.Scope != "issue" || principal.IssueID != loaded.ID) {
-			return ErrRunForbidden
+			return runOtherIssueForbidden(ctx, q, workspace, principal, loaded, "set properties on")
 		}
 		property, err := q.LockIssuePropertyForShare(ctx, db.LockIssuePropertyForShareParams{WorkspaceID: wsID, ID: propertyID})
 		if errors.Is(err, pgx.ErrNoRows) {

@@ -203,7 +203,7 @@ func hydratePeerAsk(ctx context.Context, q *db.Queries, row db.PeerAsk) (PeerAsk
 
 func (s *PeerAskService) List(ctx context.Context, wsID uuid.UUID, ref string) ([]PeerAsk, error) {
 	if principal, fromRun := RunPrincipalFrom(ctx); fromRun && principal.WorkspaceID != wsID {
-		return nil, ErrRunForbidden
+		return nil, runWorkspaceForbidden(principal.WorkspaceID)
 	}
 	var out []PeerAsk
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
@@ -239,8 +239,14 @@ type peerReplyTriggerContext struct {
 
 func (s *PeerAskService) Ask(ctx context.Context, wsID uuid.UUID, ref string, in CreatePeerAskInput) (CreatePeerAskResult, error) {
 	principal, ok := RunPrincipalFrom(ctx)
-	if !ok || principal.Scope != "issue" || principal.WorkspaceID != wsID || principal.AgentID == uuid.Nil {
-		return CreatePeerAskResult{}, ErrRunForbidden
+	if !ok {
+		return CreatePeerAskResult{}, RunForbidden("peer asks require an active issue run token")
+	}
+	if principal.WorkspaceID != wsID {
+		return CreatePeerAskResult{}, runWorkspaceForbidden(principal.WorkspaceID)
+	}
+	if principal.Scope != "issue" || principal.AgentID == uuid.Nil {
+		return CreatePeerAskResult{}, RunForbidden("peer asks require an issue-scoped run token; chat runs cannot create issue peer asks")
 	}
 	if in.TargetAgentID == uuid.Nil {
 		return CreatePeerAskResult{}, ErrValidation{Field: "target_agent_id", Message: "target_agent_id is required"}
@@ -279,7 +285,7 @@ func (s *PeerAskService) Ask(ctx context.Context, wsID uuid.UUID, ref string, in
 			return err
 		}
 		if initial.ID != principal.IssueID {
-			return ErrRunForbidden
+			return runOtherIssueForbidden(ctx, q, ws, principal, initial, "create a peer ask on")
 		}
 
 		// Rank 5: issues
@@ -696,11 +702,14 @@ func (s *PeerAskService) Reply(ctx context.Context, wsID uuid.UUID, ref string, 
 	}
 	principal, fromRun := RunPrincipalFrom(ctx)
 	if fromRun {
-		if principal.Scope != "issue" || principal.WorkspaceID != wsID || actor.Type != ActorAgent || actor.ID != principal.AgentID {
-			return PeerAsk{}, ErrRunForbidden
+		if principal.WorkspaceID != wsID {
+			return PeerAsk{}, runWorkspaceForbidden(principal.WorkspaceID)
+		}
+		if principal.Scope != "issue" || actor.Type != ActorAgent || actor.ID != principal.AgentID {
+			return PeerAsk{}, RunForbidden("peer ask replies from a run require an issue-scoped run token for that agent")
 		}
 	} else if actor.Type != ActorMember || actor.ID == uuid.Nil {
-		return PeerAsk{}, ErrRunForbidden
+		return PeerAsk{}, RunForbidden("peer ask replies require an issue run token or a signed-in workspace member")
 	}
 
 	var out PeerAsk
@@ -718,7 +727,7 @@ func (s *PeerAskService) Reply(ctx context.Context, wsID uuid.UUID, ref string, 
 			return err
 		}
 		if fromRun && initial.ID != principal.IssueID {
-			return ErrRunForbidden
+			return runOtherIssueForbidden(ctx, q, ws, principal, initial, "reply to a peer ask on")
 		}
 
 		// Unlocked pre-read so we know AskCommentID before rank 7.
@@ -730,7 +739,7 @@ func (s *PeerAskService) Reply(ctx context.Context, wsID uuid.UUID, ref string, 
 			return fmt.Errorf("read peer ask: %w", err)
 		}
 		if fromRun && principal.AgentID != askPre.TargetAgentID {
-			return ErrRunForbidden
+			return RunForbidden(fmt.Sprintf("peer ask %s is addressed to agent %s, not this run's agent (%s)", askID, askPre.TargetAgentID, principal.AgentID))
 		}
 
 		// Rank 5: issues
@@ -837,7 +846,7 @@ func (s *PeerAskService) Reply(ctx context.Context, wsID uuid.UUID, ref string, 
 			return fmt.Errorf("lock peer ask for reply: %w", err)
 		}
 		if fromRun && principal.AgentID != lockedAsk.TargetAgentID {
-			return ErrRunForbidden
+			return RunForbidden(fmt.Sprintf("peer ask %s is addressed to agent %s, not this run's agent (%s)", askID, lockedAsk.TargetAgentID, principal.AgentID))
 		}
 		if lockedAsk.Status != "pending" {
 			return ErrPeerAskNotPending
@@ -883,10 +892,10 @@ func (s *PeerAskService) Reply(ctx context.Context, wsID uuid.UUID, ref string, 
 
 func (s *PeerAskService) Cancel(ctx context.Context, wsID uuid.UUID, ref string, askID uuid.UUID, actor Actor) (PeerAsk, error) {
 	if _, fromRun := RunPrincipalFrom(ctx); fromRun {
-		return PeerAsk{}, ErrRunForbidden
+		return PeerAsk{}, RunForbidden("run tokens cannot cancel peer asks; only a signed-in workspace member may cancel a peer ask")
 	}
 	if actor.Type != ActorMember || actor.ID == uuid.Nil {
-		return PeerAsk{}, ErrRunForbidden
+		return PeerAsk{}, RunForbidden("cancelling a peer ask requires a signed-in workspace member")
 	}
 
 	var out PeerAsk

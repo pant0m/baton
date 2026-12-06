@@ -132,8 +132,15 @@ func duplicateJSONKey(raw []byte) (field, key string, found bool) {
 func pluginDataWriter(ctx context.Context, ws uuid.UUID) (RunPrincipal, bool, error) {
 	principal, isRun := RunPrincipalFrom(ctx)
 	viewer, isMember := ViewerFromContext(ctx)
-	if isRun && (principal.WorkspaceID != ws || viewerIsGuest(ctx)) || !isRun && (!isMember || !CanAdministerWorkspace(viewer.Role)) {
-		return RunPrincipal{}, false, ErrRunForbidden
+	if isRun {
+		if principal.WorkspaceID != ws {
+			return RunPrincipal{}, false, runWorkspaceForbidden(principal.WorkspaceID)
+		}
+		if viewerIsGuest(ctx) {
+			return RunPrincipal{}, false, RunForbidden("guest-triggered runs cannot write plugin data")
+		}
+	} else if !isMember || !CanAdministerWorkspace(viewer.Role) {
+		return RunPrincipal{}, false, RunForbidden("writing plugin data requires an active run bound to the plugin or a workspace admin")
 	}
 	return principal, isRun, nil
 }
@@ -238,7 +245,7 @@ func (s *PluginService) DeleteData(ctx context.Context, ws, plugin uuid.UUID, ke
 // GetData returns nil for a key the plugin has not written.
 func (s *PluginService) GetData(ctx context.Context, ws, plugin uuid.UUID, key string, project *uuid.UUID) (json.RawMessage, error) {
 	if _, run := RunPrincipalFrom(ctx); run {
-		return nil, ErrRunForbidden
+		return nil, RunForbidden("run tokens cannot read plugin data via this endpoint; sign in as a workspace member")
 	}
 	if viewer, ok := ViewerFromContext(ctx); !ok || viewer.Role == RoleGuest {
 		return nil, ErrRunForbidden

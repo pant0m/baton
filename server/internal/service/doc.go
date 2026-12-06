@@ -322,7 +322,7 @@ func checkDocWorkspaceActor(ctx context.Context, wsID uuid.UUID, actor Actor) er
 		return errMissingActor
 	}
 	if run, ok := RunPrincipalFrom(ctx); ok && run.WorkspaceID != wsID {
-		return ErrRunForbidden
+		return runWorkspaceForbidden(run.WorkspaceID)
 	}
 	return DenyOrdinaryChatRunForDoc(ctx)
 }
@@ -1112,7 +1112,7 @@ func (s *DocService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		return err
 	}
 	if actor.Type == ActorAgent {
-		return ErrRunForbidden
+		return RunForbidden("run tokens cannot delete documents; only a signed-in workspace member may delete a document")
 	}
 	var cancelledRuns []cancelledDiscussionRun
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -1559,7 +1559,7 @@ func (s *DocService) DeleteComment(ctx context.Context, wsID, docID, commentID u
 		return err
 	}
 	if actor.Type == ActorAgent {
-		return ErrRunForbidden
+		return RunForbidden("run tokens cannot delete documents; only a signed-in workspace member may delete a document")
 	}
 	var cancelledRuns []cancelledDiscussionRun
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {

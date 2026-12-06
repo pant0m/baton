@@ -27,9 +27,11 @@ func getWakeup(ctx context.Context, q *db.Queries, wsID, id uuid.UUID) (db.Wakeu
 
 func checkWakeupEditor(ctx context.Context, q *db.Queries, row db.Wakeup, dest wakeupDestination, actor Actor) error {
 	if principal, ok := RunPrincipalFrom(ctx); ok {
-		if principal.WorkspaceID != row.WorkspaceID || actor.Type != ActorAgent ||
-			actor.ID != principal.AgentID || row.CreatedByType != actor.Type || row.CreatedByID != actor.ID {
-			return ErrRunForbidden
+		if principal.WorkspaceID != row.WorkspaceID {
+			return runWorkspaceForbidden(principal.WorkspaceID)
+		}
+		if actor.Type != ActorAgent || actor.ID != principal.AgentID || row.CreatedByType != actor.Type || row.CreatedByID != actor.ID {
+			return RunForbidden(fmt.Sprintf("run token may only update or cancel wakeups created by its own agent (%s)", principal.AgentID))
 		}
 	} else if actor.Type != ActorMember {
 		return errMissingActor

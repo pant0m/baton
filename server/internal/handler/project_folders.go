@@ -40,9 +40,8 @@ func (h *Handler) createProjectFolder(w http.ResponseWriter, r *http.Request) {
 		in.Position = &pos
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	originator, ok := originatorUserID(r.Context(), member)
+	originator, ok := requireOriginatorUserID(w, r, member, "manage project folders")
 	if !ok {
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	_, role := actorUserAndRole(r.Context(), member)
@@ -76,9 +75,8 @@ func (h *Handler) updateProjectFolder(w http.ResponseWriter, r *http.Request) {
 		in.Position = &pos
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	originator, ok := originatorUserID(r.Context(), member)
+	originator, ok := requireOriginatorUserID(w, r, member, "manage project folders")
 	if !ok {
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	_, role := actorUserAndRole(r.Context(), member)
@@ -96,9 +94,8 @@ func (h *Handler) deleteProjectFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	originator, ok := originatorUserID(r.Context(), member)
+	originator, ok := requireOriginatorUserID(w, r, member, "manage project folders")
 	if !ok {
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	_, role := actorUserAndRole(r.Context(), member)

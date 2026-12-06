@@ -99,9 +99,14 @@ func (s *CommentService) Resolve(ctx context.Context, wsID uuid.UUID, ref string
 			return err
 		}
 		if principal, fromRun := RunPrincipalFrom(ctx); fromRun {
-			if wsID != principal.WorkspaceID || actor.Type != ActorAgent || actor.ID != principal.AgentID ||
-				(!principal.IsChiefOfStaff && issue.ID != principal.IssueID) {
-				return ErrRunForbidden
+			if wsID != principal.WorkspaceID {
+				return runWorkspaceForbidden(principal.WorkspaceID)
+			}
+			if actor.Type != ActorAgent || actor.ID != principal.AgentID {
+				return RunForbidden("run token can only react to comments as its own agent")
+			}
+			if !principal.IsChiefOfStaff && issue.ID != principal.IssueID {
+				return runOtherIssueForbidden(ctx, q, ws, principal, issue, "react to comments on")
 			}
 		}
 		row, err := lockComment(ctx, q, wsID, id)
