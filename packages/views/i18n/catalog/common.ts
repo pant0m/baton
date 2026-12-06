@@ -353,6 +353,7 @@ export const commonMessages = {
   inboxKindProjectArchived: "项目已归档",
   inboxKindProjectRestored: "项目已恢复",
   inboxKindDefault: "动态通知",
+  inboxActorSystem: "系统",
   inboxEmptyInboxTitle: "收件箱已清空",
   inboxEmptyInboxDesc: "需要你确认或处理的事会出现在这里：指派、提及、审核，以及停下来等你的任务。",
   inboxEmptySnoozedTitle: "没有稍后提醒的消息",

@@ -95,8 +95,19 @@ function computeSnoozeUntil(preset: "1h" | "3h" | "tomorrow" | "nextWeek"): stri
   return nextWeek.toISOString();
 }
 
+const settledDraftMeta: Record<string, { label: MessageKey; tone: BadgeTone }> = {
+  created: { label: "messageDraftInboxCreated", tone: "success" },
+  discarded: { label: "messageDraftInboxDiscarded", tone: "neutral" },
+  expired: { label: "messageDraftInboxExpired", tone: "neutral" },
+};
+
+function inboxKindMeta(item: InboxItem) {
+  const settled = item.kind === "message_issue_draft" && item.details?.draft_status ? settledDraftMeta[item.details.draft_status] : undefined;
+  return settled ?? kindMeta[item.kind] ?? { label: "inboxKindDefault" as const, tone: "neutral" as const };
+}
+
 function inboxItemTarget(slug: string, item: InboxItem) {
-  if (item.kind === "message_issue_draft" && item.details?.draft_id) return paths.messageDraft(slug, item.details.draft_id);
+  if (item.kind === "message_issue_draft" && item.details?.draft_id && !item.issueIdentifier) return paths.messageDraft(slug, item.details.draft_id);
   if (item.kind === "app_connection_required" && item.details?.app_id) return paths.apps(slug) + "?app=" + encodeURIComponent(item.details.app_id);
   const doc = item.details?.doc_id;
   if (doc) {
@@ -457,7 +468,8 @@ function InboxRow({
   register: (element: HTMLButtonElement | null) => void;
 }) {
   const unread = !item.readAt;
-  const kind = kindMeta[item.kind] ?? { label: "inboxKindDefault" as const, tone: "neutral" as const };
+  const kind = inboxKindMeta(item);
+  const actorName = item.actorType === "system" ? t("inboxActorSystem") : item.actorName;
   const displayTitle = item.issueTitle || item.title || item.issueIdentifier || t(kind.label);
 
   return (
@@ -530,7 +542,7 @@ function InboxRow({
             </div>}
 
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-caption text-muted">
-            {item.actorName && item.kind !== "issue_created_on_behalf" && <span className="font-medium text-ink/80">{item.actorName}</span>}
+            {actorName && item.kind !== "issue_created_on_behalf" && <span className="font-medium text-ink/80">{actorName}</span>}
             <time dateTime={item.createdAt} title={formatDateTime(item.createdAt)} className="tabular-nums">
               {formatRelativeTime(item.createdAt)}
             </time>

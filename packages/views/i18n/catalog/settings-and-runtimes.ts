@@ -1053,6 +1053,9 @@ export const settingsMessages = {
   runtimeProfileSaveCreate: "创建配置",
   // Bidirectional IM Bot Channels
   messageDraftInbox: "待确认的任务草稿",
+  messageDraftInboxCreated: "任务草稿已创建",
+  messageDraftInboxDiscarded: "任务草稿已放弃",
+  messageDraftInboxExpired: "任务草稿已过期",
   messageDraftSource: "来自 {provider} 的聊天",
   messageDraftDiscard: "放弃草稿",
   messageDraftDiscarded: "这份草稿已放弃。",
