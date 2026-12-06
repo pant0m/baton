@@ -13,6 +13,48 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const archiveAppConnectionNotices = `-- name: ArchiveAppConnectionNotices :many
+UPDATE inbox_items SET archived_at = COALESCE(archived_at, $1), read_at = COALESCE(read_at, $1)
+WHERE workspace_id = $2 AND kind = 'app_connection_required' AND archived_at IS NULL
+AND details->>'app_id' = $3::text AND details->>'reason' = ANY($4::text[])
+AND ($5::uuid IS NULL OR user_id = $5::uuid)
+RETURNING user_id
+`
+
+type ArchiveAppConnectionNoticesParams struct {
+	Now         pgtype.Timestamptz `json:"now"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	AppID       string             `json:"app_id"`
+	Reasons     []string           `json:"reasons"`
+	UserID      pgtype.UUID        `json:"user_id"`
+}
+
+func (q *Queries) ArchiveAppConnectionNotices(ctx context.Context, arg ArchiveAppConnectionNoticesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, archiveAppConnectionNotices,
+		arg.Now,
+		arg.WorkspaceID,
+		arg.AppID,
+		arg.Reasons,
+		arg.UserID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createAppConnectionNotice = `-- name: CreateAppConnectionNotice :execrows
 INSERT INTO inbox_items(workspace_id,user_id,kind,title,body,actor_type,details,created_at)
 VALUES($1,$2,'app_connection_required',$3,$4,'system',$5,$6)

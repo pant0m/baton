@@ -85,4 +85,4 @@
 
 - MCP 凭据写入按 `workspaces → agents（智能体私有配置）→ mcp_servers 或 agent_private_mcp_servers` 加锁。工作区数据密钥轮换先锁工作区和智能体，再按 ID 升序锁工作区 MCP 服务、智能体私有 MCP 服务，在同一事务重加密。
 
-- 个人应用授权和回调按 `members → mcp_servers → mcp_oauth_states → mcp_personal_connections` 核对身份并写入；连接、断开和改机器选项最后更新这个应用的个人授予（`agent_mcp_servers`），让运行中的智能体结束后不保留旧凭据的进程。个人令牌刷新也先锁成员，再锁应用，成员离开时不会被正在进行的刷新重建连接。团队令牌刷新和移除先锁应用；刷新失败在同一个事务里记下应用或个人连接的状态。成员在授权页取消时按 `mcp_servers → mcp_oauth_states` 删除这次授权的状态。轮换在 MCP 配置之后按 ID 锁个人连接。成员退出和账号注销在运行清理之后，对全部涉及工作区按连接 ID 升序删除个人凭据。
+- 个人应用授权和回调按 `members → mcp_servers → mcp_oauth_states → mcp_personal_connections` 核对身份并写入；连接、断开和改机器选项最后更新这个应用的个人授予（`agent_mcp_servers`），让运行中的智能体结束后不保留旧凭据的进程。授权成功后在同一事务里归档这个应用已被这次连接解决的重连通知（`inbox_items` 不在排序表中，只在这些锁之后更新）。个人令牌刷新也先锁成员，再锁应用，成员离开时不会被正在进行的刷新重建连接。团队令牌刷新和移除先锁应用；刷新失败在同一个事务里记下应用或个人连接的状态。成员在授权页取消时按 `mcp_servers → mcp_oauth_states` 删除这次授权的状态。轮换在 MCP 配置之后按 ID 锁个人连接。成员退出和账号注销在运行清理之后，对全部涉及工作区按连接 ID 升序删除个人凭据。

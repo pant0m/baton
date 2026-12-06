@@ -147,6 +147,11 @@ func TestFailedAppRefreshAsksForReconnect(t *testing.T) {
 	if got := f.view(t, f.owner); got.NeedsReconnect || got.OAuthStatus != "connected" {
 		t.Fatalf("reconnect left needs_reconnect=%v status=%q", got.NeedsReconnect, got.OAuthStatus)
 	}
+	var open int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM inbox_items WHERE workspace_id=$1 AND user_id=$2 AND kind='app_connection_required'
+		AND details->>'app_id'=$3 AND archived_at IS NULL`, f.ws, f.owner, f.app.ID.String()).Scan(&open); err != nil || open != 0 {
+		t.Fatalf("reconnecting left %d open reconnect notices: %v", open, err)
+	}
 	f.expire(t)
 	f.refresh.Store(true)
 	if _, err := f.mcp.AssignScope(ctx, f.ws, f.agent, f.app.ID, true, "personal"); err != nil {
@@ -312,6 +317,11 @@ func TestExpiredTeamAccountIsLeftOutAndAdminsAskedOnce(t *testing.T) {
 		t.Fatalf("notices owner=%d admin=%d member=%d, want 1 1 0", notices(f.owner), notices(admin), notices(member))
 	}
 	f.connect(t, f.owner, "team-again", "team")
+	var open int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM inbox_items WHERE workspace_id=$1 AND kind='app_connection_required'
+		AND details->>'app_id'=$2 AND archived_at IS NULL`, f.ws, f.app.ID.String()).Scan(&open); err != nil || open != 0 {
+		t.Fatalf("reconnecting the team account left %d open notices: %v", open, err)
+	}
 	f.expire(t)
 	f.claimAs(t, member)
 	if notices(admin) != 2 {

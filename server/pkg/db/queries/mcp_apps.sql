@@ -64,6 +64,13 @@ INSERT INTO inbox_items(workspace_id,user_id,kind,title,body,actor_type,details,
 VALUES(@workspace_id,@user_id,'app_connection_required',@title,@body,'system',@details,@created_at)
 ON CONFLICT DO NOTHING;
 
+-- name: ArchiveAppConnectionNotices :many
+UPDATE inbox_items SET archived_at = COALESCE(archived_at, @now), read_at = COALESCE(read_at, @now)
+WHERE workspace_id = @workspace_id AND kind = 'app_connection_required' AND archived_at IS NULL
+AND details->>'app_id' = @app_id::text AND details->>'reason' = ANY(@reasons::text[])
+AND (sqlc.narg(user_id)::uuid IS NULL OR user_id = sqlc.narg(user_id)::uuid)
+RETURNING user_id;
+
 -- name: ListAppGrantAgents :many
 SELECT agent_id FROM agent_mcp_servers WHERE workspace_id = @workspace_id AND mcp_server_id = @mcp_server_id
 AND (sqlc.narg(account_scope)::text IS NULL OR account_scope = sqlc.narg(account_scope)::text) ORDER BY agent_id;

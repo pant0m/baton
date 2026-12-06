@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -277,7 +278,7 @@ func (s *MCPService) CompleteOAuthCallback(
 	result := MCPOAuthCallbackResult{Status: "error", MCPServerID: stateInfo.McpServerID, WorkspaceSlug: stateInfo.Slug,
 		AccountScope: stateInfo.AccountScope, ReturnTo: stateInfo.ReturnTo}
 	var flowErr error
-	var agents []uuid.UUID
+	var agents, notified []uuid.UUID
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		ws, app, scope := stateInfo.WorkspaceID, stateInfo.McpServerID, stateInfo.AccountScope
@@ -320,6 +321,14 @@ func (s *MCPService) CompleteOAuthCallback(
 			return err
 		}
 		result.Status = "connected"
+		// The notices that asked for this connection are answered by it.
+		answered := db.ArchiveAppConnectionNoticesParams{WorkspaceID: ws, AppID: app.String(), Reasons: []string{appOmittedTeamExpired}, Now: pgconv.Timestamptz(s.clock())}
+		if scope == "personal" {
+			answered.Reasons, answered.UserID = []string{"missing", "expired"}, pgconv.UUIDPtr(&userID)
+		}
+		if notified, err = q.ArchiveAppConnectionNotices(ctx, answered); err != nil {
+			return fmt.Errorf("archive app connection notices: %w", err)
+		}
 		if scope == "personal" {
 			agents, err = touchPersonalGrants(ctx, q, ws, app, s.clock())
 		}
@@ -327,6 +336,11 @@ func (s *MCPService) CompleteOAuthCallback(
 	})
 	if err != nil {
 		return result, err
+	}
+	for i, user := range notified {
+		if !slices.Contains(notified[:i], user) {
+			s.publishScoped(stateInfo.WorkspaceID, Actor{}, &user, EventInboxChanged, nil)
+		}
 	}
 	s.publishAppAccount(stateInfo.WorkspaceID, stateInfo.McpServerID, userID, stateInfo.AccountScope)
 	s.reportAccessChange(stateInfo.WorkspaceID, agents)
