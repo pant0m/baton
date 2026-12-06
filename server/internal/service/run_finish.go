@@ -51,6 +51,8 @@ const (
 	runRateLimited              = "run failed (upstream request rate or concurrency limit reached)"
 	runQuotaExceeded            = "run failed (upstream model quota or billing limit reached)"
 	runVerificationFailed       = "run failed (verification checks failed)"
+	runVerificationMissing      = "run failed (code changed but no project verification command checked it)"
+	runVerificationRepeated     = "run failed (the same verification failure happened twice)"
 )
 
 func failureMessageForCode(code string) string {
@@ -104,6 +106,10 @@ func failureMessageForCode(code string) string {
 		return runQuotaExceeded
 	case "verification_failed":
 		return runVerificationFailed
+	case "verification_missing":
+		return runVerificationMissing
+	case "verification_repeated":
+		return runVerificationRepeated
 	case "runtime_offline":
 		return runRuntimeOffline
 	default:
@@ -127,7 +133,7 @@ func PublicRunFailureMessage(status, kind, stored string) string {
 		runWorktreeNotGitRepo, runWorktreeNoCommits, runWorktreeUntrackedLimit,
 		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeBranchCheckedOut, runWorktreeDeliveryRefused,
 		runBudgetExceeded, runDoomLoopDetected, runDiffUploadFailed, runShipSecretDetected, runShipFailed, runShipLFSUploadFailed,
-		runAuthFailed, runRateLimited, runQuotaExceeded, runVerificationFailed, "trigger_member_removed", "agent_access_revoked":
+		runAuthFailed, runRateLimited, runQuotaExceeded, runVerificationFailed, runVerificationMissing, runVerificationRepeated, "trigger_member_removed", "agent_access_revoked":
 		return stored
 	}
 	switch kind {
