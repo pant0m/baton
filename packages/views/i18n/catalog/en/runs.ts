@@ -43,6 +43,7 @@ export const runMessagesEn = {
   runCompareRightColumn: "Right run",
   runCompareDeltaColumn: "Change",
   runCompareRowStatus: "Status",
+  runCompareRowEvidence: "Evidence",
   runCompareRowEngineModel: "Engine / model",
   runCompareRowRoute: "Route hop / reason",
   runCompareRowDuration: "Duration",
@@ -170,4 +171,10 @@ export const runMessagesEn = {
   runVerificationAttemptValue: "Attempt {count}",
   runVerificationOutput: "Output summary",
   runVerificationShowOutput: "View redacted output",
+  runEvidenceChecked: "Checks passed ({count})",
+  runEvidenceSelfReported: "Agent's word only",
+  runEvidenceNoChange: "No output",
+  runEvidenceCheckFailed: "Checks failed",
+  runEvidenceReviewSelfReported: "No machine check ran on this delivery. Check the changes yourself before approving.",
+  runEvidenceReviewNoChange: "The last run left no change, comment or deliverable.",
 } satisfies Record<keyof typeof runMessages, string>;

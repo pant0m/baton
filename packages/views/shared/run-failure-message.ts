@@ -37,6 +37,8 @@ export function runFailureMessage(message: string) {
     case "run failed (existing issue worktree does not match the selected repository)": return t("runFailedIncompatibleWorktree");
     case "run failed (repository ref does not identify a commit)": return t("runFailedInvalidRef");
     case "run failed (verification checks failed)": return t("runFailedVerificationChecks");
+    case "run failed (code changed but no project verification command checked it)": return t("runFailedVerificationMissing");
+    case "run failed (the same verification failure happened twice)": return t("runFailedVerificationRepeated");
     case "run failed (target runtime offline)": return t("runFailedTargetOffline");
     case "run failed": return t("runEventFailed");
     default: return message;

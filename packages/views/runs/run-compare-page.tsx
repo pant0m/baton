@@ -32,6 +32,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { agentName, useWorkspaceAgents } from "../shared/actor-options";
 import { LoadFeedback } from "../shared/load-feedback";
 import { formatRunCost, formatRunDuration, RunStatusBadge, runTriggerLabel } from "./run-display";
+import { RunEvidenceBadge } from "../shared/run-evidence";
 
 type CompareView = "metrics" | "tools";
 
@@ -328,6 +329,12 @@ export function RunComparePage({ leftRunId, rightRunId }: { leftRunId?: string; 
                     <TableHeaderCell scope="row">{t("runCompareRowStatus")}</TableHeaderCell>
                     <TableCell><RunStatusBadge status={compare.left.status} /></TableCell>
                     <TableCell><RunStatusBadge status={compare.right.status} /></TableCell>
+                    <TableCell align="end" className="text-muted">—</TableCell>
+                  </TableRow>
+                  <TableRow>
+                    <TableHeaderCell scope="row">{t("runCompareRowEvidence")}</TableHeaderCell>
+                    <TableCell>{compare.left.evidence ? <RunEvidenceBadge evidence={compare.left.evidence} /> : "—"}</TableCell>
+                    <TableCell>{compare.right.evidence ? <RunEvidenceBadge evidence={compare.right.evidence} /> : "—"}</TableCell>
                     <TableCell align="end" className="text-muted">—</TableCell>
                   </TableRow>
                   <TableRow>

@@ -963,7 +963,7 @@ test("timeline run cards show details, include older active runs, and refresh lo
     finished_at: null, last_heartbeat_at: null,
   });
   let running = run("active", "running", at("55"));
-  const failed = { ...run("failed", "failed", at("57")), failure_message: "Lost connection" };
+  const failed = { ...run("failed", "failed", at("57")), failure_message: "Lost connection", evidence: "check_failed" };
   const completed = run("completed", "completed", at("56"));
   const older = run("older", "completed", at("54"));
   const inserted = run("inserted", "completed", at("59"));
@@ -1016,6 +1016,7 @@ test("timeline run cards show details, include older active runs, and refresh lo
   expect(failedCard.getByText(t("runTriggerAssign"))).toBeTruthy();
   expect(failedCard.getByText(t("runAttempt", { number: 1 }))).toBeTruthy();
   expect(failedCard.getByText("Lost connection")).toBeTruthy();
+  expect(failedCard.getByText(t("runEvidenceCheckFailed"))).toBeTruthy();
   expect(failedCard.queryByRole("button", { name: t("runStop") })).toBeNull();
 
   fireEvent.click(timeline.getByRole("button", { name: t("runLoadMore") }));
@@ -1254,6 +1255,7 @@ test("renders Draft PR external links on timeline runs and human review rounds, 
               failure_message: "",
               branch_name: "baton/ACM-1",
               pr_url: prUrl,
+              evidence: "self_reported",
               claimed_at: null,
               started_at: null,
               finished_at: null,
@@ -1323,6 +1325,7 @@ test("renders Draft PR external links on timeline runs and human review rounds, 
   expect(reviewPrLink.getAttribute("href")).toBe(prUrl);
   expect(reviewPrLink.getAttribute("target")).toBe("_blank");
   expect(reviewPrLink.getAttribute("rel")).toBe("noopener noreferrer");
+  expect(reviewRegion.getByText(t("runEvidenceSelfReported"))).toBeTruthy();
 
   const timeline = within(activity);
   const timelinePrLink = timeline.getAllByRole("link", { name: new RegExp(t("runViewDraftPr"), "u") })
@@ -1534,7 +1537,7 @@ test("IssueReviewPanel renders Markdown, localized custom statuses, unsaved crit
     delivery: "Delivered `v0.7.0` with **full coverage**",
     source_comment_id: null,
     comment_revision: null,
-    source_run_id: null,
+    source_run_id: "run-qa",
     next_status_key: "done",
     back_status_key: null,
     decision_by: null,
@@ -1545,10 +1548,17 @@ test("IssueReviewPanel renders Markdown, localized custom statuses, unsaved crit
   };
 
   // 1) Reviewer sees Markdown, custom status label "研发中" in return select, reason hint, unsaved criteria hint, and ConfirmDialog before cancel.
+  const qaRun = {
+    id: "run-qa", workspace_id: workspace.id, issue_id: parent.id, agent_id: activeAgent.id, runtime_id: null,
+    trigger_kind: "assign", triggered_by_type: "member", triggered_by_id: "bob", status: "completed", attempt: 1,
+    retry_of_run_id: null, failure_kind: "", failure_message: "", claimed_at: null, started_at: null,
+    finished_at: date, last_heartbeat_at: null, created_at: date, updated_at: date, evidence: "no_change",
+  };
   const { writes, unmount } = mount({
-    respond: ({ path, method }) => {
+    respond: ({ path, method }, search) => {
       if (path === "/api/statuses") return Response.json({ statuses: customStatuses });
       if (path === "/api/workflows") return Response.json({ workflows: workflowWithGate });
+      if (path === `${endpoint}/runs`) return Response.json({ runs: search.get("status") ? [] : [qaRun], next_cursor: null });
       if (path === `${endpoint}/reviews`) return Response.json({ reviews: [pendingRound] });
       if (path === `${endpoint}/reviews/rev-md-1/decision` && method === "POST") {
         return Response.json({ ...parent, status_key: "cancelled", attachments: [] });
@@ -1562,6 +1572,9 @@ test("IssueReviewPanel renders Markdown, localized custom statuses, unsaved crit
   expect((await reviewRegion.findByText("All tests must pass")).tagName).toBe("STRONG");
   expect(reviewRegion.getByText("full coverage").tagName).toBe("STRONG");
   expect(reviewRegion.getByText("v0.7.0").tagName).toBe("CODE");
+  expect(await reviewRegion.findByText(t("runEvidenceNoChange"))).toBeTruthy();
+  const approve = reviewRegion.getByRole("button", { name: t("reviewApprove") });
+  expect(approve.parentElement?.textContent).toContain(t("runEvidenceReviewNoChange"));
 
   // Custom status localized label in return-target select.
   const backSelect = reviewRegion.getByLabelText(t("reviewBack"));

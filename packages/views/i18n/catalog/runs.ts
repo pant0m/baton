@@ -42,6 +42,7 @@ export const runMessages = {
   runCompareRightColumn: "右侧运行",
   runCompareDeltaColumn: "变化量",
   runCompareRowStatus: "状态",
+  runCompareRowEvidence: "完成依据",
   runCompareRowEngineModel: "引擎 / 模型",
   runCompareRowRoute: "路由跳数 / 原因",
   runCompareRowDuration: "运行耗时",
@@ -169,4 +170,10 @@ export const runMessages = {
   runVerificationAttemptValue: "第 {count} 次",
   runVerificationOutput: "输出摘要",
   runVerificationShowOutput: "查看脱敏输出",
+  runEvidenceChecked: "机器检查通过（{count} 项）",
+  runEvidenceSelfReported: "仅智能体自述",
+  runEvidenceNoChange: "没有产出",
+  runEvidenceCheckFailed: "检查未通过",
+  runEvidenceReviewSelfReported: "这次交付没有经过机器检查，通过前请自己核对改动。",
+  runEvidenceReviewNoChange: "最后一次运行没有产生改动、评论或交付物。",
 } as const;

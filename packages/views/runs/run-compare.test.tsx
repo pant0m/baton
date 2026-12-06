@@ -61,6 +61,7 @@ const comparePayload = {
     diff_deletions: 10,
     diff_files: 3,
     final_text: "Failed due to rate limit on primary model.",
+    evidence: "check_failed",
     tool_sequence: ["read_file", "grep", "bash"],
   },
   right: {
@@ -84,6 +85,8 @@ const comparePayload = {
     diff_deletions: 8,
     diff_files: 4,
     final_text: "Implemented fix and passed all verification checks.",
+    evidence: "checked",
+    evidence_checks: 2,
     tool_sequence: ["read_file", "edit_file", "bash", "test_runner"],
   },
   deltas: {
@@ -133,6 +136,9 @@ test("RunComparePage renders KPI table, deltas, outputs, tool sequence diff togg
 
   const table = await screen.findByRole("table", { name: t("runCompareTitle") });
   expect(within(table).getByText("claude · claude-opus-4")).toBeTruthy();
+  const evidenceRow = within(table).getByRole("row", { name: new RegExp(t("runCompareRowEvidence")) });
+  expect(within(evidenceRow).getByText(t("runEvidenceCheckFailed"))).toBeTruthy();
+  expect(within(evidenceRow).getByText(t("runEvidenceChecked", { count: 2 }))).toBeTruthy();
   expect(within(table).getByText("codex · gpt-5-codex")).toBeTruthy();
   expect(within(table).getByText(t("runCompareRoutePrimary"))).toBeTruthy();
   expect(within(table).getByText(t("runCompareRouteHop", { hop: 1, reason: "quota_exceeded" }))).toBeTruthy();

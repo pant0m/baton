@@ -372,6 +372,20 @@ test("localizes failure messages and renders error events with actual line break
   expect(screen.queryByText(/unused/)).toBeNull();
 });
 
+test("the run header shows what the completion rests on", async () => {
+  mountSettings(<RunDetailPage slug={workspace.slug} id={run.id} />, path => {
+    if (path === "/api/runs/run") return Response.json({ ...run, status: "completed", finished_at: time, evidence: "self_reported" });
+    if (path.endsWith("/events")) return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+    if (path.endsWith("/usage")) return Response.json({ usage: [] });
+    if (path.endsWith("/inputs")) return Response.json({ inputs: [] });
+    if (path === "/api/agents") return Response.json({ agents: [] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [] });
+    return failure("unexpected", 500);
+  });
+  const badge = await screen.findByText(t("runEvidenceSelfReported"));
+  expect(badge.parentElement?.querySelector("h1")?.textContent).toBe(t("runDetail"));
+});
+
 test.each([
   ["failed", "未能送达", "作为新运行发送"],
   ["uncertain", "送达状态未确认", "作为新运行重新发送"],
