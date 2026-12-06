@@ -91,6 +91,9 @@ func notifyProjectSubscribersTx(ctx context.Context, q *db.Queries, project db.P
 		if err != nil {
 			return nil, fmt.Errorf("create project inbox item: %w", err)
 		}
+		if err := applyInboxSnooze(ctx, q, row, now); err != nil {
+			return nil, err
+		}
 		if row.ID != uuid.Nil {
 			notified = append(notified, userID)
 		}
