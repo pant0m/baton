@@ -67,6 +67,10 @@ func TestPluginDataErrorsExplainTheRequirement(t *testing.T) {
 	if resp, body := cookie("GET", path, ""); resp.StatusCode != 200 || strings.TrimSpace(body) != `{"value":{"value":7}}` {
 		t.Fatalf("key after rejected write: %d %s", resp.StatusCode, body)
 	}
+	if resp, body := f.bearer(t, f.pat, "PUT", path, `{"value":{"value":8},"value":{"value":9}}`, f.ws.String()); resp.StatusCode != 400 ||
+		!strings.Contains(body, `"field":"value"`) || !strings.Contains(body, "more than once") {
+		t.Fatalf("write with a repeated field: %d %s", resp.StatusCode, body)
+	}
 	oversized := `{"value":"` + strings.Repeat("a", 128<<10) + `"}`
 	if resp, body := f.bearer(t, f.pat, "PUT", path, oversized, f.ws.String()); resp.StatusCode != 400 || !strings.Contains(body, "128 KiB") {
 		t.Fatalf("oversized write: %d %s", resp.StatusCode, body)

@@ -213,6 +213,11 @@ func (h *Handler) readCollaborationJSON(w http.ResponseWriter, r *http.Request, 
 			writeValidationError(w, "", "request body exceeds "+strconv.FormatInt(tooLarge.Limit>>10, 10)+" KiB")
 			return
 		}
+		var invalid service.ErrValidation
+		if errors.As(err, &invalid) {
+			writeValidationError(w, invalid.Field, invalid.Message)
+			return
+		}
 		var malformed *json.UnmarshalTypeError
 		field := ""
 		if errors.As(err, &malformed) {

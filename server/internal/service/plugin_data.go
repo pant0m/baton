@@ -20,6 +20,32 @@ type PluginDataInput struct {
 	Value     json.RawMessage `json:"value"`
 }
 
+// UnmarshalJSON rejects a repeated field; the standard decoder would keep the last copy and store it.
+func (in *PluginDataInput) UnmarshalJSON(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if token, err := dec.Token(); err == nil && token == json.Delim('{') {
+		seen := map[string]bool{}
+		for dec.More() {
+			name, err := dec.Token()
+			if err != nil {
+				break
+			}
+			field, _ := name.(string)
+			if seen[field] {
+				return ErrValidation{Field: field, Message: fmt.Sprintf("field %q is given more than once", field)}
+			}
+			seen[field] = true
+			if err := dec.Decode(new(json.RawMessage)); err != nil {
+				break
+			}
+		}
+	}
+	type fields PluginDataInput
+	strict := json.NewDecoder(bytes.NewReader(raw))
+	strict.DisallowUnknownFields()
+	return strict.Decode((*fields)(in))
+}
+
 func validatePluginDataKey(key string, project *uuid.UUID) error {
 	if !pluginNamePattern.MatchString(key) {
 		return ErrValidation{Field: "key", Message: "expected a key of 1 to 64 letters, digits, dots, underscores or hyphens"}
