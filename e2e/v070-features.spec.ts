@@ -85,8 +85,8 @@ test("v0.7.0 end-to-end: plugins, autopilots, quick actions, VCS PR webhooks, in
   await page.goto(`/${owner.slug}/settings/plugins`);
   await expect(page.getByRole("heading", { name: t("settingsPlugins"), exact: true })).toBeVisible();
   const catalogList = page.getByRole("list", { name: t("pluginsCatalogTitle") });
-  await catalogList.getByRole("listitem").filter({ hasText: "code-review-harness" }).getByRole("button", { name: t("pluginInstallOneClick") }).click();
-  await expect(page.getByRole("list", { name: t("pluginsInstalledTitle") }).getByText("code-review-harness")).toBeVisible();
+  await catalogList.getByRole("listitem").filter({ hasText: "代码审查 Harness" }).getByRole("button", { name: t("pluginInstallOneClick") }).click();
+  await expect(page.getByRole("list", { name: t("pluginsInstalledTitle") }).getByText("代码审查 Harness")).toBeVisible();
 
   // 2. Create & manually trigger an Autopilot
   await page.goto(`/${owner.slug}/settings/autopilots`);
