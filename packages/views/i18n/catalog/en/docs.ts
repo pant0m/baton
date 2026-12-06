@@ -78,6 +78,8 @@ export const docMessagesEn = {
   docReconnecting: "Reconnecting…",
   docSaved: "Saved",
   docSaving: "Saving…",
+  docDeleteThreadReplies: "This will permanently delete {count} replies in this discussion.",
+  docDeleteThreadRuns: "This will cancel {count} active discussion runs.",
   docDiscardDraft: "Discard draft",
   docDraftStorageFailed: "This device could not store the draft. Copy your unsaved text before closing the page.",
   docTooLarge: "Document too large",

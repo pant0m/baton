@@ -4,7 +4,7 @@ import {
   paths, useDeleteDocCommentMutation, useDocComments, useDocDiscussionRuns, useUpdateDocCommentMutation,
   type Agent, type DocComment, type Member,
 } from "@baton/core";
-import { Avatar, Badge, Button, Callout } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, ConfirmDialog } from "@baton/ui";
 import { useEffect, useId, useRef, useState } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
@@ -44,6 +44,7 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
   const deleteComment = useDeleteDocCommentMutation(api, workspace.id);
   const tabsId = useId();
   const [filter, setFilter] = useState<"open" | "resolved">("open");
+  const [deleting, setDeleting] = useState<DocComment>();
   const [replyTo, setReplyTo] = useState<string>();
   const [unavailable, setUnavailable] = useState(false);
   const [expandedThreads, setExpandedThreads] = useState<ReadonlySet<string>>(() => new Set());
@@ -99,7 +100,9 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
     { key: "open", label: "docThreadOpen", count: openRoots.length },
     { key: "resolved", label: "docCommentResolved", count: resolvedRoots.length },
   ] as const;
-  const error = updateComment.error ?? deleteComment.error;
+  const error = updateComment.error;
+  const deletedReplies = deleting && !deleting.parentId ? comments.filter(comment => comment.parentId === deleting.id).length : 0;
+  const cancelledRuns = deleting && !deleting.parentId ? runsQuery.data?.runs.filter(run => run.threadId === deleting.id).length ?? 0 : 0;
   function saved(comment: DocComment) {
     setUnavailable(Boolean(comment.unavailable_agents?.length));
   }
@@ -224,14 +227,8 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
                 {canManage && <Button variant="ghost" size="sm" disabled={deleteComment.isPending}
                   className="text-danger-ink! hover:bg-danger-surface!" onClick={(event) => {
                     event.stopPropagation();
-                    void deleteComment
-                      .mutateAsync({ docId, commentId: comment.id })
-                      .then(() => {
-                        if (comment.id === root.id && targetId === root.id) {
-                          onSelectThread?.(undefined);
-                        }
-                      })
-                      .catch(() => undefined);
+                    deleteComment.reset();
+                    setDeleting(comment);
                   }}
                 >{t("docCommentDeleteAction")}</Button>}
               </div>
@@ -301,6 +298,19 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
           </li>;
         })}
       </ul>}
+      {deleting && <ConfirmDialog title={t("docCommentDeleteAction")} cancelLabel={t("cancel")}
+        pending={deleteComment.isPending} error={deleteComment.isError ? errorMessage(deleteComment.error) : undefined}
+        onClose={() => setDeleting(undefined)}
+        onConfirm={() => {
+          void deleteComment.mutateAsync({ docId, commentId: deleting.id }).then(() => {
+            if (targetId === deleting.id) onSelectThread?.(undefined);
+            setDeleting(undefined);
+          }).catch(() => undefined);
+        }}>
+        <p className="line-clamp-3 whitespace-pre-wrap wrap-anywhere">{deleting.body}</p>
+        {(deletedReplies > 0 || cancelledRuns > 0) && <p>{t("docDeleteThreadReplies", { count: deletedReplies })}</p>}
+        {cancelledRuns > 0 && <p>{t("docDeleteThreadRuns", { count: cancelledRuns })}</p>}
+      </ConfirmDialog>}
     </div>
   </div>;
 }

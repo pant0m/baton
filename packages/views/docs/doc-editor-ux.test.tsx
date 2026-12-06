@@ -879,6 +879,11 @@ test("long doc discussion threads fold earlier replies beyond 3, expand on click
   expect(within(longThread).getByText("Long reply 4")).toBeTruthy();
   expect(within(longThread).getByText("Long reply 5")).toBeTruthy();
 
+  fireEvent.click(within(longThread).getAllByRole("button", { name: t("docCommentDeleteAction") })[0]!);
+  const confirmDelete = await screen.findByRole("dialog", { name: t("docCommentDeleteAction") });
+  expect(within(confirmDelete).getByText(t("docDeleteThreadReplies", { count: 5 }))).toBeTruthy();
+  fireEvent.click(within(confirmDelete).getByRole("button", { name: t("cancel") }));
+
   const expandBtn = within(longThread).getByRole("button", {
     name: t("docCommentShowEarlierReplies", { count: 3 }),
   });

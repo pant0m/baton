@@ -79,6 +79,8 @@ export const docMessages = {
   docReconnecting: "重新连接中…",
   docSaved: "已保存",
   docSaving: "保存中…",
+  docDeleteThreadReplies: "此讨论的 {count} 条回复将被永久删除。",
+  docDeleteThreadRuns: "将取消 {count} 个未完成的讨论运行。",
   docDiscardDraft: "丢弃草稿",
   docDraftStorageFailed: "无法在本机保存草稿。请在关闭页面前复制未保存的文字。",
   docTooLarge: "文档过大",
