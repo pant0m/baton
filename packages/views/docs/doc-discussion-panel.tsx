@@ -190,7 +190,7 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
                 <span className="flex shrink-0 items-center gap-1">
                   <time dateTime={comment.createdAt} className="text-dense text-muted">{formatDateTimeShort(comment.createdAt)}</time>
                   {isActive && canDelete && <Button variant="ghost" size="sm" disabled={deleteComment.isPending}
-                    className="text-danger-ink! hover:bg-danger-surface!" onClick={(event) => {
+                    className="text-muted! hover:bg-danger-surface! hover:text-danger-ink! focus-visible:text-danger-ink!" onClick={(event) => {
                       event.stopPropagation();
                       deleteComment.reset();
                       setDeleting(comment);

@@ -4,7 +4,7 @@ import { decode, encode, splitBlocks } from "@baton/editor";
 import type { Editor } from "@tiptap/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { t } from "../i18n";
+import { catalogSlices, t } from "../i18n";
 import { mountIssues, project } from "../issues/issue-test-support";
 import { activeAgent, workspace } from "../test-support";
 import { DocsPage } from "./docs-page";
@@ -1061,4 +1061,8 @@ test("restoring a retained solo draft updates both editor fields", async () => {
   await screen.findByDisplayValue("Restored title");
   expect(await screen.findByText("Restored paragraph", { selector: ".ProseMirror p" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: t("docDiscardDraft") })).toBeNull();
+});
+
+test("document discussions call their messages comments, never annotations", () => {
+  for (const [key, text] of Object.entries(catalogSlices.docs)) expect(text, key).not.toMatch(/批注/u);
 });
