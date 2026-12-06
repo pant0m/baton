@@ -270,7 +270,7 @@ export interface ApiClient {
   fallbackRunInput(runId: string, inputId: string, scope?: WriteScope): Promise<FallbackRunInputResult>;
   getRunUsage(id: string, scope?: RequestScope): Promise<RunUsageList>;
   compareRuns(leftRunId: string, rightRunId: string, scope?: RequestScope): Promise<RunCompare>;
-  exportRun(id: string, format: RunExportFormat, scope?: RequestScope): Promise<string>;
+  exportRun(id: string, format: RunExportFormat, scope?: RequestScope & { language?: InterfaceLanguage }): Promise<string>;
   browseRuntimeDirs(runtimeId: string, path?: string): Promise<BrowseDirsResponse>;
   listRuntimeLocalSkills(runtimeId: string, scope?: RequestScope): Promise<LocalSkillScan>;
   listRuntimeModels(runtimeId: string, input?: ListRuntimeModelsInput, scope?: RequestScope): Promise<RuntimeModelList>;

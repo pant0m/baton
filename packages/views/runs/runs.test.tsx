@@ -819,6 +819,7 @@ test("run detail exports HTML replay via Blob download, copies Mermaid diagram v
 
     const exportCalls = fetch.mock.calls.filter(([url]) => String(url).includes("/api/runs/run/export"));
     expect(exportCalls).toHaveLength(2);
+    expect(new URL(String(exportCalls[0]?.[0])).searchParams.get("language")).toBe("zh-CN");
     for (const [, init] of exportCalls) {
       expect(new Headers(init?.headers).get("X-Workspace-ID")).toBe(workspace.id);
     }

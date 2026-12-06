@@ -354,12 +354,12 @@ func (h *Handler) exportRun(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	values, ok := readCollaborationQuery(w, r, "format")
+	values, ok := readCollaborationQuery(w, r, "format", "language")
 	if !ok {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	exported, err := h.runs.ExportRun(r.Context(), ws.ID, id, values.Get("format"))
+	exported, err := h.runs.ExportRun(r.Context(), ws.ID, id, values.Get("format"), values.Get("language"))
 	if err != nil {
 		h.writeRunError(w, "export run", err)
 		return

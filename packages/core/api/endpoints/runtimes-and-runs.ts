@@ -73,8 +73,8 @@ export function runtimeAndRunEndpoints({ request, requestText }: RequestContext)
         data => RunCompareSchema.parse(data),
       );
     },
-    exportRun(id, format, scope = {}) {
-      return requestText(() => withQuery(`${runPath(id)}/export`, { format }), scope);
+    exportRun(id, format, { language, ...scope } = {}) {
+      return requestText(() => withQuery(`${runPath(id)}/export`, { format, language }), scope);
     },
     browseRuntimeDirs(runtimeId, path) {
       return request(() => `${runtimePath(runtimeId)}/browse-dirs`, { method: "POST", body: { path } },

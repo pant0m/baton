@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"baton/server/internal/locale"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/protocol"
 )
@@ -30,8 +31,6 @@ type RunExport struct {
 
 type exportTimelineItem struct {
 	Seq       int64
-	Kind      string
-	Badge     string
 	Title     string
 	Body      string
 	Timestamp string
@@ -49,28 +48,108 @@ type exportUsageItem struct {
 	Cost        string
 }
 
-type exportHTMLData struct {
-	RunID           string
-	ShortID         string
-	Status          string
-	IssueLabel      string
-	AgentName       string
-	TriggerKind     string
-	Attempt         int32
-	BranchName      string
-	PRURL           string
-	FailureMessage  string
-	TranscriptPurgedAt string
-	CreatedAt       string
-	StartedAt       string
-	FinishedAt      string
-	Usage           []exportUsageItem
-	Timeline        []exportTimelineItem
-	MermaidDiagram  string
-	GeneratedAtUTC  string
+type replayLanguage string
+
+func (lang replayLanguage) Text(chinese, english string) string {
+	return locale.Text(string(lang), chinese, english)
 }
 
-func (s *RunService) ExportRun(ctx context.Context, wsID, runID uuid.UUID, format string) (RunExport, error) {
+func (lang replayLanguage) value(key string) string {
+	switch key {
+	case "queued":
+		return lang.Text("排队中", "Queued")
+	case "claimed":
+		return lang.Text("已认领", "Claimed")
+	case "running":
+		return lang.Text("运行中", "Running")
+	case "completed":
+		return lang.Text("已完成", "Done")
+	case "failed":
+		return lang.Text("失败", "Failed")
+	case "cancelled":
+		return lang.Text("已取消", "Canceled")
+	case "assign":
+		return lang.Text("任务分配", "Issue assignment")
+	case "dependency":
+		return lang.Text("前置完成", "Prerequisites completed")
+	case "workflow":
+		return lang.Text("工作流交接", "Workflow handoff")
+	case "mention":
+		return lang.Text("评论提及", "Mentioned in a comment")
+	case "reply":
+		return lang.Text("评论回复", "Comment reply")
+	case "squad_dispatch":
+		return lang.Text("小队派发", "Squad dispatch")
+	case "squad_handoff":
+		return lang.Text("小队交接", "Squad handoff")
+	case "squad_escalation":
+		return lang.Text("小队升级", "Squad escalation")
+	case "squad_parallel":
+		return lang.Text("小队并行执行", "Parallel squad run")
+	case "squad_synthesis":
+		return lang.Text("小队结果汇总", "Squad synthesis")
+	case "squad_review":
+		return lang.Text("小队交叉审查", "Squad peer review")
+	case "ci_fix":
+		return lang.Text("CI 自动修复", "Automatic CI fix")
+	case "chat":
+		return lang.Text("智能体对话", "Agent chat")
+	case "retry":
+		return lang.Text("重试", "Retry")
+	case "failover":
+		return lang.Text("自动降级接力", "Automatic failover")
+	case "restart":
+		return lang.Text("重新开始", "Restart")
+	case "followup":
+		return lang.Text("后续跟进", "Follow-up")
+	case "children_completed":
+		return lang.Text("子任务全部完成汇总", "Subtasks completed")
+	case "wakeup":
+		return lang.Text("预约唤醒", "Schedule wakeup")
+	case "peer_ask":
+		return lang.Text("对等提问", "Peer question")
+	case "peer_reply":
+		return lang.Text("收到同伴回复续跑", "Resume after peer reply")
+	case "checkpoint_continue":
+		return lang.Text("阶段存盘续跑", "Resume from checkpoint")
+	case "autopilot":
+		return lang.Text("自动化触发", "Autopilot")
+	case "turn_end":
+		return lang.Text("本轮结束", "Turn ended")
+	case "settled":
+		return lang.Text("运行结束", "Settled")
+	case "success":
+		return lang.Text("成功", "Success")
+	case "error":
+		return lang.Text("出错", "Error")
+	default:
+		return key
+	}
+}
+
+type exportHTMLData struct {
+	RunID              string
+	ShortID            string
+	Status             string
+	IssueLabel         string
+	AgentName          string
+	TriggerKind        string
+	Attempt            int32
+	BranchName         string
+	PRURL              string
+	FailureMessage     string
+	TranscriptPurgedAt string
+	CreatedAt          string
+	StartedAt          string
+	FinishedAt         string
+	Usage              []exportUsageItem
+	Timeline           []exportTimelineItem
+	Language           replayLanguage
+	Tools              []exportToolStep
+	GeneratedAtUTC     string
+}
+
+func (s *RunService) ExportRun(ctx context.Context, wsID, runID uuid.UUID, format, language string) (RunExport, error) {
 	format = strings.ToLower(strings.TrimSpace(format))
 	if format == "" {
 		format = "html"
@@ -79,6 +158,12 @@ func (s *RunService) ExportRun(ctx context.Context, wsID, runID uuid.UUID, forma
 		return RunExport{}, ErrValidation{Field: "format", Message: "format must be html or mermaid"}
 	}
 
+	if language == "" {
+		language = locale.English
+	}
+	if language != locale.English && language != locale.Chinese {
+		return RunExport{}, ErrValidation{Field: "language", Message: "language must be en or zh-CN"}
+	}
 	run, err := s.Get(ctx, wsID, runID)
 	if err != nil {
 		return RunExport{}, err
@@ -126,27 +211,35 @@ func (s *RunService) ExportRun(ctx context.Context, wsID, runID uuid.UUID, forma
 	}
 
 	shortID := runID.String()[:8]
-	mermaidText := buildRunMermaid(run, issueLabel, agentName, rawEvents)
+	tools := exportToolSteps(rawEvents)
 	if maskSecrets {
-		mermaidText = replaceSecretsInText(mermaidText, view.secrets)
+		issueLabel = replaceSecretsInText(issueLabel, view.secrets)
+		agentName = replaceSecretsInText(agentName, view.secrets)
+		run.BranchName = replaceSecretsInText(run.BranchName, view.secrets)
+		run.PrUrl = replaceSecretsInText(run.PrUrl, view.secrets)
+		run.FailureMessage = replaceSecretsInText(run.FailureMessage, view.secrets)
+		for i := range usageRows {
+			usageRows[i].Provider = replaceSecretsInText(usageRows[i].Provider, view.secrets)
+			usageRows[i].Model = replaceSecretsInText(usageRows[i].Model, view.secrets)
+		}
 	}
 	if format == "mermaid" {
+		mermaidText := buildRunMermaid(run, issueLabel, agentName, tools)
 		return RunExport{
 			RunID:       runID,
 			ShortID:     shortID,
 			Format:      "mermaid",
 			ContentType: "text/plain; charset=utf-8",
 			Filename:    "baton-run-" + shortID + ".mmd",
-			Body:        []byte(mermaidText),
+			Body:        []byte(replaceSecretsInText(mermaidText, view.secrets)),
 		}, nil
 	}
 
-	htmlBody, err := renderRunExportHTML(run, shortID, issueLabel, agentName, rawEvents, usageRows, mermaidText, s.now())
+	lang := replayLanguage(language)
+	timeline := buildExportTimeline(rawEvents, lang, view.secrets)
+	htmlBody, err := renderRunExportHTML(run, shortID, issueLabel, agentName, timeline, usageRows, tools, lang, s.now())
 	if err != nil {
 		return RunExport{}, fmt.Errorf("render run export HTML: %w", err)
-	}
-	if maskSecrets {
-		htmlBody = []byte(replaceSecretsInText(string(htmlBody), view.secrets))
 	}
 	return RunExport{
 		RunID:       runID,
@@ -196,14 +289,57 @@ func sanitizeMermaidLabel(s string, maxRunes int) string {
 	return out
 }
 
-type mermaidToolStep struct {
-	CallID  string
+type exportToolStep struct {
 	Name    string
 	IsError bool
 	HasEnd  bool
 }
 
-func buildRunMermaid(run db.Run, issueLabel, agentName string, rawEvents []db.ListRunEventsInternalRow) string {
+func exportToolSteps(rawEvents []db.ListRunEventsInternalRow) []exportToolStep {
+	var tools []exportToolStep
+	byCallID := make(map[string]int)
+	const maxSummaryTools = 40
+	for _, ev := range rawEvents {
+		norm := protocol.NormalizeRunEvent(ev.Kind, ev.Payload)
+		if norm.Tool == nil {
+			continue
+		}
+		switch norm.Kind {
+		case protocol.EventKindToolStart:
+			if len(tools) >= maxSummaryTools {
+				continue
+			}
+			name := norm.Tool.Name
+			if name == "" {
+				name = norm.Tool.CallID
+			}
+			byCallID[norm.Tool.CallID] = len(tools)
+			tools = append(tools, exportToolStep{Name: name})
+		case protocol.EventKindToolEnd:
+			if idx, ok := byCallID[norm.Tool.CallID]; ok {
+				tools[idx].HasEnd = true
+				tools[idx].IsError = norm.Tool.IsError
+				if tools[idx].Name == "" && norm.Tool.Name != "" {
+					tools[idx].Name = norm.Tool.Name
+				}
+			} else if len(tools) < maxSummaryTools {
+				name := norm.Tool.Name
+				if name == "" {
+					name = norm.Tool.CallID
+				}
+				tools = append(tools, exportToolStep{
+					Name:    name,
+					HasEnd:  true,
+					IsError: norm.Tool.IsError,
+				})
+			}
+		}
+	}
+
+	return tools
+}
+
+func buildRunMermaid(run db.Run, issueLabel, agentName string, tools []exportToolStep) string {
 	var b strings.Builder
 	b.WriteString("flowchart TD\n")
 
@@ -214,47 +350,6 @@ func buildRunMermaid(run db.Run, issueLabel, agentName string, rawEvents []db.Li
 	fmt.Fprintf(&b, "    trigger[\"%s\"]\n", sanitizeMermaidLabel(triggerDesc, 90))
 	fmt.Fprintf(&b, "    agent[\"Agent: %s · attempt %d\"]\n", sanitizeMermaidLabel(agentName, 60), run.Attempt)
 	b.WriteString("    trigger --> agent\n")
-
-	var tools []mermaidToolStep
-	byCallID := make(map[string]int)
-	const maxMermaidTools = 40
-	for _, ev := range rawEvents {
-		norm := protocol.NormalizeRunEvent(ev.Kind, ev.Payload)
-		if norm.Tool == nil {
-			continue
-		}
-		switch norm.Kind {
-		case protocol.EventKindToolStart:
-			if len(tools) >= maxMermaidTools {
-				continue
-			}
-			name := norm.Tool.Name
-			if name == "" {
-				name = norm.Tool.CallID
-			}
-			byCallID[norm.Tool.CallID] = len(tools)
-			tools = append(tools, mermaidToolStep{CallID: norm.Tool.CallID, Name: name})
-		case protocol.EventKindToolEnd:
-			if idx, ok := byCallID[norm.Tool.CallID]; ok {
-				tools[idx].HasEnd = true
-				tools[idx].IsError = norm.Tool.IsError
-				if tools[idx].Name == "" && norm.Tool.Name != "" {
-					tools[idx].Name = norm.Tool.Name
-				}
-			} else if len(tools) < maxMermaidTools {
-				name := norm.Tool.Name
-				if name == "" {
-					name = norm.Tool.CallID
-				}
-				tools = append(tools, mermaidToolStep{
-					CallID:  norm.Tool.CallID,
-					Name:    name,
-					HasEnd:  true,
-					IsError: norm.Tool.IsError,
-				})
-			}
-		}
-	}
 
 	prevNode := "agent"
 	for i, tool := range tools {
@@ -291,7 +386,7 @@ func buildRunMermaid(run db.Run, issueLabel, agentName string, rawEvents []db.Li
 	return b.String()
 }
 
-func buildExportTimeline(rawEvents []db.ListRunEventsInternalRow) []exportTimelineItem {
+func buildExportTimeline(rawEvents []db.ListRunEventsInternalRow, lang replayLanguage, secrets []string) []exportTimelineItem {
 	var items []exportTimelineItem
 	var streamKind string
 	var streamSeq int64
@@ -302,18 +397,17 @@ func buildExportTimeline(rawEvents []db.ListRunEventsInternalRow) []exportTimeli
 		if streamKind == "" {
 			return
 		}
-		text := strings.TrimSpace(streamBuf.String())
+		// A stored secret can span adjacent text deltas.
+		text := replaceSecretsInText(strings.TrimSpace(streamBuf.String()), secrets)
 		if text != "" {
-			title := "Assistant"
+			title := lang.Text("智能体回复", "Assistant")
 			if streamKind == protocol.EventKindThinking {
-				title = "Thinking"
+				title = lang.Text("思考", "Thinking")
 			}
 			items = append(items, exportTimelineItem{
 				Seq:       streamSeq,
-				Kind:      streamKind,
-				Badge:     streamKind,
 				Title:     title,
-				Body:      truncateExportText(text, 32000),
+				Body:      lang.truncate(text, 32000),
 				Timestamp: streamTime.UTC().Format(time.RFC3339),
 			})
 		}
@@ -342,17 +436,15 @@ func buildExportTimeline(rawEvents []db.ListRunEventsInternalRow) []exportTimeli
 				streamBuf.WriteString(norm.Text.Delta)
 			case protocol.TextBlock:
 				flushStream()
-				title := "Assistant"
+				title := lang.Text("智能体回复", "Assistant")
 				if norm.Kind == protocol.EventKindThinking {
-					title = "Thinking"
+					title = lang.Text("思考", "Thinking")
 				}
 				if strings.TrimSpace(norm.Text.Text) != "" {
 					items = append(items, exportTimelineItem{
 						Seq:       ev.Seq,
-						Kind:      norm.Kind,
-						Badge:     norm.Kind,
 						Title:     title,
-						Body:      truncateExportText(norm.Text.Text, 32000),
+						Body:      lang.truncate(norm.Text.Text, 32000),
 						Timestamp: ts,
 					})
 				}
@@ -363,10 +455,8 @@ func buildExportTimeline(rawEvents []db.ListRunEventsInternalRow) []exportTimeli
 					if strings.TrimSpace(th) != "" {
 						items = append(items, exportTimelineItem{
 							Seq:       ev.Seq,
-							Kind:      protocol.EventKindThinking,
-							Badge:     protocol.EventKindThinking,
-							Title:     "Thinking",
-							Body:      truncateExportText(th, 32000),
+							Title:     lang.Text("思考", "Thinking"),
+							Body:      lang.truncate(th, 32000),
 							Timestamp: ts,
 						})
 					}
@@ -374,10 +464,8 @@ func buildExportTimeline(rawEvents []db.ListRunEventsInternalRow) []exportTimeli
 				if joined := strings.TrimSpace(strings.Join(norm.Text.Texts, "\n\n")); joined != "" {
 					items = append(items, exportTimelineItem{
 						Seq:       ev.Seq,
-						Kind:      protocol.EventKindMessage,
-						Badge:     protocol.EventKindMessage,
-						Title:     "Assistant",
-						Body:      truncateExportText(joined, 32000),
+						Title:     lang.Text("智能体回复", "Assistant"),
+						Body:      lang.truncate(joined, 32000),
 						Timestamp: ts,
 					})
 				}
@@ -391,10 +479,8 @@ func buildExportTimeline(rawEvents []db.ListRunEventsInternalRow) []exportTimeli
 			}
 			items = append(items, exportTimelineItem{
 				Seq:       ev.Seq,
-				Kind:      norm.Kind,
-				Badge:     "tool_start",
-				Title:     "Tool Call · " + name,
-				Body:      exportToolBody(norm.Tool, norm.Tool.Args),
+				Title:     lang.Text("工具调用", "Tool Call") + " · " + name,
+				Body:      lang.toolBody(norm.Tool, norm.Tool.Args),
 				Timestamp: ts,
 			})
 
@@ -404,16 +490,14 @@ func buildExportTimeline(rawEvents []db.ListRunEventsInternalRow) []exportTimeli
 			if name == "" {
 				name = norm.Tool.CallID
 			}
-			title := "Tool Result · " + name
+			title := lang.Text("工具结果", "Tool Result") + " · " + name
 			if norm.Tool.DurationMs != nil {
 				title += fmt.Sprintf(" (%dms)", *norm.Tool.DurationMs)
 			}
 			items = append(items, exportTimelineItem{
 				Seq:       ev.Seq,
-				Kind:      norm.Kind,
-				Badge:     "tool_end",
 				Title:     title,
-				Body:      exportToolBody(norm.Tool, norm.Tool.Result),
+				Body:      lang.toolBody(norm.Tool, norm.Tool.Result),
 				Timestamp: ts,
 				IsError:   norm.Tool.IsError,
 			})
@@ -426,10 +510,8 @@ func buildExportTimeline(rawEvents []db.ListRunEventsInternalRow) []exportTimeli
 			if norm.Status != nil {
 				items = append(items, exportTimelineItem{
 					Seq:       ev.Seq,
-					Kind:      norm.Kind,
-					Badge:     "status",
-					Title:     "Status · " + norm.Status.Phase,
-					Body:      norm.Status.Subtype,
+					Title:     lang.Text("状态", "Status") + " · " + lang.value(norm.Status.Phase),
+					Body:      lang.value(norm.Status.Subtype),
 					Timestamp: ts,
 					IsError:   norm.Status.IsError,
 				})
@@ -440,10 +522,8 @@ func buildExportTimeline(rawEvents []db.ListRunEventsInternalRow) []exportTimeli
 			if norm.Error != nil {
 				items = append(items, exportTimelineItem{
 					Seq:       ev.Seq,
-					Kind:      norm.Kind,
-					Badge:     "error",
-					Title:     "Error",
-					Body:      truncateExportText(norm.Error.Message, 8000),
+					Title:     lang.Text("错误", "Error"),
+					Body:      lang.truncate(norm.Error.Message, 8000),
 					Timestamp: ts,
 					IsError:   true,
 				})
@@ -453,54 +533,58 @@ func buildExportTimeline(rawEvents []db.ListRunEventsInternalRow) []exportTimeli
 			flushStream()
 			items = append(items, exportTimelineItem{
 				Seq:       ev.Seq,
-				Kind:      "other",
-				Badge:     "event",
-				Title:     "Event",
-				Body:      prettyExportJSON(ev.Payload),
+				Title:     lang.Text("事件", "Event"),
+				Body:      lang.prettyJSON(ev.Payload),
 				Timestamp: ts,
 			})
 		}
 	}
 	flushStream()
+	for i := range items {
+		items[i].Body = replaceSecretsInText(items[i].Body, secrets)
+	}
 	return items
 }
 
-const exportToolDetailsHidden = "Input and output hidden by the agent's tool details setting."
-
-func exportToolBody(tool *protocol.ToolEventPayload, value json.RawMessage) string {
+func (lang replayLanguage) toolBody(tool *protocol.ToolEventPayload, value json.RawMessage) string {
 	if tool.Redacted {
-		return exportToolDetailsHidden
+		return lang.Text("工具入参与返回已按智能体隐私设置隐藏。", "Input and output hidden by the agent's tool details setting.")
 	}
-	return prettyExportJSON(value)
+	return lang.prettyJSON(value)
 }
 
-func prettyExportJSON(raw json.RawMessage) string {
+func (lang replayLanguage) prettyJSON(raw json.RawMessage) string {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return ""
 	}
 	var pretty bytes.Buffer
 	if json.Indent(&pretty, trimmed, "", "  ") == nil {
-		return truncateExportText(pretty.String(), 16000)
+		return lang.truncate(pretty.String(), 16000)
 	}
-	return truncateExportText(string(trimmed), 16000)
+	return lang.truncate(string(trimmed), 16000)
 }
 
 func truncateExportText(s string, maxRunes int) string {
+	return replayLanguage(locale.English).truncate(s, maxRunes)
+}
+
+func (lang replayLanguage) truncate(s string, maxRunes int) string {
 	s = strings.ToValidUTF8(s, "\uFFFD")
 	if utf8.RuneCountInString(s) <= maxRunes {
 		return s
 	}
 	runes := []rune(s)
-	return string(runes[:maxRunes]) + "\n… [truncated]"
+	return string(runes[:maxRunes]) + lang.Text("\n… [已截断]", "\n… [truncated]")
 }
 
 var runExportTemplate = template.Must(template.New("run_export").Parse(`<!DOCTYPE html>
-<html lang="en">
+<html lang="{{.Language}}">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Baton Run Replay · {{.ShortID}}</title>
+<title>{{.Language.Text "Baton 运行回放" "Baton Run Replay"}} · {{.ShortID}}</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -599,33 +683,41 @@ pre {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.83rem;
 }
+.flow { list-style: none; padding: 0; margin: 0; }
+.flow li { position: relative; display: grid; grid-template-columns: 5rem 1fr; align-items: baseline;
+  gap: 1rem; margin-left: .4rem; padding: .4rem 0 .65rem 1.25rem; overflow-wrap: anywhere; }
+.flow li:not(:last-child)::after { content: ""; position: absolute; left: 0; top: 1rem; bottom: -.95rem; border-left: 2px solid var(--border); }
+.flow li::before { content: ""; position: absolute; z-index: 1; top: .92rem; left: -.18rem;
+  width: .5rem; height: .5rem; border-radius: 50%; background: var(--accent); }
+.flow strong { color: var(--muted); font-size: .85rem; }
+.metrics { overflow-x: auto; }
 footer { text-align: center; color: var(--muted); font-size: 0.8rem; margin-top: 1.5rem; }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <h1>Baton Run Replay <span class="badge">{{.Status}}</span></h1>
+    <h1>{{.Language.Text "Baton 运行回放" "Baton Run Replay"}} <span class="badge">{{.Status}}</span></h1>
     <dl class="meta">
-      <div><dt>Run ID</dt><dd>{{.RunID}}</dd></div>
-      {{if .IssueLabel}}<div><dt>Issue</dt><dd>{{.IssueLabel}}</dd></div>{{end}}
-      <div><dt>Agent</dt><dd>{{.AgentName}} (attempt {{.Attempt}})</dd></div>
-      <div><dt>Trigger</dt><dd>{{.TriggerKind}}</dd></div>
-      <div><dt>Created</dt><dd>{{.CreatedAt}}</dd></div>
-      {{if .StartedAt}}<div><dt>Started</dt><dd>{{.StartedAt}}</dd></div>{{end}}
-      {{if .FinishedAt}}<div><dt>Finished</dt><dd>{{.FinishedAt}}</dd></div>{{end}}
-      {{if .BranchName}}<div><dt>Branch</dt><dd>{{.BranchName}}</dd></div>{{end}}
-      {{if .PRURL}}<div><dt>Pull Request</dt><dd>{{.PRURL}}</dd></div>{{end}}
-      {{if .FailureMessage}}<div><dt>Failure</dt><dd>{{.FailureMessage}}</dd></div>{{end}}
+      <div><dt>{{.Language.Text "运行编号" "Run ID"}}</dt><dd>{{.RunID}}</dd></div>
+      {{if .IssueLabel}}<div><dt>{{.Language.Text "任务" "Issue"}}</dt><dd>{{.IssueLabel}}</dd></div>{{end}}
+      <div><dt>{{.Language.Text "智能体" "Agent"}}</dt><dd>{{.AgentName}} · {{printf (.Language.Text "第 %d 次尝试" "Attempt %d") .Attempt}}</dd></div>
+      <div><dt>{{.Language.Text "触发来源" "Trigger"}}</dt><dd>{{.TriggerKind}}</dd></div>
+      <div><dt>{{.Language.Text "创建时间" "Created"}}</dt><dd>{{.CreatedAt}}</dd></div>
+      {{if .StartedAt}}<div><dt>{{.Language.Text "开始时间" "Started"}}</dt><dd>{{.StartedAt}}</dd></div>{{end}}
+      {{if .FinishedAt}}<div><dt>{{.Language.Text "结束时间" "Finished"}}</dt><dd>{{.FinishedAt}}</dd></div>{{end}}
+      {{if .BranchName}}<div><dt>{{.Language.Text "分支" "Branch"}}</dt><dd>{{.BranchName}}</dd></div>{{end}}
+      {{if .PRURL}}<div><dt>{{.Language.Text "拉取请求" "Pull Request"}}</dt><dd>{{.PRURL}}</dd></div>{{end}}
+      {{if .FailureMessage}}<div><dt>{{.Language.Text "失败原因" "Failure"}}</dt><dd>{{.FailureMessage}}</dd></div>{{end}}
     </dl>
   </header>
 
   {{if .Usage}}
   <section>
-    <h2>Model Usage</h2>
-    <table>
+    <h2>{{.Language.Text "模型用量" "Model Usage"}}</h2>
+    <div class="metrics"><table>
       <thead>
-        <tr><th>Provider</th><th>Model</th><th>Input</th><th>Output</th><th>Cache R/W</th><th>Total</th><th>Cost (USD)</th></tr>
+        <tr><th>{{.Language.Text "提供商" "Provider"}}</th><th>{{.Language.Text "模型" "Model"}}</th><th>{{.Language.Text "输入" "Input"}}</th><th>{{.Language.Text "输出" "Output"}}</th><th>{{.Language.Text "缓存读取 / 写入" "Cache R/W"}}</th><th>{{.Language.Text "总令牌数" "Total"}}</th><th>{{.Language.Text "费用（美元）" "Cost (USD)"}}</th></tr>
       </thead>
       <tbody>
         {{range .Usage}}
@@ -640,56 +732,69 @@ footer { text-align: center; color: var(--muted); font-size: 0.8rem; margin-top:
         </tr>
         {{end}}
       </tbody>
-    </table>
+    </table></div>
   </section>
   {{end}}
 
   <section>
-    <h2>Mermaid Summary</h2>
-    <pre><code>{{.MermaidDiagram}}</code></pre>
+    <h2>{{.Language.Text "运行流程" "Run flow"}}</h2>
+    <ol class="flow">
+      <li><strong>{{.Language.Text "触发来源" "Trigger"}}</strong><span>{{.TriggerKind}}{{if .IssueLabel}} · {{.IssueLabel}}{{end}}</span></li>
+      <li><strong>{{.Language.Text "智能体" "Agent"}}</strong><span>{{.AgentName}} · {{printf (.Language.Text "第 %d 次尝试" "Attempt %d") .Attempt}}</span></li>
+      {{range .Tools}}
+      <li><strong>{{$.Language.Text "工具" "Tool"}}</strong><span>{{.Name}} · {{if .HasEnd}}{{if .IsError}}{{$.Language.Text "失败" "Failed"}}{{else}}{{$.Language.Text "已完成" "Completed"}}{{end}}{{else}}{{$.Language.Text "未记录结束" "No result recorded"}}{{end}}</span></li>
+      {{end}}
+      <li><strong>{{.Language.Text "结果" "Outcome"}}</strong><span>{{.Status}}{{if .FailureMessage}} · {{.FailureMessage}}{{end}}</span></li>
+    </ol>
   </section>
 
   <section>
-    <h2>Event Timeline ({{len .Timeline}})</h2>
+    <h2>{{.Language.Text "事件时间线" "Event Timeline"}} ({{len .Timeline}})</h2>
     {{if .TranscriptPurgedAt}}
-      <p>A workspace administrator purged this run's event log at {{.TranscriptPurgedAt}}. Status, timing and usage are kept.</p>
+      <p>{{printf (.Language.Text "工作区管理员于 %s 清除了运行日志。已保留状态、时间和用量。" "A workspace administrator purged this run’s event log at %s. Status, timing and usage are kept.") .TranscriptPurgedAt}}</p>
     {{else if .Timeline}}
       {{range .Timeline}}
       <article class="event{{if .IsError}} error{{end}}">
         <div class="event-head">
-          <strong>#{{.Seq}} · {{.Title}} <span class="badge">{{.Badge}}</span></strong>
+          <strong>#{{.Seq}} · {{.Title}}</strong>
           <span class="event-time">{{.Timestamp}}</span>
         </div>
         {{if .Body}}<pre>{{.Body}}</pre>{{end}}
       </article>
       {{end}}
     {{else}}
-      <p>No events recorded for this run.</p>
+      <p>{{.Language.Text "这次运行没有记录事件。" "No events recorded for this run."}}</p>
     {{end}}
   </section>
 
-  <footer>Exported from Baton at {{.GeneratedAtUTC}}</footer>
+  <footer>{{printf (.Language.Text "由 Baton 导出于 %s" "Exported from Baton at %s") .GeneratedAtUTC}}</footer>
 </main>
 </body>
 </html>
 `))
 
-func renderRunExportHTML(run db.Run, shortID, issueLabel, agentName string, rawEvents []db.ListRunEventsInternalRow, usageRows []protocol.UsageSnapshot, mermaidDiagram string, now time.Time) ([]byte, error) {
+func renderRunExportHTML(run db.Run, shortID, issueLabel, agentName string, timeline []exportTimelineItem, usageRows []protocol.UsageSnapshot, tools []exportToolStep, lang replayLanguage, now time.Time) ([]byte, error) {
 	data := exportHTMLData{
 		RunID:          run.ID.String(),
 		ShortID:        shortID,
-		Status:         run.Status,
+		Status:         lang.value(run.Status),
 		IssueLabel:     issueLabel,
 		AgentName:      agentName,
-		TriggerKind:    run.TriggerKind,
+		TriggerKind:    lang.value(run.TriggerKind),
 		Attempt:        run.Attempt,
 		BranchName:     run.BranchName,
 		PRURL:          run.PrUrl,
 		FailureMessage: PublicRunFailureMessage(run.Status, run.FailureKind, run.FailureMessage),
 		CreatedAt:      run.CreatedAt.UTC().Format(time.RFC3339),
-		Timeline:       buildExportTimeline(rawEvents),
-		MermaidDiagram: mermaidDiagram,
+		Timeline:       timeline,
+		Language:       lang,
+		Tools:          tools,
 		GeneratedAtUTC: now.UTC().Format(time.RFC3339),
+	}
+	if lang == locale.Chinese && data.FailureMessage != "" {
+		if translated, ok := chineseRunFailures[data.FailureMessage]; ok {
+			data.FailureMessage = translated
+		}
 	}
 	if run.StartedAt.Valid {
 		data.StartedAt = run.StartedAt.Time.UTC().Format(time.RFC3339)
