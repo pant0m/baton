@@ -2,6 +2,7 @@ import { authorColor, decode, encode, encodeBlock } from "@baton/editor";
 import {
   createDocHeadingSlugger,
   type DocDetail,
+  type DocOutlineHeading,
   type DocComment,
 } from "@baton/core";
 import type { Node } from "@tiptap/pm/model";
@@ -9,7 +10,7 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 export type Author = NonNullable<DocDetail["block_authors"]>[number];
 export type BodyInfo = {
-  outline: { text: string; level: number; line: number; slug: string }[];
+  outline: DocOutlineHeading[];
   attached?: ReadonlySet<string>;
 };
 function leafText(node: Node): string {

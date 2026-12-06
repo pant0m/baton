@@ -10,7 +10,7 @@ import {
   type Member,
 } from "@baton/core";
 import { Badge, Button, Callout, ConfirmDialog } from "@baton/ui";
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
 import { useApi } from "../platform/api-context";
@@ -74,6 +74,17 @@ export function DocInspectorPane({
   const [confirmRollbackRevision, setConfirmRollbackRevision] = useState<number>();
   const [activeOutlineSlug, setActiveOutlineSlug] = useState<string | undefined>(() => outline[0]?.slug);
 
+  const outlineScroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = outlineScroller.current;
+    const current = box?.querySelector('[aria-current="location"]');
+    if (!box || !current) return;
+    const frame = box.getBoundingClientRect();
+    const item = current.getBoundingClientRect();
+    if (item.top < frame.top) box.scrollTop += item.top - frame.top;
+    else if (item.bottom > frame.bottom) box.scrollTop += item.bottom - frame.bottom;
+  }, [activeOutlineSlug, activeTab, outline]);
+
   const minOutlineLevel = useMemo(
     () => (outline.length > 0 ? Math.min(...outline.map((heading) => heading.level)) : 1),
     [outline],
@@ -134,10 +145,11 @@ export function DocInspectorPane({
     <aside
       id={id}
       aria-label={t("docInspectorLabel")}
-      className="flex min-w-0 flex-col gap-3 rounded-panel border border-divider/80 bg-surface p-3.5 shadow-(--shadow-card)"
+      className="flex max-h-full xl:max-h-[inherit] min-h-0 min-w-0 flex-col gap-3 rounded-panel border border-divider/80 bg-surface p-3.5 shadow-(--shadow-card)"
     >
       {activeTab === "outline" && (
         <div
+          ref={outlineScroller}
           className="min-h-0 flex-1 overflow-y-auto"
         >
           {outline.length > 0 ? (

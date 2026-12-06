@@ -436,6 +436,7 @@ export default function DocumentWorkspace({
           <DocOutlineToggle
             docId={doc.id}
             content={session.draft.content}
+            headings={info.outline}
           />
           <Button
             ref={commentsButton}
@@ -674,10 +675,8 @@ export default function DocumentWorkspace({
           <div
             className={
               tab === "outline"
-                ? "hidden xl:block"
-                : `fixed inset-y-0 right-0 z-30 w-80 max-w-full overflow-auto border-l border-divider bg-surface p-2 shadow-(--shadow-popover) xl:z-auto xl:w-auto xl:border-0 xl:p-0 xl:shadow-none ${
-                  tab === "comments" ? "xl:sticky xl:inset-auto xl:top-3 xl:max-h-[calc(100dvh-1.5rem)] xl:self-start" : "xl:static xl:overflow-visible"
-                }`
+                ? "hidden xl:sticky xl:top-3 xl:block xl:max-h-[calc(100dvh-1.5rem)] xl:self-start"
+                : `fixed inset-y-0 right-0 z-30 w-80 max-w-full overflow-auto border-l border-divider bg-surface p-2 shadow-(--shadow-popover) xl:sticky xl:inset-auto xl:top-3 xl:z-auto xl:flex xl:max-h-[calc(100dvh-1.5rem)] xl:w-auto xl:flex-col xl:self-start xl:border-0 xl:p-0 xl:shadow-none`
             }
           >
             {tab !== "outline" && (
