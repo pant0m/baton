@@ -197,6 +197,22 @@ test("project search localizes statuses and keeps cancelled projects last", asyn
   ]);
 });
 
+test("search omits title-only snippets and keeps highlights in distinct excerpts", async () => {
+  const snippets = ["  计划\n调整  ", " ACM-2\t计划   调整 ", "另一个计划需要调整"];
+  mountShell({ respond: url => url.pathname === "/api/search" ? Response.json({ results: snippets.map((snippet, i) => ({
+    kind: "issue", id: String(i), issue_identifier: `ACM-${i + 1}`, title: "计划 调整", snippet, match_ranges: [[3, 5]],
+  })) }) : undefined });
+  const dialog = await openWithShortcut();
+  search("计划");
+  for (const identifier of ["ACM-1", "ACM-2"]) {
+    const option = await within(dialog).findByRole("option", { name: new RegExp(identifier, "u") });
+    expect(within(option).queryByRole("paragraph")).toBeNull();
+  }
+  const excerpt = within(await within(dialog).findByRole("option", { name: /ACM-3/u })).getByRole("paragraph");
+  expect(excerpt.textContent).toBe(snippets[2]);
+  expect(within(excerpt).getByText("计划").tagName).toBe("MARK");
+});
+
 test("workspace entities match by name and skip archived agents", async () => {
   const { navigation } = mountShell();
   const dialog = await openWithShortcut();

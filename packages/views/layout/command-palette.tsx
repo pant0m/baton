@@ -257,6 +257,14 @@ function searchItemHref(slug: string, item: SearchResultItem): string {
   }
 }
 
+function searchSnippet(item: SearchResultItem, label: string): string | undefined {
+  const normalize = (text: string) => text.trim().replace(/\s+/gu, " ");
+  const snippet = normalize(item.snippet);
+  if (!snippet || snippet === normalize(label)) return undefined;
+  if (item.issueIdentifier && snippet === normalize(`${item.issueIdentifier} ${label}`)) return undefined;
+  return item.snippet;
+}
+
 function searchItemGroup(kind: SearchResultItem["kind"]): GroupKey {
   switch (kind) {
     case "issue": return "issues";
@@ -739,13 +747,14 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
         }
       }
       const href = searchItemHref(workspace.slug, item);
+      const label = item.title || item.issueIdentifier || item.id;
       commands.push({
         id: `search-${item.kind}-${item.id}`,
         group: searchItemGroup(item.kind),
-        label: item.title || item.issueIdentifier || item.id,
+        label,
         code: item.issueIdentifier || undefined,
         detail: localizedDetail,
-        snippet: item.snippet || undefined,
+        snippet: searchSnippet(item, label),
         matchRanges: item.matchRanges,
         icon: searchItemIcon(item.kind),
         href,
