@@ -2,6 +2,7 @@ package handler_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -125,8 +126,27 @@ func TestStatusUsedByAnIssueCannotBeArchived(t *testing.T) {
 	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE issues SET status_key=$3 WHERE workspace_id=$1 AND id=$2", f.ws, path[1:], key); err != nil {
 		t.Fatal(err)
 	}
+	_, workflowID := f.projectWithWorkflow(t, strings.Replace(workflowBody, `{"status_key":"in_review","handler":{"type":"none"}}`, fmt.Sprintf(`{"status_key":%q}`, key), 1))
 	resp, body := statusRequest(t, f.client, f.server, f.ws, f.csrf, "DELETE", "/"+key, "")
 	assertStatusError(t, resp, body, 409, "status_in_use", "")
+	var payload struct {
+		Error struct {
+			Details struct {
+				IssueCount int64 `json:"issue_count"`
+				Workflows  []struct {
+					ID, Name  string
+					IsDefault *bool `json:"is_default"`
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(body), &payload); err != nil || payload.Error.Details.IssueCount != 1 || len(payload.Error.Details.Workflows) != 1 {
+		t.Fatalf("usage details: %s (%v)", body, err)
+	}
+	usage := payload.Error.Details.Workflows[0]
+	if usage.ID != workflowID || usage.Name == "" || usage.IsDefault == nil || *usage.IsDefault {
+		t.Fatalf("workflow usage: %+v", usage)
+	}
 }
 
 func TestCreateVersusStatusArchiveLockOrder(t *testing.T) {

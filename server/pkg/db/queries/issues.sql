@@ -92,10 +92,8 @@ FROM issues i
 LEFT JOIN issue_statuses s ON s.workspace_id = i.workspace_id AND s.key = i.status_key
 WHERE i.workspace_id = @workspace_id AND i.parent_id = @parent_id;
 
--- name: IsStatusUsedByIssue :one
-SELECT EXISTS (
-    SELECT 1 FROM issues WHERE workspace_id = @workspace_id AND status_key = @status_key
-);
+-- name: CountIssuesUsingStatus :one
+SELECT count(*) FROM issues WHERE workspace_id = @workspace_id AND status_key = @status_key;
 
 -- name: CountIssuesOnWorkflowStep :one
 SELECT count(*) FROM issues i

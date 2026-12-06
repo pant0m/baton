@@ -52,12 +52,14 @@ test("creating a custom status adds it to its category", async () => {
 
 test("archive of an in-use status shows the explanation", async () => {
   const { writes } = mountSettings(<StatusesPage />, (_, method) =>
-    method === "GET" ? Response.json({ statuses: library }) : failure("status_in_use"));
+    method === "GET" ? Response.json({ statuses: library }) : failure("status_in_use", 409, { details: { issue_count: 2, workflows: [{ id: "flow", name: "Release checklist", is_default: false }] } }));
   await screen.findByText("Review");
   click(label("archiveStatus", "Review"));
   expect(writes).toEqual([]);
   click(t("confirmArchiveStatus"));
   await screen.findByText(t("errorStatusInUse"));
+  expect(screen.getByText("Release checklist")).toBeTruthy();
+  expect(screen.getByText(t("statusUsageIssueCount", { count: 2 }))).toBeTruthy();
   expect(writes).toEqual([{ path: "/api/statuses/review", method: "DELETE", body: undefined }]);
 });
 

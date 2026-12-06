@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  useArchiveStatusMutation, useCreateStatusMutation, useReorderStatusesMutation, useUpdateStatusMutation,
+  ApiError, paths, useArchiveStatusMutation, useCreateStatusMutation, useReorderStatusesMutation, useUpdateStatusMutation,
   type CreateStatusInput, type Status, type StatusCategory,
 } from "@baton/core";
 import {
@@ -9,6 +9,7 @@ import {
 } from "@baton/ui";
 import { useId, useState, type FormEvent } from "react";
 import { t, type MessageKey } from "../i18n";
+import { NavigationLink } from "../platform/navigation";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
@@ -258,7 +259,10 @@ function StatusForm({ dialog, onClose }: { dialog: Exclude<StatusDialog, { type:
 }
 
 function ArchiveStatus({ status, onClose }: { status: Status; onClose: () => void }) {
-  const archive = useArchiveStatusMutation(useApi(), useWorkspace().id);
+  const ws = useWorkspace();
+  const archive = useArchiveStatusMutation(useApi(), ws.id);
+  const details = archive.error instanceof ApiError ? archive.error.details : undefined;
+  const usage = details && "issue_count" in details ? details : undefined;
   return (
     <ConfirmDialog
       title={t("confirmArchiveStatus")}
@@ -266,10 +270,19 @@ function ArchiveStatus({ status, onClose }: { status: Status; onClose: () => voi
       onClose={onClose}
       pending={archive.isPending}
       error={archive.isError ? errorMessage(archive.error) : undefined}
-      onConfirm={() => archive.mutate(status.key, { onSuccess: onClose })}
+      onConfirm={() => { void archive.mutateAsync(status.key).then(onClose).catch(() => undefined); }}
     >
       <p className="font-medium wrap-anywhere">{statusLabel(status)}</p>
       <p className="text-muted">{t("archiveStatusWarning")}</p>
+      {usage && <div className="grid gap-1 text-caption">
+        <p>{t("statusUsageIssueCount", { count: usage.issue_count })}</p>
+        {usage.workflows.length > 0 && <>
+          <ul>{usage.workflows.map(flow => <li key={flow.id}>
+            <span>{flow.name}</span> {flow.is_default && <Badge tone="neutral">{t("workflowDefault")}</Badge>}
+          </li>)}</ul>
+          <NavigationLink href={paths.settingsWorkflows(ws.slug)}>{t("statusUsageWorkflows")}</NavigationLink>
+        </>}
+      </div>}
     </ConfirmDialog>
   );
 }
