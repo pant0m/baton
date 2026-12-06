@@ -45,7 +45,7 @@ export function ChatAgentStartCards({
     () => new Set((pinnedQuery.data?.pinnedAgents ?? []).map(pin => pin.agentId)),
     [pinnedQuery.data],
   );
-  const [pinError, setPinError] = useState<string>();
+  const [pinError, setPinError] = useState<{ agentId: string; message: string }>();
   const pendingAgentId = createChat.isPending ? createChat.variables?.agent_id : undefined;
 
   function start(agentId: string) {
@@ -86,13 +86,14 @@ export function ChatAgentStartCards({
                   </Badge>
                 </div>
                 <p className="text-caption text-muted wrap-anywhere">{executor.badgeText}</p>
+                {pinError?.agentId === agent.id && <Callout tone="warning" role="status" aria-live="polite">{pinError.message}</Callout>}
               </div>
               <div className="mt-0.5 flex shrink-0 items-center gap-1">
                 <ChatAgentPinButton
                   agentId={agent.id}
                   isPinned={pinnedIds.has(agent.id)}
                   describedBy={`chat-start-agent-${agent.id}`}
-                  onError={setPinError}
+                  onError={message => setPinError(message ? { agentId: agent.id, message } : undefined)}
                 />
                 <Button
                   variant={highlighted ? "primary" : "secondary"}
@@ -111,7 +112,6 @@ export function ChatAgentStartCards({
         })}
       </ul>
       {createChat.isError && <Callout tone="warning" role="alert">{chatErrorMessage(createChat.error)}</Callout>}
-      {pinError && <Callout tone="warning" role="alert">{pinError}</Callout>}
     </div>
   );
 }

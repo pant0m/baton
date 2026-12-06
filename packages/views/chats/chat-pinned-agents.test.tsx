@@ -178,7 +178,11 @@ test("quick agent picker and new-chat dialog toggle pins and show limit errors",
   // Limit error surfaces cleanly in the picker.
   failWithLimit = true;
   fireEvent.click(within(betaRow).getByRole("button", { name: t("chatPinAgentTitle") }));
-  expect((await within(picker).findByRole("alert")).textContent).toContain(t("chatPinnedAgentLimitError"));
+  const limit = await within(picker).findByText(t("chatPinnedAgentLimitError"));
+  const status = limit.closest('[role="status"]');
+  expect(status?.getAttribute("aria-live")).toBe("polite");
+  expect(status?.parentElement?.classList.contains("p-1.5")).toBe(true);
+  expect(limit.closest(".overflow-y-auto")).toBeNull();
 
   // Unpinning succeeds.
   fireEvent.click(unpinAlpha);

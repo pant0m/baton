@@ -269,7 +269,7 @@ function QuickChatPicker({ preselectedAgentId, recentChats, onSelectChat, onClos
             </div>
           </div>
           <p className="text-caption leading-relaxed text-muted">{t("quickChatChiefDesc")}</p>
-          {chiefPinError && <Callout tone="warning" role="alert">{chiefPinError}</Callout>}
+          {chiefPinError && <Callout tone="warning" role="status" aria-live="polite">{chiefPinError}</Callout>}
         </div>
       )}
       {remainingStartable.length > 0 && (
