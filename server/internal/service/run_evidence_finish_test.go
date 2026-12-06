@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -100,6 +101,20 @@ func TestFinishRunStoresEvidenceLevel(t *testing.T) {
 		}
 		if row.Evidence != service.RunEvidenceCheckFailed || len(files) != 2 || files[0] != "parse.go" {
 			t.Fatalf("evidence = %q, files = %v", row.Evidence, files)
+		}
+	})
+
+	t.Run("missing required evidence is permanent", func(t *testing.T) {
+		row := f.finishEvidenceRun(t, f.startEvidenceRun(t, "repo_worktree"), protocol.FinishRunRequest{
+			Outcome: "failed", FailureKind: "permanent", FailureCode: "verification_missing",
+			Verification: []protocol.VerificationCheckResult{{Name: "plugin:tdd-verification-gate:tests", ExitCode: -1, Attempt: 1, OutputSnippet: "No command is configured"}},
+		})
+		if row.Status != "failed" || row.Evidence != "" || !strings.Contains(row.FailureMessage, "no project verification command") {
+			t.Fatalf("run = %s %q %q", row.Status, row.Evidence, row.FailureMessage)
+		}
+		var retries int
+		if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM runs WHERE workspace_id = $1 AND retry_of_run_id = $2`, f.ws, row.ID).Scan(&retries); err != nil || retries != 0 {
+			t.Fatalf("retries = %d, err = %v; want none", retries, err)
 		}
 	})
 

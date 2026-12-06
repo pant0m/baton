@@ -2074,6 +2074,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 					checkWorktreeDelivery()
 				}
 			}
+			d.enforceRequiredEvidence(ctx, work, &outcome, pluginHooks)
 		}
 	}
 	finalizeWorktree(&outcome)

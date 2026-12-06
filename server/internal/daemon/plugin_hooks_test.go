@@ -79,6 +79,9 @@ func TestExtractPluginHooksParsingAndNativeDeduplication(t *testing.T) {
 		!nonNative.Checks[2].BlockOnFailure || !nonNative.Checks[2].TriggerRepair {
 		t.Fatalf("check[2] (explicit blocking stop) = %+v", nonNative.Checks[2])
 	}
+	if len(nonNative.RequiredEvidence) != 1 || nonNative.RequiredEvidence[0].Name != "plugin:m-tdd-gate:precomplete_1" || nonNative.RequiredEvidence[0].PluginName != "m-tdd-gate" {
+		t.Fatalf("nonNative.RequiredEvidence = %+v, want the command-less check", nonNative.RequiredEvidence)
+	}
 	if len(nonNative.PromptHooks) != 2 {
 		t.Fatalf("nonNative.PromptHooks = %+v, want 2", nonNative.PromptHooks)
 	}

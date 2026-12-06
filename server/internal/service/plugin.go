@@ -191,19 +191,19 @@ func BuiltinPluginTemplates() []PluginTemplate {
 		{
 			TemplateKey: "tdd-verification-gate",
 			Localized: map[string]PluginTemplateText{
-				"zh-CN": {Name: "TDD 验证门禁", Description: "测试驱动开发（TDD）规范技能包，内置 PreComplete 确定性测试验证门禁 Hook。"},
-				"en":    {Name: "TDD verification gate", Description: "Test-driven development skill with a PreComplete hook that requires passing tests."},
+				"zh-CN": {Name: "TDD 验证门禁", Description: "改了代码的运行必须有项目检查命令通过，否则运行失败。本插件不带命令，检查命令在项目资源的验证设置里配置。另附 TDD 工作方法技能。"},
+				"en":    {Name: "TDD verification gate", Description: "Runs that change code fail unless a project verification command passes. The plugin has no command of its own: configure the commands in the project resource's verification settings. Includes a TDD workflow skill."},
 			},
 			Name:         "tdd-verification-gate",
 			Version:      "1.0.0",
-			Description:  "测试驱动开发（TDD）规范技能包，内置 PreComplete 确定性测试验证门禁 Hook。",
-			ManifestJSON: json.RawMessage(`{"name":"tdd-verification-gate","version":"1.0.0","description":"TDD 测试驱动与 PreComplete 确定性验证门禁"}`),
-			HooksJSON:    json.RawMessage(`{"hooks":{"PreComplete":[{"matcher":"*","hooks":[{"type":"check","description":"Run unit and regression tests before completing the run","when":"on_code_change"}]}]}}`),
+			Description:  "改了代码的运行必须有项目检查命令通过，否则运行失败。本插件不带命令，检查命令在项目资源的验证设置里配置。另附 TDD 工作方法技能。",
+			ManifestJSON: json.RawMessage(`{"name":"tdd-verification-gate","version":"1.0.0","description":"Code changes require a passing project verification command"}`),
+			HooksJSON:    json.RawMessage(`{"hooks":{"PreComplete":[{"matcher":"*","hooks":[{"type":"check","name":"tests","description":"Run unit and regression tests before completing the run","when":"on_code_change"}]}]}}`),
 			MCPJSON:      json.RawMessage(`{}`),
 			Files: []PluginFileInput{
 				{
 					RelPath: ".claude-plugin/plugin.json",
-					Content: "{\n  \"name\": \"tdd-verification-gate\",\n  \"version\": \"1.0.0\",\n  \"description\": \"Test-driven verification gate with PreComplete check\"\n}\n",
+					Content: "{\n  \"name\": \"tdd-verification-gate\",\n  \"version\": \"1.0.0\",\n  \"description\": \"Code changes require a passing project verification command\"\n}\n",
 				},
 				{
 					RelPath: "skills/tdd-verification/SKILL.md",

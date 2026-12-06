@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 
 	"baton/server/pkg/protocol"
@@ -38,5 +39,23 @@ func TestRunEvidenceLevelMatrix(t *testing.T) {
 				t.Fatalf("RunEvidenceLevel() = %q, %d; want %q, %d", level, checks, tc.level, tc.checks)
 			}
 		})
+	}
+}
+
+func TestTDDGateTemplateSaysWhatItEnforces(t *testing.T) {
+	tpl, ok := findPluginTemplate("tdd-verification-gate")
+	if !ok {
+		t.Fatal("template missing")
+	}
+	en, zh := tpl.Localized["en"].Description, tpl.Localized["zh-CN"].Description
+	if !strings.Contains(en, "project verification command") || !strings.Contains(en, "fail") ||
+		!strings.Contains(zh, "检查命令") || !strings.Contains(zh, "失败") || tpl.Description != zh {
+		t.Fatalf("descriptions do not state the enforced rule: en=%q zh=%q default=%q", en, zh, tpl.Description)
+	}
+	if strings.Contains(en, "requires passing tests") {
+		t.Fatalf("english description still promises tests the plugin does not run: %q", en)
+	}
+	if !strings.Contains(string(tpl.HooksJSON), `"type":"check","name":"tests"`) || strings.Contains(string(tpl.HooksJSON), `"command"`) {
+		t.Fatalf("hooks = %s, want a named check without a command", tpl.HooksJSON)
 	}
 }
