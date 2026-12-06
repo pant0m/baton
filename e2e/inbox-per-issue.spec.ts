@@ -43,6 +43,26 @@ test("the inbox holds one row per issue: open, reply, archive to the next row, u
     await pane.getByRole("button", { name: t("issueSend"), exact: true }).click();
     await expect(pane.getByText("Wording looks good to me")).toBeVisible();
 
+    // The action group stays clear of the bottom bar and of the floating quick chat button.
+    const group = pane.getByRole("toolbar", { name: t("inboxActionBar") });
+    const chrome = [
+      memberPage.getByRole("region", { name: t("shellBarLabel"), exact: true }),
+      memberPage.getByRole("button", { name: t("quickChatLauncher"), exact: true }),
+    ];
+    for (const width of [1280, 768, 390]) {
+      await memberPage.setViewportSize({ width, height: 720 });
+      await expect(group).toBeVisible();
+      const box = (await group.boundingBox())!;
+      for (const part of chrome) {
+        const other = await part.isVisible() ? await part.boundingBox() : null;
+        if (!other) continue;
+        const apart = box.y + box.height <= other.y || other.y + other.height <= box.y
+          || box.x + box.width <= other.x || other.x + other.width <= box.x;
+        expect(apart, `${width}px: ${part.toString()}`).toBe(true);
+      }
+    }
+    await memberPage.setViewportSize({ width: 1280, height: 720 });
+
     // Archiving from the bar opens the next row; Z brings the issue back.
     const bar = pane.getByRole("toolbar", { name: t("inboxActionBar") });
     await bar.getByRole("button", { name: t("inboxArchive"), exact: true }).click();

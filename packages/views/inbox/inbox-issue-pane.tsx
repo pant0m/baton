@@ -74,7 +74,7 @@ function InboxActionBar({ fields, issueId, controls, departure, snoozeRequest, r
   }, [snoozeRequest]);
   const { tab, busy } = controls;
   return <div role="toolbar" aria-label={t("inboxActionBar")}
-    className="sticky bottom-4 z-10 flex max-w-full flex-wrap items-center justify-center gap-1 justify-self-center rounded-panel border border-divider bg-surface px-2 py-1.5 shadow-(--shadow-popover)">
+    className="sticky bottom-[calc(1rem+var(--shell-bottom-inset,0px)+var(--shell-launcher-inset,0px))] z-10 flex max-w-full flex-wrap items-center justify-center gap-1 justify-self-center rounded-panel border border-divider bg-surface px-2 py-1.5 shadow-(--shadow-popover)">
     {departure ? <>
       <DepartureText issueId={issueId} departure={departure} />
       <Button variant="ghost" size="sm" aria-keyshortcuts="Z" disabled={restoring} onClick={onRestore}>
