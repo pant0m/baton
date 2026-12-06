@@ -51,6 +51,7 @@ export const agentMessages = {
   appPolicyAffected: "以下智能体的授权将停止生效，直到有人为它们重新选择账号：",
   appPolicyConfirm: "确认更改",
   appRemoveConnections: "所有成员连接到这个应用的个人账号也会一并删除。",
+  appOAuthConnected: "授权完成，账号已连接。",
   appOAuthDenied: "授权已取消，账号没有连接。",
   appOAuthFailed: "授权没有完成，请重试。",
   appOpenApps: "去应用页连接",

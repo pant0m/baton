@@ -116,6 +116,12 @@ test("a declined authorization shows a notice on return", async () => {
   expect(await screen.findByText(t("appOAuthDenied"))).toBeTruthy();
 });
 
+test("a completed authorization shows a success notice on return", async () => {
+  mountSettings(<AppsPage />, () => Response.json({ apps: [app], catalog: [] }), "member",
+    { navigation: { search: "?app=remote&oauth=connected" } });
+  expect(await screen.findByText(t("appOAuthConnected"))).toBeTruthy();
+});
+
 test("the catalog stays open after adding and reports errors beside the entry", async () => {
   const catalog = [
     { id: "linear", name: "Linear", description: "Issues", icon: "connector", url: "https://mcp.linear.app/mcp", auth: "none" },
