@@ -1,19 +1,22 @@
 "use client";
 
 import {
-  decodeActorKey, DEFAULT_WAKEUP_FIRES, MAX_WAKEUP_FIRES, useCreateIssueWakeupMutation,
+  decodeActorKey, DEFAULT_WAKEUP_FIRES, MAX_WAKEUP_FIRES, labelsQueryOptions, statusesQueryOptions, useSquads,
   type Agent, type CreateIssueWakeupInput, type IssueDetail, type Member, type Squad, type Status, type WakeupConditionInput,
 } from "@baton/core";
 import { Button, Field, Input, Select, Textarea } from "@baton/ui";
 import { useState } from "react";
 import { t } from "../i18n";
-import { useWorkspaceLabels } from "../labels/use-labels";
+import { useQuery } from "@tanstack/react-query";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
-import { ActorOptions } from "../shared/actor-options";
-import { errorMessage } from "../shared/error-message";
-import { statusLabel } from "../shared/status-label";
-import { WAKEUP_PRESETS } from "../shared/wakeup-item-card";
+import { ActorOptions } from "./actor-options";
+import { errorMessage } from "./error-message";
+import { statusLabel } from "./status-label";
+import { toDatetimeLocalValue, WAKEUP_PRESETS } from "./wakeup-item-card";
+
+// Allow for client clock skew at the server's seven-day limit.
+const DEFAULT_PERIODIC_END_MINUTES = 7 * 24 * 60 - 15;
 
 const eventOptions = [
   ["member_comment", "issueWakeupComment"],
@@ -24,6 +27,7 @@ const eventOptions = [
   ["children_done", "issueWakeupChildren"],
   ["pull_request", "issueWakeupPR"],
   ["other_status", "issueWakeupOtherIssue"],
+  ["review_decided", "wakeupReviewDecided"],
 ] as const;
 
 function conditionInput(kind: string, read: (name: string) => string): WakeupConditionInput | undefined {
@@ -31,7 +35,7 @@ function conditionInput(kind: string, read: (name: string) => string): WakeupCon
     case "periodic":
       return read("cadence") === "daily"
         ? { type: kind, dailyTime: read("daily"), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
-        : { type: kind, intervalMinutes: 60 };
+        : { type: kind, intervalMinutes: Number(read("interval") || 60) };
     case "member_comment":
       return { type: kind, memberId: read("commenter") || undefined };
     case "issue_status":
@@ -51,6 +55,7 @@ function conditionInput(kind: string, read: (name: string) => string): WakeupCon
       };
     }
     case "children_done":
+    case "review_decided":
       return { type: kind };
     case "pull_request": {
       const state = read("pr");
@@ -61,31 +66,35 @@ function conditionInput(kind: string, read: (name: string) => string): WakeupCon
   }
 }
 
-export function IssueWakeupForm({ issue, agents, members, squads, statuses, onClose }: {
-  issue: IssueDetail;
+export function WakeupForm({ issue, agents, members, squads, statuses, onCreate, busy, onClose }: {
+  onCreate: (input: CreateIssueWakeupInput) => Promise<unknown>;
+  busy: boolean;
+  issue?: IssueDetail;
   agents?: readonly Agent[];
   members: readonly Member[];
   squads?: readonly Squad[];
-  statuses: readonly Status[];
+  statuses?: readonly Status[];
   onClose: () => void;
 }) {
   const api = useApi();
   const { id } = useWorkspace();
-  const create = useCreateIssueWakeupMutation(api, id);
   const [kind, setKind] = useState("time");
   const [preset, setPreset] = useState("30m");
   const [cadence, setCadence] = useState("hourly");
   const [repeat, setRepeat] = useState(false);
   const [error, setError] = useState<string>();
-  const labels = useWorkspaceLabels(kind === "issue_label").data?.labels ?? [];
+  const labels = useQuery({ ...labelsQueryOptions(api, id), enabled: kind === "issue_label" }).data?.labels ?? [];
+  const statusQuery = useQuery({ ...statusesQueryOptions(api, id), enabled: !statuses && kind === "issue_status" });
+  const squadQuery = useSquads(api, id, { enabled: !squads && kind === "issue_assignee" });
+  const [defaultEnd] = useState(() => toDatetimeLocalValue(new Date(Date.now() + DEFAULT_PERIODIC_END_MINUTES * 60_000).toISOString()));
   const activeAgents = agents?.filter(agent => agent.archivedAt === null) ?? [];
-  const assigneeAgent = issue.assignee?.type === "agent" ? issue.assignee.id
-    : issue.assignee?.type === "squad" ? squads?.find(squad => squad.id === issue.assignee?.id && squad.archivedAt === null)?.leaderAgentId
+  const assigneeAgent = issue?.assignee?.type === "agent" ? issue.assignee.id
+    : issue?.assignee?.type === "squad" ? squads?.find(squad => squad.id === issue.assignee?.id && squad.archivedAt === null)?.leaderAgentId
       : undefined;
   const defaultAgentId = activeAgents.find(agent => agent.id === assigneeAgent)?.id ?? activeAgents[0]?.id ?? "";
   const [selectedAgent, setSelectedAgent] = useState<string>();
   const agentId = selectedAgent ?? defaultAgentId;
-  const redundant = kind === "member_comment" && issue.statusKey !== "backlog" && agentId === assigneeAgent
+  const redundant = issue && kind === "member_comment" && issue.statusKey !== "backlog" && agentId === assigneeAgent
     ? activeAgents.find(agent => agent.id === agentId) : undefined;
   const periodic = kind === "periodic";
   const eventRule = kind !== "time" && !periodic;
@@ -99,7 +108,9 @@ export function IssueWakeupForm({ issue, agents, members, squads, statuses, onCl
       setError(t("wakeupPromptRequired"));
       return;
     }
-    const input: CreateIssueWakeupInput = { prompt, agentId: agentId || undefined, condition: conditionInput(kind, read) };
+    const input: CreateIssueWakeupInput = { prompt, condition: conditionInput(kind, read) };
+    if (issue) input.agentId = agentId || undefined;
+    if (!issue && eventRule && input.condition) input.condition.issue = read("issue").trim();
     if (eventRule) {
       input.delayMinutes = Number(read("deadline")) * 24 * 60;
       input.mode = repeat ? "repeat" : "once";
@@ -109,7 +120,7 @@ export function IssueWakeupForm({ issue, agents, members, squads, statuses, onCl
     if (periodic || kind === "time" && preset === "custom") {
       const deadline = Date.parse(read("time"));
       if (!Number.isFinite(deadline)) {
-        setError(t("issueWakeupDateRequired"));
+        setError(t(!issue && !periodic ? "wakeupTimeRequired" : "issueWakeupDateRequired"));
         return;
       }
       input.fireAt = new Date(deadline).toISOString();
@@ -125,7 +136,7 @@ export function IssueWakeupForm({ issue, agents, members, squads, statuses, onCl
     }
     setError(undefined);
     try {
-      await create.mutateAsync({ issueId: issue.id, input });
+      await onCreate(input);
       onClose();
     } catch (cause) {
       setError(errorMessage(cause));
@@ -140,30 +151,37 @@ export function IssueWakeupForm({ issue, agents, members, squads, statuses, onCl
           <option value="periodic">{t("issueWakeupPeriodic")}</option>
         </optgroup>
         <optgroup label={t("issueWakeupEventGroup")}>
-          {eventOptions.map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+          {eventOptions.filter(([value]) => value !== (issue ? "review_decided" : "other_status")).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
         </optgroup>
       </Select>}
     </Field>
-    {kind === "time" && <Field label={t("wakeupCustomTimeLabel")}>
+    {kind === "time" && issue && <Field label={t("wakeupCustomTimeLabel")}>
       {props => <Select {...props} value={preset} onChange={event => setPreset(event.currentTarget.value)}>
         {WAKEUP_PRESETS.filter(item => item.value !== "custom").map(item => <option key={item.value} value={item.value}>{t(item.label)}</option>)}
         <option value="tomorrow">{t("issueWakeupTomorrow")}</option>
         <option value="custom">{t("wakeupCustomTime")}</option>
       </Select>}
     </Field>}
+    {kind === "time" && !issue && <div className="flex flex-wrap gap-1">
+      {WAKEUP_PRESETS.map(option => <Button key={option.value} size="sm" variant={preset === option.value ? "secondary" : "ghost"}
+        aria-pressed={preset === option.value} onClick={() => setPreset(option.value)}>{t(option.label)}</Button>)}
+    </div>}
     {periodic && <>
       <Field label={t("issueWakeupSchedule")}>
         {props => <Select {...props} name="cadence" value={cadence} onChange={event => setCadence(event.currentTarget.value)}>
-          <option value="hourly">{t("issueWakeupScheduleHourly")}</option>
+          <option value="hourly">{t(issue ? "issueWakeupScheduleHourly" : "wakeupScheduleInterval")}</option>
           <option value="daily">{t("issueWakeupScheduleDaily")}</option>
         </Select>}
       </Field>
+      {!issue && cadence !== "daily" && <Field label={t("wakeupIntervalMinutes")}>
+        {props => <Input {...props} name="interval" type="number" min={1} max={DEFAULT_PERIODIC_END_MINUTES - 1} defaultValue={60} required />}
+      </Field>}
       {cadence === "daily" && <Field label={t("issueWakeupDailyTime")}>
         {props => <Input {...props} name="daily" type="time" defaultValue="09:00" required />}
       </Field>}
     </>}
-    {(periodic || kind === "time" && preset === "custom") && <Field label={periodic ? t("issueWakeupPeriodicEnd") : t("wakeupCustomTime")}>
-      {props => <Input {...props} name="time" type="datetime-local" required />}
+    {(periodic || kind === "time" && preset === "custom") && <Field label={t(periodic ? "issueWakeupPeriodicEnd" : issue ? "wakeupCustomTime" : "wakeupCustomTimeLabel")}>
+      {props => <Input {...props} key={kind} name="time" type="datetime-local" defaultValue={!issue && periodic ? defaultEnd : undefined} required />}
     </Field>}
     {kind === "member_comment" && <Field label={t("issueWakeupCommenter")}>
       {props => <Select {...props} name="commenter">
@@ -171,19 +189,19 @@ export function IssueWakeupForm({ issue, agents, members, squads, statuses, onCl
         {members.map(member => <option key={member.userId} value={member.userId}>{member.name}</option>)}
       </Select>}
     </Field>}
-    {kind === "other_status" && <Field label={t("issueWakeupOtherIssueLabel")}>
+    {(kind === "other_status" || !issue && eventRule) && <Field label={t("issueWakeupOtherIssueLabel")}>
       {props => <Input {...props} name="issue" placeholder={t("issueWakeupOtherIssuePlaceholder")} required />}
     </Field>}
     {(kind === "issue_status" || kind === "other_status") && <Field label={t("issueWakeupStatus")}>
       {props => <Select {...props} name="status" defaultValue="" required>
         <option value="" disabled>{t("issueWakeupStatus")}</option>
-        {statuses.map(status => <option key={status.key} value={status.key}>{statusLabel(status)}</option>)}
+        {(statuses ?? statusQuery.data?.statuses ?? []).map(status => <option key={status.key} value={status.key}>{statusLabel(status)}</option>)}
       </Select>}
     </Field>}
     {kind === "issue_assignee" && <Field label={t("issueWakeupAssignee")}>
       {props => <Select {...props} name="assignee" defaultValue="" required>
         <option value="" disabled>{t("wakeupSpecifiedAssignee")}</option>
-        <ActorOptions members={members} agents={activeAgents} squads={squads} />
+        <ActorOptions members={members} agents={activeAgents} squads={squads ?? squadQuery.data?.squads} />
       </Select>}
     </Field>}
     {kind === "issue_label" && <Field label={t("issueWakeupLabel")}>
@@ -215,14 +233,14 @@ export function IssueWakeupForm({ issue, agents, members, squads, statuses, onCl
         <option value="checks_finished">{t("wakeupPRChecksFinished")}</option>
       </Select>}
     </Field>}
-    <Field label={t("issueWakeupAgent")} hint={redundant && t("issueWakeupRedundant", { name: redundant.name })}>
+    {issue && <Field label={t("issueWakeupAgent")} hint={redundant && t("issueWakeupRedundant", { name: redundant.name })}>
       {props => <Select {...props} value={agentId} onChange={event => setSelectedAgent(event.currentTarget.value)} required>
         <option value="" disabled>{t("issueWakeupAgent")}</option>
         {activeAgents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
       </Select>}
-    </Field>
-    <Field label={t("issueWakeupInstruction")} error={error}>
-      {props => <Textarea {...props} name="prompt" rows={3} required maxLength={10000} />}
+    </Field>}
+    <Field label={t(issue ? "issueWakeupInstruction" : "wakeupPromptLabel")} error={error}>
+      {props => <Textarea {...props} name="prompt" rows={issue ? 3 : 2} placeholder={issue ? undefined : t("wakeupPromptPlaceholder")} required maxLength={10000} />}
     </Field>
     {eventRule && <>
       <Field label={t("issueWakeupMode")}>
@@ -248,10 +266,10 @@ export function IssueWakeupForm({ issue, agents, members, squads, statuses, onCl
     {(periodic || eventRule && repeat) && <Field label={t("issueWakeupFireCap")}>
       {props => <Input {...props} name="cap" type="number" min={1} max={MAX_WAKEUP_FIRES} defaultValue={DEFAULT_WAKEUP_FIRES} required />}
     </Field>}
-    <p className="text-caption text-muted">{t("issueWakeupCreatorFooter")}</p>
+    {(issue || kind !== "time") && <p className="text-caption text-muted">{t("issueWakeupCreatorFooter")}</p>}
     <div className="flex flex-wrap gap-1.5">
-      <Button type="submit" size="sm" loading={create.isPending}>{t("wakeupSubmit")}</Button>
-      <Button variant="ghost" size="sm" onClick={onClose} disabled={create.isPending}>{t("cancel")}</Button>
+      <Button type="submit" size="sm" loading={busy}>{t("wakeupSubmit")}</Button>
+      <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>{t("cancel")}</Button>
     </div>
   </form>;
 }

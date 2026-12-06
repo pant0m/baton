@@ -1,6 +1,9 @@
 import type { wakeupEditorCopy } from "../issue-wakeup-editor";
 
 export const wakeupEditorCopyEn = {
+  wakeupReviewDecided: "Review decided",
+  wakeupScheduleInterval: "Fixed interval",
+  wakeupIntervalMinutes: "Interval (minutes)",
   issueWakeupWhen: "When to trigger",
   issueWakeupAgent: "Agent to wake",
   issueWakeupInstruction: "What to do after waking",

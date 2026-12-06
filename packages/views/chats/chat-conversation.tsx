@@ -886,7 +886,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
 
       {!chat.docThreadId && <div className="shrink-0 border-t border-divider bg-surface">
         {(Boolean(wakeups?.length) || Boolean(wakeupsQuery.error) || conversation.schedulingWakeup) && <Suspense fallback={null}>
-          <ChatWaitingBar key={chat.id} chatId={chat.id} archived={chat.archivedAt !== null}
+          <ChatWaitingBar key={chat.id} agents={allAgents} members={members} chatId={chat.id} archived={chat.archivedAt !== null}
             scheduling={conversation.schedulingWakeup} setScheduling={conversation.setSchedulingWakeup}
             wakeups={wakeups} reportedRunIds={reportedRunIds} queryError={wakeupsQuery.error} />
         </Suspense>}

@@ -1940,3 +1940,39 @@ test("an ended steer keeps the draft and explains the new turn before retry", as
   expect(writes[0]?.body).toMatchObject({ busy_action: "steer", target_run_id: "running" });
   expect(writes[1]?.body).not.toHaveProperty("busy_action");
 });
+
+test.each(["periodic", "review_decided"])("schedules a chat %s rule from the waiting bar", async kind => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(time) });
+  const periodicEnd = "2026-12-04T00:45:00.000Z";
+  const rule = { id: "rule", chat_id: "chat-1", workspace_id: workspace.id, agent_id: boundAgent.id,
+    prompt: "Check in", fire_at: laterTime, status: "pending", created_at: time, updated_at: time };
+  const { writes } = mountSettings(<ChatDetailPage id="chat-1" />, (path, method) => {
+    if (path.endsWith("/wakeups")) return Response.json(method === "POST" ? rule : { wakeups: [rule] });
+    return chatRouteResponder(emptyDetail)(path, method);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: t("wakeupScheduleButton") }));
+  const form = within(screen.getByRole("region", { name: t("chatWakeupsBannerLabel") }));
+  fireEvent.change(form.getByLabelText(t("issueWakeupWhen")), { target: { value: kind } });
+  if (kind === "periodic") {
+    const end = form.getByLabelText<HTMLInputElement>(t("issueWakeupPeriodicEnd"));
+    expect(new Date(end.value).toISOString()).toBe(periodicEnd);
+    expect(end.required).toBe(true);
+    const interval = form.getByLabelText<HTMLInputElement>(t("wakeupIntervalMinutes"));
+    fireEvent.change(interval, { target: { value: "10065" } });
+    expect(interval.validity.rangeOverflow).toBe(true);
+    fireEvent.change(interval, { target: { value: "10064" } });
+    expect(interval.checkValidity()).toBe(true);
+  } else {
+    fireEvent.change(form.getByLabelText(t("issueWakeupOtherIssueLabel")), { target: { value: "BAT-12" } });
+  }
+  fireEvent.change(form.getByLabelText(t("wakeupPromptLabel")), { target: { value: "Check in" } });
+  fireEvent.click(form.getByRole("button", { name: t("wakeupSubmit") }));
+  await waitFor(() => expect(writes).toContainEqual({
+    path: "/api/chats/chat-1/wakeups", method: "POST", body: expect.objectContaining({
+      prompt: "Check in",
+      ...(kind === "periodic"
+        ? { condition: { type: kind, interval_minutes: 10064 }, fire_at: periodicEnd }
+        : { condition: { type: kind, issue: "BAT-12" } }),
+    }),
+  }));
+});

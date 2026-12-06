@@ -1,20 +1,23 @@
 "use client";
 
-import { useCreateChatWakeupMutation, useDeleteWakeupMutation, useUpdateWakeupMutation, type Wakeup } from "@baton/core";
-import { ArrowDownIcon, Badge, Button, Callout, Field, Input, PlusIcon, Textarea } from "@baton/ui";
+import { useCreateChatWakeupMutation, useDeleteWakeupMutation, useUpdateWakeupMutation, type Agent, type Member, type Wakeup } from "@baton/core";
+import { ArrowDownIcon, Badge, Button, Callout, PlusIcon } from "@baton/ui";
 import { useId, useState } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import {
-  plusThirtyMinutesIso, WAKEUP_PRESETS, WakeupItemCard, type WakeupPreset,
+  plusThirtyMinutesIso, WakeupItemCard,
 } from "../shared/wakeup-item-card";
+import { WakeupForm } from "../shared/wakeup-form";
 import { wakeupDescription } from "../shared/wakeup-description";
 import { chatErrorMessage } from "./chat-composer";
 import { chatWakeupReported, ChatWakeupStatus, ChatWakeupTime } from "./chat-wakeup-status";
 
-export function ChatWaitingBar({ chatId, archived, scheduling, setScheduling, wakeups = [], reportedRunIds, queryError }: {
+export function ChatWaitingBar({ chatId, archived, scheduling, setScheduling, agents, members, wakeups = [], reportedRunIds, queryError }: {
   chatId: string;
+  agents?: readonly Agent[];
+  members: readonly Member[];
   archived: boolean;
   scheduling: boolean;
   setScheduling: (open: boolean) => void;
@@ -29,11 +32,6 @@ export function ChatWaitingBar({ chatId, archived, scheduling, setScheduling, wa
   const deleteWakeup = useDeleteWakeupMutation(api, workspace.id);
 
   const [open, setOpen] = useState(false);
-  const [preset, setPreset] = useState<WakeupPreset>("30m");
-  const [customTime, setCustomTime] = useState("");
-  const [prompt, setPrompt] = useState("");
-  const [formError, setFormError] = useState<string>();
-
   const supported = typeof (api as { createChatWakeup?: unknown }).createChatWakeup === "function";
   const pendingWakeups = wakeups.filter(w => w.status === "pending");
   const nextPending = pendingWakeups.sort((a, b) => Date.parse(a.fireAt) - Date.parse(b.fireAt))[0];
@@ -45,44 +43,6 @@ export function ChatWaitingBar({ chatId, archived, scheduling, setScheduling, wa
   const mutationBusy = createWakeup.isPending || updateWakeup.isPending || deleteWakeup.isPending;
 
   if (!wakeups.length && !queryError && (!scheduling || archived || !supported)) return null;
-
-  async function handleSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    const trimmed = prompt.trim();
-    if (!trimmed) {
-      setFormError(t("wakeupPromptRequired"));
-      return;
-    }
-    const chosen = WAKEUP_PRESETS.find(item => item.value === preset);
-    let fireAt: string | undefined;
-    let delayMinutes: number | undefined = chosen?.minutes;
-    if (preset === "custom") {
-      const parsedMs = Date.parse(customTime);
-      if (!Number.isFinite(parsedMs)) {
-        setFormError(t("wakeupTimeRequired"));
-        return;
-      }
-      fireAt = new Date(parsedMs).toISOString();
-      delayMinutes = undefined;
-    }
-    setFormError(undefined);
-    try {
-      await createWakeup.mutateAsync({
-        chatId,
-        input: {
-          prompt: trimmed,
-          ...(fireAt !== undefined ? { fireAt } : {}),
-          ...(delayMinutes !== undefined ? { delayMinutes } : {}),
-        },
-      });
-      setPrompt("");
-      setCustomTime("");
-      setScheduling(false);
-      setOpen(true);
-    } catch (cause) {
-      setFormError(chatErrorMessage(cause));
-    }
-  }
 
   return (
     <div
@@ -116,7 +76,6 @@ export function ChatWaitingBar({ chatId, archived, scheduling, setScheduling, wa
               size="sm"
               className="min-h-6 gap-1 px-2 text-dense"
               onClick={() => {
-                setFormError(undefined);
                 setOpen(true);
                 setScheduling(!scheduling);
               }}
@@ -132,67 +91,9 @@ export function ChatWaitingBar({ chatId, archived, scheduling, setScheduling, wa
       {expanded && (
         <div id={panelId} className="mx-auto mt-2 grid max-h-[40dvh] max-w-3xl gap-2.5 overflow-y-auto pb-1.5">
           {scheduling && !archived && supported && (
-            <form onSubmit={event => void handleSubmit(event)} className="grid gap-2 rounded-control border border-divider bg-surface p-2.5">
-              <div className="flex flex-wrap gap-1">
-                {WAKEUP_PRESETS.map(option => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={preset === option.value}
-                    onClick={() => {
-                      setPreset(option.value);
-                      setFormError(undefined);
-                    }}
-                    className={`cursor-pointer rounded-full border px-2 py-0.5 text-dense transition-colors ${
-                      preset === option.value
-                        ? "border-action/50 bg-info-surface font-medium text-info-ink"
-                        : "border-divider bg-surface-subtle text-muted hover:text-ink"
-                    }`}
-                  >
-                    {t(option.label)}
-                  </button>
-                ))}
-              </div>
-              {preset === "custom" && (
-                <Field label={t("wakeupCustomTimeLabel")}>
-                  {props => (
-                    <Input
-                      {...props}
-                      type="datetime-local"
-                      value={customTime}
-                      disabled={createWakeup.isPending}
-                      onChange={event => {
-                        setCustomTime(event.currentTarget.value);
-                        setFormError(undefined);
-                      }}
-                    />
-                  )}
-                </Field>
-              )}
-              <Field label={t("wakeupPromptLabel")} error={formError}>
-                {props => (
-                  <Textarea
-                    {...props}
-                    rows={2}
-                    placeholder={t("wakeupPromptPlaceholder")}
-                    disabled={createWakeup.isPending}
-                    value={prompt}
-                    onChange={event => {
-                      setPrompt(event.currentTarget.value);
-                      setFormError(undefined);
-                    }}
-                  />
-                )}
-              </Field>
-              <div className="flex flex-wrap gap-1.5">
-                <Button type="submit" size="sm" loading={createWakeup.isPending}>
-                  {t("wakeupSubmit")}
-                </Button>
-                <Button variant="ghost" size="sm" disabled={createWakeup.isPending} onClick={() => setScheduling(false)}>
-                  {t("cancel")}
-                </Button>
-              </div>
-            </form>
+            <WakeupForm agents={agents} members={members} busy={createWakeup.isPending}
+              onCreate={input => createWakeup.mutateAsync({ chatId, input })}
+              onClose={() => { setScheduling(false); setOpen(true); }} />
           )}
 
           {wakeups.length > 0 ? (
