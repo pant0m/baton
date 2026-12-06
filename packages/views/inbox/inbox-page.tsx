@@ -31,6 +31,7 @@ import { isGlobalChordPending, shouldIgnorePageShortcut } from "../shared/shortc
 import { stripMarkdownPreview } from "../shared/markdown-preview";
 
 const InboxTriagePanel = lazy(() => import("./inbox-triage-panel"));
+const InboxSnoozeDialog = lazy(() => import("./inbox-snooze-dialog"));
 
 const MyReviewsPage = lazy(() =>
   import("../issues/my-reviews-page").then(({ MyReviewsPage }) => ({ default: MyReviewsPage })),
@@ -138,6 +139,7 @@ export function InboxPage() {
   const tab = requestedTab === "snoozed" || requestedTab === "archived" ? requestedTab : "inbox";
   const [selection, setSelection] = useState<{ id: string; index: number; tab: InboxTab }>();
   const [snoozeRequest, setSnoozeRequest] = useState(0);
+  const [snoozePicker, setSnoozePicker] = useState<string>();
   const contextMenuSeq = useRef(0);
   const [contextMenu, setContextMenu] = useState<{ seq: number; itemId: string; anchor: MenuAnchor; tab: InboxTab } | null>(null);
   const root = useRef<HTMLElement>(null);
@@ -215,6 +217,11 @@ export function InboxPage() {
         setSnoozeRequest(0);
         resetErrors();
         snooze.mutate({ id: item.id, snoozedUntil });
+      },
+      onPickSnooze: () => {
+        setSnoozeRequest(0);
+        resetErrors();
+        setSnoozePicker(item.id);
       },
       onUnsnooze: () => {
         resetErrors();
@@ -415,6 +422,7 @@ export function InboxPage() {
                 { id: "snooze:3h", label: t("inboxSnooze3h"), disabled: controls.busy, onSelect: () => controls.onSnooze(computeSnoozeUntil("3h")) },
                 { id: "snooze:tomorrow", label: t("inboxSnoozeTomorrow"), disabled: controls.busy, onSelect: () => controls.onSnooze(computeSnoozeUntil("tomorrow")) },
                 { id: "snooze:nextWeek", label: t("inboxSnoozeNextWeek"), disabled: controls.busy, onSelect: () => controls.onSnooze(computeSnoozeUntil("nextWeek")) },
+                { id: "snooze:custom", label: t("inboxSnoozeCustom"), disabled: controls.busy, separatorBefore: true, onSelect: controls.onPickSnooze },
               ],
             }] : []),
             ...(tab === "snoozed" ? [{
@@ -443,6 +451,17 @@ export function InboxPage() {
             />
           );
         })()}
+        {snoozePicker && <Suspense fallback={null}>
+          <InboxSnoozeDialog
+            busy={snooze.isPending}
+            error={snooze.error && snooze.variables?.id === snoozePicker ? errorMessage(snooze.error) : undefined}
+            onClose={() => setSnoozePicker(undefined)}
+            onSnooze={snoozedUntil => {
+              resetErrors();
+              snooze.mutateAsync({ id: snoozePicker, snoozedUntil }).then(() => setSnoozePicker(undefined), () => {});
+            }}
+          />
+        </Suspense>}
         <p className="text-caption text-muted">{t("inboxShortcuts")}</p>
       </>}
     </section>
@@ -580,11 +599,12 @@ type InboxActionsProps = {
   busy: boolean;
   onToggleRead: () => void;
   onSnooze: (until: string) => void;
+  onPickSnooze: () => void;
   onArchive: () => void;
   onUnsnooze: () => void;
 };
 
-function InboxActions({ tab, unread, busy, onToggleRead, onArchive, onSnooze, onUnsnooze, inPreview, snoozeRequest }: InboxActionsProps & {
+function InboxActions({ tab, unread, busy, onToggleRead, onArchive, onSnooze, onPickSnooze, onUnsnooze, inPreview, snoozeRequest }: InboxActionsProps & {
   inPreview?: boolean;
   snoozeRequest?: number;
 }) {
@@ -605,6 +625,7 @@ function InboxActions({ tab, unread, busy, onToggleRead, onArchive, onSnooze, on
           { id: "3h", label: t("inboxSnooze3h"), disabled: busy, onSelect: () => onSnooze(computeSnoozeUntil("3h")) },
           { id: "tomorrow", label: t("inboxSnoozeTomorrow"), disabled: busy, onSelect: () => onSnooze(computeSnoozeUntil("tomorrow")) },
           { id: "nextWeek", label: t("inboxSnoozeNextWeek"), disabled: busy, onSelect: () => onSnooze(computeSnoozeUntil("nextWeek")) },
+          { id: "custom", label: t("inboxSnoozeCustom"), disabled: busy, separatorBefore: true, onSelect: onPickSnooze },
         ]} />
     </div>}
     {(inPreview || tab !== "snoozed") && <Button variant={tab === "archived" ? "secondary" : "ghost"} size="sm"

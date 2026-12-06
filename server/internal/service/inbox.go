@@ -20,6 +20,9 @@ import (
 
 var ErrInboxItemNotFound = errors.New("inbox item not found")
 
+// MaxInboxSnooze bounds a picked snooze time; a notification hidden longer is better archived.
+const MaxInboxSnooze = 365 * 24 * time.Hour
+
 type InboxItemView struct {
 	ID                    uuid.UUID       `json:"id"`
 	WorkspaceID           uuid.UUID       `json:"workspace_id"`
@@ -389,8 +392,12 @@ func (s *InboxService) Unarchive(ctx context.Context, wsID, userID, id uuid.UUID
 }
 
 func (s *InboxService) Snooze(ctx context.Context, wsID, userID, id uuid.UUID, until time.Time) (InboxItemView, error) {
-	if !until.After(s.now()) {
+	now := s.now()
+	if !until.After(now) {
 		return InboxItemView{}, ErrValidation{Field: "until", Message: "until must be a future timestamp"}
+	}
+	if until.Sub(now) > MaxInboxSnooze {
+		return InboxItemView{}, ErrValidation{Field: "until", Message: "until must be within one year"}
 	}
 	return s.mutateItem(ctx, wsID, userID, id, func(q *db.Queries, _ time.Time) (int64, error) {
 		return q.SnoozeInboxItem(ctx, db.SnoozeInboxItemParams{Until: pgconv.Timestamptz(until.UTC()), WorkspaceID: wsID, UserID: userID, ID: id})
@@ -417,3 +424,4 @@ func (s *InboxService) MarkAllRead(ctx context.Context, wsID, userID uuid.UUID) 
 	}
 	return marked, nil
 }
+

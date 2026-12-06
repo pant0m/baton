@@ -389,3 +389,24 @@ test("chat task draft items show their outcome and system senders are localized"
   fireEvent.click(within(created).getByRole("link"));
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(paths.issue(workspace.slug, "BAT-9")));
 });
+
+test("snoozing until a picked time posts that time", async () => {
+  const { requests } = mountInbox({ inbox: [wireItem({ id: "pick" })] });
+  const row = (await screen.findByText("Ship unified inbox")).closest("li")!;
+  fireEvent.click(within(row).getByRole("button", { name: t("inboxSnooze") }));
+  fireEvent.click(within(screen.getByRole("menu", { name: t("inboxSnooze") })).getByRole("menuitem", { name: t("inboxSnoozeCustom") }));
+  const dialog = within(await screen.findByRole("dialog", { name: t("inboxSnooze") }));
+  const input = dialog.getByLabelText(t("inboxSnoozeTimeLabel"));
+  fireEvent.change(input, { target: { value: "2000-01-01T09:00" } });
+  fireEvent.click(dialog.getByRole("button", { name: t("inboxSnoozeConfirm") }));
+  expect(await dialog.findByText(t("inboxSnoozeTimePast"))).toBeTruthy();
+  expect(requests.some(request => request.path === "/api/inbox/pick/snooze")).toBe(false);
+
+  const picked = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+  picked.setHours(14, 45, 0, 0);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  fireEvent.change(input, { target: { value: `${picked.getFullYear()}-${pad(picked.getMonth() + 1)}-${pad(picked.getDate())}T14:45` } });
+  fireEvent.click(dialog.getByRole("button", { name: t("inboxSnoozeConfirm") }));
+  await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/pick/snooze", method: "POST", body: { until: picked.toISOString() } }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
