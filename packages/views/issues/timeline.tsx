@@ -442,7 +442,7 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
     {review?.history}
     <div ref={bottomSentinelRef} aria-hidden="true" className="h-px w-full" />
     {/* Compact sticky composer: only sticks on taller viewports where it leaves most of the viewport to the timeline. */}
-    <div className="bottom-0 z-10 grid min-w-0 gap-2 border-t border-divider bg-canvas pt-2.5 pb-2 shadow-[0_-6px_16px_-10px_rgb(24_24_27/0.12)]
+    <div className="bottom-[var(--shell-bottom-inset,0px)] z-10 grid min-w-0 gap-2 border-t border-divider bg-canvas pt-2.5 pb-2 shadow-[0_-6px_16px_-10px_rgb(24_24_27/0.12)]
       [@media(min-height:56rem)]:sticky [&_[role=listbox]]:top-auto [&_[role=listbox]]:bottom-full">
       <div className={`flex flex-wrap items-center justify-between gap-2 ${showCurrentRun || !atBottom || newCommentsWhileAway > 0 ? "" : "[@media(max-height:55.99rem)]:hidden"}`}>
         {showCurrentRun && (

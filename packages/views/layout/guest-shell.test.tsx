@@ -23,6 +23,7 @@ test("a guest's shell keeps their projects' work and leaves out members' tools",
   ]);
   expect(within(nav).queryByRole("button", { name: t("navNewProject") })).toBeNull();
   expect(screen.queryByRole("button", { name: t("quickChatLauncher") })).toBeNull();
+  expect(screen.queryByRole("region", { name: t("shellBarLabel") })).toBeNull();
   expect(screen.getByText("content")).toBeTruthy();
   expect(screen.queryByRole("button", { name: t("emptyAskChiefCreate", { name: t("chiefDefaultName") }) })).toBeNull();
   expect(getChatSummary).not.toHaveBeenCalled();

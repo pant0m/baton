@@ -57,7 +57,7 @@ test("built-in Chief of Staff, unified chat @/ mentions, squad brief preview, an
 
   // 2. Open Quick Chat drawer -> Chief of Staff quick-start card -> 3 starter cards -> @ and / popovers.
   await page.goto(`/${owner.slug}/issues`);
-  await page.getByRole("button", { name: t("quickChatLauncher"), exact: true }).click();
+  await page.getByRole("region", { name: t("shellBarLabel") }).getByRole("button", { name: t("quickChatNew"), exact: true }).click();
   const drawer = page.getByRole("region", { name: t("quickChatTitle"), exact: true });
   await expect(drawer).toBeVisible();
   await expect(drawer.getByText(chief!.name).first()).toBeVisible();

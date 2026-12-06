@@ -12,6 +12,8 @@ export interface QuickChatOpenOptions {
   chief?: boolean;
   /** Prefill the composer draft once the conversation opens. */
   prefill?: string;
+  /** Distance from the viewport's right edge to the control that opened the drawer; wide windows open it above that control. */
+  anchorRight?: number;
 }
 
 export interface QuickChatPrefill {
@@ -25,11 +27,14 @@ export interface QuickChatValue {
   preselectedAgentId: string | undefined;
   targetChief: boolean;
   pendingPrefill: QuickChatPrefill | undefined;
+  anchorRight: number | undefined;
   openDrawer: (options?: QuickChatOpenOptions) => void;
   closeDrawer: () => void;
   toggleDrawer: () => void;
   /** Open the drawer on a new chat, or close it when it already shows one. */
-  startNewChat: () => void;
+  startNewChat: (anchorRight?: number) => void;
+  /** Open the drawer on a conversation, or close it when it already shows that one. */
+  toggleChat: (chatId: string, anchorRight?: number) => void;
   /** Switch the open drawer to a conversation, or back to the agent picker with `undefined`. */
   selectChat: (chatId: string | undefined) => void;
   clearTargetChief: () => void;
@@ -43,6 +48,7 @@ interface QuickChatState {
   preselectedAgentId?: string;
   targetChief: boolean;
   pendingPrefill?: QuickChatPrefill;
+  anchorRight?: number;
 }
 
 const QuickChatContext = createContext<QuickChatValue | null>(null);
@@ -68,11 +74,13 @@ export function QuickChatProvider({ children }: { children: ReactNode }) {
     const prefill = options.prefill !== undefined
       ? { id: ++prefillSeqRef.current, text: options.prefill }
       : undefined;
+    const anchorRight = options.anchorRight;
     setState(prev => {
       if (options.chatId) {
         return {
           ...prev,
           open: true,
+          anchorRight,
           chatId: options.chatId,
           preselectedAgentId: undefined,
           targetChief: false,
@@ -83,6 +91,7 @@ export function QuickChatProvider({ children }: { children: ReactNode }) {
         return {
           ...prev,
           open: true,
+          anchorRight,
           chatId: undefined,
           preselectedAgentId: undefined,
           targetChief: true,
@@ -93,6 +102,7 @@ export function QuickChatProvider({ children }: { children: ReactNode }) {
         return {
           ...prev,
           open: true,
+          anchorRight,
           chatId: undefined,
           preselectedAgentId: options.agentId,
           targetChief: false,
@@ -102,17 +112,25 @@ export function QuickChatProvider({ children }: { children: ReactNode }) {
       return {
         ...prev,
         open: true,
+          anchorRight,
         ...(prefill ? { pendingPrefill: prefill } : {}),
       };
     });
   }, []);
 
   const closeDrawer = useCallback(() => setState(prev => ({ ...prev, open: false, targetChief: false })), []);
-  const toggleDrawer = useCallback(() => setState(prev => ({ ...prev, open: !prev.open, targetChief: false })), []);
-  const startNewChat = useCallback(() => setState(prev => (
+  const toggleDrawer = useCallback(() => setState(prev => (
+    prev.open ? { ...prev, open: false, targetChief: false } : { ...prev, open: true, targetChief: false, anchorRight: undefined }
+  )), []);
+  const startNewChat = useCallback((anchorRight?: number) => setState(prev => (
     prev.open && !prev.chatId && !prev.targetChief
       ? { ...prev, open: false }
-      : { ...prev, open: true, chatId: undefined, preselectedAgentId: undefined, targetChief: false }
+      : { ...prev, open: true, chatId: undefined, preselectedAgentId: undefined, targetChief: false, anchorRight }
+  )), []);
+  const toggleChat = useCallback((chatId: string, anchorRight?: number) => setState(prev => (
+    prev.open && prev.chatId === chatId && !prev.targetChief
+      ? { ...prev, open: false }
+      : { ...prev, open: true, chatId, preselectedAgentId: undefined, targetChief: false, anchorRight }
   )), []);
   const selectChat = useCallback((chatId: string | undefined) => {
     setState(prev => ({
@@ -133,10 +151,12 @@ export function QuickChatProvider({ children }: { children: ReactNode }) {
     preselectedAgentId: current.preselectedAgentId,
     targetChief: current.targetChief,
     pendingPrefill: current.pendingPrefill,
+    anchorRight: current.anchorRight,
     openDrawer,
     closeDrawer,
     toggleDrawer,
     startNewChat,
+    toggleChat,
     selectChat,
     clearTargetChief,
     consumePrefill,
@@ -146,10 +166,12 @@ export function QuickChatProvider({ children }: { children: ReactNode }) {
     current.preselectedAgentId,
     current.targetChief,
     current.pendingPrefill,
+    current.anchorRight,
     openDrawer,
     closeDrawer,
     toggleDrawer,
     startNewChat,
+    toggleChat,
     selectChat,
     clearTargetChief,
     consumePrefill,

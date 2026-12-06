@@ -682,8 +682,8 @@ export default function DocumentWorkspace({
           <div
             className={
               tab === "outline"
-                ? "hidden xl:sticky xl:top-3 xl:block xl:max-h-[calc(100dvh-1.5rem)] xl:self-start"
-                : `fixed inset-y-0 right-0 z-30 w-80 max-w-full overflow-auto border-l border-divider bg-surface p-2 shadow-(--shadow-popover) xl:sticky xl:inset-auto xl:top-3 xl:z-auto xl:flex xl:max-h-[calc(100dvh-1.5rem)] xl:w-auto xl:flex-col xl:self-start xl:border-0 xl:p-0 xl:shadow-none`
+                ? "hidden xl:sticky xl:top-3 xl:block xl:max-h-[calc(100dvh-1.5rem-var(--shell-bottom-inset,0px))] xl:self-start"
+                : `fixed top-0 right-0 bottom-[var(--shell-bottom-inset,0px)] z-30 w-80 max-w-full overflow-auto border-l border-divider bg-surface p-2 shadow-(--shadow-popover) xl:sticky xl:inset-auto xl:top-3 xl:z-auto xl:flex xl:max-h-[calc(100dvh-1.5rem-var(--shell-bottom-inset,0px))] xl:w-auto xl:flex-col xl:self-start xl:border-0 xl:p-0 xl:shadow-none`
             }
           >
             {tab !== "outline" && (

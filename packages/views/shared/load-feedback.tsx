@@ -40,7 +40,7 @@ export function LoadFeedback({ queries, pending = false }: { queries: readonly L
 
 export function OverlayLoading() {
   return (
-    <p role="status" className="pointer-events-none fixed right-5 bottom-5 z-40 rounded-control border border-divider bg-surface px-3 py-2 text-control text-muted shadow-(--shadow-popover)">
+    <p role="status" className="pointer-events-none fixed right-5 bottom-[calc(1.25rem+var(--shell-bottom-inset,0px))] z-40 rounded-control border border-divider bg-surface px-3 py-2 text-control text-muted shadow-(--shadow-popover)">
       {t("loading")}
     </p>
   );
