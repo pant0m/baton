@@ -38,6 +38,7 @@ var guestRoutes = map[string]bool{
 	"GET /api/inbox":                         true,
 	"GET /api/inbox/count":                   true,
 	"POST /api/inbox/read-all":               true,
+	"POST /api/inbox/archive-all":            true,
 	"POST /api/inbox/{id}/read":              true,
 	"POST /api/inbox/{id}/unread":            true,
 	"POST /api/inbox/{id}/archive":           true,

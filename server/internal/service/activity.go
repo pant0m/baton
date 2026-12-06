@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -130,7 +131,35 @@ func RecordIssueActivities(ctx context.Context, q *db.Queries, actor Actor, befo
 	if err := recordIssueActivitySet(ctx, q, actor, []uuid.UUID{after.ID}, before, after, change); err != nil {
 		return err
 	}
+	if err := archiveFinishedIssueInboxTx(ctx, q, before, after); err != nil {
+		return err
+	}
 	return notifyProjectIssueSubscribersTx(ctx, q, actor, before, after, change)
+}
+
+// archiveFinishedIssueInboxTx archives everyone's open notifications about an issue that moves to a done or
+// closed status. It runs before the project subscribers hear about the move, so that news stays in their inbox.
+func archiveFinishedIssueInboxTx(ctx context.Context, q *db.Queries, before *db.Issue, after db.Issue) error {
+	if before == nil || before.StatusKey == after.StatusKey {
+		return nil
+	}
+	category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: after.WorkspaceID, Key: after.StatusKey})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("read issue status category: %w", err)
+	}
+	if category != "done" && category != "closed" {
+		return nil
+	}
+	users, err := q.ArchiveFinishedIssueInboxItems(ctx, db.ArchiveFinishedIssueInboxItemsParams{
+		WorkspaceID: after.WorkspaceID, IssueID: pgconv.UUID(after.ID), Now: pgconv.Timestamptz(after.UpdatedAt),
+	})
+	if err != nil {
+		return fmt.Errorf("archive finished issue inbox items: %w", err)
+	}
+	for _, userID := range users {
+		noteInboxHint(ctx, after.WorkspaceID, userID)
+	}
+	return nil
 }
 
 // Bulk detaches share the same before and after values for the detached field.

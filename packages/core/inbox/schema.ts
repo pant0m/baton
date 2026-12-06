@@ -35,6 +35,7 @@ export const InboxItemSchema = z.object({
   creation_agent_name: z.string().nullish(),
   creation_requester_name: z.string().nullish(),
   subscribed_by_agent: z.boolean().optional(),
+  subscribed: z.boolean().optional(),
   read_at: timestamp.nullish().transform((value) => value ?? null),
   archived_at: timestamp.nullish().transform((value) => value ?? null),
   snoozed_until: timestamp.nullish().transform((value) => value ?? null),
@@ -53,6 +54,7 @@ export const InboxItemSchema = z.object({
   creation_agent_name,
   creation_requester_name,
   subscribed_by_agent,
+  subscribed,
   read_at,
   archived_at,
   snoozed_until,
@@ -73,6 +75,7 @@ export const InboxItemSchema = z.object({
   ...(creation_agent_name && { creationAgentName: creation_agent_name }),
   ...(creation_requester_name && { creationRequesterName: creation_requester_name }),
   ...(subscribed_by_agent && { subscribedByAgent: subscribed_by_agent }),
+  ...(subscribed && { subscribed }),
   readAt: read_at,
   archivedAt: archived_at,
   snoozedUntil: snoozed_until,
@@ -97,10 +100,20 @@ export const InboxListSchema = z.object({
   unreadCount: unread_count,
 }));
 
+export const InboxArchiveAllResultSchema = z.object({
+  archived: z.number().int().nonnegative().optional().default(0),
+});
+export type InboxArchiveAllResult = z.infer<typeof InboxArchiveAllResultSchema>;
+
 export type InboxItem = z.infer<typeof InboxItemSchema>;
 export type InboxList = z.infer<typeof InboxListSchema>;
 
 export interface SnoozeInboxItemInput {
   id: string;
   snoozedUntil: string;
+}
+
+export interface ArchiveAllInboxInput {
+  tab: Exclude<InboxTab, "archived">;
+  ids: string[];
 }

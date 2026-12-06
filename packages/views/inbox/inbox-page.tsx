@@ -4,17 +4,19 @@ import {
   inboxQueryOptions,
   myReviewsQuery,
   paths,
+  useArchiveAllInboxMutation,
   useArchiveInboxItemMutation,
   useMarkAllInboxReadMutation,
   useMarkInboxReadMutation,
   useMarkInboxUnreadMutation,
+  useSetIssueSubscribedMutation,
   useSnoozeInboxItemMutation,
   useUnarchiveInboxItemMutation,
   useUnsnoozeInboxItemMutation,
   type InboxItem,
   type InboxTab,
 } from "@baton/core";
-import { Badge, Button, Callout, EmptyState, InboxIcon, Menu, SegmentedControl, type BadgeTone, type MenuAnchor, type MenuItem } from "@baton/ui";
+import { Badge, Button, Callout, CheckIcon, EmptyState, InboxIcon, Menu, SegmentedControl, type BadgeTone, type MenuAnchor, type MenuItem } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { formatDateTime, formatDateTimeShort, formatRelativeTime, t, useLanguage, type MessageKey } from "../i18n";
@@ -31,16 +33,17 @@ import { isGlobalChordPending, shouldIgnorePageShortcut } from "../shared/shortc
 import { stripMarkdownPreview } from "../shared/markdown-preview";
 
 const InboxTriagePanel = lazy(() => import("./inbox-triage-panel"));
+const InboxSnoozeDialog = lazy(() => import("./inbox-snooze-dialog"));
+const InboxArchiveAllDialog = lazy(() => import("./inbox-archive-all-dialog"));
 
 const MyReviewsPage = lazy(() =>
   import("../issues/my-reviews-page").then(({ MyReviewsPage }) => ({ default: MyReviewsPage })),
 );
 
-const tabMeta: Record<InboxTab, { label: MessageKey; emptyTitle: MessageKey; emptyDesc: MessageKey }> = {
+const tabMeta: Record<InboxTab, { label: MessageKey; emptyTitle: MessageKey; emptyDesc?: MessageKey }> = {
   inbox: {
     label: "inboxTabInbox",
     emptyTitle: "inboxEmptyInboxTitle",
-    emptyDesc: "inboxEmptyInboxDesc",
   },
   snoozed: {
     label: "inboxTabSnoozed",
@@ -65,6 +68,7 @@ const kindMeta: Record<string, { label: MessageKey; tone: BadgeTone }> = {
   review_requested: { label: "inboxKindReviewRequested", tone: "warning" },
   issue_blocked: { label: "inboxKindIssueBlocked", tone: "warning" },
   run_completed: { label: "inboxKindRunCompleted", tone: "success" },
+  squad_report: { label: "inboxKindSquadReport", tone: "success" },
   run_failed: { label: "inboxKindRunFailed", tone: "danger" },
   run_failover: { label: "inboxKindRunFailover", tone: "warning" },
   pr_linked: { label: "inboxKindPrLinked", tone: "info" },
@@ -138,6 +142,9 @@ export function InboxPage() {
   const tab = requestedTab === "snoozed" || requestedTab === "archived" ? requestedTab : "inbox";
   const [selection, setSelection] = useState<{ id: string; index: number; tab: InboxTab }>();
   const [snoozeRequest, setSnoozeRequest] = useState(0);
+  const [snoozePicker, setSnoozePicker] = useState<string>();
+  const [lastAction, setLastAction] = useState<UndoableAction>();
+  const [archiveAllRequest, setArchiveAllRequest] = useState<{ tab: Exclude<InboxTab, "archived">; ids: string[] }>();
   const contextMenuSeq = useRef(0);
   const [contextMenu, setContextMenu] = useState<{ seq: number; itemId: string; anchor: MenuAnchor; tab: InboxTab } | null>(null);
   const root = useRef<HTMLElement>(null);
@@ -150,6 +157,9 @@ export function InboxPage() {
   if (contextMenu && (showingReviews || contextMenu.tab !== tab)) {
     setContextMenu(null);
   }
+  if (archiveAllRequest && (showingReviews || archiveAllRequest.tab !== tab)) {
+    setArchiveAllRequest(undefined);
+  }
 
   const reviews = useQuery({ ...myReviewsQuery(api, workspace.id, me.user.id), enabled: !guest });
   const reviewsCount = reviews.data?.reviews.length ?? 0;
@@ -158,14 +168,20 @@ export function InboxPage() {
   const markUnread = useMarkInboxUnreadMutation(api, workspace.id);
   const markAllRead = useMarkAllInboxReadMutation(api, workspace.id);
   const archive = useArchiveInboxItemMutation(api, workspace.id);
+  const archiveAll = useArchiveAllInboxMutation(api, workspace.id);
   const unarchive = useUnarchiveInboxItemMutation(api, workspace.id);
   const snooze = useSnoozeInboxItemMutation(api, workspace.id);
   const unsnooze = useUnsnoozeInboxItemMutation(api, workspace.id);
+  const setSubscribed = useSetIssueSubscribedMutation(api, workspace.id);
 
   const items = query.data?.items;
   const selectedIndex = selection && items ? items.findIndex(item => item.id === selection.id) : -1;
   const index = selectedIndex < 0 && selection && items ? Math.min(selection.index, items.length - 1) : selectedIndex;
   const selected = items?.[index];
+  // When the open item leaves the list, the item that takes its place stays open even if the list changes again.
+  if (selection && selected && selectedIndex < 0) {
+    setSelection({ id: selected.id, index, tab: selection.tab });
+  }
   const unreadCount = query.data?.unreadCount ?? 0;
   const copy = tabMeta[tab];
   const actionError =
@@ -173,18 +189,22 @@ export function InboxPage() {
     markUnread.error ??
     markAllRead.error ??
     archive.error ??
+    archiveAll.error ??
     unarchive.error ??
     snooze.error ??
-    unsnooze.error;
+    unsnooze.error ??
+    setSubscribed.error;
 
   function resetErrors() {
     markRead.reset();
     markUnread.reset();
     markAllRead.reset();
     archive.reset();
+    archiveAll.reset();
     unarchive.reset();
     snooze.reset();
     unsnooze.reset();
+    setSubscribed.reset();
   }
 
   function openItem(item: InboxItem) {
@@ -202,25 +222,58 @@ export function InboxPage() {
         (archive.isPending && archive.variables === item.id) ||
         (unarchive.isPending && unarchive.variables === item.id) ||
         (snooze.isPending && snooze.variables?.id === item.id) ||
-        (unsnooze.isPending && unsnooze.variables === item.id),
+        (unsnooze.isPending && unsnooze.variables === item.id) ||
+        (setSubscribed.isPending && setSubscribed.variables?.id === item.issueId),
       onToggleRead: () => {
         resetErrors();
         (item.readAt ? markUnread : markRead).mutate(item.id);
       },
       onArchive: () => {
         resetErrors();
-        (tab === "archived" ? unarchive : archive).mutate(item.id);
+        if (tab === "archived") unarchive.mutate(item.id);
+        else recordUndo(archive.mutateAsync(item.id), { tab, kind: "archive", item });
       },
       onSnooze: snoozedUntil => {
         setSnoozeRequest(0);
         resetErrors();
-        snooze.mutate({ id: item.id, snoozedUntil });
+        recordUndo(snooze.mutateAsync({ id: item.id, snoozedUntil }), { tab, kind: "snooze", item, until: snoozedUntil });
+      },
+      onPickSnooze: () => {
+        setSnoozeRequest(0);
+        resetErrors();
+        setSnoozePicker(item.id);
       },
       onUnsnooze: () => {
         resetErrors();
         unsnooze.mutate(item.id);
       },
+      onUnsubscribeArchive: item.subscribed && item.issueId && tab !== "archived" ? () => {
+        resetErrors();
+        const issueId = item.issueId ?? "";
+        recordUndo(setSubscribed.mutateAsync({ id: issueId, subscribed: false }).then(() => archive.mutateAsync(item.id)),
+          { tab, kind: "unsubscribe", item });
+      } : undefined,
     };
+  }
+
+  const undoing = unarchive.isPending || unsnooze.isPending || setSubscribed.isPending;
+
+  function recordUndo(request: Promise<void>, done: UndoableAction) {
+    void request.then(() => setLastAction(done), () => {});
+  }
+
+  function undo() {
+    if (!lastAction || undoing) return;
+    const { kind, item, tab: origin } = lastAction;
+    resetErrors();
+    const request = kind === "archive" ? unarchive.mutateAsync(item.id)
+      : kind === "snooze" ? unsnooze.mutateAsync(item.id)
+        : setSubscribed.mutateAsync({ id: item.issueId ?? "", subscribed: true }).then(() => unarchive.mutateAsync(item.id));
+    void request.then(() => {
+      setLastAction(current => current === lastAction ? undefined : current);
+      // The restored item is open again only where it came back to.
+      if (origin === tab) setSelection({ id: item.id, index: 0, tab });
+    }, () => {});
   }
 
   function select(item: InboxItem, nextIndex: number) {
@@ -242,11 +295,17 @@ export function InboxPage() {
   }
 
   const onShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (shouldIgnorePageShortcut(event) || isGlobalChordPending() || !items?.length) return;
+    if (shouldIgnorePageShortcut(event) || isGlobalChordPending()) return;
     const target = event.target;
     if (target instanceof Element && target.closest('[role="menu"]')) return;
     if (target instanceof HTMLElement && target !== document.body && !root.current?.contains(target)) return;
     const key = event.key.toLowerCase();
+    if (key === "z" && lastAction) {
+      event.preventDefault();
+      undo();
+      return;
+    }
+    if (!items?.length) return;
     if (key === "j" || key === "k" || key === "arrowdown" || key === "arrowup") {
       event.preventDefault();
       const forward = key === "j" || key === "arrowdown";
@@ -276,6 +335,13 @@ export function InboxPage() {
     }
   });
 
+  const selectedId = selected?.id;
+  useEffect(() => {
+    // Archiving or snoozing removes the focused control; keep keyboard triage on the item that is now open.
+    const focused = document.activeElement;
+    if (selectedId && (!focused || focused === document.body)) selectionButtons.current.get(selectedId)?.focus();
+  }, [selectedId]);
+
   useEffect(() => {
     if (showingReviews) return;
     function handle(event: KeyboardEvent) {
@@ -295,19 +361,34 @@ export function InboxPage() {
             <Badge tone="info">{t("inboxUnreadBadge", { count: unreadCount })}</Badge>
           )}
         </div>
-        {!showingReviews && unreadCount > 0 && (
-          <Button
-            variant="secondary"
-            size="sm"
-            loading={markAllRead.isPending}
-            onClick={() => {
-              resetErrors();
-              markAllRead.mutate();
-            }}
-          >
-            {t("inboxMarkAllRead")}
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {!showingReviews && unreadCount > 0 && (
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={markAllRead.isPending}
+              onClick={() => {
+                resetErrors();
+                markAllRead.mutate();
+              }}
+            >
+              {t("inboxMarkAllRead")}
+            </Button>
+          )}
+          {!showingReviews && tab !== "archived" && Boolean(items?.length) && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={archiveAll.isPending}
+              onClick={() => {
+                resetErrors();
+                setArchiveAllRequest({ tab, ids: items?.map(item => item.id) ?? [] });
+              }}
+            >
+              {t("inboxArchiveAll")}
+            </Button>
+          )}
+        </div>
       </header>
 
       <SegmentedControl
@@ -344,13 +425,22 @@ export function InboxPage() {
           </Callout>
         )}
 
-        {items && items.length === 0 && (
+        {lastAction && !(tab === "inbox" && items?.length === 0) && <UndoNotice action={lastAction} busy={undoing} onUndo={undo} />}
+
+        {items && items.length === 0 && (tab === "inbox" ? (
+          <EmptyState
+            icon={<CheckIcon />}
+            title={t(copy.emptyTitle)}
+            description={lastAction && undoNoticeText(lastAction)}
+            action={lastAction && <UndoButton busy={undoing} onUndo={undo} />}
+          />
+        ) : (
           <EmptyState
             icon={<InboxIcon />}
             title={t(copy.emptyTitle)}
-            description={t(copy.emptyDesc)}
+            description={copy.emptyDesc && t(copy.emptyDesc)}
           />
-        )}
+        ))}
 
         {items && items.length > 0 && (
           <div className={`grid min-w-0 items-start gap-3 ${selected ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]" : ""}`}>
@@ -415,6 +505,7 @@ export function InboxPage() {
                 { id: "snooze:3h", label: t("inboxSnooze3h"), disabled: controls.busy, onSelect: () => controls.onSnooze(computeSnoozeUntil("3h")) },
                 { id: "snooze:tomorrow", label: t("inboxSnoozeTomorrow"), disabled: controls.busy, onSelect: () => controls.onSnooze(computeSnoozeUntil("tomorrow")) },
                 { id: "snooze:nextWeek", label: t("inboxSnoozeNextWeek"), disabled: controls.busy, onSelect: () => controls.onSnooze(computeSnoozeUntil("nextWeek")) },
+                { id: "snooze:custom", label: t("inboxSnoozeCustom"), disabled: controls.busy, separatorBefore: true, onSelect: controls.onPickSnooze },
               ],
             }] : []),
             ...(tab === "snoozed" ? [{
@@ -431,6 +522,12 @@ export function InboxPage() {
               separatorBefore: tab === "archived" && Boolean(target),
               onSelect: controls.onArchive,
             },
+            ...(controls.onUnsubscribeArchive ? [{
+              id: "unsubscribe-archive",
+              label: t("inboxUnsubscribeArchive"),
+              disabled: controls.busy,
+              onSelect: controls.onUnsubscribeArchive,
+            }] : []),
           ];
           return (
             <Menu
@@ -443,6 +540,37 @@ export function InboxPage() {
             />
           );
         })()}
+        {snoozePicker && <Suspense fallback={null}>
+          <InboxSnoozeDialog
+            busy={snooze.isPending}
+            error={snooze.error && snooze.variables?.id === snoozePicker ? errorMessage(snooze.error) : undefined}
+            onClose={() => setSnoozePicker(undefined)}
+            onSnooze={snoozedUntil => {
+              resetErrors();
+              const item = items?.find(row => row.id === snoozePicker);
+              const request = snooze.mutateAsync({ id: snoozePicker, snoozedUntil });
+              void request.then(() => setSnoozePicker(undefined), () => {});
+              if (item) recordUndo(request, { tab, kind: "snooze", item, until: snoozedUntil });
+            }}
+          />
+        </Suspense>}
+        {archiveAllRequest && <Suspense fallback={null}>
+          <InboxArchiveAllDialog
+            count={archiveAllRequest.ids.length}
+            pending={archiveAll.isPending}
+            error={archiveAll.error ? errorMessage(archiveAll.error) : undefined}
+            onClose={() => {
+              archiveAll.reset();
+              setArchiveAllRequest(undefined);
+            }}
+            onConfirm={() => {
+              archiveAll.mutateAsync(archiveAllRequest).then(() => {
+                setArchiveAllRequest(undefined);
+                setSelection(undefined);
+              }, () => {});
+            }}
+          />
+        </Suspense>}
         <p className="text-caption text-muted">{t("inboxShortcuts")}</p>
       </>}
     </section>
@@ -574,17 +702,41 @@ function InboxRow({
   );
 }
 
+type UndoableAction = { tab: InboxTab; item: InboxItem } & ({ kind: "archive" | "unsubscribe" } | { kind: "snooze"; until: string });
+
+function undoNoticeText(action: UndoableAction) {
+  const title = action.item.issueTitle || action.item.title || action.item.issueIdentifier || t(inboxKindMeta(action.item).label);
+  return action.kind === "snooze"
+    ? t("inboxSnoozedNotice", { title, time: formatDateTimeShort(action.until) })
+    : t(action.kind === "archive" ? "inboxArchivedNotice" : "inboxUnsubscribedNotice", { title });
+}
+
+function UndoButton({ busy, onUndo }: { busy: boolean; onUndo: () => void }) {
+  return <Button variant="ghost" size="sm" aria-keyshortcuts="Z" disabled={busy} onClick={onUndo}>{t("inboxUndo")}</Button>;
+}
+
+function UndoNotice({ action, busy, onUndo }: { action: UndoableAction; busy: boolean; onUndo: () => void }) {
+  return <div role="status" aria-label={t("inboxUndoNoticeLabel")}
+    className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-control border border-divider bg-surface-subtle/60 px-3 py-1.5 text-caption">
+    <span className="min-w-0 truncate text-ink">{undoNoticeText(action)}</span>
+    <UndoButton busy={busy} onUndo={onUndo} />
+  </div>;
+}
+
 type InboxActionsProps = {
   tab: InboxTab;
   unread: boolean;
   busy: boolean;
   onToggleRead: () => void;
   onSnooze: (until: string) => void;
+  onPickSnooze: () => void;
   onArchive: () => void;
   onUnsnooze: () => void;
+  /** Present when the member follows the item's issue. */
+  onUnsubscribeArchive?: () => void;
 };
 
-function InboxActions({ tab, unread, busy, onToggleRead, onArchive, onSnooze, onUnsnooze, inPreview, snoozeRequest }: InboxActionsProps & {
+function InboxActions({ tab, unread, busy, onToggleRead, onArchive, onSnooze, onPickSnooze, onUnsnooze, onUnsubscribeArchive, inPreview, snoozeRequest }: InboxActionsProps & {
   inPreview?: boolean;
   snoozeRequest?: number;
 }) {
@@ -605,6 +757,7 @@ function InboxActions({ tab, unread, busy, onToggleRead, onArchive, onSnooze, on
           { id: "3h", label: t("inboxSnooze3h"), disabled: busy, onSelect: () => onSnooze(computeSnoozeUntil("3h")) },
           { id: "tomorrow", label: t("inboxSnoozeTomorrow"), disabled: busy, onSelect: () => onSnooze(computeSnoozeUntil("tomorrow")) },
           { id: "nextWeek", label: t("inboxSnoozeNextWeek"), disabled: busy, onSelect: () => onSnooze(computeSnoozeUntil("nextWeek")) },
+          { id: "custom", label: t("inboxSnoozeCustom"), disabled: busy, separatorBefore: true, onSelect: onPickSnooze },
         ]} />
     </div>}
     {(inPreview || tab !== "snoozed") && <Button variant={tab === "archived" ? "secondary" : "ghost"} size="sm"
@@ -613,6 +766,9 @@ function InboxActions({ tab, unread, busy, onToggleRead, onArchive, onSnooze, on
     </Button>}
     {tab === "snoozed" && <Button variant="secondary" size="sm" disabled={busy} onClick={onUnsnooze}>
       {t("inboxUnsnooze")}
+    </Button>}
+    {inPreview && onUnsubscribeArchive && <Button variant="ghost" size="sm" disabled={busy} onClick={onUnsubscribeArchive}>
+      {t("inboxUnsubscribeArchive")}
     </Button>}
   </div>;
 }

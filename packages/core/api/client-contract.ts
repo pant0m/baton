@@ -64,7 +64,7 @@ import type {
   MessagingChannel, MessagingChannelList, MessagingChannelProvider, UpsertMessagingChannelInput, WeixinQRPoll, WeixinQRSession,
 } from "../messaging-channels/schema";
 import type { SearchWorkspaceInput, SearchWorkspaceResponse } from "../search/schema";
-import type { InboxCount, InboxList, InboxTab } from "../inbox/schema";
+import type { ArchiveAllInboxInput, InboxArchiveAllResult, InboxCount, InboxList, InboxTab } from "../inbox/schema";
 import type {
   AgentPlugin, AgentPluginList, CreatePluginInput, GitPluginPreview, InstallGitPluginInput, InstallPluginTemplateInput,
   Plugin, PluginCatalog, PluginList, PreviewGitPluginInput, PreviewPluginUIInput, ReplacePluginUIInput, SyncGitPluginOptions, UpdatePluginInput,
@@ -492,6 +492,7 @@ export interface ApiClient {
   markInboxRead(id: string, scope?: WriteScope): Promise<void>;
   markInboxUnread(id: string, scope?: WriteScope): Promise<void>;
   markAllInboxRead(scope?: WriteScope): Promise<void>;
+  archiveAllInbox(input: ArchiveAllInboxInput, scope?: WriteScope): Promise<InboxArchiveAllResult>;
   archiveInboxItem(id: string, scope?: WriteScope): Promise<void>;
   unarchiveInboxItem(id: string, scope?: WriteScope): Promise<void>;
   snoozeInboxItem(id: string, snoozedUntil: string, scope?: WriteScope): Promise<void>;

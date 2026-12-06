@@ -13,6 +13,49 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const archiveFinishedIssueInboxItems = `-- name: ArchiveFinishedIssueInboxItems :many
+WITH target AS (
+    SELECT t.id FROM inbox_items t
+    WHERE t.workspace_id = $2 AND t.issue_id = $3 AND t.archived_at IS NULL
+        AND t.kind <> 'review_requested'
+        AND NOT (t.kind = 'comment_mention' AND t.read_at IS NULL)
+    ORDER BY t.id
+    FOR UPDATE
+)
+UPDATE inbox_items i
+SET archived_at = $1
+FROM target
+WHERE i.workspace_id = $2 AND i.id = target.id
+RETURNING i.user_id
+`
+
+type ArchiveFinishedIssueInboxItemsParams struct {
+	Now         pgtype.Timestamptz `json:"now"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+}
+
+// Review requests and unread mentions still ask their recipient to act, so they stay.
+func (q *Queries) ArchiveFinishedIssueInboxItems(ctx context.Context, arg ArchiveFinishedIssueInboxItemsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, archiveFinishedIssueInboxItems, arg.Now, arg.WorkspaceID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const archiveInboxItem = `-- name: ArchiveInboxItem :execrows
 UPDATE inbox_items
 SET archived_at = COALESCE(archived_at, $1), read_at = COALESCE(read_at, $1)
@@ -32,6 +75,44 @@ func (q *Queries) ArchiveInboxItem(ctx context.Context, arg ArchiveInboxItemPara
 		arg.WorkspaceID,
 		arg.UserID,
 		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const archiveInboxItems = `-- name: ArchiveInboxItems :execrows
+WITH target AS (
+    SELECT t.id FROM inbox_items t
+    WHERE t.workspace_id = $2 AND t.user_id = $3 AND t.id = ANY($4::uuid[])
+        AND t.archived_at IS NULL
+        AND (CASE WHEN $5::boolean THEN t.snoozed_until > $1
+                  ELSE t.snoozed_until IS NULL OR t.snoozed_until <= $1 END)
+    ORDER BY t.id
+    FOR UPDATE
+)
+UPDATE inbox_items i
+SET archived_at = $1, read_at = COALESCE(i.read_at, $1)
+FROM target
+WHERE i.workspace_id = $2 AND i.id = target.id
+`
+
+type ArchiveInboxItemsParams struct {
+	Now         pgtype.Timestamptz `json:"now"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	UserID      uuid.UUID          `json:"user_id"`
+	Ids         []uuid.UUID        `json:"ids"`
+	Snoozed     bool               `json:"snoozed"`
+}
+
+func (q *Queries) ArchiveInboxItems(ctx context.Context, arg ArchiveInboxItemsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, archiveInboxItems,
+		arg.Now,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.Ids,
+		arg.Snoozed,
 	)
 	if err != nil {
 		return 0, err
@@ -196,6 +277,7 @@ SELECT
     COALESCE(creator.name, '')::text AS creation_agent_name,
     COALESCE(requester.name, '')::text AS creation_requester_name,
     (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
+    (subscriber.user_id IS NOT NULL)::boolean AS subscribed,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -252,6 +334,7 @@ type GetInboxItemEnrichedRow struct {
 	CreationAgentName     string             `json:"creation_agent_name"`
 	CreationRequesterName string             `json:"creation_requester_name"`
 	SubscribedByAgent     bool               `json:"subscribed_by_agent"`
+	Subscribed            bool               `json:"subscribed"`
 	ActorName             string             `json:"actor_name"`
 }
 
@@ -280,8 +363,41 @@ func (q *Queries) GetInboxItemEnriched(ctx context.Context, arg GetInboxItemEnri
 		&i.CreationAgentName,
 		&i.CreationRequesterName,
 		&i.SubscribedByAgent,
+		&i.Subscribed,
 		&i.ActorName,
 	)
+	return i, err
+}
+
+const getSquadReportComment = `-- name: GetSquadReportComment :one
+SELECT c.id, c.body FROM comments c
+WHERE c.workspace_id = $1 AND c.issue_id = $2 AND c.source_run_id = $3::uuid
+    AND c.author_type = 'agent' AND c.author_id = $4 AND c.deleted_at IS NULL AND c.is_note = false
+ORDER BY c.created_at DESC, c.id DESC
+LIMIT 1
+`
+
+type GetSquadReportCommentParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	RunID       uuid.UUID `json:"run_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+}
+
+type GetSquadReportCommentRow struct {
+	ID   uuid.UUID `json:"id"`
+	Body string    `json:"body"`
+}
+
+func (q *Queries) GetSquadReportComment(ctx context.Context, arg GetSquadReportCommentParams) (GetSquadReportCommentRow, error) {
+	row := q.db.QueryRow(ctx, getSquadReportComment,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.RunID,
+		arg.AgentID,
+	)
+	var i GetSquadReportCommentRow
+	err := row.Scan(&i.ID, &i.Body)
 	return i, err
 }
 
@@ -333,6 +449,7 @@ SELECT
     COALESCE(creator.name, '')::text AS creation_agent_name,
     COALESCE(requester.name, '')::text AS creation_requester_name,
     (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
+    (subscriber.user_id IS NOT NULL)::boolean AS subscribed,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -391,6 +508,7 @@ type ListArchivedInboxItemsRow struct {
 	CreationAgentName     string             `json:"creation_agent_name"`
 	CreationRequesterName string             `json:"creation_requester_name"`
 	SubscribedByAgent     bool               `json:"subscribed_by_agent"`
+	Subscribed            bool               `json:"subscribed"`
 	ActorName             string             `json:"actor_name"`
 }
 
@@ -425,6 +543,7 @@ func (q *Queries) ListArchivedInboxItems(ctx context.Context, arg ListArchivedIn
 			&i.CreationAgentName,
 			&i.CreationRequesterName,
 			&i.SubscribedByAgent,
+			&i.Subscribed,
 			&i.ActorName,
 		); err != nil {
 			return nil, err
@@ -454,6 +573,7 @@ SELECT
     COALESCE(creator.name, '')::text AS creation_agent_name,
     COALESCE(requester.name, '')::text AS creation_requester_name,
     (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
+    (subscriber.user_id IS NOT NULL)::boolean AS subscribed,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -514,6 +634,7 @@ type ListInboxItemsRow struct {
 	CreationAgentName     string             `json:"creation_agent_name"`
 	CreationRequesterName string             `json:"creation_requester_name"`
 	SubscribedByAgent     bool               `json:"subscribed_by_agent"`
+	Subscribed            bool               `json:"subscribed"`
 	ActorName             string             `json:"actor_name"`
 }
 
@@ -553,6 +674,7 @@ func (q *Queries) ListInboxItems(ctx context.Context, arg ListInboxItemsParams) 
 			&i.CreationAgentName,
 			&i.CreationRequesterName,
 			&i.SubscribedByAgent,
+			&i.Subscribed,
 			&i.ActorName,
 		); err != nil {
 			return nil, err
@@ -582,6 +704,7 @@ SELECT
     COALESCE(creator.name, '')::text AS creation_agent_name,
     COALESCE(requester.name, '')::text AS creation_requester_name,
     (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
+    (subscriber.user_id IS NOT NULL)::boolean AS subscribed,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -642,6 +765,7 @@ type ListSnoozedInboxItemsRow struct {
 	CreationAgentName     string             `json:"creation_agent_name"`
 	CreationRequesterName string             `json:"creation_requester_name"`
 	SubscribedByAgent     bool               `json:"subscribed_by_agent"`
+	Subscribed            bool               `json:"subscribed"`
 	ActorName             string             `json:"actor_name"`
 }
 
@@ -681,11 +805,51 @@ func (q *Queries) ListSnoozedInboxItems(ctx context.Context, arg ListSnoozedInbo
 			&i.CreationAgentName,
 			&i.CreationRequesterName,
 			&i.SubscribedByAgent,
+			&i.Subscribed,
 			&i.ActorName,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSquadReportRecipients = `-- name: ListSquadReportRecipients :many
+SELECT s.user_id FROM issue_subscribers s
+JOIN members m ON m.workspace_id = s.workspace_id AND m.user_id = s.user_id
+WHERE s.workspace_id = $1 AND s.issue_id = $2
+    AND NOT EXISTS (
+        SELECT 1 FROM inbox_items i
+        WHERE i.workspace_id = s.workspace_id AND i.user_id = s.user_id AND i.issue_id = s.issue_id
+            AND i.details->>'comment_id' = $3::uuid::text
+    )
+ORDER BY s.user_id
+`
+
+type ListSquadReportRecipientsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	CommentID   uuid.UUID `json:"comment_id"`
+}
+
+// Subscribers the comment already reached as a mention or reply are left out.
+func (q *Queries) ListSquadReportRecipients(ctx context.Context, arg ListSquadReportRecipientsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listSquadReportRecipients, arg.WorkspaceID, arg.IssueID, arg.CommentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

@@ -20,6 +20,12 @@ import (
 
 var ErrInboxItemNotFound = errors.New("inbox item not found")
 
+// MaxInboxSnooze bounds a picked snooze time; a notification hidden longer is better archived.
+const MaxInboxSnooze = 365 * 24 * time.Hour
+
+// MaxInboxArchiveAll matches the largest inbox page a client can list.
+const MaxInboxArchiveAll = 200
+
 type InboxItemView struct {
 	ID                    uuid.UUID       `json:"id"`
 	WorkspaceID           uuid.UUID       `json:"workspace_id"`
@@ -31,6 +37,7 @@ type InboxItemView struct {
 	CreationAgentName     string          `json:"creation_agent_name,omitempty"`
 	CreationRequesterName string          `json:"creation_requester_name,omitempty"`
 	SubscribedByAgent     bool            `json:"subscribed_by_agent,omitempty"`
+	Subscribed            bool            `json:"subscribed"`
 	Kind                  string          `json:"kind"`
 	Title                 string          `json:"title"`
 	Body                  string          `json:"body"`
@@ -106,6 +113,7 @@ type enrichedInboxFields struct {
 	CreationAgentName     string
 	CreationRequesterName string
 	SubscribedByAgent     bool
+	Subscribed            bool
 	ActorName             string
 }
 
@@ -125,6 +133,7 @@ func toInboxItemView(row enrichedInboxFields) InboxItemView {
 		CreationAgentName:     row.CreationAgentName,
 		CreationRequesterName: row.CreationRequesterName,
 		SubscribedByAgent:     row.SubscribedByAgent,
+		Subscribed:            row.Subscribed,
 		Kind:                  row.Kind,
 		Title:                 row.Title,
 		Body:                  truncateInboxText(NeutralDocMentions(row.Body), 500),
@@ -389,8 +398,12 @@ func (s *InboxService) Unarchive(ctx context.Context, wsID, userID, id uuid.UUID
 }
 
 func (s *InboxService) Snooze(ctx context.Context, wsID, userID, id uuid.UUID, until time.Time) (InboxItemView, error) {
-	if !until.After(s.now()) {
+	now := s.now()
+	if !until.After(now) {
 		return InboxItemView{}, ErrValidation{Field: "until", Message: "until must be a future timestamp"}
+	}
+	if until.Sub(now) > MaxInboxSnooze {
+		return InboxItemView{}, ErrValidation{Field: "until", Message: "until must be within one year"}
 	}
 	return s.mutateItem(ctx, wsID, userID, id, func(q *db.Queries, _ time.Time) (int64, error) {
 		return q.SnoozeInboxItem(ctx, db.SnoozeInboxItemParams{Until: pgconv.Timestamptz(until.UTC()), WorkspaceID: wsID, UserID: userID, ID: id})
@@ -416,4 +429,32 @@ func (s *InboxService) MarkAllRead(ctx context.Context, wsID, userID uuid.UUID) 
 		s.publishInboxChanged(wsID, userID, Actor{Type: ActorMember, ID: userID})
 	}
 	return marked, nil
+}
+
+// ArchiveAll archives the listed items that are still the caller's and still in the given tab,
+// so the count a member confirmed is an upper bound on what changes.
+func (s *InboxService) ArchiveAll(ctx context.Context, wsID, userID uuid.UUID, tab string, ids []uuid.UUID) (int64, error) {
+	if tab != "inbox" && tab != "snoozed" {
+		return 0, ErrValidation{Field: "tab", Message: "tab must be inbox or snoozed"}
+	}
+	if len(ids) > MaxInboxArchiveAll {
+		return 0, ErrValidation{Field: "ids", Message: fmt.Sprintf("ids must contain at most %d items", MaxInboxArchiveAll)}
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	archived, err := s.q.ArchiveInboxItems(ctx, db.ArchiveInboxItemsParams{
+		Now:         pgconv.Timestamptz(s.now()),
+		WorkspaceID: wsID,
+		UserID:      userID,
+		Ids:         ids,
+		Snoozed:     tab == "snoozed",
+	})
+	if err != nil {
+		return 0, fmt.Errorf("archive inbox items: %w", err)
+	}
+	if archived > 0 {
+		s.publishInboxChanged(wsID, userID, Actor{Type: ActorMember, ID: userID})
+	}
+	return archived, nil
 }

@@ -31,6 +31,7 @@ SELECT
     COALESCE(creator.name, '')::text AS creation_agent_name,
     COALESCE(requester.name, '')::text AS creation_requester_name,
     (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
+    (subscriber.user_id IS NOT NULL)::boolean AS subscribed,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -78,6 +79,7 @@ SELECT
     COALESCE(creator.name, '')::text AS creation_agent_name,
     COALESCE(requester.name, '')::text AS creation_requester_name,
     (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
+    (subscriber.user_id IS NOT NULL)::boolean AS subscribed,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -125,6 +127,7 @@ SELECT
     COALESCE(creator.name, '')::text AS creation_agent_name,
     COALESCE(requester.name, '')::text AS creation_requester_name,
     (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
+    (subscriber.user_id IS NOT NULL)::boolean AS subscribed,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -185,6 +188,7 @@ SELECT
     COALESCE(creator.name, '')::text AS creation_agent_name,
     COALESCE(requester.name, '')::text AS creation_requester_name,
     (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
+    (subscriber.user_id IS NOT NULL)::boolean AS subscribed,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -261,6 +265,37 @@ WHERE id IN (
     AND archived_at IS NULL
     AND (snoozed_until IS NULL OR snoozed_until <= @now);
 
+-- name: ArchiveInboxItems :execrows
+WITH target AS (
+    SELECT t.id FROM inbox_items t
+    WHERE t.workspace_id = @workspace_id AND t.user_id = @user_id AND t.id = ANY(@ids::uuid[])
+        AND t.archived_at IS NULL
+        AND (CASE WHEN @snoozed::boolean THEN t.snoozed_until > @now
+                  ELSE t.snoozed_until IS NULL OR t.snoozed_until <= @now END)
+    ORDER BY t.id
+    FOR UPDATE
+)
+UPDATE inbox_items i
+SET archived_at = @now, read_at = COALESCE(i.read_at, @now)
+FROM target
+WHERE i.workspace_id = @workspace_id AND i.id = target.id;
+
+-- name: ArchiveFinishedIssueInboxItems :many
+-- Review requests and unread mentions still ask their recipient to act, so they stay.
+WITH target AS (
+    SELECT t.id FROM inbox_items t
+    WHERE t.workspace_id = @workspace_id AND t.issue_id = @issue_id AND t.archived_at IS NULL
+        AND t.kind <> 'review_requested'
+        AND NOT (t.kind = 'comment_mention' AND t.read_at IS NULL)
+    ORDER BY t.id
+    FOR UPDATE
+)
+UPDATE inbox_items i
+SET archived_at = @now
+FROM target
+WHERE i.workspace_id = @workspace_id AND i.id = target.id
+RETURNING i.user_id;
+
 -- name: DeleteInboxItemsByIssue :exec
 DELETE FROM inbox_items WHERE workspace_id = $1 AND issue_id = $2;
 
@@ -281,3 +316,22 @@ SELECT EXISTS (
         AND r.reviewer_id = i.user_id AND i.kind = 'review_requested'
         AND (r.source_comment_id = sqlc.narg(comment_id)::uuid OR r.source_run_id = sqlc.narg(source_run_id)::uuid)
 );
+
+-- name: GetSquadReportComment :one
+SELECT c.id, c.body FROM comments c
+WHERE c.workspace_id = @workspace_id AND c.issue_id = @issue_id AND c.source_run_id = sqlc.arg(run_id)::uuid
+    AND c.author_type = 'agent' AND c.author_id = @agent_id AND c.deleted_at IS NULL AND c.is_note = false
+ORDER BY c.created_at DESC, c.id DESC
+LIMIT 1;
+
+-- name: ListSquadReportRecipients :many
+-- Subscribers the comment already reached as a mention or reply are left out.
+SELECT s.user_id FROM issue_subscribers s
+JOIN members m ON m.workspace_id = s.workspace_id AND m.user_id = s.user_id
+WHERE s.workspace_id = @workspace_id AND s.issue_id = @issue_id
+    AND NOT EXISTS (
+        SELECT 1 FROM inbox_items i
+        WHERE i.workspace_id = s.workspace_id AND i.user_id = s.user_id AND i.issue_id = s.issue_id
+            AND i.details->>'comment_id' = sqlc.arg(comment_id)::uuid::text
+    )
+ORDER BY s.user_id;
