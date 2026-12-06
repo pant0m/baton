@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"html"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -13,6 +15,7 @@ import (
 	"baton/server/internal/config"
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
+	db "baton/server/pkg/db/generated"
 )
 
 func (h *Handler) mcpRoutes(scoped, writes chi.Router) {
@@ -303,29 +306,58 @@ func (h *Handler) callbackMCPOAuth(w http.ResponseWriter, r *http.Request) {
 	asJSON := strings.Contains(r.Header.Get("Accept"), "application/json") || query.Get("format") == "json"
 	if strings.TrimSpace(query.Get("error")) != "" {
 		res, err := h.mcp.CancelOAuth(r.Context(), user.ID, query.Get("state"))
-		if err != nil || asJSON {
+		if asJSON {
 			writeError(w, http.StatusUnauthorized, "oauth_denied", "OAuth authorization was denied")
 			return
 		}
-		h.redirectAfterOAuth(w, r, res, "denied")
+		h.endOAuthNavigation(w, r, user, res, err, "denied")
 		return
 	}
 	redirectURI := config.Origin(h.deps.Config.AppURL) + "/api/mcp/oauth/callback"
 	res, err := h.mcp.CompleteOAuthCallback(r.Context(), user.ID, query.Get("state"), query.Get("code"), redirectURI)
-	if errors.Is(err, service.ErrMCPOAuthExchangeFailed) && res.WorkspaceSlug != "" && !asJSON {
-		h.redirectAfterOAuth(w, r, res, "failed")
+	if !asJSON {
+		outcome := "connected"
+		if err != nil {
+			outcome = "failed"
+		}
+		h.endOAuthNavigation(w, r, user, res, err, outcome)
 		return
 	}
 	if err != nil {
 		h.writeMCPError(w, "complete MCP OAuth callback", err)
 		return
 	}
-	if asJSON {
-		w.Header().Set("Cache-Control", "private, no-store")
-		writeJSON(w, http.StatusOK, res)
+	w.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(w, http.StatusOK, res)
+}
+
+// endOAuthNavigation ends a browser visit to the callback on a readable page:
+// the page that started the flow when the flow is the member's own, otherwise
+// a short explanation with a link back to Baton.
+func (h *Handler) endOAuthNavigation(w http.ResponseWriter, r *http.Request, user db.User, res service.MCPOAuthCallbackResult, err error, outcome string) {
+	if err != nil && !errors.Is(err, service.ErrMCPOAuthStateInvalid) && !errors.Is(err, service.ErrMCPOAuthForbidden) &&
+		!errors.Is(err, service.ErrMCPOAuthExchangeFailed) && !errors.Is(err, service.ErrMCPNotFound) && !errors.As(err, new(service.ErrValidation)) {
+		h.deps.Logger.Error("complete MCP OAuth navigation", "error", err)
+	}
+	if res.WorkspaceSlug != "" {
+		h.redirectAfterOAuth(w, r, res, outcome)
 		return
 	}
-	h.redirectAfterOAuth(w, r, res, "connected")
+	text := oauthIncompletePage["zh-CN"]
+	if user.InterfaceLanguage == "en" {
+		text = oauthIncompletePage["en"]
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusBadRequest)
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>%s</title></head>`+
+		`<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;line-height:1.5"><h1 style="font-size:1.25rem">%s</h1><p>%s</p><p><a href="%s/">%s</a></p></body></html>`,
+		text.lang, text.title, text.title, text.body, html.EscapeString(config.Origin(h.deps.Config.AppURL)), text.link)
+}
+
+var oauthIncompletePage = map[string]struct{ lang, title, body, link string }{
+	"zh-CN": {"zh-CN", "授权没有完成", "这次授权已失效或无法识别，账号没有连接。请回到 Baton，在应用页重新连接。", "返回 Baton"},
+	"en":    {"en", "Authorization could not be completed", "This authorization has expired or could not be recognized, so no account was connected. Go back to Baton and connect again from the Apps page.", "Back to Baton"},
 }
 
 // redirectAfterOAuth returns the browser to the page that started the flow.
