@@ -12,6 +12,7 @@ const dependencyItemSchema = z.object({
 export const IssueDependenciesSchema = z.object({
   waiting_on: z.array(dependencyItemSchema),
   blocking: z.array(dependencyItemSchema),
-}).transform(({ waiting_on, blocking }) => ({ waitingOn: waiting_on, blocking }));
+  start_held: z.boolean().optional().default(false),
+}).transform(({ waiting_on, blocking, start_held }) => ({ waitingOn: waiting_on, blocking, startHeld: start_held }));
 
 export type IssueDependencies = z.infer<typeof IssueDependenciesSchema>;

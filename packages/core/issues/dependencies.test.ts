@@ -13,6 +13,7 @@ test("dependency routes encode refs and parse both sides of the relation", async
   const result = await api.listIssueDependencies("BAT-1?");
   expect(result.waitingOn[0]).toEqual({ id: "other", identifier: "BAT-2", title: "Blocker", statusKey: "cancelled", state: "cancelled" });
   expect(result.blocking[0]?.state).toBe("unknown");
+  expect(result.startHeld).toBe(false);
   await api.addIssueDependency("BAT-1?", "BAT-2");
   await api.removeIssueDependency("BAT-1?", "blocker/id");
   expect(fetch.mock.calls.map(([url, init]) => [new URL(String(url)).pathname, init?.method, init?.body])).toEqual([
@@ -26,4 +27,10 @@ test("creation sends dependency references", () => {
   expect(issueBody({ title: "Dependent", dependsOn: ["BAT-2", "BAT-3"] })).toMatchObject({
     title: "Dependent", depends_on: ["BAT-2", "BAT-3"],
   });
+});
+
+test("dependency lists report whether the assignee starts once prerequisites are done", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ waiting_on: [], blocking: [], start_held: true }));
+  const api = createApiClient({ baseUrl: "https://baton.test", fetch, getWorkspaceId: () => "workspace" });
+  expect((await api.listIssueDependencies("BAT-1")).startHeld).toBe(true);
 });

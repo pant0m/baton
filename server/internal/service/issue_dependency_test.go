@@ -328,3 +328,30 @@ func TestIssueDependencyHeldWorkflowKeepsStepInstructions(t *testing.T) {
 		t.Fatalf("released workflow step=%q instructions=%q error=%v", step, instructions, err)
 	}
 }
+
+func TestIssueDependenciesReportHeldStart(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	blocker := f.createRunIssue(t, "todo")
+	held := createWaitingIssue(t, f, blocker.Identifier)
+	deps, err := f.issues.Dependencies(ctx, f.ws, held.Identifier)
+	if err != nil || !deps.StartHeld {
+		t.Fatalf("agent assignee waiting on a blocker: start_held=%v, err=%v", deps.StartHeld, err)
+	}
+	unassigned, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("No assignee"), DependsOn: []string{blocker.Identifier}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps, err = f.issues.Dependencies(ctx, f.ws, unassigned.Identifier)
+	if err != nil || deps.StartHeld {
+		t.Fatalf("unassigned issue: start_held=%v, err=%v", deps.StartHeld, err)
+	}
+	backlog := "backlog"
+	if _, err := f.issues.Update(ctx, f.ws, held.Identifier, service.IssueInput{StatusKey: &backlog}); err != nil {
+		t.Fatal(err)
+	}
+	deps, err = f.issues.Dependencies(ctx, f.ws, held.Identifier)
+	if err != nil || deps.StartHeld {
+		t.Fatalf("held issue moved to backlog: start_held=%v, err=%v", deps.StartHeld, err)
+	}
+}

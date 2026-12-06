@@ -35,7 +35,7 @@ Ask the Chief of Staff to take a piece of work from assignment through acceptanc
 
 - **Workflow Handoffs, Dependencies & Human Review Gates**
   - Define workspace-wide status libraries and per-project custom workflows where entering a stage automatically hands off the issue to a member, an agent, or a squad with stage-specific instructions.
-  - Model DAG blocker dependencies (`Waiting on N`): automatic runs hold until upstream blockers finish, then wake automatically.
+  - Model DAG blocker dependencies (`Waiting on N`): automatic runs hold until upstream blockers finish, then wake automatically. Hover or focus the badge to see the open prerequisites, how many are done, and whether the assignee starts on its own once they all are.
   - Enforce **Human Review Gates** on critical workflow stages with frozen acceptance criteria, signed delivery comment/summary snapshots, and a dedicated **Awaiting My Review** inbox.
   - Create projects in a compact dialog with an inline icon picker, borderless title and description, property chips (status, priority, workflow, visibility), an expandable panel for lead, dates, and initial repository or local directory, a dialog expand toggle, and `Cmd/Ctrl+Enter` submission.
   - Save personal or workspace-shared filter/layout/column presets as **Saved Views** per issue board or project, and browse built-in and saved views together in a single **All views** table with pin stars (for owned saved views), row actions (rename, share, copy link, duplicate, delete), and a header `+` action.

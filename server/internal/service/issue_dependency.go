@@ -37,6 +37,9 @@ type IssueDependencyItem struct {
 type IssueDependencies struct {
 	WaitingOn []IssueDependencyItem `json:"waiting_on"`
 	Blocking  []IssueDependencyItem `json:"blocking"`
+	// StartHeld reports that the assignee's run starts on its own once every
+	// prerequisite is done, using the same conditions as ListReadyHeldIssues.
+	StartHeld bool `json:"start_held"`
 }
 
 func (s *IssueService) Dependencies(ctx context.Context, ws uuid.UUID, ref string) (IssueDependencies, error) {
@@ -77,15 +80,16 @@ func (s *IssueService) Dependencies(ctx context.Context, ws uuid.UUID, ref strin
 				out.Blocking = append(out.Blocking, item)
 			}
 		}
-		if len(out.Blocking) > 0 {
-			category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: ws, Key: issue.StatusKey})
-			if err != nil {
-				return fmt.Errorf("read blocker status: %w", err)
-			}
-			for i := range out.Blocking {
-				out.Blocking[i].State = dependencyState(category)
-			}
+		category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: ws, Key: issue.StatusKey})
+		if err != nil {
+			return fmt.Errorf("read issue status category: %w", err)
 		}
+		for i := range out.Blocking {
+			out.Blocking[i].State = dependencyState(category)
+		}
+		out.StartHeld = issue.DependencyStartHeld && !issue.StartDeferred &&
+			(issue.AssigneeType.String == ActorAgent || issue.AssigneeType.String == ActorSquad) &&
+			issue.StatusKey != "backlog" && !slices.Contains([]string{"backlog", "done", "closed"}, category)
 		return nil
 	})
 	return out, err
