@@ -1030,7 +1030,8 @@ func (s *IMChannelService) parseWeComInbound(signingSecret, bot string, req IMIn
 		// WeCom includes the addressed bot's display name at the start of group text.
 		rest, ok := strings.CutPrefix(strings.TrimSpace(text), "@"+strings.TrimPrefix(bot, "@"))
 		first, _ := utf8.DecodeRuneInString(rest)
-		if bot == "" || !ok || (rest != "" && !unicode.IsSpace(first)) {
+		// A command may follow the name directly, as in @bot/任务.
+		if bot == "" || !ok || (rest != "" && !unicode.IsSpace(first) && first != '/' && first != '／') {
 			return parsedIMInboundEvent{Ignored: true}, nil
 		}
 		text = rest
