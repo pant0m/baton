@@ -52,7 +52,7 @@ func TestMoveBetweenNeighbours(t *testing.T) {
 	assertIssueUpdatedAt(t, f, row)
 	f.assertColumnOrder(t, "todo", []int{2, 3, 1})
 	persisted := f.write(t, "GET", card, "", 200)
-	for _, detailOnly := range []string{"attachments", "reactions", "duplicates"} {
+	for _, detailOnly := range []string{"attachments", "reactions", "duplicates", "done_checks"} {
 		issueField(t, row, detailOnly, "")
 		delete(persisted, detailOnly)
 	}
@@ -325,11 +325,11 @@ func TestMoveOntoCurrentSlotIsNoOp(t *testing.T) {
 		{top, "", "", topRow},
 	} {
 		row := f.move(t, tc.path, "todo", tc.before, tc.after)
-		for _, detailOnly := range []string{"attachments", "reactions", "duplicates"} {
+		for _, detailOnly := range []string{"attachments", "reactions", "duplicates", "done_checks"} {
 			issueField(t, row, detailOnly, "")
 		}
 		for key, value := range tc.original {
-			if key != "attachments" && key != "reactions" && key != "duplicates" {
+			if key != "attachments" && key != "reactions" && key != "duplicates" && key != "done_checks" {
 				issueField(t, row, key, string(value))
 			}
 		}

@@ -106,12 +106,12 @@ func TestChildrenListedByNumberWithCounts(t *testing.T) {
 	}
 	issueField(t, rows[0], "sub_issue_count", "1")
 	for _, child := range rows {
-		for _, detailOnly := range []string{"attachments", "reactions", "duplicates"} {
+		for _, detailOnly := range []string{"attachments", "reactions", "duplicates", "done_checks"} {
 			issueField(t, child, detailOnly, "")
 		}
 	}
 	details := f.write(t, "GET", done, "", 200)
-	for _, detailOnly := range []string{"attachments", "reactions", "duplicates"} {
+	for _, detailOnly := range []string{"attachments", "reactions", "duplicates", "done_checks"} {
 		delete(details, detailOnly)
 	}
 	for key, value := range details {
