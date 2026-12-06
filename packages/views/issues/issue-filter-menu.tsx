@@ -28,7 +28,7 @@ import { issuePriorityLabel, priorities } from "../shared/issue-priority";
 
 type FacetId =
   | "assigneeType" | "status" | "agentStatus" | "readState" | "priority" | "createdWindow" | "updatedWindow" | "typeKey"
-  | "assignee" | "creator" | "relation" | "project" | "projectStatus" | "label" | "due" | "subscribed";
+  | "assignee" | "creator" | "relation" | "project" | "projectStatus" | "label" | "due" | "subscribed" | "selfCompleted";
 
 type FacetOption = {
   value: string;
@@ -247,6 +247,16 @@ export function IssueFilterMenu({
           label: t(subscribed ? "issueSubscribedOnly" : "issueUnsubscribedOnly"),
           active: filters.subscribed === subscribed,
           onSelect: () => onChange({ ...filters, subscribed: filters.subscribed === subscribed ? undefined : subscribed }),
+        })),
+      },
+      {
+        id: "selfCompleted",
+        label: t("issueFilterFacetSelfCompleted"),
+        options: [true, false].map(selfCompleted => ({
+          value: String(selfCompleted),
+          label: t(selfCompleted ? "issueSelfCompletedOnly" : "issueNotSelfCompletedOnly"),
+          active: filters.selfCompleted === selfCompleted,
+          onSelect: () => onChange({ ...filters, selfCompleted: filters.selfCompleted === selfCompleted ? undefined : selfCompleted }),
         })),
       },
     ];

@@ -124,37 +124,38 @@ WHERE i.workspace_id = $1
             WHERE isub.workspace_id = i.workspace_id AND isub.issue_id = i.id AND isub.user_id = $23::uuid
         ))
     )
+    AND ($25::text = '' OR i.self_completed = ($25::text = 'true'))
     AND (
-        $25::text = ''
-        OR ($25::text = 'blocking' AND EXISTS (
+        $26::text = ''
+        OR ($26::text = 'blocking' AND EXISTS (
             SELECT 1 FROM issue_dependencies d WHERE d.workspace_id = i.workspace_id AND d.blocker_id = i.id
         ))
-        OR ($25::text = 'blocked' AND EXISTS (
+        OR ($26::text = 'blocked' AND EXISTS (
             SELECT 1 FROM issue_dependencies d
             JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id
             JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key
             WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done'
         ))
-        OR ($25::text = 'has_subtasks' AND EXISTS (
+        OR ($26::text = 'has_subtasks' AND EXISTS (
             SELECT 1 FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id
         ))
-        OR ($25::text = 'duplicate' AND i.duplicate_of_id IS NOT NULL)
+        OR ($26::text = 'duplicate' AND i.duplicate_of_id IS NOT NULL)
     )
-    AND (COALESCE(cardinality($26::text[]), 0) = 0 OR EXISTS (
+    AND (COALESCE(cardinality($27::text[]), 0) = 0 OR EXISTS (
         SELECT 1 FROM projects ps
-        WHERE ps.workspace_id = i.workspace_id AND ps.id = i.project_id AND ps.status = ANY($26::text[])
+        WHERE ps.workspace_id = i.workspace_id AND ps.id = i.project_id AND ps.status = ANY($27::text[])
     ))
     AND (
-        $27::text = ''
-        OR ($27::text = 'overdue' AND i.due_date IS NOT NULL AND i.due_date < $28::date)
-        OR ($27::text = 'today' AND i.due_date = $28::date)
-        OR ($27::text = 'week' AND i.due_date IS NOT NULL AND i.due_date >= $28::date AND i.due_date <= $29::date)
-        OR ($27::text = 'none' AND i.due_date IS NULL)
+        $28::text = ''
+        OR ($28::text = 'overdue' AND i.due_date IS NOT NULL AND i.due_date < $29::date)
+        OR ($28::text = 'today' AND i.due_date = $29::date)
+        OR ($28::text = 'week' AND i.due_date IS NOT NULL AND i.due_date >= $29::date AND i.due_date <= $30::date)
+        OR ($28::text = 'none' AND i.due_date IS NULL)
     )
     AND (
-        $30::text = ''
+        $31::text = ''
         OR COALESCE((
-            SELECT CASE WHEN $30::text = 'or' THEN bool_or(res) ELSE bool_and(res) END
+            SELECT CASE WHEN $31::text = 'or' THEN bool_or(res) ELSE bool_and(res) END
             FROM (
                 SELECT ((cond->>'op' = 'is_not') <> COALESCE(
                     CASE cond->>'field'
@@ -201,6 +202,7 @@ WHERE i.workspace_id = $1
                         END
                         WHEN 'subscribed' THEN $23::uuid IS NOT NULL
                             AND ((cond->>'value') = 'true') = EXISTS (SELECT 1 FROM issue_subscribers isub WHERE isub.workspace_id = i.workspace_id AND isub.issue_id = i.id AND isub.user_id = $23::uuid)
+                        WHEN 'self_completed' THEN i.self_completed = ((cond->>'value') = 'true')
                         WHEN 'relation' THEN CASE (cond->>'value')
                             WHEN 'blocking' THEN EXISTS (SELECT 1 FROM issue_dependencies d WHERE d.workspace_id = i.workspace_id AND d.blocker_id = i.id)
                             WHEN 'blocked' THEN EXISTS (SELECT 1 FROM issue_dependencies d JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done')
@@ -209,21 +211,21 @@ WHERE i.workspace_id = $1
                             ELSE FALSE
                         END
                         WHEN 'due' THEN CASE (cond->>'value')
-                            WHEN 'overdue' THEN i.due_date IS NOT NULL AND i.due_date < $28::date
-                            WHEN 'today' THEN i.due_date = $28::date
-                            WHEN 'week' THEN i.due_date IS NOT NULL AND i.due_date >= $28::date AND i.due_date <= $29::date
+                            WHEN 'overdue' THEN i.due_date IS NOT NULL AND i.due_date < $29::date
+                            WHEN 'today' THEN i.due_date = $29::date
+                            WHEN 'week' THEN i.due_date IS NOT NULL AND i.due_date >= $29::date AND i.due_date <= $30::date
                             WHEN 'none' THEN i.due_date IS NULL
                             ELSE FALSE
                         END
                         WHEN 'q' THEN i.title ILIKE ('%' || replace(replace(replace((cond->>'value'), '\', '\\'), '%', '\%'), '_', '\_') || '%')
                         ELSE FALSE
                     END, FALSE)) AS res
-                FROM jsonb_array_elements($31::jsonb) AS cond
+                FROM jsonb_array_elements($32::jsonb) AS cond
             ) evaluated
         ), TRUE)
     )
 ), buckets AS (
-    SELECT CASE $32::text
+    SELECT CASE $33::text
         WHEN 'status' THEN m.status_key
         WHEN 'type' THEN m.issue_type_key
         WHEN 'assignee' THEN m.assignee_type || ':' || m.assignee_id::text
@@ -233,12 +235,12 @@ WHERE i.workspace_id = $1
             ELSE item.value #>> '{}' END
     END AS bucket_key
     FROM matched m
-    LEFT JOIN issue_labels il ON $32::text = 'label' AND il.workspace_id = m.workspace_id AND il.issue_id = m.id
+    LEFT JOIN issue_labels il ON $33::text = 'label' AND il.workspace_id = m.workspace_id AND il.issue_id = m.id
     LEFT JOIN LATERAL jsonb_array_elements(CASE
-        WHEN $32::text <> 'property' THEN '[]'::jsonb
-        WHEN jsonb_typeof(m.property_values -> $33::text) = 'array' THEN m.property_values -> $33::text
-        ELSE jsonb_build_array(m.property_values -> $33::text) END) AS item(value) ON TRUE
-    WHERE $32::text <> ''
+        WHEN $33::text <> 'property' THEN '[]'::jsonb
+        WHEN jsonb_typeof(m.property_values -> $34::text) = 'array' THEN m.property_values -> $34::text
+        ELSE jsonb_build_array(m.property_values -> $34::text) END) AS item(value) ON TRUE
+    WHERE $33::text <> ''
 )
 SELECT TRUE AS is_total, ''::text AS key, count(*)::bigint AS count FROM matched
 UNION ALL
@@ -248,39 +250,40 @@ ORDER BY is_total DESC, count DESC, key
 `
 
 type AggregateIssuesParams struct {
-	WorkspaceID        uuid.UUID          `json:"workspace_id"`
-	FilterViewer       bool               `json:"filter_viewer"`
-	ViewerUserID       uuid.UUID          `json:"viewer_user_id"`
-	ProjectIds         []uuid.UUID        `json:"project_ids"`
-	WithoutProject     bool               `json:"without_project"`
-	PropertyValues     []byte             `json:"property_values"`
-	StatusKeys         []string           `json:"status_keys"`
-	AssigneeRefs       []string           `json:"assignee_refs"`
-	WithoutAssignee    bool               `json:"without_assignee"`
-	AssigneeTypeFilter string             `json:"assignee_type_filter"`
-	Priorities         []string           `json:"priorities"`
-	TypeKey            string             `json:"type_key"`
-	ParentID           pgtype.UUID        `json:"parent_id"`
-	ExcludeSubtasks    bool               `json:"exclude_subtasks"`
-	ExactNumber        int32              `json:"exact_number"`
-	Pattern            string             `json:"pattern"`
-	CreatorRefs        []string           `json:"creator_refs"`
-	LabelIds           []uuid.UUID        `json:"label_ids"`
-	CreatedAfter       pgtype.Timestamptz `json:"created_after"`
-	UpdatedAfter       pgtype.Timestamptz `json:"updated_after"`
-	AgentStatus        string             `json:"agent_status"`
-	ReadState          string             `json:"read_state"`
-	CurrentUserID      pgtype.UUID        `json:"current_user_id"`
-	SubscribedFilter   string             `json:"subscribed_filter"`
-	Relation           string             `json:"relation"`
-	ProjectStatuses    []string           `json:"project_statuses"`
-	DueFilter          string             `json:"due_filter"`
-	TodayDate          pgtype.Date        `json:"today_date"`
-	WeekEndDate        pgtype.Date        `json:"week_end_date"`
-	FilterRulesOp      string             `json:"filter_rules_op"`
-	FilterRules        []byte             `json:"filter_rules"`
-	GroupBy            string             `json:"group_by"`
-	PropertyID         string             `json:"property_id"`
+	WorkspaceID         uuid.UUID          `json:"workspace_id"`
+	FilterViewer        bool               `json:"filter_viewer"`
+	ViewerUserID        uuid.UUID          `json:"viewer_user_id"`
+	ProjectIds          []uuid.UUID        `json:"project_ids"`
+	WithoutProject      bool               `json:"without_project"`
+	PropertyValues      []byte             `json:"property_values"`
+	StatusKeys          []string           `json:"status_keys"`
+	AssigneeRefs        []string           `json:"assignee_refs"`
+	WithoutAssignee     bool               `json:"without_assignee"`
+	AssigneeTypeFilter  string             `json:"assignee_type_filter"`
+	Priorities          []string           `json:"priorities"`
+	TypeKey             string             `json:"type_key"`
+	ParentID            pgtype.UUID        `json:"parent_id"`
+	ExcludeSubtasks     bool               `json:"exclude_subtasks"`
+	ExactNumber         int32              `json:"exact_number"`
+	Pattern             string             `json:"pattern"`
+	CreatorRefs         []string           `json:"creator_refs"`
+	LabelIds            []uuid.UUID        `json:"label_ids"`
+	CreatedAfter        pgtype.Timestamptz `json:"created_after"`
+	UpdatedAfter        pgtype.Timestamptz `json:"updated_after"`
+	AgentStatus         string             `json:"agent_status"`
+	ReadState           string             `json:"read_state"`
+	CurrentUserID       pgtype.UUID        `json:"current_user_id"`
+	SubscribedFilter    string             `json:"subscribed_filter"`
+	SelfCompletedFilter string             `json:"self_completed_filter"`
+	Relation            string             `json:"relation"`
+	ProjectStatuses     []string           `json:"project_statuses"`
+	DueFilter           string             `json:"due_filter"`
+	TodayDate           pgtype.Date        `json:"today_date"`
+	WeekEndDate         pgtype.Date        `json:"week_end_date"`
+	FilterRulesOp       string             `json:"filter_rules_op"`
+	FilterRules         []byte             `json:"filter_rules"`
+	GroupBy             string             `json:"group_by"`
+	PropertyID          string             `json:"property_id"`
 }
 
 type AggregateIssuesRow struct {
@@ -315,6 +318,7 @@ func (q *Queries) AggregateIssues(ctx context.Context, arg AggregateIssuesParams
 		arg.ReadState,
 		arg.CurrentUserID,
 		arg.SubscribedFilter,
+		arg.SelfCompletedFilter,
 		arg.Relation,
 		arg.ProjectStatuses,
 		arg.DueFilter,
@@ -383,7 +387,7 @@ func (q *Queries) ClearIssueParents(ctx context.Context, arg ClearIssueParentsPa
 const clearIssueSquadAssignee = `-- name: ClearIssueSquadAssignee :one
 UPDATE issues SET assignee_type = NULL, assignee_id = NULL, updated_at = $1, revision = revision + 1
 WHERE workspace_id = $2 AND id = $3 AND assignee_type = 'squad' AND assignee_id = $4
-RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks, self_completed
 `
 
 type ClearIssueSquadAssigneeParams struct {
@@ -435,6 +439,7 @@ func (q *Queries) ClearIssueSquadAssignee(ctx context.Context, arg ClearIssueSqu
 		&i.PropertyValues,
 		&i.DependencyStartUserID,
 		&i.DoneChecks,
+		&i.SelfCompleted,
 	)
 	return i, err
 }
@@ -600,7 +605,7 @@ VALUES (
     COALESCE(NULLIF($18::text, ''), 'task'), COALESCE($19::jsonb, '{}'::jsonb), $20,
     $21
 )
-RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks, self_completed
 `
 
 type CreateIssueParams struct {
@@ -686,6 +691,7 @@ func (q *Queries) CreateIssue(ctx context.Context, arg CreateIssueParams) (Issue
 		&i.PropertyValues,
 		&i.DependencyStartUserID,
 		&i.DoneChecks,
+		&i.SelfCompleted,
 	)
 	return i, err
 }
@@ -768,7 +774,7 @@ func (q *Queries) FilterMemberVisibleIssueIDs(ctx context.Context, arg FilterMem
 }
 
 const getIssue = `-- name: GetIssue :one
-SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks FROM issues WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks, self_completed FROM issues WHERE workspace_id = $1 AND id = $2
 `
 
 type GetIssueParams struct {
@@ -813,12 +819,13 @@ func (q *Queries) GetIssue(ctx context.Context, arg GetIssueParams) (Issue, erro
 		&i.PropertyValues,
 		&i.DependencyStartUserID,
 		&i.DoneChecks,
+		&i.SelfCompleted,
 	)
 	return i, err
 }
 
 const getIssueByNumber = `-- name: GetIssueByNumber :one
-SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks FROM issues WHERE workspace_id = $1 AND number = $2
+SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks, self_completed FROM issues WHERE workspace_id = $1 AND number = $2
 `
 
 type GetIssueByNumberParams struct {
@@ -863,6 +870,7 @@ func (q *Queries) GetIssueByNumber(ctx context.Context, arg GetIssueByNumberPara
 		&i.PropertyValues,
 		&i.DependencyStartUserID,
 		&i.DoneChecks,
+		&i.SelfCompleted,
 	)
 	return i, err
 }
@@ -921,7 +929,7 @@ func (q *Queries) IssuePositionAtTop(ctx context.Context, arg IssuePositionAtTop
 }
 
 const listActiveSquadParentIssues = `-- name: ListActiveSquadParentIssues :many
-SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, i.acceptance_criteria, i.dependency_start_held, i.issue_type_key, i.custom_fields, i.owner_id, i.duplicate_of_id, i.activity_seq, i.start_deferred, i.on_behalf_of_user_id, i.title_revision, i.description_revision, i.property_values, i.dependency_start_user_id, i.done_checks FROM issues i
+SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, i.acceptance_criteria, i.dependency_start_held, i.issue_type_key, i.custom_fields, i.owner_id, i.duplicate_of_id, i.activity_seq, i.start_deferred, i.on_behalf_of_user_id, i.title_revision, i.description_revision, i.property_values, i.dependency_start_user_id, i.done_checks, i.self_completed FROM issues i
 WHERE i.workspace_id = $1
   AND i.status_key = ANY($2::text[])
   AND i.assignee_type = 'squad'
@@ -989,6 +997,7 @@ func (q *Queries) ListActiveSquadParentIssues(ctx context.Context, arg ListActiv
 			&i.PropertyValues,
 			&i.DependencyStartUserID,
 			&i.DoneChecks,
+			&i.SelfCompleted,
 		); err != nil {
 			return nil, err
 		}
@@ -1038,7 +1047,7 @@ func (q *Queries) ListFinishedChildIssues(ctx context.Context, arg ListFinishedC
 }
 
 const listIssueChildren = `-- name: ListIssueChildren :many
-SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, i.acceptance_criteria, i.dependency_start_held, i.issue_type_key, i.custom_fields, i.owner_id, i.duplicate_of_id, i.activity_seq, i.start_deferred, i.on_behalf_of_user_id, i.title_revision, i.description_revision, i.property_values, i.dependency_start_user_id, i.done_checks,
+SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, i.acceptance_criteria, i.dependency_start_held, i.issue_type_key, i.custom_fields, i.owner_id, i.duplicate_of_id, i.activity_seq, i.start_deferred, i.on_behalf_of_user_id, i.title_revision, i.description_revision, i.property_values, i.dependency_start_user_id, i.done_checks, i.self_completed,
     (SELECT count(*) FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id) AS sub_issue_count,
     (SELECT count(*) FROM issues c JOIN issue_statuses s ON s.workspace_id = c.workspace_id AND s.key = c.status_key
         WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id AND s.category IN ('done', 'closed')) AS sub_issue_done_count
@@ -1103,6 +1112,7 @@ func (q *Queries) ListIssueChildren(ctx context.Context, arg ListIssueChildrenPa
 			&i.Issue.PropertyValues,
 			&i.Issue.DependencyStartUserID,
 			&i.Issue.DoneChecks,
+			&i.Issue.SelfCompleted,
 			&i.SubIssueCount,
 			&i.SubIssueDoneCount,
 		); err != nil {
@@ -1117,7 +1127,7 @@ func (q *Queries) ListIssueChildren(ctx context.Context, arg ListIssueChildrenPa
 }
 
 const listIssueEventRows = `-- name: ListIssueEventRows :many
-SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, i.acceptance_criteria, i.dependency_start_held, i.issue_type_key, i.custom_fields, i.owner_id, i.duplicate_of_id, i.activity_seq, i.start_deferred, i.on_behalf_of_user_id, i.title_revision, i.description_revision, i.property_values, i.dependency_start_user_id, i.done_checks, counts.total, counts.done
+SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, i.acceptance_criteria, i.dependency_start_held, i.issue_type_key, i.custom_fields, i.owner_id, i.duplicate_of_id, i.activity_seq, i.start_deferred, i.on_behalf_of_user_id, i.title_revision, i.description_revision, i.property_values, i.dependency_start_user_id, i.done_checks, i.self_completed, counts.total, counts.done
 FROM issues i
 CROSS JOIN LATERAL (
     SELECT count(*) AS total,
@@ -1184,6 +1194,7 @@ func (q *Queries) ListIssueEventRows(ctx context.Context, arg ListIssueEventRows
 			&i.Issue.PropertyValues,
 			&i.Issue.DependencyStartUserID,
 			&i.Issue.DoneChecks,
+			&i.Issue.SelfCompleted,
 			&i.Total,
 			&i.Done,
 		); err != nil {
@@ -1323,37 +1334,38 @@ WITH entries AS (
                 WHERE isub.workspace_id = i.workspace_id AND isub.issue_id = i.id AND isub.user_id = $25::uuid
             ))
         )
+        AND ($27::text = '' OR i.self_completed = ($27::text = 'true'))
         AND (
-            $27::text = ''
-            OR ($27::text = 'blocking' AND EXISTS (
+            $28::text = ''
+            OR ($28::text = 'blocking' AND EXISTS (
                 SELECT 1 FROM issue_dependencies d WHERE d.workspace_id = i.workspace_id AND d.blocker_id = i.id
             ))
-            OR ($27::text = 'blocked' AND EXISTS (
+            OR ($28::text = 'blocked' AND EXISTS (
                 SELECT 1 FROM issue_dependencies d
                 JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id
                 JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key
                 WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done'
             ))
-            OR ($27::text = 'has_subtasks' AND EXISTS (
+            OR ($28::text = 'has_subtasks' AND EXISTS (
                 SELECT 1 FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id
             ))
-            OR ($27::text = 'duplicate' AND i.duplicate_of_id IS NOT NULL)
+            OR ($28::text = 'duplicate' AND i.duplicate_of_id IS NOT NULL)
         )
-        AND (COALESCE(cardinality($28::text[]), 0) = 0 OR EXISTS (
+        AND (COALESCE(cardinality($29::text[]), 0) = 0 OR EXISTS (
             SELECT 1 FROM projects ps
-            WHERE ps.workspace_id = i.workspace_id AND ps.id = i.project_id AND ps.status = ANY($28::text[])
+            WHERE ps.workspace_id = i.workspace_id AND ps.id = i.project_id AND ps.status = ANY($29::text[])
         ))
         AND (
-            $29::text = ''
-            OR ($29::text = 'overdue' AND i.due_date IS NOT NULL AND i.due_date < $30::date)
-            OR ($29::text = 'today' AND i.due_date = $30::date)
-            OR ($29::text = 'week' AND i.due_date IS NOT NULL AND i.due_date >= $30::date AND i.due_date <= $31::date)
-            OR ($29::text = 'none' AND i.due_date IS NULL)
+            $30::text = ''
+            OR ($30::text = 'overdue' AND i.due_date IS NOT NULL AND i.due_date < $31::date)
+            OR ($30::text = 'today' AND i.due_date = $31::date)
+            OR ($30::text = 'week' AND i.due_date IS NOT NULL AND i.due_date >= $31::date AND i.due_date <= $32::date)
+            OR ($30::text = 'none' AND i.due_date IS NULL)
         )
         AND (
-            $32::text = ''
+            $33::text = ''
             OR COALESCE((
-                SELECT CASE WHEN $32::text = 'or' THEN bool_or(res) ELSE bool_and(res) END
+                SELECT CASE WHEN $33::text = 'or' THEN bool_or(res) ELSE bool_and(res) END
                 FROM (
                     SELECT ((cond->>'op' = 'is_not') <> COALESCE(
                         CASE cond->>'field'
@@ -1400,6 +1412,7 @@ WITH entries AS (
                             END
                             WHEN 'subscribed' THEN $25::uuid IS NOT NULL
                                 AND ((cond->>'value') = 'true') = EXISTS (SELECT 1 FROM issue_subscribers isub WHERE isub.workspace_id = i.workspace_id AND isub.issue_id = i.id AND isub.user_id = $25::uuid)
+                            WHEN 'self_completed' THEN i.self_completed = ((cond->>'value') = 'true')
                             WHEN 'relation' THEN CASE (cond->>'value')
                                 WHEN 'blocking' THEN EXISTS (SELECT 1 FROM issue_dependencies d WHERE d.workspace_id = i.workspace_id AND d.blocker_id = i.id)
                                 WHEN 'blocked' THEN EXISTS (SELECT 1 FROM issue_dependencies d JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done')
@@ -1408,27 +1421,27 @@ WITH entries AS (
                                 ELSE FALSE
                             END
                             WHEN 'due' THEN CASE (cond->>'value')
-                                WHEN 'overdue' THEN i.due_date IS NOT NULL AND i.due_date < $30::date
-                                WHEN 'today' THEN i.due_date = $30::date
-                                WHEN 'week' THEN i.due_date IS NOT NULL AND i.due_date >= $30::date AND i.due_date <= $31::date
+                                WHEN 'overdue' THEN i.due_date IS NOT NULL AND i.due_date < $31::date
+                                WHEN 'today' THEN i.due_date = $31::date
+                                WHEN 'week' THEN i.due_date IS NOT NULL AND i.due_date >= $31::date AND i.due_date <= $32::date
                                 WHEN 'none' THEN i.due_date IS NULL
                                 ELSE FALSE
                             END
                             WHEN 'q' THEN i.title ILIKE ('%' || replace(replace(replace((cond->>'value'), '\', '\\'), '%', '\%'), '_', '\_') || '%')
                             ELSE FALSE
                         END, FALSE)) AS res
-                    FROM jsonb_array_elements($33::jsonb) AS cond
+                    FROM jsonb_array_elements($34::jsonb) AS cond
                 ) evaluated
             ), TRUE)
         )
 ), page AS (
     SELECT id, workspace_id, sort_primary, sort_value, sort_position FROM entries
-    WHERE NOT $34::boolean
-        OR (sort_primary, sort_value, sort_position, id) > ($35::double precision, $36::bigint, $37::double precision, $38::uuid)
+    WHERE NOT $35::boolean
+        OR (sort_primary, sort_value, sort_position, id) > ($36::double precision, $37::bigint, $38::double precision, $39::uuid)
     ORDER BY sort_primary, sort_value, sort_position, id
-    LIMIT $39
+    LIMIT $40
 )
-SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, i.acceptance_criteria, i.dependency_start_held, i.issue_type_key, i.custom_fields, i.owner_id, i.duplicate_of_id, i.activity_seq, i.start_deferred, i.on_behalf_of_user_id, i.title_revision, i.description_revision, i.property_values, i.dependency_start_user_id, i.done_checks, page.sort_primary, page.sort_value, page.sort_position,
+SELECT i.id, i.workspace_id, i.number, i.title, i.description, i.status_key, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.project_id, i.parent_id, i.start_date, i.due_date, i.position, i.revision, i.created_at, i.updated_at, i.acceptance_criteria, i.dependency_start_held, i.issue_type_key, i.custom_fields, i.owner_id, i.duplicate_of_id, i.activity_seq, i.start_deferred, i.on_behalf_of_user_id, i.title_revision, i.description_revision, i.property_values, i.dependency_start_user_id, i.done_checks, i.self_completed, page.sort_primary, page.sort_value, page.sort_position,
     (SELECT count(*) FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id) AS sub_issue_count,
     (SELECT count(*) FROM issues c JOIN issue_statuses s ON s.workspace_id = c.workspace_id AND s.key = c.status_key
         WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id AND s.category IN ('done', 'closed')) AS sub_issue_done_count
@@ -1437,45 +1450,46 @@ ORDER BY page.sort_primary, page.sort_value, page.sort_position, page.id
 `
 
 type ListIssuesParams struct {
-	SortKey            string             `json:"sort_key"`
-	Direction          int32              `json:"direction"`
-	WorkspaceID        uuid.UUID          `json:"workspace_id"`
-	FilterViewer       bool               `json:"filter_viewer"`
-	ViewerUserID       uuid.UUID          `json:"viewer_user_id"`
-	ProjectIds         []uuid.UUID        `json:"project_ids"`
-	WithoutProject     bool               `json:"without_project"`
-	PropertyValues     []byte             `json:"property_values"`
-	StatusKeys         []string           `json:"status_keys"`
-	AssigneeRefs       []string           `json:"assignee_refs"`
-	WithoutAssignee    bool               `json:"without_assignee"`
-	AssigneeTypeFilter string             `json:"assignee_type_filter"`
-	Priorities         []string           `json:"priorities"`
-	TypeKey            string             `json:"type_key"`
-	ParentID           pgtype.UUID        `json:"parent_id"`
-	ExcludeSubtasks    bool               `json:"exclude_subtasks"`
-	ExactNumber        int32              `json:"exact_number"`
-	Pattern            string             `json:"pattern"`
-	CreatorRefs        []string           `json:"creator_refs"`
-	LabelIds           []uuid.UUID        `json:"label_ids"`
-	CreatedAfter       pgtype.Timestamptz `json:"created_after"`
-	UpdatedAfter       pgtype.Timestamptz `json:"updated_after"`
-	AgentStatus        string             `json:"agent_status"`
-	ReadState          string             `json:"read_state"`
-	CurrentUserID      pgtype.UUID        `json:"current_user_id"`
-	SubscribedFilter   string             `json:"subscribed_filter"`
-	Relation           string             `json:"relation"`
-	ProjectStatuses    []string           `json:"project_statuses"`
-	DueFilter          string             `json:"due_filter"`
-	TodayDate          pgtype.Date        `json:"today_date"`
-	WeekEndDate        pgtype.Date        `json:"week_end_date"`
-	FilterRulesOp      string             `json:"filter_rules_op"`
-	FilterRules        []byte             `json:"filter_rules"`
-	HasCursor          bool               `json:"has_cursor"`
-	AfterPrimary       float64            `json:"after_primary"`
-	AfterValue         int64              `json:"after_value"`
-	AfterPosition      float64            `json:"after_position"`
-	AfterID            uuid.UUID          `json:"after_id"`
-	PageSize           int32              `json:"page_size"`
+	SortKey             string             `json:"sort_key"`
+	Direction           int32              `json:"direction"`
+	WorkspaceID         uuid.UUID          `json:"workspace_id"`
+	FilterViewer        bool               `json:"filter_viewer"`
+	ViewerUserID        uuid.UUID          `json:"viewer_user_id"`
+	ProjectIds          []uuid.UUID        `json:"project_ids"`
+	WithoutProject      bool               `json:"without_project"`
+	PropertyValues      []byte             `json:"property_values"`
+	StatusKeys          []string           `json:"status_keys"`
+	AssigneeRefs        []string           `json:"assignee_refs"`
+	WithoutAssignee     bool               `json:"without_assignee"`
+	AssigneeTypeFilter  string             `json:"assignee_type_filter"`
+	Priorities          []string           `json:"priorities"`
+	TypeKey             string             `json:"type_key"`
+	ParentID            pgtype.UUID        `json:"parent_id"`
+	ExcludeSubtasks     bool               `json:"exclude_subtasks"`
+	ExactNumber         int32              `json:"exact_number"`
+	Pattern             string             `json:"pattern"`
+	CreatorRefs         []string           `json:"creator_refs"`
+	LabelIds            []uuid.UUID        `json:"label_ids"`
+	CreatedAfter        pgtype.Timestamptz `json:"created_after"`
+	UpdatedAfter        pgtype.Timestamptz `json:"updated_after"`
+	AgentStatus         string             `json:"agent_status"`
+	ReadState           string             `json:"read_state"`
+	CurrentUserID       pgtype.UUID        `json:"current_user_id"`
+	SubscribedFilter    string             `json:"subscribed_filter"`
+	SelfCompletedFilter string             `json:"self_completed_filter"`
+	Relation            string             `json:"relation"`
+	ProjectStatuses     []string           `json:"project_statuses"`
+	DueFilter           string             `json:"due_filter"`
+	TodayDate           pgtype.Date        `json:"today_date"`
+	WeekEndDate         pgtype.Date        `json:"week_end_date"`
+	FilterRulesOp       string             `json:"filter_rules_op"`
+	FilterRules         []byte             `json:"filter_rules"`
+	HasCursor           bool               `json:"has_cursor"`
+	AfterPrimary        float64            `json:"after_primary"`
+	AfterValue          int64              `json:"after_value"`
+	AfterPosition       float64            `json:"after_position"`
+	AfterID             uuid.UUID          `json:"after_id"`
+	PageSize            int32              `json:"page_size"`
 }
 
 type ListIssuesRow struct {
@@ -1515,6 +1529,7 @@ func (q *Queries) ListIssues(ctx context.Context, arg ListIssuesParams) ([]ListI
 		arg.ReadState,
 		arg.CurrentUserID,
 		arg.SubscribedFilter,
+		arg.SelfCompletedFilter,
 		arg.Relation,
 		arg.ProjectStatuses,
 		arg.DueFilter,
@@ -1570,6 +1585,7 @@ func (q *Queries) ListIssues(ctx context.Context, arg ListIssuesParams) ([]ListI
 			&i.Issue.PropertyValues,
 			&i.Issue.DependencyStartUserID,
 			&i.Issue.DoneChecks,
+			&i.Issue.SelfCompleted,
 			&i.SortPrimary,
 			&i.SortValue,
 			&i.SortPosition,
@@ -1587,7 +1603,7 @@ func (q *Queries) ListIssues(ctx context.Context, arg ListIssuesParams) ([]ListI
 }
 
 const listIssuesAssignedToSquad = `-- name: ListIssuesAssignedToSquad :many
-SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks FROM issues WHERE workspace_id = $1 AND assignee_type = 'squad' AND assignee_id = $2
+SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks, self_completed FROM issues WHERE workspace_id = $1 AND assignee_type = 'squad' AND assignee_id = $2
 ORDER BY id FOR UPDATE
 `
 
@@ -1639,6 +1655,7 @@ func (q *Queries) ListIssuesAssignedToSquad(ctx context.Context, arg ListIssuesA
 			&i.PropertyValues,
 			&i.DependencyStartUserID,
 			&i.DoneChecks,
+			&i.SelfCompleted,
 		); err != nil {
 			return nil, err
 		}
@@ -1772,7 +1789,7 @@ func (q *Queries) LockIssueAndChildren(ctx context.Context, arg LockIssueAndChil
 }
 
 const lockIssueForShare = `-- name: LockIssueForShare :one
-SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks FROM issues WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks, self_completed FROM issues WHERE workspace_id = $1 AND id = $2
 FOR SHARE
 `
 
@@ -1818,12 +1835,13 @@ func (q *Queries) LockIssueForShare(ctx context.Context, arg LockIssueForSharePa
 		&i.PropertyValues,
 		&i.DependencyStartUserID,
 		&i.DoneChecks,
+		&i.SelfCompleted,
 	)
 	return i, err
 }
 
 const lockIssueForWrite = `-- name: LockIssueForWrite :one
-SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks FROM issues WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks, self_completed FROM issues WHERE workspace_id = $1 AND id = $2
 FOR UPDATE
 `
 
@@ -1869,6 +1887,7 @@ func (q *Queries) LockIssueForWrite(ctx context.Context, arg LockIssueForWritePa
 		&i.PropertyValues,
 		&i.DependencyStartUserID,
 		&i.DoneChecks,
+		&i.SelfCompleted,
 	)
 	return i, err
 }
@@ -1937,19 +1956,20 @@ func (q *Queries) LockProjectIssues(ctx context.Context, arg LockProjectIssuesPa
 const moveIssue = `-- name: MoveIssue :one
 UPDATE issues
 SET status_key = $1, position = $2, assignee_type = $3,
-    assignee_id = $4, updated_at = $5
-WHERE workspace_id = $6 AND id = $7
-RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks
+    assignee_id = $4, self_completed = $5, updated_at = $6
+WHERE workspace_id = $7 AND id = $8
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks, self_completed
 `
 
 type MoveIssueParams struct {
-	StatusKey    string      `json:"status_key"`
-	Position     float64     `json:"position"`
-	AssigneeType pgtype.Text `json:"assignee_type"`
-	AssigneeID   pgtype.UUID `json:"assignee_id"`
-	UpdatedAt    time.Time   `json:"updated_at"`
-	WorkspaceID  uuid.UUID   `json:"workspace_id"`
-	ID           uuid.UUID   `json:"id"`
+	StatusKey     string      `json:"status_key"`
+	Position      float64     `json:"position"`
+	AssigneeType  pgtype.Text `json:"assignee_type"`
+	AssigneeID    pgtype.UUID `json:"assignee_id"`
+	SelfCompleted bool        `json:"self_completed"`
+	UpdatedAt     time.Time   `json:"updated_at"`
+	WorkspaceID   uuid.UUID   `json:"workspace_id"`
+	ID            uuid.UUID   `json:"id"`
 }
 
 func (q *Queries) MoveIssue(ctx context.Context, arg MoveIssueParams) (Issue, error) {
@@ -1958,6 +1978,7 @@ func (q *Queries) MoveIssue(ctx context.Context, arg MoveIssueParams) (Issue, er
 		arg.Position,
 		arg.AssigneeType,
 		arg.AssigneeID,
+		arg.SelfCompleted,
 		arg.UpdatedAt,
 		arg.WorkspaceID,
 		arg.ID,
@@ -1997,6 +2018,7 @@ func (q *Queries) MoveIssue(ctx context.Context, arg MoveIssueParams) (Issue, er
 		&i.PropertyValues,
 		&i.DependencyStartUserID,
 		&i.DoneChecks,
+		&i.SelfCompleted,
 	)
 	return i, err
 }
@@ -2085,7 +2107,7 @@ func (q *Queries) RebalanceIssueColumn(ctx context.Context, arg RebalanceIssueCo
 const setIssueDoneChecks = `-- name: SetIssueDoneChecks :one
 UPDATE issues SET done_checks = $1::jsonb, updated_at = $2
 WHERE workspace_id = $3 AND id = $4
-RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks, self_completed
 `
 
 type SetIssueDoneChecksParams struct {
@@ -2137,12 +2159,19 @@ func (q *Queries) SetIssueDoneChecks(ctx context.Context, arg SetIssueDoneChecks
 		&i.PropertyValues,
 		&i.DependencyStartUserID,
 		&i.DoneChecks,
+		&i.SelfCompleted,
 	)
 	return i, err
 }
 
 const setWorkflowRemapIssuePositions = `-- name: SetWorkflowRemapIssuePositions :exec
-UPDATE issues i SET status_key = $1, position = ($2::double precision[])[moved.slot], updated_at = $3
+UPDATE issues i
+SET status_key = $1,
+    position = ($2::double precision[])[moved.slot],
+    self_completed = i.self_completed AND EXISTS (
+        SELECT 1 FROM issue_statuses s WHERE s.workspace_id = i.workspace_id AND s.key = $1 AND s.category = 'done'
+    ),
+    updated_at = $3
 FROM unnest($5::uuid[]) WITH ORDINALITY AS moved(id, slot)
 WHERE i.workspace_id = $4 AND i.id = moved.id
 `
@@ -2169,7 +2198,7 @@ func (q *Queries) SetWorkflowRemapIssuePositions(ctx context.Context, arg SetWor
 const transferIssueSquadToAgent = `-- name: TransferIssueSquadToAgent :one
 UPDATE issues SET assignee_type = 'agent', assignee_id = $1, updated_at = $2, revision = revision + 1
 WHERE workspace_id = $3 AND id = $4 AND assignee_type = 'squad' AND assignee_id = $5
-RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks, self_completed
 `
 
 type TransferIssueSquadToAgentParams struct {
@@ -2223,6 +2252,7 @@ func (q *Queries) TransferIssueSquadToAgent(ctx context.Context, arg TransferIss
 		&i.PropertyValues,
 		&i.DependencyStartUserID,
 		&i.DoneChecks,
+		&i.SelfCompleted,
 	)
 	return i, err
 }
@@ -2234,12 +2264,13 @@ SET title = $1, description = $2, status_key = $3, priority = $4,
     issue_type_key = $6, custom_fields = $7, owner_id = $8,
     assignee_type = $9, assignee_id = $10, project_id = $11,
     parent_id = $12, start_date = $13, due_date = $14, position = $15,
-    revision = revision + CASE WHEN title <> $1 OR description <> $2 OR $16::boolean THEN 1 ELSE 0 END,
+    self_completed = $16,
+    revision = revision + CASE WHEN title <> $1 OR description <> $2 OR $17::boolean THEN 1 ELSE 0 END,
     title_revision = title_revision + CASE WHEN title <> $1 THEN 1 ELSE 0 END,
-    description_revision = description_revision + CASE WHEN description <> $2 OR $16::boolean THEN 1 ELSE 0 END,
-    updated_at = $17
-WHERE workspace_id = $18 AND id = $19
-RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks
+    description_revision = description_revision + CASE WHEN description <> $2 OR $17::boolean THEN 1 ELSE 0 END,
+    updated_at = $18
+WHERE workspace_id = $19 AND id = $20
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks, self_completed
 `
 
 type UpdateIssueParams struct {
@@ -2258,6 +2289,7 @@ type UpdateIssueParams struct {
 	StartDate          pgtype.Date `json:"start_date"`
 	DueDate            pgtype.Date `json:"due_date"`
 	Position           float64     `json:"position"`
+	SelfCompleted      bool        `json:"self_completed"`
 	AttachmentsChanged bool        `json:"attachments_changed"`
 	UpdatedAt          time.Time   `json:"updated_at"`
 	WorkspaceID        uuid.UUID   `json:"workspace_id"`
@@ -2281,6 +2313,7 @@ func (q *Queries) UpdateIssue(ctx context.Context, arg UpdateIssueParams) (Issue
 		arg.StartDate,
 		arg.DueDate,
 		arg.Position,
+		arg.SelfCompleted,
 		arg.AttachmentsChanged,
 		arg.UpdatedAt,
 		arg.WorkspaceID,
@@ -2321,6 +2354,7 @@ func (q *Queries) UpdateIssue(ctx context.Context, arg UpdateIssueParams) (Issue
 		&i.PropertyValues,
 		&i.DependencyStartUserID,
 		&i.DoneChecks,
+		&i.SelfCompleted,
 	)
 	return i, err
 }
@@ -2328,7 +2362,7 @@ func (q *Queries) UpdateIssue(ctx context.Context, arg UpdateIssueParams) (Issue
 const updateIssueAttachmentRevision = `-- name: UpdateIssueAttachmentRevision :one
 UPDATE issues SET revision = revision + 1, description_revision = description_revision + 1, updated_at = $1
 WHERE workspace_id = $2 AND id = $3
-RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks, self_completed
 `
 
 type UpdateIssueAttachmentRevisionParams struct {
@@ -2374,6 +2408,7 @@ func (q *Queries) UpdateIssueAttachmentRevision(ctx context.Context, arg UpdateI
 		&i.PropertyValues,
 		&i.DependencyStartUserID,
 		&i.DoneChecks,
+		&i.SelfCompleted,
 	)
 	return i, err
 }

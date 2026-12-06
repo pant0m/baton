@@ -63,6 +63,7 @@ export function matchesIssue(issue: Issue, filters: ReturnType<typeof listFilter
     if (filters.assigneeType !== kind) return false;
   }
   if (filters.subscribed !== undefined && issue.subscribed !== filters.subscribed) return false;
+  if (filters.selfCompleted !== undefined && issue.selfCompleted !== filters.selfCompleted) return false;
   if (filters.readState === "unread" && !issue.unread) return false;
   if (filters.readState === "read" && issue.unread) return false;
   if (filters.createdWindow !== undefined) {

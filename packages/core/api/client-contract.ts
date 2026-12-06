@@ -109,7 +109,7 @@ import type {
   MoveDocInput, RollbackDocInput, UpdateDocCommentInput, UpdateDocFolderInput, UpdateDocInput,
 } from "../docs/schema";
 import type {
-  AccessToken, AccountDeletionPreflight, AuthProviders, AuthSession, CreatedAccessToken, InterfaceLanguage, Me,
+  AccessToken, AccountDeletionPreflight, AgentIssueCompletion, AuthProviders, AuthSession, CreatedAccessToken, InterfaceLanguage, Me,
   RevokeOtherSessionsResult, SendCodeResult, User,
   VerifyCodeResult, Workspace, WorkspaceRole,
 } from "./schema";
@@ -122,7 +122,8 @@ export interface CreateWorkspaceInput {
 }
 
 export interface UpdateWorkspaceInput {
-  name: string;
+  name?: string;
+  agentIssueCompletion?: AgentIssueCompletion;
 }
 
 export interface CreateTokenInput {

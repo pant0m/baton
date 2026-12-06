@@ -13,11 +13,12 @@ import (
 )
 
 type workspaceResponse struct {
-	ID          uuid.UUID `json:"id"`
-	Name        string    `json:"name"`
-	Slug        string    `json:"slug"`
-	IssuePrefix string    `json:"issue_prefix"`
-	Role        string    `json:"role"`
+	ID                   uuid.UUID `json:"id"`
+	Name                 string    `json:"name"`
+	Slug                 string    `json:"slug"`
+	IssuePrefix          string    `json:"issue_prefix"`
+	Role                 string    `json:"role"`
+	AgentIssueCompletion string    `json:"agent_issue_completion"`
 }
 
 type meResponse struct {
@@ -35,7 +36,12 @@ func (h *Handler) getMe(w http.ResponseWriter, r *http.Request) {
 	workspaces := make([]workspaceResponse, 0, len(rows))
 	for _, row := range rows {
 		workspaces = append(workspaces, workspaceResponse{
-			ID: row.ID, Name: row.Name, Slug: row.Slug, IssuePrefix: row.IssuePrefix, Role: row.Role,
+			ID:                   row.ID,
+			Name:                 row.Name,
+			Slug:                 row.Slug,
+			IssuePrefix:          row.IssuePrefix,
+			Role:                 row.Role,
+			AgentIssueCompletion: service.NormalizeAgentIssueCompletion(row.AgentIssueCompletion),
 		})
 	}
 	writeJSON(w, http.StatusOK, meResponse{User: toUserResponse(user), Workspaces: workspaces})

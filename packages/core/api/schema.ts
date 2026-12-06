@@ -31,13 +31,26 @@ export const WorkspaceRoleSchema = z.string().transform(
     role === "owner" || role === "admin" || role === "guest" ? role : "member",
 );
 
+export const AGENT_ISSUE_COMPLETION_LEVELS = ["allowed", "checked", "reviewed"] as const;
+export type AgentIssueCompletion = typeof AGENT_ISSUE_COMPLETION_LEVELS[number];
+
+export const AgentIssueCompletionSchema = z.unknown().optional().transform(
+  (value): AgentIssueCompletion =>
+    value === "checked" || value === "reviewed" ? value : "allowed",
+);
+
 export const WorkspaceSchema = z.object({
   id: z.string(),
   name: z.string(),
   slug: z.string(),
   issue_prefix: z.string(),
   role: WorkspaceRoleSchema,
-}).transform(({ issue_prefix, ...workspace }) => ({ ...workspace, issuePrefix: issue_prefix }));
+  agent_issue_completion: AgentIssueCompletionSchema,
+}).transform(({ issue_prefix, agent_issue_completion, ...workspace }) => ({
+  ...workspace,
+  issuePrefix: issue_prefix,
+  agentIssueCompletion: agent_issue_completion,
+}));
 
 export const MeSchema = z.object({
   user: UserSchema,

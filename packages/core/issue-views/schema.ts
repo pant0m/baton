@@ -53,6 +53,7 @@ export const SavedIssueViewFiltersSchema = z.object({
   agent_status: IssueAgentStatusSchema.optional().catch(undefined),
   read_state: IssueReadStateSchema.optional().catch(undefined),
   subscribed: z.boolean().optional(),
+  self_completed: z.boolean().optional(),
   relation: IssueRelationSchema.optional().catch(undefined),
   project_status: IssueProjectStatusSchema.optional().catch(undefined),
   due: IssueDueFilterSchema.optional().catch(undefined),
@@ -91,6 +92,7 @@ export function mapSavedIssueFilters(filters: z.output<typeof SavedIssueViewFilt
   if (filters.agent_status !== undefined) mapped.agentStatus = filters.agent_status;
   if (filters.read_state !== undefined) mapped.readState = filters.read_state;
   if (filters.subscribed !== undefined) mapped.subscribed = filters.subscribed;
+  if (filters.self_completed !== undefined) mapped.selfCompleted = filters.self_completed;
   if (filters.relation !== undefined) mapped.relation = filters.relation;
   if (filters.project_status !== undefined) mapped.projectStatus = filters.project_status;
   if (filters.due !== undefined) mapped.due = filters.due;
@@ -178,6 +180,7 @@ export function savedIssueViewBody(input: CreateSavedIssueViewInput | UpdateSave
       ...(snapshot.filters.agentStatus ? { agent_status: snapshot.filters.agentStatus } : {}),
       ...(snapshot.filters.readState ? { read_state: snapshot.filters.readState } : {}),
       ...(snapshot.filters.subscribed !== undefined ? { subscribed: snapshot.filters.subscribed } : {}),
+      ...(snapshot.filters.selfCompleted !== undefined ? { self_completed: snapshot.filters.selfCompleted } : {}),
       ...(snapshot.filters.relation ? { relation: snapshot.filters.relation } : {}),
       ...(snapshot.filters.projectStatus ? { project_status: snapshot.filters.projectStatus } : {}),
       ...(snapshot.filters.due ? { due: snapshot.filters.due } : {}),
@@ -274,6 +277,7 @@ export function sameIssueViewSnapshot(a: IssueViewSnapshot, b: IssueViewSnapshot
     a.filters.agentStatus === b.filters.agentStatus &&
     a.filters.readState === b.filters.readState &&
     a.filters.subscribed === b.filters.subscribed &&
+    a.filters.selfCompleted === b.filters.selfCompleted &&
     a.filters.relation === b.filters.relation &&
     a.filters.projectStatus === b.filters.projectStatus &&
     a.filters.due === b.filters.due &&

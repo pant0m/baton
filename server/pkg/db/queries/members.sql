@@ -11,6 +11,10 @@ WHERE m.workspace_id = $1 AND m.user_id = $2;
 SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner'
 ORDER BY created_at, user_id LIMIT 1;
 
+-- name: ListWorkspaceOwnerUserIDs :many
+SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner'
+ORDER BY created_at, user_id;
+
 -- name: GetMemberInterfaceLanguage :one
 SELECT u.interface_language
 FROM members m JOIN users u ON u.id = m.user_id

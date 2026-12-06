@@ -108,6 +108,7 @@ test("recent assignee chips and optgroup rank picks by frequency then recency, f
     duplicateOfIdentifier: null,
     unread: false,
     subscribed: false,
+    selfCompleted: false,
     subscriberIds: [],
     labels: [],
     attachments: [],

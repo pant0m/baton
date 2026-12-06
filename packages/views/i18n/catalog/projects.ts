@@ -244,4 +244,5 @@ export const projectMessages = {
   projectActionMoveToFolder: "移至文件夹",
   projectFolderActionsNamed: "{name} 的文件夹操作",
   projectInlineFolderAria: "修改项目所属文件夹",
+  projectSelfCompletedCount: "智能体自行完成",
 } as const;

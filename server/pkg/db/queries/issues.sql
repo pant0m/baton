@@ -61,6 +61,7 @@ SET title = @title, description = @description, status_key = @status_key, priori
     issue_type_key = @issue_type_key, custom_fields = @custom_fields, owner_id = @owner_id,
     assignee_type = @assignee_type, assignee_id = @assignee_id, project_id = @project_id,
     parent_id = @parent_id, start_date = @start_date, due_date = @due_date, position = @position,
+    self_completed = @self_completed,
     revision = revision + CASE WHEN title <> @title OR description <> @description OR @attachments_changed::boolean THEN 1 ELSE 0 END,
     title_revision = title_revision + CASE WHEN title <> @title THEN 1 ELSE 0 END,
     description_revision = description_revision + CASE WHEN description <> @description OR @attachments_changed::boolean THEN 1 ELSE 0 END,
@@ -240,6 +241,7 @@ WITH entries AS (
                 WHERE isub.workspace_id = i.workspace_id AND isub.issue_id = i.id AND isub.user_id = sqlc.narg(current_user_id)::uuid
             ))
         )
+        AND (@self_completed_filter::text = '' OR i.self_completed = (@self_completed_filter::text = 'true'))
         AND (
             @relation::text = ''
             OR (@relation::text = 'blocking' AND EXISTS (
@@ -317,6 +319,7 @@ WITH entries AS (
                             END
                             WHEN 'subscribed' THEN sqlc.narg(current_user_id)::uuid IS NOT NULL
                                 AND ((cond->>'value') = 'true') = EXISTS (SELECT 1 FROM issue_subscribers isub WHERE isub.workspace_id = i.workspace_id AND isub.issue_id = i.id AND isub.user_id = sqlc.narg(current_user_id)::uuid)
+                            WHEN 'self_completed' THEN i.self_completed = ((cond->>'value') = 'true')
                             WHEN 'relation' THEN CASE (cond->>'value')
                                 WHEN 'blocking' THEN EXISTS (SELECT 1 FROM issue_dependencies d WHERE d.workspace_id = i.workspace_id AND d.blocker_id = i.id)
                                 WHEN 'blocked' THEN EXISTS (SELECT 1 FROM issue_dependencies d JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done')
@@ -463,6 +466,7 @@ WHERE i.workspace_id = @workspace_id
             WHERE isub.workspace_id = i.workspace_id AND isub.issue_id = i.id AND isub.user_id = sqlc.narg(current_user_id)::uuid
         ))
     )
+    AND (@self_completed_filter::text = '' OR i.self_completed = (@self_completed_filter::text = 'true'))
     AND (
         @relation::text = ''
         OR (@relation::text = 'blocking' AND EXISTS (
@@ -540,6 +544,7 @@ WHERE i.workspace_id = @workspace_id
                         END
                         WHEN 'subscribed' THEN sqlc.narg(current_user_id)::uuid IS NOT NULL
                             AND ((cond->>'value') = 'true') = EXISTS (SELECT 1 FROM issue_subscribers isub WHERE isub.workspace_id = i.workspace_id AND isub.issue_id = i.id AND isub.user_id = sqlc.narg(current_user_id)::uuid)
+                        WHEN 'self_completed' THEN i.self_completed = ((cond->>'value') = 'true')
                         WHEN 'relation' THEN CASE (cond->>'value')
                             WHEN 'blocking' THEN EXISTS (SELECT 1 FROM issue_dependencies d WHERE d.workspace_id = i.workspace_id AND d.blocker_id = i.id)
                             WHEN 'blocked' THEN EXISTS (SELECT 1 FROM issue_dependencies d JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done')
@@ -604,7 +609,7 @@ WHERE i.workspace_id = @workspace_id AND i.status_key = @status_key
 -- name: MoveIssue :one
 UPDATE issues
 SET status_key = @status_key, position = @position, assignee_type = @assignee_type,
-    assignee_id = @assignee_id, updated_at = @updated_at
+    assignee_id = @assignee_id, self_completed = @self_completed, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
 
@@ -654,7 +659,13 @@ WHERE i.workspace_id = @workspace_id
 ORDER BY i.position, i.created_at DESC, i.id;
 
 -- name: SetWorkflowRemapIssuePositions :exec
-UPDATE issues i SET status_key = @status_key, position = (@positions::double precision[])[moved.slot], updated_at = @updated_at
+UPDATE issues i
+SET status_key = @status_key,
+    position = (@positions::double precision[])[moved.slot],
+    self_completed = i.self_completed AND EXISTS (
+        SELECT 1 FROM issue_statuses s WHERE s.workspace_id = i.workspace_id AND s.key = @status_key AND s.category = 'done'
+    ),
+    updated_at = @updated_at
 FROM unnest(@issue_ids::uuid[]) WITH ORDINALITY AS moved(id, slot)
 WHERE i.workspace_id = @workspace_id AND i.id = moved.id;
 

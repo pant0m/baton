@@ -8,7 +8,7 @@ import {
   type IssueDetail, type UpdateIssueInput,
 } from "@baton/core";
 import {
-  Button, Callout, CollapseSidebarIcon, ColorSwatch, CopyButton, Drawer, Textarea,
+  Badge, Button, Callout, CollapseSidebarIcon, ColorSwatch, CopyButton, Drawer, Textarea,
   ExpandSidebarIcon, IconButton,
 } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -294,6 +294,11 @@ function IssueDetailView({ issue, routeRef, apiBase, frame, onDeleting, onDelete
               <IssueDuplicateBanner issue={issue} statuses={references.statuses} />
               <div className="grid gap-1.5">
                 <IssueTitle issue={issue} save={save} discard={discard} editTrigger={renameSeq} />
+                {issue.selfCompleted && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge tone="neutral">{t("issueSelfCompletedBadge")}</Badge>
+                  </div>
+                )}
                 {parentIssue.data && (
                   <div data-testid="issue-parent-lineage" className="flex flex-wrap items-center gap-1.5 text-caption text-muted">
                     <NavigationLink

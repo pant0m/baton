@@ -1,9 +1,12 @@
 "use client";
 
-import { canAdministerWorkspace, paths, setCurrentWorkspace, useDeleteWorkspaceMutation, useUpdateWorkspaceMutation, type Workspace } from "@baton/core";
-import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input } from "@baton/ui";
+import {
+  AGENT_ISSUE_COMPLETION_LEVELS, canAdministerWorkspace, paths, setCurrentWorkspace,
+  useDeleteWorkspaceMutation, useUpdateWorkspaceMutation, type AgentIssueCompletion, type Workspace,
+} from "@baton/core";
+import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select } from "@baton/ui";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
@@ -21,6 +24,7 @@ export function GeneralSettingsPage() {
         <p className="text-muted">{t("settingsGeneralIntro")}</p>
       </header>
       <WorkspaceNameForm key={workspace.id} name={workspace.name} canEdit={canEdit} />
+      <AgentIssueCompletionCard key={`completion-${workspace.id}`} value={workspace.agentIssueCompletion} canEdit={canEdit} />
       <SettingsCard title={t("generalIdentityTitle")} description={t("generalIdentityHint")}>
         <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[8rem_minmax(0,1fr)]">
           <IdentityRow term={t("generalSlug")}>
@@ -42,6 +46,50 @@ function IdentityRow({ term, children }: { term: string; children: ReactNode }) 
     <dt className="text-caption text-muted sm:pt-0.5">{term}</dt>
     <dd className="min-w-0 wrap-anywhere">{children}</dd>
   </>;
+}
+
+const COMPLETION_LEVEL_LABELS: Record<AgentIssueCompletion, MessageKey> = {
+  allowed: "generalAgentCompletionAllowed",
+  checked: "generalAgentCompletionChecked",
+  reviewed: "generalAgentCompletionReviewed",
+};
+
+function AgentIssueCompletionCard({ value, canEdit }: { value: AgentIssueCompletion; canEdit: boolean }) {
+  const update = useUpdateWorkspaceMutation(useApi());
+  const [error, setError] = useState<SettingsError>();
+
+  async function onSelectChange(next: string) {
+    if (next !== "allowed" && next !== "checked" && next !== "reviewed") return;
+    if (next === value || update.isPending) return;
+    setError(undefined);
+    try {
+      await update.mutateAsync({ agentIssueCompletion: next });
+    } catch (cause) {
+      setError(settingsError(cause));
+    }
+  }
+
+  return (
+    <SettingsCard title={t("generalAgentCompletionTitle")} description={t("generalAgentCompletionHint")}>
+      <div className="max-w-md">
+        <Field label={t("generalAgentCompletionTitle")} hideLabel error={error?.field === "agent_issue_completion" ? error.message : undefined}>
+          {props => (
+            <Select
+              {...props}
+              value={value}
+              disabled={!canEdit || update.isPending}
+              onChange={event => { void onSelectChange(event.currentTarget.value); }}
+            >
+              {AGENT_ISSUE_COMPLETION_LEVELS.map(level => (
+                <option key={level} value={level}>{t(COMPLETION_LEVEL_LABELS[level])}</option>
+              ))}
+            </Select>
+          )}
+        </Field>
+      </div>
+      {error && error.field !== "agent_issue_completion" && <Callout tone="warning" role="alert">{error.message}</Callout>}
+    </SettingsCard>
+  );
 }
 
 function WorkspaceNameForm({ name: stored, canEdit }: { name: string; canEdit: boolean }) {

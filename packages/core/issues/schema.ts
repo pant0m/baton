@@ -30,6 +30,7 @@ const issueFields = z.object({
   sub_issue_done_count: z.number().int(),
   waiting_count: z.number().int().nonnegative().default(0),
   start_deferred: z.boolean().default(false),
+  self_completed: z.boolean().optional().catch(false),
   has_cancelled_blocker: z.boolean().default(false),
   has_pending_wakeup: z.boolean().optional(),
   labels: z.array(LabelSummarySchema).default([]),
@@ -52,7 +53,7 @@ const issueFields = z.object({
 
 function mapIssue<T extends z.infer<typeof issueFields>>({
   status_key, project_id, parent_id, start_date, due_date, created_at, updated_at,
-  sub_issue_count, sub_issue_done_count, waiting_count, has_cancelled_blocker, has_pending_wakeup, start_deferred,
+  sub_issue_count, sub_issue_done_count, waiting_count, has_cancelled_blocker, has_pending_wakeup, start_deferred, self_completed,
   issue_type_key, custom_fields, property_values, owner_id,
   duplicate_of_id, duplicate_of_identifier, unread, subscribed, subscriber_ids, on_behalf_of_user_id, subscribed_by_agent,
   active_run_status, active_agent_name, pr_count, pr_state, title_revision, description_revision,
@@ -80,6 +81,7 @@ function mapIssue<T extends z.infer<typeof issueFields>>({
     ...(pr_state ? { prState: pr_state } : {}),
     statusKey: status_key, projectId: project_id, parentId: parent_id, startDate: start_date, dueDate: due_date,
     waitingCount: waiting_count, hasCancelledBlocker: has_cancelled_blocker, startDeferred: start_deferred,
+    selfCompleted: self_completed === true,
     ...(has_pending_wakeup === undefined ? {} : { hasPendingWakeup: has_pending_wakeup }),
     createdAt: created_at, updatedAt: updated_at, subIssueCount: sub_issue_count, subIssueDoneCount: sub_issue_done_count,
   };
@@ -241,7 +243,7 @@ export type IssueProjectStatus = z.infer<typeof IssueProjectStatusSchema>;
 
 export const ISSUE_FILTER_RULE_FIELDS = [
   "status_key", "priority", "type_key", "project_id", "project_status", "assignee", "assignee_type",
-  "creator", "label_id", "agent_status", "read_state", "subscribed", "relation", "due", "q",
+  "creator", "label_id", "agent_status", "read_state", "subscribed", "self_completed", "relation", "due", "q",
 ] as const;
 export const IssueFilterRuleFieldSchema = z.enum(ISSUE_FILTER_RULE_FIELDS);
 export type IssueFilterRuleField = z.infer<typeof IssueFilterRuleFieldSchema>;
@@ -281,6 +283,7 @@ export type IssueListFilters = {
   agentStatus?: IssueAgentStatus;
   readState?: IssueReadState;
   subscribed?: boolean;
+  selfCompleted?: boolean;
   relation?: IssueRelation;
   projectStatus?: IssueProjectStatus;
   due?: IssueDueFilter;
@@ -324,7 +327,7 @@ export function normalizeIssueFilters({
   statusKey, sort, limit, projectId, projectIds, assignee, assignees, assigneeType,
   priority, priorities, labelId, labelIds, typeKey, creator, creators, parentId,
   createdWindow, updatedWindow, createdAfter, updatedAfter,
-  agentStatus, readState, subscribed, relation, projectStatus, due, includeSubtasks, filterRules, propertyValues,
+  agentStatus, readState, subscribed, selfCompleted, relation, projectStatus, due, includeSubtasks, filterRules, propertyValues,
   q, order,
 }: IssueListFilters) {
   const normalizedRules = filterRules && filterRules.conditions.length > 0
@@ -347,6 +350,7 @@ export function normalizeIssueFilters({
     createdWindow, updatedWindow, createdAfter, updatedAfter,
     agentStatus, readState,
     subscribed: subscribed === undefined ? undefined : subscribed,
+    selfCompleted: selfCompleted === undefined ? undefined : selfCompleted,
     relation, projectStatus, due,
     includeSubtasks: includeSubtasks === false ? false : undefined,
     propertyValues,
@@ -396,6 +400,7 @@ export function issueListParams({ cursor, ...input }: ListIssuesInput) {
   if (filters.agentStatus !== undefined) query.set("agent_status", filters.agentStatus);
   if (filters.readState !== undefined) query.set("read_state", filters.readState);
   if (filters.subscribed !== undefined) query.set("subscribed", filters.subscribed ? "true" : "false");
+  if (filters.selfCompleted !== undefined) query.set("self_completed", filters.selfCompleted ? "true" : "false");
   if (filters.relation !== undefined) query.set("relation", filters.relation);
   if (filters.projectStatus !== undefined) query.set("project_status", filters.projectStatus);
   if (filters.due !== undefined) query.set("due", filters.due);

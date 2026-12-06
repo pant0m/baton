@@ -26,8 +26,9 @@ type IssueMoveInput struct {
 }
 
 type IssueMoveResult struct {
-	Issue      Issue
-	Rebalanced bool
+	Issue            Issue
+	Rebalanced       bool
+	CompletionReview *CompletionReviewOutcome
 }
 
 func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in IssueMoveInput) (IssueMoveResult, error) {
@@ -143,8 +144,16 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 				}
 			}
 		}
-		target, step, _, statusErr := s.issueUpdateStatus(ctx, tx, q, row, IssueInput{StatusKey: &in.StatusKey})
-		if run && !principal.IsChiefOfStaff && !row.ParentID.Valid && row.StatusKey != in.StatusKey {
+		completionPlan, err := planAgentIssueCompletion(ctx, q, workspace, row, IssueInput{StatusKey: &in.StatusKey})
+		if err != nil {
+			return err
+		}
+		effectiveStatusKey := in.StatusKey
+		if completionPlan != nil {
+			effectiveStatusKey = completionPlan.redirectStatusKey
+		}
+		target, step, _, statusErr := s.issueUpdateStatus(ctx, tx, q, row, IssueInput{StatusKey: &effectiveStatusKey})
+		if completionPlan == nil && run && !principal.IsChiefOfStaff && !row.ParentID.Valid && row.StatusKey != in.StatusKey {
 			if errors.Is(statusErr, ErrStatusNotInWorkflow) {
 				category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: in.StatusKey})
 				if err != nil {
@@ -215,7 +224,8 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		if run && target != row.StatusKey && principal.WorkflowStep != "" && principal.WorkflowStep != row.StatusKey && !runManagesChild(principal, row) {
 			return ErrWorkflowStepMoved
 		}
-		if current != slot || target != row.StatusKey {
+		var completionOutcome *CompletionReviewOutcome
+		if current != slot || target != row.StatusKey || completionPlan != nil {
 			if rebalance {
 				position, err = rebalanceIssueColumn(ctx, q, wsID, target, column, row.ID, slot)
 				if err != nil {
@@ -228,11 +238,14 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			statusChanged = target != row.StatusKey
 			row.StatusKey = target
 			var fallback *Actor
-			if statusChanged {
-				fallback, submittedReview, err = s.transitionReview(ctx, q, actor, previous, row, in.Delivery, in.decision)
+			if statusChanged || completionPlan != nil {
+				revOut, err := s.transitionReview(ctx, q, actor, previous, row, in.Delivery, in.decision, completionPlan)
 				if err != nil {
 					return err
 				}
+				fallback = revOut.fallback
+				submittedReview = revOut.submitted
+				row.SelfCompleted = NextIssueSelfCompleted(previous.SelfCompleted, run, statusChanged, actor.Type, step.Category, revOut.hasApprovedReview)
 				if fallback != nil {
 					setIssueAssignee(&row, fallback)
 					if run && fallback.Type == ActorMember {
@@ -243,6 +256,21 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 					rid := *step.Handler.ID
 					reviewReviewerID = &rid
 				}
+				if completionPlan != nil {
+					identifier := FormatIssueIdentifier(workspace.IssuePrefix, row.Number)
+					completionOutcome = &CompletionReviewOutcome{
+						Rule:               completionPlan.rule,
+						RequestedStatusKey: completionPlan.requestedStatusKey,
+						StatusKey:          target,
+						Reviewer: CompletionReviewer{
+							Type: ActorMember,
+							ID:   completionPlan.reviewerID,
+							Name: completionPlan.reviewerName,
+						},
+						DeliverySubmitted: revOut.deliverySubmitted,
+						NextStep:          formatCompletionNextStep(identifier, completionPlan.rule, completionPlan.reviewerName, completionPlan.reviewerID, revOut.deliverySubmitted),
+					}
+				}
 			}
 			trigger, err := resolveIssueRunTrigger(ctx, q, actor, &previous, &row, step, issueTriggerOptions{
 				setsAssignee: fallback != nil || automaticApproval || in.mergedReviewID != uuid.Nil, checkOwner: statusChanged,
@@ -252,7 +280,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			}
 			row, err = q.MoveIssue(ctx, db.MoveIssueParams{
 				WorkspaceID: wsID, ID: row.ID, StatusKey: target, Position: position,
-				AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID, UpdatedAt: s.now(),
+				AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID, SelfCompleted: row.SelfCompleted, UpdatedAt: s.now(),
 			})
 			if err != nil {
 				return fmt.Errorf("move issue: %w", err)
@@ -283,8 +311,8 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		if err != nil {
 			return err
 		}
-		result = IssueMoveResult{Issue: issue, Rebalanced: rebalance}
-		if run && !statusChanged {
+		result = IssueMoveResult{Issue: issue, Rebalanced: rebalance, CompletionReview: completionOutcome}
+		if run && !statusChanged && completionPlan == nil {
 			if err := fenceRunWrite(ctx, q, wsID, s.now); err != nil {
 				return err
 			}

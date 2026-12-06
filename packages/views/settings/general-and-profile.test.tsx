@@ -13,14 +13,16 @@ const other = { id: "two", name: "Beta Lab", slug: "beta-lab", issue_prefix: "BE
 
 function mountWith(page: ReactNode, role: Role = "owner") {
   let name: string = workspace.name;
+  let agentIssueCompletion: "allowed" | "checked" | "reviewed" = "allowed";
   let userName = me.user.name;
   let aboutMe = me.user.aboutMe;
-  const wireWorkspace = () => ({ id: workspace.id, name, slug: workspace.slug, issue_prefix: workspace.issuePrefix, role });
+  const wireWorkspace = () => ({ id: workspace.id, name, slug: workspace.slug, issue_prefix: workspace.issuePrefix, role, agent_issue_completion: agentIssueCompletion });
   return mountSettings(page, (path, method, body) => {
-    const input = (body ?? {}) as { name?: string; about_me?: string };
+    const input = (body ?? {}) as { name?: string; about_me?: string; agent_issue_completion?: "allowed" | "checked" | "reviewed" };
     if (path === "/api/workspace" && method === "PATCH") {
       if (input.name === "Taken") return failure("validation", 400, { field: "name" });
       name = input.name ?? name;
+      agentIssueCompletion = input.agent_issue_completion ?? agentIssueCompletion;
       return Response.json(wireWorkspace());
     }
     if (path === "/api/me" && method === "PATCH") {
@@ -68,9 +70,28 @@ test("members see workspace details read-only with an admin-only hint", async ()
   const { writes } = mountWith(<GeneralSettingsPage />, "member");
   expect(await screen.findByText(t("generalAdminOnly"))).toBeTruthy();
   expect(screen.getByLabelText(t("workspaceName"), { exact: true })).toHaveProperty("disabled", true);
+  expect(screen.getByLabelText(t("generalAgentCompletionTitle"), { exact: true })).toHaveProperty("disabled", true);
   expect(screen.getByRole("button", { name: t("save") })).toHaveProperty("disabled", true);
   expect(screen.getByText(t("roleMember"))).toBeTruthy();
   expect(writes).toEqual([]);
+});
+
+test.each(["owner", "admin"] as const)("%s updates the workspace agent issue completion rule", async role => {
+  const { writes, client } = mountWith(<GeneralSettingsPage />, role);
+  const select = await screen.findByLabelText(t("generalAgentCompletionTitle"), { exact: true });
+  expect(select).toHaveProperty("value", "allowed");
+
+  fireEvent.change(select, { target: { value: "checked" } });
+  await waitFor(() => expect(writes).toEqual([
+    { path: "/api/workspace", method: "PATCH", body: { agent_issue_completion: "checked" } },
+  ]));
+  await waitFor(() => expect(client.getQueryData<typeof me>(["me"])?.workspaces[0]?.agentIssueCompletion).toBe("checked"));
+
+  fireEvent.change(select, { target: { value: "reviewed" } });
+  await waitFor(() => expect(writes).toEqual([
+    { path: "/api/workspace", method: "PATCH", body: { agent_issue_completion: "checked" } },
+    { path: "/api/workspace", method: "PATCH", body: { agent_issue_completion: "reviewed" } },
+  ]));
 });
 
 test.each(["admin", "member"] as const)("%s cannot see workspace deletion controls", async role => {
@@ -94,7 +115,7 @@ test.each([
     return failure("not_found", 404);
   });
   client.setQueryData(authKeys.me, { ...me, workspaces: [
-    workspace, ...remaining.map(item => ({ ...item, issuePrefix: item.issue_prefix })),
+    workspace, ...remaining.map(item => ({ ...item, issuePrefix: item.issue_prefix, agentIssueCompletion: "allowed" as const })),
   ] });
   const key = [...workspaceKey(workspace.id), "cache"];
   const otherKey = [...workspaceKey(other.id), "cache"];
@@ -138,7 +159,7 @@ test("a rejected deletion leaves the workspace selected and the dialog available
 
 test("profile updates the display name and lists every joined workspace with its role", async () => {
   const { writes, client } = mountWith(<ProfileSettingsPage />);
-  client.setQueryData(["me"], { ...me, workspaces: [{ ...workspace }, { ...other, issuePrefix: other.issue_prefix, role: "member" }] });
+  client.setQueryData(["me"], { ...me, workspaces: [{ ...workspace }, { ...other, issuePrefix: other.issue_prefix, role: "member", agentIssueCompletion: "allowed" }] });
   expect(await screen.findByRole("heading", { level: 1, name: t("settingsProfile") })).toBeTruthy();
   expect(screen.getByLabelText(t("profileEmail"), { exact: true })).toHaveProperty("value", me.user.email);
 

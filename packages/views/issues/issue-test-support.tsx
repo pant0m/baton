@@ -111,7 +111,7 @@ export function issue(number: number, status_key = "todo", fields: Partial<{
   issue_type_key: string; custom_fields: Record<string, string>; owner_id: string | null;
   start_date: string | null; due_date: string | null;
   duplicate_of_id: string | null; duplicate_of_identifier: string | null;
-  unread: boolean; subscribed: boolean; subscriber_ids: string[];
+  unread: boolean; subscribed: boolean; subscriber_ids: string[]; self_completed: boolean;
   description: string; active_run_status: string; active_agent_name: string; pr_count: number; pr_state: string;
   property_values: Record<string, unknown>;
 }> = {}) {

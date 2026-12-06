@@ -1259,4 +1259,9 @@ export const settingsMessages = {
   modelPricingModelPlaceholder: "如 claude-sonnet-4-5",
   modelPricingValidationError: "请填写供应商与模型名称，且各项单价需为不小于 0 的数字。",
   modelPricingSave: "保存单价",
+  generalAgentCompletionTitle: "智能体自行完成任务",
+  generalAgentCompletionHint: "仅对未配置人工验收的顶层任务生效；子任务仍由父任务的智能体或小队收尾。",
+  generalAgentCompletionAllowed: "允许（默认）",
+  generalAgentCompletionChecked: "需要机器检查",
+  generalAgentCompletionReviewed: "需要成员验收",
 } as const;

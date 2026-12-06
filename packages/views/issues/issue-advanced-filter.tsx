@@ -30,6 +30,7 @@ const FIELD_OPTIONS: readonly { field: IssueFilterRuleField; label: MessageKey }
   { field: "agent_status", label: "issueFilterFacetAgentStatus" },
   { field: "read_state", label: "issueFilterFacetReadState" },
   { field: "subscribed", label: "issueFilterFacetSubscribed" },
+  { field: "self_completed", label: "issueFilterFacetSelfCompleted" },
   { field: "relation", label: "issueFilterFacetRelation" },
   { field: "project_id", label: "issueFilterFacetProject" },
   { field: "project_status", label: "issueFilterFacetProjectStatus" },
@@ -94,6 +95,11 @@ export function IssueAdvancedFilter({
         return [
           { value: "true", label: t("issueSubscribedOnly") },
           { value: "false", label: t("issueSubscribeAction") },
+        ];
+      case "self_completed":
+        return [
+          { value: "true", label: t("issueSelfCompletedOnly") },
+          { value: "false", label: t("issueNotSelfCompletedOnly") },
         ];
       case "relation":
         return ISSUE_RELATIONS.map(v => ({

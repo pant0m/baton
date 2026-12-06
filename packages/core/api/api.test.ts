@@ -38,10 +38,18 @@ describe("response schemas", () => {
     (role, expected) => {
       expect(WorkspaceSchema.parse({ ...workspace, role })).toEqual({
         id: workspace.id, name: workspace.name, slug: workspace.slug,
-        issuePrefix: workspace.issue_prefix, role: expected,
+        issuePrefix: workspace.issue_prefix, role: expected, agentIssueCompletion: "allowed",
       });
     },
   );
+
+  test("workspace schema parses agent_issue_completion and falls back to allowed", () => {
+    expect(WorkspaceSchema.parse({ ...workspace, agent_issue_completion: "checked" }).agentIssueCompletion).toBe("checked");
+    expect(WorkspaceSchema.parse({ ...workspace, agent_issue_completion: "reviewed" }).agentIssueCompletion).toBe("reviewed");
+    for (const unknown of [undefined, null, "", "strict", 42, {}]) {
+      expect(WorkspaceSchema.parse({ ...workspace, agent_issue_completion: unknown }).agentIssueCompletion).toBe("allowed");
+    }
+  });
 
   test("auth schemas return camelCase fields", () => {
     expect(SendCodeSchema.parse({ sent: true, expires_in: 600, dev_code: "123456" })).toEqual({

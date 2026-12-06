@@ -216,7 +216,7 @@ func (q *Queries) FenceDepartingRuntimes(ctx context.Context, arg FenceDeparting
 }
 
 const lockDepartureRuns = `-- name: LockDepartureRuns :many
-SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref, r.context_receipt, r.first_delivery_at, r.delivery_tracking_enabled, r.directory_wait_blocker_id, r.pr_url, r.verification_results, r.route_index, r.routed_from_run_id, r.route_reason, r.effective_model, r.effective_thinking_level, r.context_seq, r.continuation_summary, r.continuation_fresh_session, r.continuation_hop, r.wakeup_id, r.silent_checkin_at, r.silent_checkin_note, r.transcript_purged_at, r.transcript_purged_by, r.app_user_id, r.evidence, r.evidence_checks, r.failed_changed_files FROM runs r WHERE r.workspace_id = ANY($1::uuid[]) AND r.status IN ('queued','claimed','running') AND (
+SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref, r.context_receipt, r.first_delivery_at, r.delivery_tracking_enabled, r.directory_wait_blocker_id, r.pr_url, r.verification_results, r.route_index, r.routed_from_run_id, r.route_reason, r.effective_model, r.effective_thinking_level, r.context_seq, r.continuation_summary, r.continuation_fresh_session, r.continuation_hop, r.wakeup_id, r.silent_checkin_at, r.silent_checkin_note, r.transcript_purged_at, r.transcript_purged_by, r.app_user_id, r.evidence, r.evidence_checks, r.failed_changed_files, r.parent_run_id FROM runs r WHERE r.workspace_id = ANY($1::uuid[]) AND r.status IN ('queued','claimed','running') AND (
     (r.triggered_by_type = 'member' AND r.triggered_by_id = $2)
     OR r.agent_id = ANY($3::uuid[])
     OR (r.status = 'queued' AND (r.runtime_id = ANY($4::uuid[]) OR
@@ -308,6 +308,7 @@ func (q *Queries) LockDepartureRuns(ctx context.Context, arg LockDepartureRunsPa
 			&i.Evidence,
 			&i.EvidenceChecks,
 			&i.FailedChangedFiles,
+			&i.ParentRunID,
 		); err != nil {
 			return nil, err
 		}

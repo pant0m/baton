@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 import { createMemoryStorage } from "../platform/storage";
-import { SavedIssueViewSchema, savedIssueViewBody } from "../issue-views/schema";
-import { IssueSchema, issueListParams } from "./schema";
+import { SavedIssueViewSchema, sameIssueViewSnapshot, savedIssueViewBody } from "../issue-views/schema";
+import { matchesIssue } from "./cache";
+import { IssueSchema, issueListParams, normalizeIssueFilters } from "./schema";
 import { createIssueViewStore, DEFAULT_CARD_PROPERTIES } from "./view-store";
 
 test("issueListParams serializes multi-dimensional filters, include_subtasks=false, and filter_rules", () => {
@@ -133,4 +134,52 @@ test("SavedIssueViewSchema round-trips table layout, display options, pinned, an
   expect(body.filters?.pinned).toBe(true);
   expect(body.filters?.group_by).toBe("assignee");
   expect(body.filters?.include_subtasks).toBe(false);
+});
+
+test("self_completed issue field and filter facet round-trip across schemas, params, views, and cache", () => {
+  const base = {
+    id: "i-self", number: 2, identifier: "ACM-2", title: "Agent task", description: "",
+    status_key: "done", priority: "medium", assignee: null,
+    creator: { type: "agent", id: "a-1" }, project_id: null, parent_id: null,
+    start_date: null, due_date: null, position: 0, revision: 1,
+    created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+    sub_issue_count: 0, sub_issue_done_count: 0,
+  };
+  const normal = IssueSchema.parse(base);
+  expect(normal.selfCompleted).toBe(false);
+  expect(IssueSchema.parse({ ...base, self_completed: "malformed" }).selfCompleted).toBe(false);
+  const selfDone = IssueSchema.parse({ ...base, self_completed: true });
+  expect(selfDone.selfCompleted).toBe(true);
+
+  const params = issueListParams({
+    selfCompleted: true,
+    filterRules: { op: "and", conditions: [{ field: "self_completed", op: "is", value: "true" }] },
+  });
+  expect(params.get("self_completed")).toBe("true");
+  expect(JSON.parse(params.get("filter_rules") ?? "{}")).toEqual({
+    op: "and",
+    conditions: [{ field: "self_completed", op: "is", value: "true" }],
+  });
+
+  expect(matchesIssue(selfDone, normalizeIssueFilters({ selfCompleted: true }))).toBe(true);
+  expect(matchesIssue(normal, normalizeIssueFilters({ selfCompleted: true }))).toBe(false);
+  expect(matchesIssue(normal, normalizeIssueFilters({ selfCompleted: false }))).toBe(true);
+
+  const now = "2026-01-01T00:00:00Z";
+  const view = SavedIssueViewSchema.parse({
+    id: "v-self", name: "Self Completed", project_id: null, layout: "list",
+    shared: false, owner: { id: "u-1", name: "Alice" }, mine: true,
+    created_at: now, updated_at: now,
+    filters: { self_completed: true, status_keys: [], hidden_columns: [] },
+  });
+  expect(view.filters.selfCompleted).toBe(true);
+  const body = savedIssueViewBody({
+    name: "Self Completed",
+    snapshot: { layout: "list", hiddenColumns: [], filters: { selfCompleted: true, statusKey: [] } },
+  });
+  expect(body.filters?.self_completed).toBe(true);
+  expect(sameIssueViewSnapshot(
+    { layout: "list", hiddenColumns: [], filters: { selfCompleted: true, statusKey: [] } },
+    { layout: "list", hiddenColumns: [], filters: { selfCompleted: false, statusKey: [] } },
+  )).toBe(false);
 });

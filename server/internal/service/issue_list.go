@@ -52,6 +52,7 @@ type IssueListInput struct {
 	AgentStatus                          string
 	ReadState                            string
 	Subscribed                           string
+	SelfCompleted                        string
 	Relation                             string
 	ProjectStatuses                      []string
 	Due                                  string
@@ -198,6 +199,10 @@ func ValidateIssueFilterRules(field string, rules *IssueFilterRules) error {
 			if cond.Value != "true" && cond.Value != "false" {
 				return ErrValidation{Field: field, Message: "invalid subscribed in filter_rules"}
 			}
+		case "self_completed":
+			if cond.Value != "true" && cond.Value != "false" {
+				return ErrValidation{Field: field, Message: "invalid self_completed in filter_rules"}
+			}
 		case "relation":
 			if !ValidRelationFilter(cond.Value) {
 				return ErrValidation{Field: field, Message: "invalid relation in filter_rules"}
@@ -238,9 +243,10 @@ type issueFilterParams struct {
 	createdAfter       pgtype.Timestamptz
 	updatedAfter       pgtype.Timestamptz
 	agentStatus        string
-	readState          string
-	subscribedFilter   string
-	relation           string
+	readState           string
+	subscribedFilter    string
+	selfCompletedFilter string
+	relation            string
 	projectStatuses    []string
 	dueFilter          string
 	todayDate          pgtype.Date
@@ -273,6 +279,9 @@ func buildIssueFilterParams(ctx context.Context, now time.Time, in IssueListInpu
 	}
 	if in.Subscribed != "" && in.Subscribed != "true" && in.Subscribed != "false" {
 		return issueFilterParams{}, ErrValidation{Field: "subscribed", Message: "subscribed must be true or false"}
+	}
+	if in.SelfCompleted != "" && in.SelfCompleted != "true" && in.SelfCompleted != "false" {
+		return issueFilterParams{}, ErrValidation{Field: "self_completed", Message: "self_completed must be true or false"}
 	}
 	if in.Relation != "" && !ValidRelationFilter(in.Relation) {
 		return issueFilterParams{}, ErrValidation{Field: "relation", Message: "relation must be blocking, blocked, has_subtasks, or duplicate"}
@@ -380,9 +389,10 @@ func buildIssueFilterParams(ctx context.Context, now time.Time, in IssueListInpu
 		createdAfter:       createdAfter,
 		updatedAfter:       updatedAfter,
 		agentStatus:        in.AgentStatus,
-		readState:          in.ReadState,
-		subscribedFilter:   in.Subscribed,
-		relation:           in.Relation,
+		readState:           in.ReadState,
+		subscribedFilter:    in.Subscribed,
+		selfCompletedFilter: in.SelfCompleted,
+		relation:            in.Relation,
 		projectStatuses:    in.ProjectStatuses,
 		dueFilter:          in.Due,
 		todayDate:          pgtype.Date{Time: todayUTC, Valid: true},
@@ -433,9 +443,10 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 		CreatedAfter:       fp.createdAfter,
 		UpdatedAfter:       fp.updatedAfter,
 		AgentStatus:        fp.agentStatus,
-		ReadState:          fp.readState,
-		SubscribedFilter:   fp.subscribedFilter,
-		Relation:           fp.relation,
+		ReadState:           fp.readState,
+		SubscribedFilter:    fp.subscribedFilter,
+		SelfCompletedFilter: fp.selfCompletedFilter,
+		Relation:            fp.relation,
 		ProjectStatuses:    fp.projectStatuses,
 		DueFilter:          fp.dueFilter,
 		TodayDate:          fp.todayDate,
@@ -595,9 +606,10 @@ func aggregateIssuesWithTx(ctx context.Context, q *db.Queries, wsID uuid.UUID, p
 		CreatedAfter:       fp.createdAfter,
 		UpdatedAfter:       fp.updatedAfter,
 		AgentStatus:        fp.agentStatus,
-		ReadState:          fp.readState,
-		SubscribedFilter:   fp.subscribedFilter,
-		Relation:           fp.relation,
+		ReadState:           fp.readState,
+		SubscribedFilter:    fp.subscribedFilter,
+		SelfCompletedFilter: fp.selfCompletedFilter,
+		Relation:            fp.relation,
 		ProjectStatuses:    fp.projectStatuses,
 		DueFilter:          fp.dueFilter,
 		TodayDate:          fp.todayDate,

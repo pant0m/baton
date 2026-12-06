@@ -291,6 +291,31 @@ func (q *Queries) ListWorkspaceMembers(ctx context.Context, arg ListWorkspaceMem
 	return items, nil
 }
 
+const listWorkspaceOwnerUserIDs = `-- name: ListWorkspaceOwnerUserIDs :many
+SELECT user_id FROM members WHERE workspace_id = $1 AND role = 'owner'
+ORDER BY created_at, user_id
+`
+
+func (q *Queries) ListWorkspaceOwnerUserIDs(ctx context.Context, workspaceID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listWorkspaceOwnerUserIDs, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockActiveMemberForShare = `-- name: LockActiveMemberForShare :one
 SELECT user_id FROM members WHERE workspace_id = $1 AND user_id = $2 FOR SHARE
 `

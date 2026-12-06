@@ -134,7 +134,7 @@ test("members, invites, and daemon setup token endpoints parse payloads and send
   expect(client.getQueryData(inviteKeys.public("bati_xyz"))).toEqual(pub);
 
   const accepted = await api.acceptInvite("bati_xyz");
-  expect(accepted).toEqual({ id: "ws-1", name: "Acme Inc", slug: "acme", issuePrefix: "ACM", role: "admin" });
+  expect(accepted).toEqual({ id: "ws-1", name: "Acme Inc", slug: "acme", issuePrefix: "ACM", role: "admin", agentIssueCompletion: "allowed" });
 
   // Public invite endpoints omit X-Workspace-ID.
   const publicReq = requests.find(r => r.url.endsWith("/api/invites/bati_xyz"));

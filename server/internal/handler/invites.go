@@ -135,7 +135,14 @@ func (h *Handler) writeInviteAcceptance(w http.ResponseWriter, ws db.Workspace, 
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Workspace workspaceResponse `json:"workspace"`
-	}{workspaceResponse{ID: ws.ID, Name: ws.Name, Slug: ws.Slug, IssuePrefix: ws.IssuePrefix, Role: member.Role}})
+	}{workspaceResponse{
+		ID:                   ws.ID,
+		Name:                 ws.Name,
+		Slug:                 ws.Slug,
+		IssuePrefix:          ws.IssuePrefix,
+		Role:                 member.Role,
+		AgentIssueCompletion: service.NormalizeAgentIssueCompletion(ws.AgentIssueCompletion),
+	}})
 }
 
 func (h *Handler) declineWorkspaceInvite(w http.ResponseWriter, r *http.Request) {

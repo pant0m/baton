@@ -32,7 +32,7 @@ export type IssueViewFilters = Pick<
   | "projectId" | "projectIds" | "assignee" | "assignees" | "assigneeType"
   | "priority" | "priorities" | "labelId" | "labelIds" | "typeKey"
   | "creator" | "creators" | "createdWindow" | "updatedWindow"
-  | "agentStatus" | "readState" | "subscribed" | "relation" | "projectStatus" | "due"
+  | "agentStatus" | "readState" | "subscribed" | "selfCompleted" | "relation" | "projectStatus" | "due"
   | "filterRules" | "propertyValues" | "q"
 > & {
   statusKey?: readonly string[];
@@ -158,6 +158,7 @@ const savedFilter = z.object({
   agentStatus: IssueAgentStatusSchema.optional(),
   readState: IssueReadStateSchema.optional(),
   subscribed: z.boolean().optional(),
+  selfCompleted: z.boolean().optional(),
   relation: IssueRelationSchema.optional(),
   projectStatus: IssueProjectStatusSchema.optional(),
   due: IssueDueFilterSchema.optional(),

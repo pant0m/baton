@@ -39,7 +39,12 @@ func (h *Handler) createWorkspace(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "create workspace", err)
 	default:
 		writeJSON(w, http.StatusCreated, workspaceResponse{
-			ID: workspace.ID, Name: workspace.Name, Slug: workspace.Slug, IssuePrefix: workspace.IssuePrefix, Role: service.RoleOwner,
+			ID:                   workspace.ID,
+			Name:                 workspace.Name,
+			Slug:                 workspace.Slug,
+			IssuePrefix:          workspace.IssuePrefix,
+			Role:                 service.RoleOwner,
+			AgentIssueCompletion: service.NormalizeAgentIssueCompletion(workspace.AgentIssueCompletion),
 		})
 	}
 }
@@ -48,7 +53,12 @@ func (h *Handler) getWorkspace(w http.ResponseWriter, r *http.Request) {
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
 	_, role := actorUserAndRole(r.Context(), member)
 	writeJSON(w, http.StatusOK, workspaceResponse{
-		ID: workspace.ID, Name: workspace.Name, Slug: workspace.Slug, IssuePrefix: workspace.IssuePrefix, Role: role,
+		ID:                   workspace.ID,
+		Name:                 workspace.Name,
+		Slug:                 workspace.Slug,
+		IssuePrefix:          workspace.IssuePrefix,
+		Role:                 role,
+		AgentIssueCompletion: service.NormalizeAgentIssueCompletion(workspace.AgentIssueCompletion),
 	})
 }
 
@@ -94,23 +104,29 @@ func (h *Handler) deleteWorkspace(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) updateWorkspace(w http.ResponseWriter, r *http.Request) {
 	var fields map[string]json.RawMessage
 	if !h.readJSON(w, r, &fields, func() {
-		writeValidationError(w, "name", "expected a JSON object with a name")
+		writeValidationError(w, "name", "expected a JSON object with name or agent_issue_completion")
 	}) {
 		return
 	}
-	var name *string
+	var input service.UpdateWorkspaceInput
 	for field, raw := range fields {
-		if field != "name" {
+		var ok bool
+		switch field {
+		case "name":
+			if input.Name, ok = readIssueValue[string](w, field, raw); !ok {
+				return
+			}
+		case "agent_issue_completion":
+			if input.AgentIssueCompletion, ok = readIssueValue[string](w, field, raw); !ok {
+				return
+			}
+		default:
 			writeValidationError(w, field, "unknown workspace field")
 			return
 		}
-		var ok bool
-		if name, ok = readIssueValue[string](w, field, raw); !ok {
-			return
-		}
 	}
-	if name == nil {
-		writeValidationError(w, "name", "name is required")
+	if input.Name == nil && input.AgentIssueCompletion == nil {
+		writeValidationError(w, "name", "name or agent_issue_completion is required")
 		return
 	}
 	actor, err := service.ActorFromContext(r.Context())
@@ -119,7 +135,7 @@ func (h *Handler) updateWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	current, member, _ := middleware.WorkspaceFrom(r.Context())
-	workspace, err := h.workspaces.UpdateName(r.Context(), current.ID, actor, *name)
+	workspace, err := h.workspaces.Update(r.Context(), current.ID, actor, input)
 	var validation service.ErrValidation
 	switch {
 	case errors.As(err, &validation):
@@ -130,7 +146,12 @@ func (h *Handler) updateWorkspace(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "update workspace", err)
 	default:
 		writeJSON(w, http.StatusOK, workspaceResponse{
-			ID: workspace.ID, Name: workspace.Name, Slug: workspace.Slug, IssuePrefix: workspace.IssuePrefix, Role: member.Role,
+			ID:                   workspace.ID,
+			Name:                 workspace.Name,
+			Slug:                 workspace.Slug,
+			IssuePrefix:          workspace.IssuePrefix,
+			Role:                 member.Role,
+			AgentIssueCompletion: service.NormalizeAgentIssueCompletion(workspace.AgentIssueCompletion),
 		})
 	}
 }

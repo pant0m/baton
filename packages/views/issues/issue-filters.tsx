@@ -93,6 +93,10 @@ export function useIssueFilters({
     key: "subscribed", label: t(filters.subscribed ? "issueSubscribedOnly" : "issueUnsubscribedOnly"),
     onRemove: () => onChange({ ...filters, subscribed: undefined }),
   });
+  if (filters.selfCompleted !== undefined) pills.push({
+    key: "selfCompleted", label: t(filters.selfCompleted ? "issueSelfCompletedOnly" : "issueNotSelfCompletedOnly"),
+    onRemove: () => onChange({ ...filters, selfCompleted: undefined }),
+  });
   if (filters.relation) addPill("relation", t("issueFilterFacetRelation"), t(RELATION_LABELS[filters.relation]));
   if (filters.projectStatus) addPill("projectStatus", t("issueFilterFacetProjectStatus"), t(PROJECT_STATUS_LABELS[filters.projectStatus]));
   if (filters.due) addPill("due", t("issueFilterFacetDue"), t(DUE_LABELS[filters.due]));

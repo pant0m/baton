@@ -73,6 +73,7 @@ type Issue struct {
 	allDuplicates         []IssueDuplicateSummary
 	// DoneCheckStatuses is set on issue detail reads.
 	DoneCheckStatuses []IssueDoneCheckStatus
+	CompletionReview  *CompletionReviewOutcome
 }
 
 type IssueInput struct {
@@ -691,7 +692,7 @@ func (s *IssueService) EditDescription(ctx context.Context, wsID uuid.UUID, ref 
 			IssueTypeKey:       row.IssueTypeKey, CustomFields: row.CustomFields, OwnerID: row.OwnerID,
 			StatusKey: row.StatusKey, Priority: row.Priority, AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID,
 			ProjectID: row.ProjectID, ParentID: row.ParentID, StartDate: row.StartDate, DueDate: row.DueDate,
-			Position: row.Position, UpdatedAt: updatedAt, AttachmentsChanged: false,
+			Position: row.Position, SelfCompleted: row.SelfCompleted, UpdatedAt: updatedAt, AttachmentsChanged: false,
 		})
 		if err != nil {
 			return fmt.Errorf("update issue description: %w", err)
@@ -780,6 +781,8 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		var step Step
 		var movesProject bool
 		var typed *db.Issue
+		var completionPlan *agentCompletionPlan
+		var completionOutcome *CompletionReviewOutcome
 		if lockWorkspace {
 			if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
 				return err
@@ -798,7 +801,15 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 					return err
 				}
 			}
-			target, step, movesProject, err = s.issueUpdateStatus(ctx, tx, q, before, in)
+			completionPlan, err = planAgentIssueCompletion(ctx, q, workspace, before, in)
+			if err != nil {
+				return err
+			}
+			statusIn := in
+			if completionPlan != nil {
+				statusIn.StatusKey = &completionPlan.redirectStatusKey
+			}
+			target, step, movesProject, err = s.issueUpdateStatus(ctx, tx, q, before, statusIn)
 			if err != nil {
 				return err
 			}
@@ -858,9 +869,9 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err := validateIssueDates(row.StartDate, row.DueDate); err != nil {
 			return err
 		}
-		if changed {
+		if changed || completionPlan != nil {
 			row.StatusKey = target
-			if in.Position == nil {
+			if changed && in.Position == nil {
 				row.Position, err = IssuePositionAtTop(ctx, q, wsID, target)
 				if err != nil {
 					return err
@@ -873,22 +884,38 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		updatedAt := s.now()
 		assignedMemberID, reviewReviewerID = nil, nil
 		submittedReview = nil
-		if changed || movesProject || before.IssueTypeKey != row.IssueTypeKey {
-			var fallback *Actor
-			fallback, submittedReview, err = s.transitionReview(ctx, q, actor, before, row, in.ReviewDelivery, nil)
+		if changed || movesProject || before.IssueTypeKey != row.IssueTypeKey || completionPlan != nil {
+			revOut, err := s.transitionReview(ctx, q, actor, before, row, in.ReviewDelivery, nil, completionPlan)
 			if err != nil {
 				return err
 			}
-			if fallback != nil {
-				setIssueAssignee(&row, fallback)
+			submittedReview = revOut.submitted
+			row.SelfCompleted = NextIssueSelfCompleted(before.SelfCompleted, run, changed, actor.Type, step.Category, revOut.hasApprovedReview)
+			if revOut.fallback != nil {
+				setIssueAssignee(&row, revOut.fallback)
 				in.SetAssignee = true
-				reviewReviewerID = &fallback.ID
+				reviewReviewerID = &revOut.fallback.ID
 			}
 			if step.RequiresReview {
 				setIssueAssignee(&row, &Actor{Type: ActorMember, ID: *step.Handler.ID})
 				in.SetAssignee = true
 				rid := *step.Handler.ID
 				reviewReviewerID = &rid
+			}
+			if completionPlan != nil {
+				identifier := FormatIssueIdentifier(workspace.IssuePrefix, row.Number)
+				completionOutcome = &CompletionReviewOutcome{
+					Rule:               completionPlan.rule,
+					RequestedStatusKey: completionPlan.requestedStatusKey,
+					StatusKey:          target,
+					Reviewer: CompletionReviewer{
+						Type: ActorMember,
+						ID:   completionPlan.reviewerID,
+						Name: completionPlan.reviewerName,
+					},
+					DeliverySubmitted: revOut.deliverySubmitted,
+					NextStep:          formatCompletionNextStep(identifier, completionPlan.rule, completionPlan.reviewerName, completionPlan.reviewerID, revOut.deliverySubmitted),
+				}
 			}
 		}
 		if reviewReviewerID == nil && in.SetAssignee && (before.AssigneeID != row.AssigneeID || before.AssigneeType != row.AssigneeType) {
@@ -972,7 +999,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 				return err
 			}
 		}
-		fieldsChanged = !reflect.DeepEqual(row, before) || attachmentsChanged || labelsChanged || doneChecksChanged
+		fieldsChanged = !reflect.DeepEqual(row, before) || attachmentsChanged || labelsChanged || doneChecksChanged || completionPlan != nil
 		if !fieldsChanged {
 			issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, row)
 			return err
@@ -983,7 +1010,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 			IssueTypeKey:       row.IssueTypeKey, CustomFields: row.CustomFields, OwnerID: row.OwnerID,
 			StatusKey: row.StatusKey, Priority: row.Priority, AssigneeType: row.AssigneeType, AssigneeID: row.AssigneeID,
 			ProjectID: row.ProjectID, ParentID: row.ParentID, StartDate: row.StartDate, DueDate: row.DueDate,
-			Position: row.Position, UpdatedAt: updatedAt, AttachmentsChanged: attachmentsChanged,
+			Position: row.Position, SelfCompleted: row.SelfCompleted, UpdatedAt: updatedAt, AttachmentsChanged: attachmentsChanged,
 		})
 		if err != nil {
 			return fmt.Errorf("update issue: %w", err)
@@ -1020,6 +1047,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 			assignedMemberID = &mid
 		}
 		issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, updated)
+		issue.CompletionReview = completionOutcome
 		return err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
