@@ -194,6 +194,6 @@ func buildRunTokenClient(
 		return nil, Config{}, authError("BATON_WORKSPACE_ID is required with BATON_RUN_TOKEN")
 	}
 	client := NewClient(cfg)
-	client.unauthorized = authError("the BATON_RUN_TOKEN value was rejected by the server")
+	client.unauthorized = authError("the BATON_RUN_TOKEN value was rejected by the server: this run has likely finished or been cancelled; stop calling Baton from this run")
 	return client, cfg, nil
 }
