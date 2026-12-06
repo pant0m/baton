@@ -157,11 +157,17 @@ test("the quick-chat drawer chats live from any page, hands off to the full page
   await expect(fullComposer).toHaveValue(/^> Streaming the first reply\./u);
   await expect(fullComposer).toBeFocused();
 
-  // On the chat pages the new-chat shortcut opens the list's picker instead of the drawer.
+  // On the chat pages the new-chat shortcut opens the list's picker beside the open chat instead of the drawer,
+  // and Escape hands focus back to the composer.
   await page.keyboard.press("Meta+Shift+J");
-  await expect(page.getByRole("dialog", { name: t("chatQuickPickerLabel"), exact: true })).toBeVisible();
+  const picker = page.getByRole("dialog", { name: t("chatQuickPickerLabel"), exact: true });
+  await expect(picker).toBeVisible();
   await expect(drawer).toBeHidden();
+  await expect(page).toHaveURL(`/${owner.slug}/chats/${chatId}`);
   await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  await expect(fullComposer).toBeFocused();
+  await expect(page).toHaveURL(`/${owner.slug}/chats/${chatId}`);
 
   // The squad roster opens the drawer with that agent suggested first.
   await page.goto(`/${owner.slug}/squads/${squad.id}`);
