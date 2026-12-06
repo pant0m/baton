@@ -44,6 +44,8 @@ export const settingsMessagesEn = {
   recolorStatus: "Change color for {name}",
   archiveStatus: "Archive {name}",
   confirmArchiveStatus: "Archive this status?",
+  statusUsageIssueCount: "Issues using this status: {count}.",
+  statusUsageWorkflows: "Open workflow settings",
   archiveStatusWarning: "This removes the status from the library.",
   workflows: "Workflows",
   workflowsIntro: "View workflow steps, handoffs, and the projects that use them. Admins can create and edit workflows and delete non-default workflows.",

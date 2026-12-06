@@ -250,6 +250,8 @@ export const commonMessages = {
   commandKeywordsQuickChat: "对话 快捷对话",
   listSeparator: "、",
   close: "关闭",
+  restoreLocalDraft: "恢复草稿",
+  copyLocalDraft: "复制草稿",
   cancel: "取消",
   cliTitle: "命令行授权",
   cliRequest: "命令行（{name}）请求登录你的账号",

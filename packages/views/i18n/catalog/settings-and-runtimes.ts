@@ -43,6 +43,8 @@ export const settingsMessages = {
   recolorStatus: "更改 {name} 的颜色",
   archiveStatus: "归档 {name}",
   confirmArchiveStatus: "确认归档",
+  statusUsageIssueCount: "使用此状态的任务数为 {count}。",
+  statusUsageWorkflows: "查看工作流设置",
   archiveStatusWarning: "归档后，此状态将从状态库移除。",
   workflows: "工作流",
   workflowsIntro: "查看工作流的步骤、交接和使用它的项目。管理员可以新建和编辑工作流，也可以删除非默认工作流。",

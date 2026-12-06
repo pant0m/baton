@@ -273,3 +273,44 @@ func (s *ProjectService) DeleteFolder(ctx context.Context, wsID, id, actorID uui
 	s.publishByContext(ctx, wsID, EventProjectFolderChanged, id)
 	return nil
 }
+
+func (s *ProjectService) ReorderFolders(ctx context.Context, wsID uuid.UUID, role string, ids []uuid.UUID) error {
+	if !CanAdministerWorkspace(role) {
+		return ErrProjectFolderForbidden
+	}
+	var changed []uuid.UUID
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+			return fmt.Errorf("lock workspace for folder reorder: %w", err)
+		}
+		current, err := q.LockProjectFolderIDs(ctx, wsID)
+		if err != nil {
+			return fmt.Errorf("lock project folders: %w", err)
+		}
+		invalid := ErrValidation{Field: "folder_ids", Message: "include every workspace folder exactly once"}
+		if ids == nil || len(ids) != len(current) {
+			return invalid
+		}
+		remaining := make(map[uuid.UUID]bool, len(current))
+		for _, id := range current {
+			remaining[id] = true
+		}
+		for _, id := range ids {
+			if !remaining[id] {
+				return invalid
+			}
+			delete(remaining, id)
+		}
+		changed, err = q.ReorderProjectFolders(ctx, db.ReorderProjectFoldersParams{WorkspaceID: wsID, FolderIds: ids, UpdatedAt: s.now()})
+		if err != nil {
+			return fmt.Errorf("reorder project folders: %w", err)
+		}
+		return nil
+	})
+	if err == nil && len(changed) > 0 {
+		// A folder event refreshes the entire ordered list.
+		s.publishByContext(ctx, wsID, EventProjectFolderChanged, changed[0])
+	}
+	return err
+}

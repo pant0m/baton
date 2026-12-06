@@ -24,6 +24,15 @@ export function trimProgressSeries(points: readonly ProjectProgressPoint[]): Pro
   return points.slice(start);
 }
 
+export function forecastIntervals(historyIntervals: number, lastWeek: string, completionDate: string): number {
+  const weeks = Math.max(1 / 7, (Date.parse(completionDate) - Date.parse(lastWeek)) / (7 * 86_400_000));
+  if (!Number.isFinite(weeks)) return 0;
+  if (weeks <= historyIntervals) return weeks;
+  // A saturating taper distinguishes long forecasts while reserving 35% of the plot for history.
+  const excess = Math.log1p(weeks - historyIntervals) / Math.log1p(156);
+  return historyIntervals * (1 + (0.65 / 0.35 - 1) * excess / (1 + excess));
+}
+
 function formatShortWeek(isoDate: string): string {
   return isoDate.length >= 10 ? isoDate.slice(5, 10) : isoDate;
 }
@@ -66,8 +75,9 @@ export function ProjectProgressTrend({
   const hasForecast = Boolean(forecastCompletionDate && weeklyCompletionRate && remaining > 0);
   const maxY = Math.max(1, ...series.map(point => Math.max(point.scope, point.completed)));
 
-  // Reserve a small projection slot on the right when a forecast completion date is available.
-  const totalSlots = Math.max(1, series.length - 1 + (hasForecast ? 1 : 0));
+  const historyIntervals = Math.max(1, series.length - 1);
+  const forecastSlots = hasForecast && forecastCompletionDate ? forecastIntervals(historyIntervals, last.weekStart, forecastCompletionDate) : 0;
+  const totalSlots = historyIntervals + forecastSlots;
   const xForIndex = (idx: number) => PAD_LEFT + (idx / totalSlots) * PLOT_WIDTH;
   const yForValue = (value: number) => PAD_TOP + PLOT_HEIGHT - (value / maxY) * PLOT_HEIGHT;
 

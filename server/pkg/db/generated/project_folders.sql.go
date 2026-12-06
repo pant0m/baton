@@ -174,6 +174,30 @@ func (q *Queries) LockProjectFolderForWrite(ctx context.Context, arg LockProject
 	return i, err
 }
 
+const lockProjectFolderIDs = `-- name: LockProjectFolderIDs :many
+SELECT id FROM project_folders WHERE workspace_id = $1 ORDER BY id FOR UPDATE
+`
+
+func (q *Queries) LockProjectFolderIDs(ctx context.Context, workspaceID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockProjectFolderIDs, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockProjectsInFolder = `-- name: LockProjectsInFolder :many
 SELECT id FROM projects
 WHERE workspace_id = $1 AND folder_id = $2::uuid
@@ -215,6 +239,39 @@ func (q *Queries) NextProjectFolderPosition(ctx context.Context, workspaceID uui
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const reorderProjectFolders = `-- name: ReorderProjectFolders :many
+UPDATE project_folders f SET position = ordered.ordinality - 1, updated_at = $1
+FROM unnest($3::uuid[]) WITH ORDINALITY AS ordered(id, ordinality)
+WHERE f.workspace_id = $2 AND f.id = ordered.id AND f.position <> ordered.ordinality - 1
+RETURNING f.id
+`
+
+type ReorderProjectFoldersParams struct {
+	UpdatedAt   time.Time   `json:"updated_at"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	FolderIds   []uuid.UUID `json:"folder_ids"`
+}
+
+func (q *Queries) ReorderProjectFolders(ctx context.Context, arg ReorderProjectFoldersParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, reorderProjectFolders, arg.UpdatedAt, arg.WorkspaceID, arg.FolderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateProjectFolder = `-- name: UpdateProjectFolder :one

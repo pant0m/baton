@@ -233,6 +233,9 @@ export function workItemEndpoints({ request }: RequestContext) {
         (data) => ProjectFolderSchema.parse(data),
       );
     },
+    reorderProjectFolders(folderIds, scope = {}) {
+      return request(`${projectFoldersPath}/reorder`, { ...scope, method: "POST", body: { folder_ids: folderIds } });
+    },
     deleteProjectFolder(id, scope = {}) {
       return request(() => projectFolderPath(id), { ...scope, method: "DELETE" });
     },

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"github.com/google/uuid"
+
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
 )
@@ -102,6 +104,22 @@ func (h *Handler) deleteProjectFolder(w http.ResponseWriter, r *http.Request) {
 	_, role := actorUserAndRole(r.Context(), member)
 	if err := h.projects.DeleteFolder(r.Context(), workspace.ID, id, originator, role); err != nil {
 		h.writeProjectError(w, "delete project folder", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) reorderProjectFolders(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		FolderIDs []uuid.UUID `json:"folder_ids"`
+	}
+	if !h.readJSON(w, r, &input, func() { writeValidationError(w, "folder_ids", "expected an array of folder UUIDs") }) {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	_, role := actorUserAndRole(r.Context(), member)
+	if err := h.projects.ReorderFolders(r.Context(), ws.ID, role, input.FolderIDs); err != nil {
+		h.writeProjectError(w, "reorder project folders", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

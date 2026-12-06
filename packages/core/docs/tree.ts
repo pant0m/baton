@@ -196,7 +196,7 @@ export function getDocAncestors(docs: readonly DocSummary[], docId: string): Doc
 }
 
 export interface DocOutlineHeading {
-  level: 1 | 2 | 3;
+  level: 1 | 2 | 3 | 4 | 5 | 6;
   text: string;
   slug: string;
   line: number;
@@ -235,7 +235,7 @@ function stripInlineMarkdown(text: string): string {
     .trim();
 }
 
-/** Extracts `#`, `##`, and `###` Markdown headings outside fenced code blocks. */
+/** Extracts ATX Markdown headings outside fenced code blocks. */
 export function extractDocOutline(markdown: string): DocOutlineHeading[] {
   const normalized = markdown.replace(/^\uFEFF/u, "");
   const lines = normalized.split(/\r?\n/u);
@@ -256,13 +256,13 @@ export function extractDocOutline(markdown: string): DocOutlineHeading[] {
     }
     if (fenceMarker !== null) return;
 
-    const match = /^(#{1,3})\s+(.+)$/u.exec(line);
+    const match = /^(#{1,6})\s+(.+)$/u.exec(line);
     if (!match) return;
     const hashes = match[1]!;
     const text = stripInlineMarkdown(match[2]!);
     if (!text) return;
     headings.push({
-      level: hashes.length as 1 | 2 | 3,
+      level: hashes.length as DocOutlineHeading["level"],
       text,
       slug: nextSlug(text),
       line: index + 1,

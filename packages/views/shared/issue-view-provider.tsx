@@ -2,7 +2,7 @@
 
 import {
   assigneePickScopeKey, commentDraftKey, createAssigneePicksStore, createCommentDraftStore,
-  createIssueViewStore, createMemoryStorage, rankAssigneePicks,
+  createIssueDescriptionDraftStore, createIssueViewStore, createMemoryStorage, rankAssigneePicks,
   type AssigneePick, type StorageAdapter,
 } from "@baton/core";
 import { QueryClientContext, type QueryClient } from "@tanstack/react-query";
@@ -14,6 +14,7 @@ type Store = ReturnType<typeof createIssueViewStore>;
 export type AssigneePicksStore = ReturnType<typeof createAssigneePicksStore>;
 export type CommentDraftStore = ReturnType<typeof createCommentDraftStore>;
 
+const DraftStorage = createContext<StorageAdapter | null>(null);
 const IssueViews = createContext<((workspaceId: string, userId: string) => Store) | null>(null);
 const AssigneePicks = createContext<AssigneePicksStore | null>(null);
 const CommentDrafts = createContext<((workspaceId: string, userId: string) => CommentDraftStore) | null>(null);
@@ -53,7 +54,9 @@ export function IssueViewProvider({ storage, children }: { storage: StorageAdapt
   return (
     <IssueViews.Provider value={getStore}>
       <CommentDrafts.Provider value={getDraftStore}>
-        <AssigneePicks.Provider value={picksStore}>{children}</AssigneePicks.Provider>
+        <DraftStorage.Provider value={storage}>
+          <AssigneePicks.Provider value={picksStore}>{children}</AssigneePicks.Provider>
+        </DraftStorage.Provider>
       </CommentDrafts.Provider>
     </IssueViews.Provider>
   );
@@ -152,4 +155,11 @@ export function useCommentDraft(issueId: string, replyToId?: string) {
     store.getState().clearDraft(key);
   }, [store, key]);
   return { readDraft, saveDraft, clearDraft };
+}
+
+export function useIssueDescriptionDrafts() {
+  const { me } = useAuth();
+  const { id } = useWorkspace();
+  const storage = useContext(DraftStorage);
+  return useMemo(() => createIssueDescriptionDraftStore(storage ?? createMemoryStorage(), me.user.id, id), [storage, me.user.id, id]);
 }

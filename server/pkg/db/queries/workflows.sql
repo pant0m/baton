@@ -58,12 +58,11 @@ SELECT s.workspace_id, @workflow_id, s.key, row_number() OVER (
 FROM issue_statuses s
 WHERE s.workspace_id = @workspace_id AND s.archived_at IS NULL;
 
--- name: IsStatusUsedByWorkflow :one
-SELECT EXISTS (
-    SELECT 1 FROM workflow_steps ws
-    JOIN workflows w ON w.workspace_id = ws.workspace_id AND w.id = ws.workflow_id
-    WHERE ws.workspace_id = @workspace_id AND ws.status_key = @status_key AND w.deleted_at IS NULL
-);
+-- name: ListWorkflowsUsingStatus :many
+SELECT w.id, w.name, w.is_default FROM workflows w
+JOIN workflow_steps ws ON ws.workspace_id = w.workspace_id AND ws.workflow_id = w.id
+WHERE w.workspace_id = @workspace_id AND ws.status_key = @status_key AND w.deleted_at IS NULL
+ORDER BY w.is_default DESC, lower(w.name), w.id;
 
 -- name: ListWorkflowsUsingSquad :many
 SELECT w.* FROM workflows w

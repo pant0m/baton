@@ -20,7 +20,7 @@ function scrollToOutlineHeading(heading: DocOutlineHeading, indexInDoc: number) 
     return;
   }
   const headings = Array.from(
-    document.querySelectorAll<HTMLElement>("article h1, article h2, article h3"),
+    document.querySelectorAll<HTMLElement>("article :is(h1,h2,h3,h4,h5,h6)"),
   );
   const direct = headings[indexInDoc];
   if (direct && direct.textContent?.trim() === heading.text) {
@@ -34,13 +34,16 @@ function scrollToOutlineHeading(heading: DocOutlineHeading, indexInDoc: number) 
 export function DocOutlineToggle({
   docId,
   content,
+  headings,
 }: {
   docId: string;
   content: string;
+  headings?: readonly DocOutlineHeading[];
 }) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
-  const outline = useMemo(() => extractDocOutline(content), [content]);
+  const outline = useMemo(() => headings ?? extractDocOutline(content), [content, headings]);
+  const minOutlineLevel = Math.min(...outline.map(h => h.level));
 
   useEffect(() => {
     setOpen(false);
@@ -103,7 +106,7 @@ export function DocOutlineToggle({
                 <li key={`${heading.slug}-${heading.line}`}>
                   <button
                     type="button"
-                    style={{ paddingLeft: `${(heading.level - 1) * 0.75 + 0.5}rem` }}
+                    style={{ paddingLeft: `${(heading.level - minOutlineLevel) * 0.75 + 0.5}rem` }}
                     onClick={() => {
                       scrollToOutlineHeading(heading, index);
                       setOpen(false);

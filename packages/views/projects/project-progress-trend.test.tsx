@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { formatCalendarDate, t } from "../i18n";
 import { ProjectOverviewTab } from "./project-overview-tab";
 import { ProjectPage } from "./project-page";
-import { trimProgressSeries } from "./project-progress-trend";
+import { forecastIntervals, trimProgressSeries } from "./project-progress-trend";
 import { mountProject, project, projectPath } from "./project-test-support";
 
 test("trimProgressSeries drops leading empty weeks while preserving a baseline point", () => {
@@ -102,4 +102,17 @@ test("ProjectOverviewTab shows unavailable forecast note when completion rate la
     expect(screen.getByRole("img", { name: t("projectProgressTrendAria") })).toBeTruthy();
   });
   expect(screen.getByText(t("projectProgressForecastUnavailable"))).toBeTruthy();
+});
+
+test("forecast uses weekly intervals and tapers long horizons while keeping history visible", () => {
+  const start = "2026-01-05";
+  expect(forecastIntervals(25, start, "2026-01-19")).toBe(2);
+  expect(forecastIntervals(25, start, "2026-04-13")).toBe(14);
+  for (const history of [1, 25]) {
+    const medium = forecastIntervals(history, start, "2026-04-13");
+    const long = forecastIntervals(history, start, "2028-12-25");
+    expect(medium).toBeGreaterThan(forecastIntervals(history, start, "2026-01-19"));
+    expect(long).toBeGreaterThan(medium);
+    expect(history / (history + long)).toBeGreaterThanOrEqual(0.35);
+  }
 });

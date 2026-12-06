@@ -1,8 +1,9 @@
 import type { IssueDetail, Member } from "@baton/core";
-import { Button } from "@baton/ui";
+import { Button, Callout, CopyButton } from "@baton/ui";
 import { lazy, Suspense, useId, useRef, useState } from "react";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
+import { useIssueDescriptionDrafts } from "../shared/issue-view-provider";
 import { Markdown } from "../shared/markdown";
 import { CommentSelectionBubble, useOptionalAnnotationTray } from "./comment-annotations";
 import { CommentEditor } from "./comment-editor";
@@ -28,6 +29,9 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
   refetch: () => Promise<IssueDetail>;
 }) {
   const { slug } = useWorkspace();
+  const drafts = useIssueDescriptionDrafts();
+  const [recovery, setRecovery] = useState(() => drafts.find(issue.id));
+  const canRecover = recovery !== undefined && recovery.markdown !== issue.description;
   const heading = useId();
   const bodyRef = useRef<HTMLDivElement>(null);
   const tray = useOptionalAnnotationTray();
@@ -38,19 +42,27 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
   const [removed, setRemoved] = useState<string[]>([]);
   const live = useLiveDescriptionGrant(issue.id);
   const revisionSave = useRevisionSave("description", async () => {
+    clearDraft();
     await refetch();
     setEditing(undefined);
     setDroppedFiles(undefined);
   });
 
-  function beginEditing(files?: File[], draft?: string) {
+  function clearDraft() {
+    drafts.clear(issue.id);
+    setRecovery(undefined);
+  }
+  function persistDraft(markdown: string, baseRevision: number) {
+    drafts.save(issue.id, { markdown, baseRevision, identifier: issue.identifier });
+  }
+  function beginEditing(files?: File[], draft?: string, revision = issue.descriptionRevision) {
     revisionSave.clearError();
     setRemoved([]);
     setSelectedQuote(null);
     setDroppedFiles(files && files.length > 0 ? files : undefined);
-    setEditing(draft === undefined ? issue : { ...issue, description: draft });
+    setEditing(draft === undefined ? issue : { ...issue, description: draft, descriptionRevision: revision });
   }
-  const liveGrant = editing ? undefined : live.grant;
+  const liveGrant = editing || canRecover ? undefined : live.grant;
 
   function handleMouseUp() {
     if (!tray) return;
@@ -79,7 +91,7 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
       id="issue-description"
       aria-labelledby={heading}
       onDragOver={event => {
-        if (editing || liveGrant || !event.dataTransfer.types.includes("Files")) return;
+        if (editing || canRecover || liveGrant || !event.dataTransfer.types.includes("Files")) return;
         event.preventDefault();
         if (!dragging) setDragging(true);
       }}
@@ -87,7 +99,7 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
       }}
       onDrop={event => {
-        if (editing || liveGrant) return;
+        if (editing || canRecover || liveGrant) return;
         const files = Array.from(event.dataTransfer.files);
         setDragging(false);
         if (files.length === 0) return;
@@ -100,7 +112,7 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id={heading} className="text-heading font-semibold tracking-tight">{t("issueDescription")}</h2>
-        {!editing && !liveGrant && (
+        {!editing && !canRecover && !liveGrant && (
           <Button
             variant="ghost"
             size="sm"
@@ -111,6 +123,14 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
           </Button>
         )}
       </div>
+      {!editing && canRecover && <Callout tone="warning">
+        <p>{t("issueDescriptionDraft")}</p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => beginEditing(undefined, recovery.markdown, recovery.baseRevision)}>{t("restoreLocalDraft")}</Button>
+          <CopyButton value={recovery.markdown} copyLabel={t("copyLocalDraft")} copiedLabel={t("docCopied")} failedLabel={t("docCopyFailed")} />
+          <Button size="sm" variant="ghost" onClick={clearDraft}>{t("docDiscardDraft")}</Button>
+        </div>
+      </Callout>}
       {editing ? (
         <>
           <CommentEditor
@@ -128,13 +148,19 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
             required={false}
             error={revisionSave.error}
             pending={revisionSave.pending}
+            statusHint={t("issueDraftSaved")}
+            onMarkdownChange={markdown => {
+              if (markdown !== issue.description || drafts.find(issue.id)) persistDraft(markdown, editing.descriptionRevision);
+            }}
             onCancel={() => {
+              clearDraft();
               setEditing(undefined);
               setDroppedFiles(undefined);
             }}
             onRemoveStoredAttachment={id => setRemoved(previous => [...previous, id])}
             onSubmit={(description, uploaded) => revisionSave.submit(description, editing.descriptionRevision, async (revision, overwrite) => {
               await save({ description, revision, removed, uploaded, overwrite });
+              clearDraft();
               setEditing(undefined);
               setDroppedFiles(undefined);
             })}
@@ -151,9 +177,14 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
             membersReady={membersReady}
             membersTruncated={membersTruncated}
             apiBase={apiBase}
+            onUnsynced={persistDraft}
+            onSaved={clearDraft}
             onEnded={(reason, draft, retrySoon) => {
               live.end(reason, retrySoon);
-              if (draft !== undefined) beginEditing(undefined, draft);
+              if (draft !== undefined) {
+                persistDraft(draft, issue.descriptionRevision);
+                beginEditing(undefined, draft);
+              }
             }}
           />
         </Suspense>
@@ -162,7 +193,7 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
           <div
             ref={bodyRef}
             onMouseUp={handleMouseUp}
-            onDoubleClick={handleDoubleClick}
+            onDoubleClick={canRecover ? undefined : handleDoubleClick}
             className="min-w-0 cursor-text rounded-control transition-colors hover:bg-surface-subtle/30"
           >
             <Markdown
@@ -185,7 +216,7 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
             />
           )}
         </div>
-      ) : (
+      ) : !canRecover && (
         <button
           type="button"
           onClick={() => beginEditing()}

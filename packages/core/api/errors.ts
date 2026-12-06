@@ -21,6 +21,11 @@ const docRevisionConflictSchema = z
 const projectContentsSchema = z.object({ tasks: z.number().int().nonnegative(), docs: z.number().int().nonnegative() });
 export type ProjectContents = z.infer<typeof projectContentsSchema>;
 
+const statusInUseSchema = z.object({
+  issue_count: z.number().int().nonnegative(),
+  workflows: z.array(z.object({ id: z.string(), name: z.string(), is_default: z.boolean().optional().default(false) })),
+});
+
 const stepsInUseSchema = z.object({ statuses: z.array(statusUsageSchema) });
 
 const skillNameConflictSchema = z.object({
@@ -65,6 +70,7 @@ export type DocRevisionConflictDetails = {
 export type ApiErrorDetails =
   | z.infer<typeof staleRevisionSchema>
   | z.infer<typeof staleCommentRevisionSchema>
+  | z.infer<typeof statusInUseSchema>
   | ProjectContents
   | DocRevisionConflictDetails
   | z.infer<typeof stepsInUseSchema>
@@ -75,6 +81,7 @@ export function parseErrorDetails(code: string, body: unknown): ApiErrorDetails 
   if (code === "stale_revision") return staleRevisionSchema.safeParse(body).data ?? staleCommentRevisionSchema.safeParse(body).data;
   if (code === "revision_conflict" || code === "doc_merge_conflict") return docRevisionConflictSchema.safeParse(body).data;
   if (code === "project_visibility_ack_required") return z.object({ details: projectContentsSchema }).safeParse(body).data?.details;
+  if (code === "status_in_use") return z.object({ details: statusInUseSchema }).safeParse(body).data?.details;
   if (code === "steps_in_use") return stepsInUseSchema.safeParse(body).data;
   if (code === "skill_name_conflict") return skillNameConflictSchema.safeParse(body).data;
   if (BusyRunConflictCodeSchema.safeParse(code).success) {

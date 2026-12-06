@@ -21,7 +21,7 @@ function makeFolder(overrides: Record<string, unknown> = {}) {
 }
 
 test("owner creates, groups by, collapses, renames, and deletes project folders; moves projects via menu and drag-and-drop", async () => {
-  let folders = [makeFolder()];
+  let folders = [makeFolder(), makeFolder({ id: "hidden", name: "Empty folder", position: 1 })];
   let rows = [
     { ...project, folder_id: "folder-1" },
     { ...project, id: "project-2", name: "Beacon", icon: "B", folder_id: null },
@@ -36,6 +36,11 @@ test("owner creates, groups by, collapses, renames, and deletes project folders;
       const created = makeFolder({ id: "folder-2", name: input.name, position: folders.length });
       folders = [...folders, created];
       return Response.json(created, { status: 201 });
+    }
+    if (path === "/api/project-folders/reorder" && method === "POST") {
+      const ids = input.folder_ids as string[];
+      folders = ids.map((id, position) => ({ ...folders.find(folder => folder.id === id)!, position }));
+      return new Response(null, { status: 204 });
     }
     if (path.startsWith("/api/project-folders/") && method === "PATCH") {
       const id = path.slice("/api/project-folders/".length);
@@ -58,6 +63,8 @@ test("owner creates, groups by, collapses, renames, and deletes project folders;
   await screen.findByRole("link", { name: "Atlas" });
   expect(screen.getByRole("link", { name: "Beacon" })).toBeTruthy();
 
+  fireEvent.click(screen.getByRole("button", { name: t("projectScopeActive") }));
+
   // Create a second folder via header button -> auto-switches to folder grouping.
   fireEvent.click(screen.getByRole("button", { name: t("projectFolderCreate") }));
   const createDialog = within(await screen.findByRole("dialog", { name: t("projectFolderCreate") }));
@@ -72,6 +79,12 @@ test("owner creates, groups by, collapses, renames, and deletes project folders;
   expect(within(platformGroup).getByRole("link", { name: "Atlas" })).toBeTruthy();
   expect(within(growthGroup).getByText(t("projectFolderEmpty"))).toBeTruthy();
   expect(within(noFolderGroup).getByRole("link", { name: "Beacon" })).toBeTruthy();
+
+  fireEvent.click(within(growthGroup).getByRole("button", { name: t("projectFolderActionsNamed", { name: "Growth" }) }));
+  fireEvent.click(screen.getByRole("menuitem", { name: t("projectFolderMoveUp") }));
+  await waitFor(() => expect(writes).toContainEqual({
+    path: "/api/project-folders/reorder", method: "POST", body: { folder_ids: ["folder-2", "folder-1", "hidden"] },
+  }));
 
   // Collapse and expand Platform folder group.
   const collapseBtn = within(platformGroup).getByRole("button", { name: "Platform" });

@@ -1,3 +1,5 @@
+import { writeDocDrafts } from "@baton/core";
+import { selectionToolbarPlacement } from "./rich-body";
 import { decode, encode, splitBlocks } from "@baton/editor";
 import type { Editor } from "@tiptap/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -879,6 +881,11 @@ test("long doc discussion threads fold earlier replies beyond 3, expand on click
   expect(within(longThread).getByText("Long reply 4")).toBeTruthy();
   expect(within(longThread).getByText("Long reply 5")).toBeTruthy();
 
+  fireEvent.click(within(longThread).getAllByRole("button", { name: t("docCommentDeleteAction") })[0]!);
+  const confirmDelete = await screen.findByRole("dialog", { name: t("docCommentDeleteAction") });
+  expect(within(confirmDelete).getByText(t("docDeleteThreadReplies", { count: 5 }))).toBeTruthy();
+  fireEvent.click(within(confirmDelete).getByRole("button", { name: t("cancel") }));
+
   const expandBtn = within(longThread).getByRole("button", {
     name: t("docCommentShowEarlierReplies", { count: 3 }),
   });
@@ -1070,4 +1077,22 @@ test("list-item drag handles appear alongside top-level handles, reorder sibling
   fireEvent.dragEnd(topHandle);
   expect(ed.state.doc.child(0).type.name).toBe("bulletList");
   expect(ed.state.doc.child(1).textContent).toBe("Intro paragraph");
+});
+
+test("selection toolbar uses viewport clearance above a selection at the start of an editor", () => {
+  expect(selectionToolbarPlacement(100, 108, 148)).toEqual({ above: true, top: 0 });
+  expect(selectionToolbarPlacement(-300, 48, 72)).toEqual({ above: false, top: 380 });
+});
+
+test("restoring a retained solo draft updates both editor fields", async () => {
+  const id = "doc-retained-solo";
+  writeDocDrafts(localStorage, [workspace.id, "alice", id].join("/"), "previous", [
+    { title: "Restored title", content: "Restored paragraph", revision: 1 },
+  ]);
+  mountDoc(id, "Saved paragraph");
+  await screen.findByText(t("docLocalDraftRetained"));
+  fireEvent.click(screen.getByRole("button", { name: t("restoreLocalDraft") }));
+  await screen.findByDisplayValue("Restored title");
+  expect(await screen.findByText("Restored paragraph", { selector: ".ProseMirror p" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("docDiscardDraft") })).toBeNull();
 });

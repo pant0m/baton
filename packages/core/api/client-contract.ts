@@ -255,6 +255,7 @@ export interface ApiClient {
   listProjectFolders(scope?: RequestScope): Promise<ProjectFolderList>;
   createProjectFolder(input: CreateProjectFolderInput, scope?: WriteScope): Promise<ProjectFolder>;
   updateProjectFolder(id: string, input: UpdateProjectFolderInput, scope?: WriteScope): Promise<ProjectFolder>;
+  reorderProjectFolders(folderIds: readonly string[], scope?: WriteScope): Promise<void>;
   deleteProjectFolder(id: string, scope?: WriteScope): Promise<void>;
   addProjectMember(projectId: string, input: AddProjectMemberInput | string, scope?: WriteScope): Promise<ProjectMember>;
   removeProjectMember(projectId: string, userId: string, scope?: WriteScope): Promise<void>;

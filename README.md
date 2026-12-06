@@ -236,6 +236,8 @@ baton setup --workspace <workspace-slug>
 baton setup --server-url <SERVER_URL> --token --workspace <workspace-slug>
 ```
 
+With a personal access token in `BATON_TOKEN`, run a workspace command without creating a local profile. For example, `baton --server <SERVER_URL> --workspace <workspace-slug-or-uuid> status list`. A slug is resolved through your profile. A UUID selects the workspace directly.
+
 #### Offline & Local Model Execution (`PraisonAI` + `Ollama` / `vLLM` / `LM Studio`)
 
 Baton natively supports **`PraisonAI`** (`praisonai-code`) so agents and squads can run against local open-weight models without cloud API dependencies:

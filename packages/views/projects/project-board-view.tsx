@@ -5,7 +5,7 @@ import {
   type WorkspaceRole,
 } from "@baton/core";
 import { Badge, FolderIcon, Icon } from "@baton/ui";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import { NavigationLink } from "../platform/navigation";
 import { ProjectDate, ProjectIcon, ProjectProgressBar } from "./project-display";
@@ -21,6 +21,8 @@ export function ProjectBoardView({
   projects,
   folders,
   includeEmptyFolders,
+  createdFolderIds,
+  renderFolderHeader,
   groupBy,
   members,
   membersTruncated,
@@ -41,6 +43,8 @@ export function ProjectBoardView({
   projects: readonly ProjectListItem[];
   folders?: readonly ProjectFolder[];
   includeEmptyFolders?: boolean;
+  createdFolderIds?: readonly string[];
+  renderFolderHeader?: (folder: ProjectFolder, heading: ReactNode) => ReactNode;
   groupBy: ProjectGroupBy;
   members: readonly Member[];
   membersTruncated?: boolean;
@@ -59,7 +63,7 @@ export function ProjectBoardView({
   onContextMenu: (project: ProjectListItem, x: number, y: number) => void;
 }) {
   const effectiveGroup = groupBy === "none" ? "status" : groupBy;
-  const groups = groupProjects(projects, effectiveGroup, members, membersTruncated, folders, { includeEmptyFolders });
+  const groups = groupProjects(projects, effectiveGroup, members, membersTruncated, folders, { includeEmptyFolders, createdFolderIds });
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const canEdit = canEditProject(role);
@@ -69,12 +73,22 @@ export function ProjectBoardView({
     <div className="flex min-w-0 items-stretch gap-3 overflow-x-auto pb-2">
       {groups.map(group => {
         const dropHighlight = canDragToFolder && dragOverId === group.id;
+        const heading = <>
+          <h2 className="inline-flex min-w-0 items-center gap-1.5 truncate text-control font-semibold text-ink">
+            {group.folder && <FolderIcon className="size-4 shrink-0 text-muted" />}
+            <span className="truncate">{group.label}</span>
+          </h2>
+          <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-dense font-medium tabular-nums text-muted ring-1 ring-divider">
+            {group.projects.length}
+          </span>
+        </>;
         return (
           <section
             key={group.id}
             role="region"
             aria-label={group.label}
             onDragOver={canDragToFolder ? event => {
+              if (event.dataTransfer.types?.includes("application/x-baton-project-folder-id")) return;
               event.preventDefault();
               event.dataTransfer.dropEffect = "move";
               if (dragOverId !== group.id) setDragOverId(group.id);
@@ -102,15 +116,8 @@ export function ProjectBoardView({
                 : "border-divider/70 bg-surface-subtle/55"
             }`}
           >
-            <header className="flex items-center justify-between gap-2 px-0.5">
-              <h2 className="inline-flex min-w-0 items-center gap-1.5 truncate text-control font-semibold text-ink">
-                {group.folder && <FolderIcon className="size-4 shrink-0 text-muted" />}
-                <span className="truncate">{group.label}</span>
-              </h2>
-              <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-dense font-medium tabular-nums text-muted ring-1 ring-divider">
-                {group.projects.length}
-              </span>
-            </header>
+            {group.folder && renderFolderHeader ? renderFolderHeader(group.folder, heading) :
+              <header className="flex items-center justify-between gap-2 px-0.5">{heading}</header>}
             <ul className="grid gap-2.5">
               {group.projects.map(project => {
                 const overdue = isProjectOverdue(project);

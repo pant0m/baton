@@ -473,6 +473,22 @@ func (q *Queries) CountIssuesOnWorkflowStep(ctx context.Context, arg CountIssues
 	return count, err
 }
 
+const countIssuesUsingStatus = `-- name: CountIssuesUsingStatus :one
+SELECT count(*) FROM issues WHERE workspace_id = $1 AND status_key = $2
+`
+
+type CountIssuesUsingStatusParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	StatusKey   string    `json:"status_key"`
+}
+
+func (q *Queries) CountIssuesUsingStatus(ctx context.Context, arg CountIssuesUsingStatusParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countIssuesUsingStatus, arg.WorkspaceID, arg.StatusKey)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countProjectIssueProgress = `-- name: CountProjectIssueProgress :many
 SELECT i.project_id,
     count(*) FILTER (WHERE s.category = 'done') AS done,
@@ -795,24 +811,6 @@ func (q *Queries) GetIssueByNumber(ctx context.Context, arg GetIssueByNumberPara
 		&i.DependencyStartUserID,
 	)
 	return i, err
-}
-
-const isStatusUsedByIssue = `-- name: IsStatusUsedByIssue :one
-SELECT EXISTS (
-    SELECT 1 FROM issues WHERE workspace_id = $1 AND status_key = $2
-)
-`
-
-type IsStatusUsedByIssueParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	StatusKey   string    `json:"status_key"`
-}
-
-func (q *Queries) IsStatusUsedByIssue(ctx context.Context, arg IsStatusUsedByIssueParams) (bool, error) {
-	row := q.db.QueryRow(ctx, isStatusUsedByIssue, arg.WorkspaceID, arg.StatusKey)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
 }
 
 const issueColumnPositions = `-- name: IssueColumnPositions :many

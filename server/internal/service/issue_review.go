@@ -520,15 +520,9 @@ func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after
 		p.Delivery, p.SourceCommentID, p.CommentRevision, p.SourceRunID = latest.Delivery, latest.SourceCommentID, latest.CommentRevision, latest.SourceRunID
 		p.ReturnToType, p.ReturnToID = latest.ReturnToType, latest.ReturnToID
 	} else if delivery.CommentID != nil || isRun {
-		c, err := reviewDeliveryComment(ctx, q, after, delivery.CommentID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, invalidReviewDelivery()
+		if err := setReviewDeliveryComment(ctx, q, after, delivery.CommentID, &p); err != nil {
+			return nil, err
 		}
-		if err != nil {
-			return nil, fmt.Errorf("read review delivery comment: %w", err)
-		}
-		p.Delivery = c.Body
-		p.SourceCommentID, p.CommentRevision, p.SourceRunID = pgconv.UUID(c.ID), pgconv.Int4(c.Revision), c.SourceRunID
 	} else if summary == "" {
 		return nil, ErrValidation{Field: "review_delivery", Message: "choose a delivery comment or provide a summary"}
 	}
@@ -558,6 +552,56 @@ func submitReview(ctx context.Context, q *db.Queries, actor Actor, before, after
 		return nil, err
 	}
 	return &round, nil
+}
+
+func setReviewDeliveryComment(ctx context.Context, q *db.Queries, issue db.Issue, id *uuid.UUID, params *db.CreateIssueReviewParams) error {
+	c, err := reviewDeliveryComment(ctx, q, issue, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return invalidReviewDelivery()
+	}
+	if err != nil {
+		return fmt.Errorf("read review delivery comment: %w", err)
+	}
+	params.Delivery, params.SourceCommentID, params.CommentRevision, params.SourceRunID = c.Body, pgconv.UUID(c.ID), pgconv.Int4(c.Revision), c.SourceRunID
+	return nil
+}
+
+func (s *IssueService) resubmitMemberReview(ctx context.Context, q *db.Queries, issue db.Issue, actor Actor, delivery ReviewDelivery) (*db.IssueReview, error) {
+	if actor.Type != ActorMember || viewerIsGuest(ctx) {
+		return nil, ErrReviewForbidden
+	}
+	rounds, err := q.ListLatestIssueReview(ctx, db.ListLatestIssueReviewParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
+	if err != nil {
+		return nil, fmt.Errorf("read pending member review: %w", err)
+	}
+	if len(rounds) == 0 {
+		return nil, ErrReviewForbidden
+	}
+	prior := rounds[0]
+	if prior.State != "pending" || prior.StatusKey != issue.StatusKey || prior.SubmittedByType != ActorMember || prior.SubmittedByID != actor.ID {
+		return nil, ErrReviewForbidden
+	}
+	now := s.now()
+	if reviewProcessing(prior, now) || prior.WaitingForMerge {
+		return nil, ErrReviewConflict
+	}
+	summary, err := validatedReviewText(delivery.Summary, "review_summary", false)
+	if err != nil {
+		return nil, err
+	}
+	p := replacementReviewParams(issue, prior, actor, now)
+	p.Automatic, p.Delivery = false, summary
+	if delivery.CommentID != nil {
+		if err := setReviewDeliveryComment(ctx, q, issue, delivery.CommentID, &p); err != nil {
+			return nil, err
+		}
+	} else if summary == "" {
+		return nil, invalidReviewDelivery()
+	}
+	if p.Delivery == prior.Delivery && p.SourceCommentID == prior.SourceCommentID && p.CommentRevision == prior.CommentRevision && p.IssueCriteria == prior.IssueCriteria {
+		return nil, nil
+	}
+	return replaceReview(ctx, q, prior, actor, p)
 }
 
 // A new round keeps a decision submitted against the older snapshot from signing the replacement.
@@ -604,26 +648,35 @@ func (s *IssueService) resubmitRunReview(ctx context.Context, q *db.Queries, iss
 	if reviewProcessing(prior, now) || prior.WaitingForMerge {
 		return nil, ErrReviewConflict
 	}
+	actor := Actor{Type: ActorAgent, ID: principal.AgentID}
+	p := replacementReviewParams(issue, prior, actor, now)
+	p.Delivery, p.SourceCommentID, p.CommentRevision, p.SourceRunID = comment.Body, pgconv.UUID(comment.ID), pgconv.Int4(comment.Revision), comment.SourceRunID
+	return replaceReview(ctx, q, prior, actor, p)
+}
+
+func replacementReviewParams(issue db.Issue, prior db.IssueReview, actor Actor, now time.Time) db.CreateIssueReviewParams {
+	return db.CreateIssueReviewParams{
+		WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, WorkflowID: prior.WorkflowID, StatusKey: prior.StatusKey,
+		ReviewerID: prior.ReviewerID, StepCriteria: prior.StepCriteria, IssueCriteria: issue.AcceptanceCriteria,
+		SubmittedByType: actor.Type, SubmittedByID: actor.ID, ReturnToType: prior.ReturnToType, ReturnToID: prior.ReturnToID,
+		NextStatusKey: prior.NextStatusKey, BackStatusKey: prior.BackStatusKey, SubmittedAt: now, Automatic: prior.Automatic,
+	}
+}
+
+func replaceReview(ctx context.Context, q *db.Queries, prior db.IssueReview, actor Actor, p db.CreateIssueReviewParams) (*db.IssueReview, error) {
+	now := p.SubmittedAt
 	cancelled, err := q.DecideIssueReview(ctx, db.DecideIssueReviewParams{
-		WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, ID: prior.ID, State: "cancelled",
+		WorkspaceID: prior.WorkspaceID, IssueID: prior.IssueID, ID: prior.ID, State: "cancelled",
 		ReturnToType: prior.ReturnToType, ReturnToID: prior.ReturnToID, DecidedAt: pgconv.Timestamptz(now),
 		FrozenDeliverables: prior.FrozenDeliverables,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("supersede previous delivery round: %w", err)
 	}
-	actor := Actor{Type: ActorAgent, ID: principal.AgentID}
 	if err := reviewActivity(ctx, q, actor, cancelled, "cancelled", now); err != nil {
 		return nil, err
 	}
-	round, err := q.CreateIssueReview(ctx, db.CreateIssueReviewParams{
-		WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, WorkflowID: prior.WorkflowID, StatusKey: prior.StatusKey,
-		ReviewerID: prior.ReviewerID, StepCriteria: prior.StepCriteria, IssueCriteria: issue.AcceptanceCriteria,
-		SubmittedByType: actor.Type, SubmittedByID: actor.ID, ReturnToType: prior.ReturnToType, ReturnToID: prior.ReturnToID,
-		Delivery: comment.Body, SourceCommentID: pgconv.UUID(comment.ID), CommentRevision: pgconv.Int4(comment.Revision),
-		SourceRunID: comment.SourceRunID, NextStatusKey: prior.NextStatusKey, BackStatusKey: prior.BackStatusKey,
-		SubmittedAt: now, Automatic: prior.Automatic,
-	})
+	round, err := q.CreateIssueReview(ctx, p)
 	if err != nil {
 		return nil, fmt.Errorf("create revised review round: %w", err)
 	}

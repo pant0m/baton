@@ -61,6 +61,20 @@ type CreateStatusInput struct {
 	Name, Category, Color string
 }
 
+type StatusWorkflowUsage struct {
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	IsDefault bool      `json:"is_default"`
+}
+
+type StatusInUseError struct {
+	IssueCount int64                 `json:"issue_count"`
+	Workflows  []StatusWorkflowUsage `json:"workflows"`
+}
+
+func (*StatusInUseError) Error() string { return ErrStatusInUse.Error() }
+func (*StatusInUseError) Unwrap() error { return ErrStatusInUse }
+
 type StatusUsage struct {
 	Issues    func(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, key string) (bool, error)
 	Workflows func(ctx context.Context, tx pgx.Tx, workspaceID uuid.UUID, key string) (bool, error)
@@ -75,16 +89,6 @@ type StatusService struct {
 }
 
 func NewStatusService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Time, usage StatusUsage) *StatusService {
-	if usage.Issues == nil {
-		usage.Issues = func(ctx context.Context, tx pgx.Tx, wsID uuid.UUID, key string) (bool, error) {
-			return queries.WithTx(tx).IsStatusUsedByIssue(ctx, db.IsStatusUsedByIssueParams{WorkspaceID: wsID, StatusKey: key})
-		}
-	}
-	if usage.Workflows == nil {
-		usage.Workflows = func(ctx context.Context, tx pgx.Tx, wsID uuid.UUID, key string) (bool, error) {
-			return queries.WithTx(tx).IsStatusUsedByWorkflow(ctx, db.IsStatusUsedByWorkflowParams{WorkspaceID: wsID, StatusKey: key})
-		}
-	}
 	return &StatusService{pool: pool, queries: queries, now: now, usage: usage}
 }
 
@@ -261,6 +265,15 @@ func (s *StatusService) Archive(ctx context.Context, wsID uuid.UUID, key string)
 		if current.IsBuiltin {
 			return ErrBuiltinStatus
 		}
+		count, err := q.CountIssuesUsingStatus(ctx, db.CountIssuesUsingStatusParams{WorkspaceID: wsID, StatusKey: key})
+		if err != nil {
+			return fmt.Errorf("count issues using status: %w", err)
+		}
+		rows, err := q.ListWorkflowsUsingStatus(ctx, db.ListWorkflowsUsingStatusParams{WorkspaceID: wsID, StatusKey: key})
+		if err != nil {
+			return fmt.Errorf("list workflows using status: %w", err)
+		}
+		blocked := count > 0 || len(rows) > 0
 		for _, check := range []func(context.Context, pgx.Tx, uuid.UUID, string) (bool, error){s.usage.Issues, s.usage.Workflows} {
 			if check == nil {
 				continue
@@ -269,9 +282,14 @@ func (s *StatusService) Archive(ctx context.Context, wsID uuid.UUID, key string)
 			if err != nil {
 				return fmt.Errorf("check issue status usage: %w", err)
 			}
-			if inUse {
-				return ErrStatusInUse
+			blocked = blocked || inUse
+		}
+		if blocked {
+			workflows := make([]StatusWorkflowUsage, len(rows))
+			for i, row := range rows {
+				workflows[i] = StatusWorkflowUsage{ID: row.ID, Name: row.Name, IsDefault: row.IsDefault}
 			}
+			return &StatusInUseError{IssueCount: count, Workflows: workflows}
 		}
 		now := s.now()
 		if err := q.ArchiveIssueStatus(ctx, db.ArchiveIssueStatusParams{

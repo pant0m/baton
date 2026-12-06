@@ -251,6 +251,8 @@ export const commonMessagesEn = {
   commandKeywordsQuickChat: "chat quick chat",
   listSeparator: ", ",
   close: "Close",
+  restoreLocalDraft: "Restore draft",
+  copyLocalDraft: "Copy draft",
   cancel: "Cancel",
   cliTitle: "CLI authorization",
   cliRequest: "The CLI ({name}) wants to sign in to your account",

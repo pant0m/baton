@@ -371,3 +371,8 @@ test("lists and reads server-side recovered document drafts", async () => {
   const body = await api.getDocRecoveredDraft("doc-root", epoch);
   expect(body).toBe("# Recovered\n\nkept body");
 });
+
+test("deep headings appear in the outline with stable repeated slugs", () => {
+  expect(extractDocOutline("#### Detail\n##### Detail\n###### Leaf\n####### Literal").map(h => [h.level, h.slug]))
+    .toEqual([[4, "detail"], [5, "detail-2"], [6, "leaf"]]);
+});

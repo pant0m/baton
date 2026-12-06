@@ -29,6 +29,7 @@ type Props = {
   members: readonly Member[];
   label: string;
   submitLabel: string;
+  statusHint?: string;
   pending: boolean;
   error?: string;
   onSubmit: (text: string, ids: string[], note?: true) => Promise<unknown>;
@@ -55,7 +56,7 @@ const limit = 100_000;
 const CommentRecipientChip = lazy(() => import("./comment-recipient-chip"));
 
 export function CommentEditor({
-  issueId, replyToId, members, label, submitLabel, pending, error, onSubmit, onDraftChange, onMarkdownChange, onRemoveStoredAttachment, onCancel, initial = "",
+  issueId, replyToId, members, label, submitLabel, statusHint, pending, error, onSubmit, onDraftChange, onMarkdownChange, onRemoveStoredAttachment, onCancel, initial = "",
   attachments = [], initialFiles, allowUploads = true, previewBase, membersReady, membersTruncated, required = true, autoFocus, comment, compact = false,
   assignee, recipientAgents,
 }: Props) {
@@ -425,6 +426,7 @@ export function CommentEditor({
       </div>}
     </Field>}
     {preview && (invalid ?? error) && <p role="alert" className="text-caption text-error">{invalid ?? error}</p>}
+    {statusHint && <p className="text-caption text-muted">{statusHint}</p>}
     {compact ? (allowUploads ? <DraftUploads issueId={issueId} files={files} initialFiles={initialFiles} addFilesRef={addFilesRef} compact onChange={nextFiles => {
       setFiles(nextFiles);
       onDraftChange?.();

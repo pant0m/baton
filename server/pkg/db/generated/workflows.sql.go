@@ -161,26 +161,6 @@ func (q *Queries) GetDefaultWorkflowID(ctx context.Context, workspaceID uuid.UUI
 	return id, err
 }
 
-const isStatusUsedByWorkflow = `-- name: IsStatusUsedByWorkflow :one
-SELECT EXISTS (
-    SELECT 1 FROM workflow_steps ws
-    JOIN workflows w ON w.workspace_id = ws.workspace_id AND w.id = ws.workflow_id
-    WHERE ws.workspace_id = $1 AND ws.status_key = $2 AND w.deleted_at IS NULL
-)
-`
-
-type IsStatusUsedByWorkflowParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	StatusKey   string    `json:"status_key"`
-}
-
-func (q *Queries) IsStatusUsedByWorkflow(ctx context.Context, arg IsStatusUsedByWorkflowParams) (bool, error) {
-	row := q.db.QueryRow(ctx, isStatusUsedByWorkflow, arg.WorkspaceID, arg.StatusKey)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const listWorkflowSteps = `-- name: ListWorkflowSteps :many
 SELECT ws.id, ws.workspace_id, ws.workflow_id, ws.status_key, ws.position, ws.handler_type, ws.handler_id, ws.instructions, ws.next_status_key, ws.back_status_key, ws.requires_review, s.category
 FROM workflow_steps ws
@@ -309,6 +289,44 @@ func (q *Queries) ListWorkflowsUsingSquad(ctx context.Context, arg ListWorkflows
 			&i.UpdatedAt,
 			&i.DeletedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkflowsUsingStatus = `-- name: ListWorkflowsUsingStatus :many
+SELECT w.id, w.name, w.is_default FROM workflows w
+JOIN workflow_steps ws ON ws.workspace_id = w.workspace_id AND ws.workflow_id = w.id
+WHERE w.workspace_id = $1 AND ws.status_key = $2 AND w.deleted_at IS NULL
+ORDER BY w.is_default DESC, lower(w.name), w.id
+`
+
+type ListWorkflowsUsingStatusParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	StatusKey   string    `json:"status_key"`
+}
+
+type ListWorkflowsUsingStatusRow struct {
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	IsDefault bool      `json:"is_default"`
+}
+
+func (q *Queries) ListWorkflowsUsingStatus(ctx context.Context, arg ListWorkflowsUsingStatusParams) ([]ListWorkflowsUsingStatusRow, error) {
+	rows, err := q.db.Query(ctx, listWorkflowsUsingStatus, arg.WorkspaceID, arg.StatusKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWorkflowsUsingStatusRow{}
+	for rows.Next() {
+		var i ListWorkflowsUsingStatusRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.IsDefault); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -116,6 +117,13 @@ func (h *Handler) archiveStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) writeStatusError(w http.ResponseWriter, action string, err error) {
+	var usage *service.StatusInUseError
+	if errors.As(err, &usage) {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{
+			"code": "status_in_use", "message": usage.Error(), "details": usage,
+		}})
+		return
+	}
 	h.writeServiceError(w, action, err,
 		serviceError{service.ErrStatusNotFound, http.StatusNotFound, "not_found", service.ErrStatusNotFound.Error()},
 		serviceError{service.ErrBuiltinStatus, http.StatusConflict, "builtin_status", service.ErrBuiltinStatus.Error()},
