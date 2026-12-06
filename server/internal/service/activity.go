@@ -131,15 +131,16 @@ func RecordIssueActivities(ctx context.Context, q *db.Queries, actor Actor, befo
 	if err := recordIssueActivitySet(ctx, q, actor, []uuid.UUID{after.ID}, before, after, change); err != nil {
 		return err
 	}
-	if err := archiveFinishedIssueInboxTx(ctx, q, before, after); err != nil {
+	if err := archiveFinishedIssueInboxTx(ctx, q, actor, before, after); err != nil {
 		return err
 	}
 	return notifyProjectIssueSubscribersTx(ctx, q, actor, before, after, change)
 }
 
-// archiveFinishedIssueInboxTx archives everyone's open notifications about an issue that moves to a done or
-// closed status. It runs before the project subscribers hear about the move, so that news stays in their inbox.
-func archiveFinishedIssueInboxTx(ctx context.Context, q *db.Queries, before *db.Issue, after db.Issue) error {
+// archiveFinishedIssueInboxTx archives the acting member's own notifications about an issue they move to a done
+// or closed status, and everyone's failed-run notices for it. It runs before the project subscribers hear about
+// the move, so that news stays in their inbox.
+func archiveFinishedIssueInboxTx(ctx context.Context, q *db.Queries, actor Actor, before *db.Issue, after db.Issue) error {
 	if before == nil || before.StatusKey == after.StatusKey {
 		return nil
 	}
@@ -150,8 +151,13 @@ func archiveFinishedIssueInboxTx(ctx context.Context, q *db.Queries, before *db.
 	if category != "done" && category != "closed" {
 		return nil
 	}
+	var member *uuid.UUID
+	if actor.Type == ActorMember {
+		member = &actor.ID
+	}
 	users, err := q.ArchiveFinishedIssueInboxItems(ctx, db.ArchiveFinishedIssueInboxItemsParams{
 		WorkspaceID: after.WorkspaceID, IssueID: pgconv.UUID(after.ID), Now: pgconv.Timestamptz(after.UpdatedAt),
+		ActingUserID: pgconv.UUIDPtr(member),
 	})
 	if err != nil {
 		return fmt.Errorf("archive finished issue inbox items: %w", err)

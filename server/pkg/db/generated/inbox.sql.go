@@ -17,8 +17,8 @@ const archiveFinishedIssueInboxItems = `-- name: ArchiveFinishedIssueInboxItems 
 WITH target AS (
     SELECT t.id FROM inbox_items t
     WHERE t.workspace_id = $2 AND t.issue_id = $3 AND t.archived_at IS NULL
-        AND t.kind <> 'review_requested'
-        AND NOT (t.kind = 'comment_mention' AND t.read_at IS NULL)
+        AND (t.kind = 'run_failed'
+            OR (t.user_id = $4::uuid AND t.kind <> 'review_requested'))
     ORDER BY t.id
     FOR UPDATE
 )
@@ -30,14 +30,21 @@ RETURNING i.user_id
 `
 
 type ArchiveFinishedIssueInboxItemsParams struct {
-	Now         pgtype.Timestamptz `json:"now"`
-	WorkspaceID uuid.UUID          `json:"workspace_id"`
-	IssueID     pgtype.UUID        `json:"issue_id"`
+	Now          pgtype.Timestamptz `json:"now"`
+	WorkspaceID  uuid.UUID          `json:"workspace_id"`
+	IssueID      pgtype.UUID        `json:"issue_id"`
+	ActingUserID pgtype.UUID        `json:"acting_user_id"`
 }
 
-// Review requests and unread mentions still ask their recipient to act, so they stay.
+// The member who finished the issue has handled it; other members still learn of it from their inbox.
+// A failed run is settled for everyone. A review request leaves when the review is decided.
 func (q *Queries) ArchiveFinishedIssueInboxItems(ctx context.Context, arg ArchiveFinishedIssueInboxItemsParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, archiveFinishedIssueInboxItems, arg.Now, arg.WorkspaceID, arg.IssueID)
+	rows, err := q.db.Query(ctx, archiveFinishedIssueInboxItems,
+		arg.Now,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.ActingUserID,
+	)
 	if err != nil {
 		return nil, err
 	}

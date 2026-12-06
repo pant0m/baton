@@ -58,8 +58,8 @@ test("a member triages the inbox: archive with undo, picked snooze, unsubscribe,
     await expect(row("Triage beta")).toHaveCount(0);
     await expect(notice).toContainText(t("inboxUnsubscribedNotice", { title: "Triage beta" }));
 
-    // Finishing an issue archives the notifications about it.
-    const done = await write(page, "PATCH", `/api/issues/${issues["Triage delta"]}`, owner.id, { status_key: "done" });
+    // Finishing an issue archives the finishing member's own notifications about it.
+    const done = await write(memberPage, "PATCH", `/api/issues/${issues["Triage delta"]}`, owner.id, { status_key: "done" });
     expect(done.status()).toBe(200);
     await memberPage.reload();
     await expect(row("Triage epsilon")).toBeVisible();

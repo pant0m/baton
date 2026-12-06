@@ -281,12 +281,13 @@ FROM target
 WHERE i.workspace_id = @workspace_id AND i.id = target.id;
 
 -- name: ArchiveFinishedIssueInboxItems :many
--- Review requests and unread mentions still ask their recipient to act, so they stay.
+-- The member who finished the issue has handled it; other members still learn of it from their inbox.
+-- A failed run is settled for everyone. A review request leaves when the review is decided.
 WITH target AS (
     SELECT t.id FROM inbox_items t
     WHERE t.workspace_id = @workspace_id AND t.issue_id = @issue_id AND t.archived_at IS NULL
-        AND t.kind <> 'review_requested'
-        AND NOT (t.kind = 'comment_mention' AND t.read_at IS NULL)
+        AND (t.kind = 'run_failed'
+            OR (t.user_id = sqlc.narg(acting_user_id)::uuid AND t.kind <> 'review_requested'))
     ORDER BY t.id
     FOR UPDATE
 )

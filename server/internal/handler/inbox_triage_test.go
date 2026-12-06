@@ -134,7 +134,7 @@ func TestInboxItemsSayWhetherTheMemberFollowsTheIssue(t *testing.T) {
 	}
 }
 
-func TestFinishingAnIssueArchivesItsNotificationsExceptOnesAskingToAct(t *testing.T) {
+func TestFinishingAnIssueArchivesTheActingMembersNotifications(t *testing.T) {
 	f := newProjectFixture(t)
 	owner := f.userID(t)
 	_, member := f.member(t, f.ws, "inbox-auto-archive@example.test", "member")
@@ -158,22 +158,24 @@ func TestFinishingAnIssueArchivesItsNotificationsExceptOnesAskingToAct(t *testin
 		return id
 	}
 	failedRun := seed(owner, finished, "run_failed", false, nil)
+	ownMention := seed(owner, finished, "comment_mention", false, nil)
+	ownSnoozed := seed(owner, finished, "issue_assigned", false, &later)
+	othersFailedRun := seed(member, finished, "run_failed", false, nil)
 	readMention := seed(member, finished, "comment_mention", true, nil)
-	snoozedAssignment := seed(member, finished, "issue_assigned", false, &later)
 	unreadMention := seed(member, finished, "comment_mention", false, nil)
 	review := seed(owner, finished, "review_requested", false, nil)
 	otherIssue := seed(owner, other, "run_failed", true, nil)
 
 	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPatch, "/api/issues/"+finished, `{"status_key":"done"}`)
 	projectFields(t, resp, body, http.StatusOK)
-	for _, id := range []uuid.UUID{failedRun, readMention, snoozedAssignment} {
+	for _, id := range []uuid.UUID{failedRun, ownMention, ownSnoozed, othersFailedRun} {
 		if inboxArchivedAt(t, f, id) == nil {
-			t.Fatalf("notification %s on the finished issue stayed open", id)
+			t.Fatalf("notification %s of the member who finished the issue, or about a failed run, stayed open", id)
 		}
 	}
-	for _, id := range []uuid.UUID{unreadMention, review, otherIssue} {
+	for _, id := range []uuid.UUID{readMention, unreadMention, review, otherIssue} {
 		if inboxArchivedAt(t, f, id) != nil {
-			t.Fatalf("notification %s that asks to act or belongs to another issue was archived", id)
+			t.Fatalf("notification %s of another member, a review request or another issue was archived", id)
 		}
 	}
 	var read bool
