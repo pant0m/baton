@@ -1,11 +1,14 @@
 import { attachmentPreviewKind, issueAttachmentsQueryOptions, type Attachment } from "@baton/core";
+import { markdownSource } from "@baton/editor/markdown-source";
 import { CopyButton } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 import { formatByteSize, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { attachmentUrl, isAttachmentImage } from "../shared/attachment-link";
-import { AttachmentPreviewButton } from "../shared/attachment-preview-dialog";
+import { AttachmentPreviewButton, AttachmentPreviewDialog, type PreviewFile } from "../shared/attachment-preview-dialog";
+import { ImageThumbnail } from "../shared/image-thumbnail";
 import { LoadFeedback } from "../shared/load-feedback";
 import { SidebarSection } from "./issue-section";
 
@@ -80,4 +83,38 @@ export function AttachmentLinks({
       </li>;
     })}
   </ul>;
+}
+
+const attachmentImage = /^\/api\/attachments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/iu;
+
+type MarkdownNode = { type: string; url?: string; children?: MarkdownNode[] };
+
+/** Lower-cased ids of the attachments that `body` renders as images. */
+export function markdownImageAttachmentIds(body: string): Set<string> {
+  const ids = new Set<string>();
+  const visit = (node: MarkdownNode) => {
+    const id = node.type === "image" && node.url ? attachmentImage.exec(node.url)?.[1] : undefined;
+    if (id) ids.add(id.toLowerCase());
+    node.children?.forEach(visit);
+  };
+  visit(markdownSource.parse(body) as MarkdownNode);
+  return ids;
+}
+
+/** A comment's files: images not already shown in its body as thumbnails, then the other files as rows. */
+export function CommentAttachments({ body, files, apiBase }: { body: string; files: readonly Attachment[]; apiBase: string }) {
+  const [previewing, setPreviewing] = useState<PreviewFile>();
+  const embedded = useMemo(() => markdownImageAttachmentIds(body), [body]);
+  const images = files.filter(file => isAttachmentImage(file) && !embedded.has(file.id.toLowerCase()));
+  const others = files.filter(file => !isAttachmentImage(file));
+  return <>
+    {images.length > 0 && <ul aria-label={t("commentImageAttachments")} className="flex flex-wrap gap-2">
+      {images.map(file => <li key={file.id}>
+        <ImageThumbnail layout="tile" src={attachmentUrl(file.id, apiBase)} alt={file.filename}
+          onOpen={() => setPreviewing({ id: file.id, filename: file.filename, size: file.size, image: true })} />
+      </li>)}
+    </ul>}
+    {others.length > 0 && <AttachmentLinks files={others} apiBase={apiBase} compact />}
+    {previewing && <AttachmentPreviewDialog file={previewing} apiBase={apiBase} onClose={() => setPreviewing(undefined)} />}
+  </>;
 }

@@ -45,17 +45,26 @@ async function visibleImage(root: Page | Locator) {
 
 test("upload an image in a comment, open its thumbnail at full size, download a non-image file", async ({ page }) => {
   await openIssue(page);
+  await page.getByPlaceholder(t("issueCommentBody"), { exact: true }).fill("Screenshot below:\n");
   await upload(page, png);
   await upload(page, text);
   await page.getByRole("button", { name: t("issueSend"), exact: true }).click();
   const thumbnail = page.getByRole("button", { name: t("markdownImageOpen", { name: png.name }), exact: true });
   await expect(thumbnail).toBeVisible();
   await expect.poll(() => thumbnail.locator("img").evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(1);
+  // The image takes its own line under the text, and the file list does not repeat it.
+  const lead = page.getByText("Screenshot below:", { exact: true });
+  const [leadBox, thumbnailBox] = [await lead.boundingBox(), await thumbnail.boundingBox()];
+  expect(thumbnailBox!.y).toBeGreaterThanOrEqual(leadBox!.y + leadBox!.height);
+  const comment = page.getByRole("article").filter({ has: lead });
+  await expect(comment.getByRole("link", { name: png.name, exact: true })).toHaveCount(0);
+  await expect(comment.getByRole("link", { name: text.name, exact: true })).toBeVisible();
   await thumbnail.click();
   const viewer = page.getByRole("dialog", { name: png.name });
   await visibleImage(viewer);
-  await viewer.getByRole("button", { name: t("close"), exact: true }).click();
+  await page.keyboard.press("Escape");
   await expect(viewer).toBeHidden();
+  await expect(thumbnail).toBeFocused();
   const downloaded = page.waitForEvent("download");
   await fileLink(page, text.name).click();
   const file = await downloaded;

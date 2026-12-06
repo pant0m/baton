@@ -7,7 +7,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import remarkGfm from "remark-gfm";
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useImperativeHandle, useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "../i18n";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -16,6 +16,7 @@ import { NavigationLink } from "../platform/navigation";
 import { indexBy } from "./actor-directory";
 import { AttachmentPreviewDialog, type PreviewFile } from "./attachment-preview-dialog";
 import { HtmlSandboxBlock } from "./html-sandbox-block";
+import { ImageThumbnail } from "./image-thumbnail";
 import { IssueHoverCard } from "./issue-hover-card";
 import { MarkdownTable } from "./markdown-table";
 import { plainText, type MarkdownElement } from "./markdown-text";
@@ -47,14 +48,19 @@ function ExternalLink({ href, children, download }: { href?: string; children: R
 // A thumbnail inside a link stays a plain image, so the page never nests a button in a link.
 const InsideLink = createContext(false);
 
-function ImageThumbnail({ src, alt, onOpen }: { src: string; alt: string; onOpen: () => void }) {
-  const image = <img src={src} alt={alt} loading="lazy" className="max-h-48 max-w-full rounded-control border border-divider object-contain" />;
-  if (useContext(InsideLink)) return image;
-  const label = t("markdownImageOpen", { name: alt || t("markdownImage") });
-  return <button type="button" aria-label={label} title={label} onClick={onOpen}
-    className="inline-block max-w-full cursor-zoom-in rounded-control align-bottom focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action">
-    {image}
-  </button>;
+function MarkdownImageThumbnail({ src, alt, onOpen }: { src: string; alt: string; onOpen: () => void }) {
+  if (useContext(InsideLink)) return <img src={src} alt={alt} loading="lazy" className="max-h-48 max-w-full rounded-control border border-divider object-contain" />;
+  return <ImageThumbnail src={src} alt={alt} onOpen={onOpen} />;
+}
+
+/**
+ * Holds the open preview outside the Markdown render. Markdown's element renderers are recreated on every render, so
+ * re-rendering it would replace the button that opened the preview and focus could not return to it.
+ */
+function PreviewHost({ apiBase, openRef }: { apiBase: string; openRef: RefObject<((file: PreviewFile) => void) | null> }) {
+  const [previewing, setPreviewing] = useState<PreviewFile>();
+  useImperativeHandle(openRef, () => setPreviewing, []);
+  return previewing ? <AttachmentPreviewDialog file={previewing} apiBase={apiBase} onClose={() => setPreviewing(undefined)} /> : null;
 }
 
 function containsImage(node: MarkdownElement["children"][number]): boolean {
@@ -273,8 +279,8 @@ export function Markdown({
 }) {
   const normalized = source.replace(/^\uFEFF/, "");
   const api = useOptionalApi();
-  // Held here, outside the rendered tree, so re-rendering the Markdown does not close the dialog.
-  const [previewing, setPreviewing] = useState<PreviewFile>();
+  const openPreviewRef = useRef<((file: PreviewFile) => void) | null>(null);
+  const setPreviewing = (file: PreviewFile) => openPreviewRef.current?.(file);
   const nextHeadingSlug = createDocHeadingSlugger();
   const headingId = (node: MarkdownElement | undefined) =>
     headingIdPrefix && node ? `${headingIdPrefix}${nextHeadingSlug(plainText(node))}` : undefined;
@@ -389,7 +395,7 @@ export function Markdown({
       const url = typeof src === "string" ? src : undefined;
       const path = url?.match(attachment)?.[1];
       if (path && imageThumbnails) {
-        return <ImageThumbnail src={apiBase.replace(/\/+$/, "") + path} alt={alt ?? ""}
+        return <MarkdownImageThumbnail src={apiBase.replace(/\/+$/, "") + path} alt={alt ?? ""}
           onOpen={() => setPreviewing({ id: path.slice(path.lastIndexOf("/") + 1), filename: alt || t("markdownImage"), image: true })} />;
       }
       return path
@@ -424,6 +430,6 @@ export function Markdown({
         external.test(url) || attachment.test(url)
           || (key === "href" && (url === allMention || mention.test(url) || issueShorthand.test(url) || issueLinks?.resolveHref(url)))
           ? url : undefined} components={components}>{normalized}</ReactMarkdown>
-    {previewing && <AttachmentPreviewDialog file={previewing} apiBase={apiBase} onClose={() => setPreviewing(undefined)} />}
+    <PreviewHost apiBase={apiBase} openRef={openPreviewRef} />
   </div>;
 }

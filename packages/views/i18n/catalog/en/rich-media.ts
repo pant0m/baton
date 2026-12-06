@@ -32,6 +32,7 @@ export const richMediaMessagesEn = {
   attachmentPreviewCopy: "Copy contents",
   markdownImage: "Image",
   markdownImageOpen: "Open {name} at full size",
+  commentImageAttachments: "Image attachments",
   attachmentPreviewCopyPartial: "Copy the first {shown}",
   attachmentPreviewDownload: "Download",
   attachmentPreviewTruncated: "Showing the first {shown} of {total}.",

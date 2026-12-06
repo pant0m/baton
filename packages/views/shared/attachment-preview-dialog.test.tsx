@@ -4,7 +4,7 @@ import { useState } from "react";
 import { beforeAll, expect, test, vi } from "vitest";
 import { ChatMessageAttachments } from "../chats/chat-attachments";
 import { formatByteSize, t } from "../i18n";
-import { AttachmentLinks } from "../issues/attachment-list";
+import { AttachmentLinks, CommentAttachments, markdownImageAttachmentIds } from "../issues/attachment-list";
 import { setup } from "../test-support";
 import { Markdown } from "./markdown";
 
@@ -201,6 +201,60 @@ test("comment images show as thumbnails that open the full-size image in the pre
   expect(dialog.getByRole("link", { name: t("attachmentPreviewDownload") }).getAttribute("href")).toBe(`https://api.test/api/attachments/${id}?download=1`);
   expect(dialog.queryByRole("button", { name: t("attachmentPreviewCopy") })).toBeNull();
   expect(api.previewAttachment).not.toHaveBeenCalled();
+});
+
+test("closing a comment image preview puts focus back on its thumbnail", async () => {
+  // Emulates the browser: a modal dialog's close() returns focus to what was focused when it opened.
+  let opener: Element | null = null;
+  const { showModal, close } = HTMLDialogElement.prototype;
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { opener = document.activeElement; this.open = true; } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; (opener as HTMLElement | null)?.focus(); } },
+  });
+  try {
+    setup(<Markdown slug="acme" members={[]} apiBase="https://api.test" imageThumbnails
+      source={`Before\n![screen.png](/api/attachments/${id})`} />, { api: previewApi(preview({ filename: "unused", content: "" })) });
+    const open = screen.getByRole("button", { name: t("markdownImageOpen", { name: "screen.png" }) });
+    open.focus();
+    fireEvent.click(open);
+    const dialog = within(await screen.findByRole("dialog", { name: "screen.png" }));
+    fireEvent.click(dialog.getByRole("button", { name: t("close") }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(open.isConnected).toBe(true);
+    expect(document.activeElement).toBe(open);
+  } finally {
+    Object.defineProperties(HTMLDialogElement.prototype, {
+      showModal: { configurable: true, value: showModal },
+      close: { configurable: true, value: close },
+    });
+  }
+});
+
+test("finds the attachments a comment body shows as images", () => {
+  const other = "87654321-bbbb-4bbb-bbbb-cba987654321";
+  expect(markdownImageAttachmentIds([
+    `Text ![a \\[draft\\].png](/api/attachments/${id.toUpperCase()})`,
+    `[notes.log](/api/attachments/${other})`,
+    "`![code.png](/api/attachments/" + other + ")`",
+  ].join("\n\n"))).toEqual(new Set([id]));
+});
+
+test("comment attachments show unembedded images as thumbnails that open the preview and skip images already in the body", async () => {
+  const shown = { ...file("shot.png", "image/png"), id: "87654321-bbbb-4bbb-bbbb-cba987654321" };
+  const embedded = file("inline.png", "image/png");
+  const notes = { ...file("notes.txt"), id: "11111111-cccc-4ccc-cccc-111111111111" };
+  setup(<CommentAttachments body={`![inline.png](/api/attachments/${id})`} files={[embedded, shown, notes]} apiBase="https://api.test" />,
+    { api: previewApi(preview({ filename: "unused", content: "" })) });
+  const thumbnails = screen.getByRole("list", { name: t("commentImageAttachments") });
+  expect(within(thumbnails).getAllByRole("button")).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: t("markdownImageOpen", { name: "inline.png" }) })).toBeNull();
+  expect(screen.queryByRole("link", { name: "inline.png" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "shot.png" })).toBeNull();
+  expect(screen.getByRole("link", { name: "notes.txt" })).toBeTruthy();
+
+  fireEvent.click(within(thumbnails).getByRole("button", { name: t("markdownImageOpen", { name: "shot.png" }) }));
+  const dialog = within(await screen.findByRole("dialog", { name: "shot.png" }));
+  expect(dialog.getByRole("img", { name: "shot.png" }).getAttribute("src")).toBe(`https://api.test/api/attachments/${shown.id}`);
 });
 
 test("Markdown outside comments keeps images inline without a viewer button", () => {

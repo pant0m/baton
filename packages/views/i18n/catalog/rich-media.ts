@@ -30,6 +30,7 @@ export const richMediaMessages = {
   attachmentPreviewCopy: "复制内容",
   markdownImage: "图片",
   markdownImageOpen: "查看 {name} 原图",
+  commentImageAttachments: "图片附件",
   attachmentPreviewCopyPartial: "复制前 {shown}",
   attachmentPreviewDownload: "下载",
   attachmentPreviewTruncated: "仅显示开头 {shown}，文件共 {total}。",
