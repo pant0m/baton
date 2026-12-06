@@ -246,6 +246,11 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
       const { MessagingBindingsSchema } = await import("../../messaging-channels/message-drafts");
       return request("/api/me/messaging-bindings", scope, data => MessagingBindingsSchema.parse(data));
     },
+    async previewMessagingBinding(code, scope = {}) {
+      const { MessagingBindingPreviewSchema } = await import("../../messaging-channels/message-drafts");
+      return request("/api/me/messaging-bindings/preview", { ...scope, method: "POST", body: { code } },
+        data => MessagingBindingPreviewSchema.parse(data));
+    },
     bindMessagingSender(code, scope = {}) {
       return request("/api/me/messaging-bindings", { ...scope, method: "POST", body: { code } });
     },

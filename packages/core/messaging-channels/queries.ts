@@ -31,3 +31,11 @@ export function messagingBindingsQueryOptions(client: ApiClient, workspaceId: st
     queryFn: ({ signal }) => client.listMessagingBindings({ workspaceId, signal }),
   });
 }
+
+export function messagingBindingPreviewQueryOptions(client: ApiClient, workspaceId: string, userId: string, code: string) {
+  return queryOptions({
+    queryKey: [...workKeys.messagingBindings(workspaceId, userId), "preview", code] as const,
+    queryFn: ({ signal }) => client.previewMessagingBinding(code, { workspaceId, signal }),
+    staleTime: 0,
+  });
+}
