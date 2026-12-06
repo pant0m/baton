@@ -54,6 +54,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { formatDateTimeShort, t, type MessageKey } from "../i18n";
+import { PluginHookSummary } from "../shared/plugin-hook-summary";
 import { AgentMCPPanel } from "../mcp/agent-mcp-panel";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
@@ -1576,6 +1577,7 @@ function PluginsSettingsSection({
                   {plugin.description && (
                     <p className="mt-0.5 text-caption text-muted wrap-anywhere">{plugin.description}</p>
                   )}
+                  <div className="mt-1.5"><PluginHookSummary hooksJson={plugin.hooksJson} /></div>
                 </div>
                 {canManage && (
                   <div className="flex shrink-0 items-center gap-2.5">

@@ -1,8 +1,10 @@
-import { render, screen } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
 import { t } from "../i18n";
 import { RunEvidenceBadge, runEvidenceReviewNote } from "./run-evidence";
 import { runFailureMessage } from "./run-failure-message";
+
+afterEach(cleanup);
 
 test.each([
   [{ level: "checked", checks: 3 }, t("runEvidenceChecked", { count: 3 })],

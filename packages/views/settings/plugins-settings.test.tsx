@@ -27,6 +27,7 @@ const catalogTemplates = [
     skill_count: 1,
     hook_count: 2,
     mcp_count: 0,
+    hooks_json: { hooks: { PreComplete: [{ matcher: "*", hooks: [{ type: "check", name: "tests", description: "Run unit tests" }] }] } },
   },
   {
     key: "security-audit-kit",
@@ -135,11 +136,13 @@ test("PluginsSettingsPage manages installed plugins, 1-click template installs, 
 
   // Official template catalog shows already installed template disabled and allows 1-click install of another.
   const catalogList = screen.getByRole("list", { name: t("pluginsCatalogTitle") });
-  expect(within(catalogList).getAllByRole("listitem")).toHaveLength(4);
+  expect(catalogList.children).toHaveLength(4);
   const reviewCard = within(catalogList).getByText("code-review-harness").closest("li")!;
   expect(within(reviewCard).getByRole("button", { name: t("pluginInstalledBadge") })).toHaveProperty("disabled", true);
 
   const tddCard = within(catalogList).getByText("tdd-verification-gate").closest("li")!;
+  expect(within(tddCard).getByText(t("pluginHooksNoCommands"))).toBeTruthy();
+  expect(within(within(tddCard).getByRole("list", { name: t("pluginHooksInstructions") })).getByText("Run unit tests")).toBeTruthy();
   fireEvent.click(within(tddCard).getByRole("button", { name: t("pluginInstallOneClick") }));
   await waitFor(() => expect(within(installedList).getByText("tdd-verification-gate")).toBeTruthy());
 
@@ -263,6 +266,7 @@ test("PluginsSettingsPage previews Git plugin, enforces MCP trust gate with expe
           source_commit_sha: isSyncPreview ? "fedcba9876543210" : "abcdef1234567890",
           skill_count: 2,
           hook_count: 1,
+          hooks_json: { hooks: { PreComplete: [{ type: "command", name: "scan", command: "semgrep --config auto" }] } },
           mcp_count: 1,
           requires_mcp_trust: true,
           mcp_servers: [
@@ -335,6 +339,7 @@ test("PluginsSettingsPage previews Git plugin, enforces MCP trust gate with expe
   expect(dialog.getByText("v2.1.0")).toBeTruthy();
   expect(dialog.getByText("abcdef1")).toBeTruthy();
   expect(dialog.getByText(t("pluginTemplateCapabilities", { skills: 2, hooks: 1, mcp: 1, pages: 0 }))).toBeTruthy();
+  expect(within(dialog.getByRole("list", { name: t("pluginHooksCommands") })).getByText("semgrep --config auto")).toBeTruthy();
   expect(dialog.getByText(".claude-plugin/plugin.json")).toBeTruthy();
   expect(dialog.getByText("skills/audit/SKILL.md")).toBeTruthy();
   expect(dialog.getByText(t("pluginsGitMcpWarningTitle"))).toBeTruthy();

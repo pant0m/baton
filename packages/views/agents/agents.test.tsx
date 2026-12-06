@@ -1662,7 +1662,7 @@ test("AgentSettingsDialog shows unsaved changes indicator across tabs and manage
     enabled: true,
     auto_bind: true,
     manifest_json: {},
-    hooks_json: {},
+    hooks_json: { hooks: { Stop: [{ type: "prompt", prompt: "Review architecture and security." }] } },
     mcp_json: {},
     file_count: 2,
     created_by: "alice",
@@ -1719,6 +1719,8 @@ test("AgentSettingsDialog shows unsaved changes indicator across tabs and manage
   fireEvent.click(dialog.getAllByRole("button", { name: t("agentSettingsTabPlugins") })[0]!);
   expect(dialog.getByText(t("agentSettingsUnsavedBanner"))).toBeTruthy();
   expect(await dialog.findByText("code-review-harness")).toBeTruthy();
+  expect(dialog.getByText(t("pluginHooksNoCommands"))).toBeTruthy();
+  expect(within(dialog.getByRole("list", { name: t("pluginHooksInstructions") })).getByText("Review architecture and security.")).toBeTruthy();
 
   // Toggle plugin binding on and then unbind.
   const pluginSwitch = dialog.getByRole("switch", { name: t("agentPluginToggleNamed", { name: "code-review-harness" }) });

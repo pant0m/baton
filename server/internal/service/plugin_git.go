@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -59,6 +60,7 @@ type PreviewGitPluginResult struct {
 	SourceCommitSHA  string                      `json:"source_commit_sha"`
 	SkillCount       int                         `json:"skill_count"`
 	HookCount        int                         `json:"hook_count"`
+	HooksJSON        json.RawMessage             `json:"hooks_json"`
 	MCPCount         int                         `json:"mcp_count"`
 	MCPServers       []GitPluginMCPServerPreview `json:"mcp_servers"`
 	RequiresMCPTrust bool                        `json:"requires_mcp_trust"`
@@ -974,6 +976,7 @@ func parseFetchedGitPlugin(loc gitPluginLocation, ref, commitSHA string, files [
 		SourceCommitSHA:  commitSHA,
 		SkillCount:       skillCount,
 		HookCount:        hookCount,
+		HooksJSON:        json.RawMessage(cmp.Or(string(hooksBytes), "{}")),
 		MCPCount:         len(mcpServers),
 		MCPServers:       mcpServers,
 		RequiresMCPTrust: len(mcpServers) > 0,

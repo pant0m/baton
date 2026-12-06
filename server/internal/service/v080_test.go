@@ -623,6 +623,9 @@ func TestV080GitPluginPreviewInstallSyncAndSecurityGates(t *testing.T) {
 		len(preview.Files) != 4 {
 		t.Fatalf("unexpected github preview: %+v", preview)
 	}
+	if !strings.Contains(string(preview.HooksJSON), "Verify tests") {
+		t.Fatalf("preview hooks = %s, want the hooks the plugin brings", preview.HooksJSON)
+	}
 
 	// 2) Blank expected_commit_sha is rejected; MCP trust gate rejects install when trust_mcp == false.
 	var vErr service.ErrValidation
