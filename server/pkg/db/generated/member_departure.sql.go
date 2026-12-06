@@ -337,6 +337,7 @@ SELECT
     (SELECT count(*) FROM issue_views WHERE workspace_id = m.workspace_id AND owner_id = m.user_id AND NOT shared)::int AS private_views,
     (SELECT count(*) FROM issue_views WHERE workspace_id = m.workspace_id AND owner_id = m.user_id AND shared)::int AS shared_views,
     (SELECT count(*) FROM quick_actions WHERE workspace_id = m.workspace_id AND created_by = m.user_id AND visibility = 'private')::int AS private_quick_actions,
+    (SELECT count(*) FROM mcp_personal_connections WHERE workspace_id = m.workspace_id AND user_id = m.user_id)::int AS app_connections,
     (SELECT count(*) FROM runs r
         LEFT JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
         LEFT JOIN runtimes rt ON rt.workspace_id = r.workspace_id AND rt.id = r.runtime_id
@@ -377,6 +378,7 @@ type MemberDepartureImpactRow struct {
 	PrivateViews        int32 `json:"private_views"`
 	SharedViews         int32 `json:"shared_views"`
 	PrivateQuickActions int32 `json:"private_quick_actions"`
+	AppConnections      int32 `json:"app_connections"`
 	CancelledRuns       int32 `json:"cancelled_runs"`
 }
 
@@ -399,6 +401,7 @@ func (q *Queries) MemberDepartureImpact(ctx context.Context, arg MemberDeparture
 		&i.PrivateViews,
 		&i.SharedViews,
 		&i.PrivateQuickActions,
+		&i.AppConnections,
 		&i.CancelledRuns,
 	)
 	return i, err

@@ -19,6 +19,7 @@ SELECT
     (SELECT count(*) FROM issue_views WHERE workspace_id = m.workspace_id AND owner_id = m.user_id AND NOT shared)::int AS private_views,
     (SELECT count(*) FROM issue_views WHERE workspace_id = m.workspace_id AND owner_id = m.user_id AND shared)::int AS shared_views,
     (SELECT count(*) FROM quick_actions WHERE workspace_id = m.workspace_id AND created_by = m.user_id AND visibility = 'private')::int AS private_quick_actions,
+    (SELECT count(*) FROM mcp_personal_connections WHERE workspace_id = m.workspace_id AND user_id = m.user_id)::int AS app_connections,
     (SELECT count(*) FROM runs r
         LEFT JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
         LEFT JOIN runtimes rt ON rt.workspace_id = r.workspace_id AND rt.id = r.runtime_id

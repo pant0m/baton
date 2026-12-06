@@ -57,6 +57,7 @@ func TestMemberDepartureSettlesWorkspaceResources(t *testing.T) {
 		VALUES($1,$2,'Personal','list','{}',false,now(),now()),($1,$2,'Team','list','{}',true,now(),now())`, f.ws, user)
 	exec(`INSERT INTO quick_actions(workspace_id,created_by,name,prompt,visibility)
 		VALUES($1,$2,'Personal','Review','private'),($1,$2,'Team','Review','workspace')`, f.ws, user)
+	exec(`INSERT INTO mcp_personal_connections(workspace_id,mcp_server_id,user_id,access_token_enc,secret_key_version) VALUES($1,$2,$3,'sealed',1)`, f.ws, uuid.New(), user)
 	exec(`INSERT INTO autopilots(workspace_id,created_by,name,trigger_kind,cron_expression,next_run_at)
 		VALUES($1,$2,'Nightly','schedule','0 0 * * *',now())`, f.ws, user)
 	exec(`UPDATE workflow_steps SET handler_type='member', handler_id=$3, requires_review=(status_key='in_review')
@@ -74,7 +75,7 @@ func TestMemberDepartureSettlesWorkspaceResources(t *testing.T) {
 	impact, err := ws.DepartureImpact(ctx, f.ws, user, service.Viewer{UserID: user, Role: "member"})
 	if err != nil || impact.Autopilots != 1 || impact.Workflows != 1 || impact.PendingReviews != 1 || impact.Squads != 1 ||
 		impact.PrivateAgents != 1 || impact.Runtimes != 1 || impact.WorkspaceAgents != 2 ||
-		impact.CancelledRuns != 3 || impact.PrivateViews != 1 || impact.SharedViews != 1 || impact.PrivateQuickActions != 1 {
+		impact.CancelledRuns != 3 || impact.PrivateViews != 1 || impact.SharedViews != 1 || impact.PrivateQuickActions != 1 || impact.AppConnections != 1 {
 		t.Fatalf("departure impact = %+v, %v", impact, err)
 	}
 	ownerImpact, err := ws.DepartureImpact(ctx, f.ws, user, service.Viewer{UserID: f.owner, Role: service.RoleOwner})

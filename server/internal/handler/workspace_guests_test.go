@@ -473,7 +473,7 @@ func TestDepartureImpactPermissionsAndCounts(t *testing.T) {
 		assertStatusError(t, resp, body, 403, "forbidden", "")
 	}
 	self := collaborationFields(t, f.guest, "GET", "/api/members/"+f.guestID.String()+"/departure-impact", "", 200)
-	for _, key := range []string{"autopilots", "workflows", "pending_reviews", "squads", "private_agents", "runtimes", "workspace_agents", "cancelled_runs", "private_views", "shared_views", "private_quick_actions"} {
+	for _, key := range []string{"autopilots", "workflows", "pending_reviews", "squads", "private_agents", "runtimes", "workspace_agents", "cancelled_runs", "private_views", "shared_views", "private_quick_actions", "app_connections"} {
 		issueField(t, self, key, "0")
 	}
 }

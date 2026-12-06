@@ -934,6 +934,7 @@ export const settingsMessages = {
   departureCancelRuns: "{count} 个运行将取消",
   departureDeleteViews: "{count} 个私有视图将删除",
   departureDeleteQuickActions: "{count} 个私有快捷操作将删除",
+  departureDeleteAppConnections: "{count} 个应用的个人账号连接将删除",
   departureKeepSharedViews: "{count} 个共享视图将继续供团队使用",
   runtimeDisconnectedOnDeparture: "成员离开时已断开",
   memberLeaveWorkspaceWarning: "退出后，你将立即失去工作区「{workspace}」的访问权限，并断开你的在线执行端连接。",

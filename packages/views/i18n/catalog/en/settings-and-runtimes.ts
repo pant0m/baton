@@ -929,6 +929,7 @@ export const settingsMessagesEn = {
   departureCancelRuns: "Cancel {count} [count|run|runs]",
   departureDeleteViews: "Delete {count} private [count|view|views]",
   departureDeleteQuickActions: "Delete {count} private quick [count|action|actions]",
+  departureDeleteAppConnections: "Delete {count} personal app [count|connection|connections]",
   departureKeepSharedViews: "Keep {count} shared [count|view|views] available to the team",
   runtimeDisconnectedOnDeparture: "Disconnected when owner left",
   memberLeaveWorkspaceWarning: "You'll immediately lose access to “{workspace}” and your online runtimes will disconnect.",
