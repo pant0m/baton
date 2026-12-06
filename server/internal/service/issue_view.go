@@ -78,6 +78,7 @@ type IssueViewFilters struct {
 	AgentStatus     string            `json:"agent_status,omitempty"`
 	ReadState       string            `json:"read_state,omitempty"`
 	Subscribed      *bool             `json:"subscribed,omitempty"`
+	SelfCompleted   *bool             `json:"self_completed,omitempty"`
 	Relation        string            `json:"relation,omitempty"`
 	ProjectStatus   string            `json:"project_status,omitempty"`
 	Due             string            `json:"due,omitempty"`
@@ -316,7 +317,7 @@ func ParseIssueViewFilters(raw json.RawMessage, projectScoped bool) (IssueViewFi
 				}
 				out.SortDir = *text
 			}
-		case "subscribed", "include_subtasks", "pinned", "card_updated_at":
+		case "subscribed", "self_completed", "include_subtasks", "pinned", "card_updated_at":
 			var flag *bool
 			if err := json.Unmarshal(value, &flag); err != nil || flag == nil {
 				return invalid(key + " must be a boolean")
@@ -325,6 +326,8 @@ func ParseIssueViewFilters(raw json.RawMessage, projectScoped bool) (IssueViewFi
 			switch key {
 			case "subscribed":
 				out.Subscribed = &v
+			case "self_completed":
+				out.SelfCompleted = &v
 			case "include_subtasks":
 				out.IncludeSubtasks = &v
 			case "pinned":
@@ -622,6 +625,13 @@ func issueListInputFromView(view IssueView) IssueListInput {
 			in.Subscribed = "true"
 		} else {
 			in.Subscribed = "false"
+		}
+	}
+	if f.SelfCompleted != nil {
+		if *f.SelfCompleted {
+			in.SelfCompleted = "true"
+		} else {
+			in.SelfCompleted = "false"
 		}
 	}
 	if f.IncludeSubtasks != nil && !*f.IncludeSubtasks {

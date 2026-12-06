@@ -241,6 +241,7 @@ WITH entries AS (
                 WHERE isub.workspace_id = i.workspace_id AND isub.issue_id = i.id AND isub.user_id = sqlc.narg(current_user_id)::uuid
             ))
         )
+        AND (@self_completed_filter::text = '' OR i.self_completed = (@self_completed_filter::text = 'true'))
         AND (
             @relation::text = ''
             OR (@relation::text = 'blocking' AND EXISTS (
@@ -318,6 +319,7 @@ WITH entries AS (
                             END
                             WHEN 'subscribed' THEN sqlc.narg(current_user_id)::uuid IS NOT NULL
                                 AND ((cond->>'value') = 'true') = EXISTS (SELECT 1 FROM issue_subscribers isub WHERE isub.workspace_id = i.workspace_id AND isub.issue_id = i.id AND isub.user_id = sqlc.narg(current_user_id)::uuid)
+                            WHEN 'self_completed' THEN i.self_completed = ((cond->>'value') = 'true')
                             WHEN 'relation' THEN CASE (cond->>'value')
                                 WHEN 'blocking' THEN EXISTS (SELECT 1 FROM issue_dependencies d WHERE d.workspace_id = i.workspace_id AND d.blocker_id = i.id)
                                 WHEN 'blocked' THEN EXISTS (SELECT 1 FROM issue_dependencies d JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done')
@@ -464,6 +466,7 @@ WHERE i.workspace_id = @workspace_id
             WHERE isub.workspace_id = i.workspace_id AND isub.issue_id = i.id AND isub.user_id = sqlc.narg(current_user_id)::uuid
         ))
     )
+    AND (@self_completed_filter::text = '' OR i.self_completed = (@self_completed_filter::text = 'true'))
     AND (
         @relation::text = ''
         OR (@relation::text = 'blocking' AND EXISTS (
@@ -541,6 +544,7 @@ WHERE i.workspace_id = @workspace_id
                         END
                         WHEN 'subscribed' THEN sqlc.narg(current_user_id)::uuid IS NOT NULL
                             AND ((cond->>'value') = 'true') = EXISTS (SELECT 1 FROM issue_subscribers isub WHERE isub.workspace_id = i.workspace_id AND isub.issue_id = i.id AND isub.user_id = sqlc.narg(current_user_id)::uuid)
+                        WHEN 'self_completed' THEN i.self_completed = ((cond->>'value') = 'true')
                         WHEN 'relation' THEN CASE (cond->>'value')
                             WHEN 'blocking' THEN EXISTS (SELECT 1 FROM issue_dependencies d WHERE d.workspace_id = i.workspace_id AND d.blocker_id = i.id)
                             WHEN 'blocked' THEN EXISTS (SELECT 1 FROM issue_dependencies d JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key WHERE d.workspace_id = i.workspace_id AND d.issue_id = i.id AND bs.category <> 'done')

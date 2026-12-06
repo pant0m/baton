@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -636,5 +637,81 @@ func TestSelfCompletedClearedOnMemberReviewOrReopen(t *testing.T) {
 	approved, err := f.issues.DecideReview(ctx, f.ws, issue.Identifier, service.ReviewDecision{ID: rounds[0].ID, State: "approved"})
 	if err != nil || approved.Issue.StatusKey != "done" || approved.Issue.SelfCompleted {
 		t.Fatalf("after member review approval = status %q selfCompleted=%t err=%v", approved.Issue.StatusKey, approved.Issue.SelfCompleted, err)
+	}
+}
+
+func TestSelfCompletedFilterAggregateAndSavedViews(t *testing.T) {
+	f := newRunFixture(t)
+	f.issues.Runs = f.runs
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	agentActor := service.Actor{Type: service.ActorAgent, ID: f.agent}
+
+	agentDone, err := f.issues.Create(ctx, f.ws, agentActor, service.IssueInput{Title: new("Agent self done")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.issues.Update(ctx, f.ws, agentDone.Identifier, service.IssueInput{Assignee: &agentActor, SetAssignee: true}); err != nil {
+		t.Fatal(err)
+	}
+	b := f.claimCollaborationRun(t)
+	p, err := f.runs.AuthenticateRunToken(ctx, b.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.issues.Move(service.WithRunPrincipal(ctx, p, b.RunToken), f.ws, agentDone.Identifier, service.IssueMoveInput{StatusKey: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, b.Run.ID, f.finishRequest("completed", "")); err != nil {
+		t.Fatal(err)
+	}
+
+	memberDone, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Member done")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.issues.Move(ctx, f.ws, memberDone.Identifier, service.IssueMoveInput{StatusKey: "done"}); err != nil {
+		t.Fatal(err)
+	}
+
+	selfRows, _, err := f.issues.List(ctx, f.ws, service.IssueListInput{SelfCompleted: "true"})
+	if err != nil || len(selfRows) != 1 || selfRows[0].ID != agentDone.ID {
+		t.Fatalf("List(self_completed=true) = %+v, %v", selfRows, err)
+	}
+	notSelfRows, _, err := f.issues.List(ctx, f.ws, service.IssueListInput{SelfCompleted: "false"})
+	if err != nil || len(notSelfRows) != 1 || notSelfRows[0].ID != memberDone.ID {
+		t.Fatalf("List(self_completed=false) = %+v, %v", notSelfRows, err)
+	}
+	var valErr service.ErrValidation
+	if _, _, err := f.issues.List(ctx, f.ws, service.IssueListInput{SelfCompleted: "maybe"}); !errors.As(err, &valErr) || valErr.Field != "self_completed" {
+		t.Fatalf("invalid self_completed = %v, want ErrValidation on self_completed", err)
+	}
+
+	ruleRows, _, err := f.issues.List(ctx, f.ws, service.IssueListInput{
+		FilterRules: &service.IssueFilterRules{
+			Op:         "and",
+			Conditions: []service.IssueFilterRule{{Field: "self_completed", Op: "is", Value: "true"}},
+		},
+	})
+	if err != nil || len(ruleRows) != 1 || ruleRows[0].ID != agentDone.ID {
+		t.Fatalf("List(filter_rules self_completed=true) = %+v, %v", ruleRows, err)
+	}
+
+	agg, err := f.issues.Aggregate(ctx, f.ws, json.RawMessage(`{"self_completed":true}`), nil, "")
+	if err != nil || agg.Total != 1 {
+		t.Fatalf("Aggregate(self_completed=true) = %+v, %v", agg, err)
+	}
+
+	views := service.NewIssueViewService(f.pool, f.q, statusClock)
+	createdView, err := views.Create(ctx, f.ws, f.owner, service.CreateIssueViewInput{
+		Name:    "Self completed",
+		Layout:  "list",
+		Filters: json.RawMessage(`{"self_completed":true}`),
+	})
+	if err != nil || createdView.Filters.SelfCompleted == nil || !*createdView.Filters.SelfCompleted {
+		t.Fatalf("saved view = %+v, %v", createdView, err)
+	}
+	listedViews, _, err := views.ListWithCounts(ctx, f.ws, f.owner, nil, true)
+	if err != nil || len(listedViews) != 1 || listedViews[0].IssueCount == nil || *listedViews[0].IssueCount != 1 {
+		t.Fatalf("listed views = %+v, %v", listedViews, err)
 	}
 }

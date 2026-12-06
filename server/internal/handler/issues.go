@@ -515,6 +515,8 @@ func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInp
 			in.ReadState = value
 		case "subscribed":
 			in.Subscribed = value
+		case "self_completed":
+			in.SelfCompleted = value
 		case "relation":
 			in.Relation = value
 		case "due":
@@ -576,7 +578,7 @@ func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInp
 func allowsEmptyIssueListParam(key string) bool {
 	switch key {
 	case "q", "type_key", "created_window", "updated_window", "created_after", "updated_after",
-		"assignee_type", "agent_status", "read_state", "subscribed", "relation", "due", "include_subtasks", "filter_rules":
+		"assignee_type", "agent_status", "read_state", "subscribed", "self_completed", "relation", "due", "include_subtasks", "filter_rules":
 		return true
 	default:
 		return false

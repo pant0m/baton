@@ -150,8 +150,11 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
         (data) => WorkspaceSchema.parse(data),
       );
     },
-    updateWorkspace({ name }) {
-      return request("/api/workspace", { method: "PATCH", body: { name } }, (data) => WorkspaceSchema.parse(data));
+    updateWorkspace(input) {
+      const body: Record<string, string> = {};
+      if (input.name !== undefined) body.name = input.name;
+      if (input.agentIssueCompletion !== undefined) body.agent_issue_completion = input.agentIssueCompletion;
+      return request("/api/workspace", { method: "PATCH", body }, (data) => WorkspaceSchema.parse(data));
     },
     deleteWorkspace(confirmSlug, scope = {}) {
       return request(

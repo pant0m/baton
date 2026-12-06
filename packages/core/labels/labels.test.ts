@@ -116,7 +116,7 @@ test("renaming or deleting a label also refreshes issue caches that embed it", a
 });
 
 test("renaming a workspace patches it in the me cache", async () => {
-  const workspace = { id: ws, name: "Acme", slug: "acme", issuePrefix: "ACM", role: "owner" as const };
+  const workspace = { id: ws, name: "Acme", slug: "acme", issuePrefix: "ACM", role: "owner" as const, agentIssueCompletion: "allowed" as const };
   const other = { ...workspace, id: "ws-2", name: "Other", slug: "other" };
   queryClient.setQueryData<Me>(authKeys.me, { user: { id: "u", email: "u@example.test", name: "U", aboutMe: "", avatar: "", interfaceLanguage: null, timezone: null }, workspaces: [workspace, other] });
   const { api, fetch } = client(() => Response.json({ id: ws, name: "Acme Labs", slug: "acme", issue_prefix: "ACM", role: "owner" }));

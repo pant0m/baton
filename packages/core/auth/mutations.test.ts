@@ -170,7 +170,7 @@ test.each(["logout", "verify"] as const)("%s clears cached mutation results", as
 });
 
 test("create workspace updates the cached me before a failing refetch", async () => {
-  const workspace = { id: "workspace", name: "Acme", slug: "acme", issuePrefix: "ACM", role: "owner" };
+  const workspace = { id: "workspace", name: "Acme", slug: "acme", issuePrefix: "ACM", role: "owner", agentIssueCompletion: "allowed" };
   const cachedMe = { ...previousMe, workspaces: [{ ...workspace, id: "existing", slug: "existing" }] };
   const expectedMe = { ...cachedMe, workspaces: [...cachedMe.workspaces, workspace] };
   queryClient.setQueryData(authKeys.me, cachedMe);
