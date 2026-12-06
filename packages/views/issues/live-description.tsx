@@ -28,13 +28,15 @@ const DISCONNECT_MS = 8000;
 
 type Trigger = { from: number; to: number; term: string; top: number; left: number };
 
-export default function LiveDescription({ issue, grant, members, apiBase, onEnded }: {
+export default function LiveDescription({ issue, grant, members, apiBase, onEnded, onUnsynced, onSaved }: {
   issue: IssueDetail;
   grant: EnabledGrant;
   members: readonly Member[];
   membersReady: boolean;
   membersTruncated?: boolean;
   apiBase: string;
+  onUnsynced?: (markdown: string, revision: number) => void;
+  onSaved?: () => void;
   /** The session ended; `draft` holds local text the session had not saved. */
   /** `retrySoon` is set when a join can be retried right away. */
   onEnded: (reason: string, draft?: string, retrySoon?: boolean) => void;
@@ -49,8 +51,8 @@ export default function LiveDescription({ issue, grant, members, apiBase, onEnde
   const [active, setActive] = useState(0);
   const [error, setError] = useState<string>();
   const [selectedQuote, setSelectedQuote] = useState<string | null>(null);
-  const latest = useRef({ onEnded, apiBase, description: issue.description });
-  latest.current = { onEnded, apiBase, description: issue.description };
+  const latest = useRef({ onEnded, onUnsynced, onSaved, apiBase, description: issue.description, revision: issue.descriptionRevision });
+  latest.current = { onEnded, onUnsynced, onSaved, apiBase, description: issue.description, revision: issue.descriptionRevision };
 
   const docs = useQuery({ ...docsQueryOptions(api, workspaceId), enabled: !!trigger });
   const options: UnifiedMentionOption[] = [];
@@ -84,6 +86,18 @@ export default function LiveDescription({ issue, grant, members, apiBase, onEnde
     const pending = new Map<symbol, number>();
     let bound = false, ended = false;
     let deadline: ReturnType<typeof setTimeout> | undefined;
+
+    let savedLocalDraft = false;
+    function trackDraft(ed: Editor) {
+      if (!bound || ended) return;
+      if (!live.provider.synced || live.provider.unsyncedChanges > 0) {
+        latest.current.onUnsynced?.(encode(ed.state.doc), latest.current.revision);
+        savedLocalDraft = true;
+      } else if (savedLocalDraft) {
+        latest.current.onSaved?.();
+        savedLocalDraft = false;
+      }
+    }
 
     function findTrigger(ed: Editor): Trigger | undefined {
       const { empty, from, $from } = ed.state.selection;
@@ -185,7 +199,10 @@ export default function LiveDescription({ issue, grant, members, apiBase, onEnde
         if (transaction.docChanged)
           for (const [key, pos] of pending) pending.set(key, transaction.mapping.map(pos));
       },
-      onSelectionUpdate: ({ editor }) => updateTrigger(editor),
+      onSelectionUpdate: ({ editor }) => {
+        updateTrigger(editor);
+        trackDraft(editor);
+      },
       onUpdate: ({ editor }) => updateTrigger(editor),
     });
     editor.current = ed;
@@ -266,7 +283,7 @@ export default function LiveDescription({ issue, grant, members, apiBase, onEnde
       if (ended) return;
       ended = true;
       clearTimeout(deadline);
-      const draft = bound && live.provider.unsyncedChanges > 0 ? encode(ed.state.doc) : undefined;
+      const draft = bound && (savedLocalDraft || live.provider.unsyncedChanges > 0) ? encode(ed.state.doc) : undefined;
       setLiveDescriptionVisitors(issue.id, undefined);
       releaseLiveSession(live, false);
       latest.current.onEnded(reason, draft, yieldWarmSessions(reason));
@@ -278,6 +295,13 @@ export default function LiveDescription({ issue, grant, members, apiBase, onEnde
         clearTimeout(deadline);
         deadline = undefined;
         bind();
+        trackDraft(ed);
+      },
+      onUnsyncedChanges: count => {
+        if (count === 0 && live.provider.synced && savedLocalDraft) {
+          latest.current.onSaved?.();
+          savedLocalDraft = false;
+        }
       },
       onClose: event => {
         if (event.code === 1009) end("document_limit");

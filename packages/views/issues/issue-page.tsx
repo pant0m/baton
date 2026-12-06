@@ -8,19 +8,20 @@ import {
   type IssueDetail, type UpdateIssueInput,
 } from "@baton/core";
 import {
-  Button, Callout, CollapseSidebarIcon, ColorSwatch, Drawer,
+  Button, Callout, CollapseSidebarIcon, ColorSwatch, CopyButton, Drawer, Textarea,
   ExpandSidebarIcon, IconButton,
 } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { t, useLanguage } from "../i18n";
+import { useAuth } from "../platform/auth-context";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
 import { useAgentWorkload } from "../shared/agent-workload";
 import { errorMessage } from "../shared/error-message";
-import { useOptionalIssueView } from "../shared/issue-view-provider";
+import { useIssueDescriptionDrafts, useOptionalIssueView } from "../shared/issue-view-provider";
 import { LoadFeedback } from "../shared/load-feedback";
 import { CommentAnnotationTrayProvider, useAnnotationTrayState } from "./comment-annotations";
 import { DescriptionEditor } from "./description-editor";
@@ -397,6 +398,10 @@ export function IssuePage({ issue, apiBase = "" }: { issue: string; apiBase?: st
   const deleting = removal?.issue === issue;
   const query = useQuery({ ...issueQueryOptions(api, id, issue), enabled: !deleting });
   const details = query.data;
+  const drafts = useIssueDescriptionDrafts();
+  const unavailable = query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
+  const recovery = unavailable && !deleting ? drafts.find(issue) : undefined;
+  const { me } = useAuth();
   const notFound = query.error instanceof ApiError && query.error.status === 404;
   const markRead = useMarkIssueReadMutation(api, id);
   const markedReadRef = useRef<string | null>(null);
@@ -410,19 +415,26 @@ export function IssuePage({ issue, apiBase = "" }: { issue: string; apiBase?: st
   }, [api, deleting, details, markRead]);
 
   useEffect(() => {
-    if (!details || deleting || details.identifier === issue) return;
+    if (!details || unavailable || deleting || details.identifier === issue) return;
     primeIssueDetail(cache, id, details.identifier, details);
     replace(paths.issue(slug, details.identifier));
-  }, [cache, deleting, details, id, issue, replace, slug]);
+  }, [cache, deleting, details, id, issue, replace, slug, unavailable]);
 
   if (deleting && removal.state === "done") return null;
+  if (recovery) return <div className="grid justify-items-start gap-3">
+    <h1 className="text-title font-semibold tracking-tight">{t("issueUnavailable")}</h1>
+    <Textarea aria-label={t("issueDescriptionDraft")} readOnly value={recovery.markdown} />
+    <CopyButton value={recovery.markdown} copyLabel={t("copyLocalDraft")} copiedLabel={t("docCopied")} failedLabel={t("docCopyFailed")} />
+    <NavigationLink href={paths.issues(slug)}>{t("issueBackToList")}</NavigationLink>
+  </div>;
   if (notFound && !deleting) return <div className="grid justify-items-start gap-3">
     <h1 className="text-title font-semibold tracking-tight">{t("issueNotFound")}</h1>
     <NavigationLink href={paths.issues(slug)}>{t("issueBackToList")}</NavigationLink>
   </div>;
-  if (!details) return <LoadFeedback queries={[query]} />;
-  return <IssueDetailView key={details.id} issue={details} routeRef={issue} apiBase={apiBase}
+  if (!details || (unavailable && !deleting)) return <LoadFeedback queries={[query]} />;
+  return <IssueDetailView key={`${me.user.id}/${id}/${details.id}`} issue={details} routeRef={issue} apiBase={apiBase}
     onDeleting={pending => setRemoval(pending ? { issue, state: "pending" } : undefined)} onDeleted={() => {
+      drafts.clear(details.id);
       setRemoval({ issue, state: "done" });
       push(paths.issues(slug));
     }} />;

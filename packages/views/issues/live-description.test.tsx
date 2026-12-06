@@ -1,9 +1,10 @@
-import { IssueDetailSchema, type ApiClient } from "@baton/core";
+import { createMemoryStorage, IssueDetailSchema, type ApiClient } from "@baton/core";
 import { decode, encode, schema } from "@baton/editor";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { WorkspaceGuard } from "../platform/workspace-guard";
+import { IssueViewProvider } from "../shared/issue-view-provider";
 import { AuthGuard } from "../shared/auth-guard";
 import { me, setup, workspace } from "../test-support";
 import { DescriptionEditor } from "./description-editor";
@@ -87,4 +88,25 @@ test("a picked mention is stored as the Markdown link descriptions already use",
   expect(member).toBe("Ask [@Alice \\[QA\\]](mention://member/alice)");
   expect(encode(decode(member))).toBe(member);
   expect(paragraph({ type: "doc", id: "d1", name: "Spec" })).toBe("Ask [doc](mention://doc/d1)");
+});
+
+test("clearing a description survives reload and retains the revision of the edit", async () => {
+  const storage = createMemoryStorage();
+  const save = vi.fn(async () => {});
+  const renderEditor = (revision: number) => setup(
+    <AuthGuard><WorkspaceGuard slug={workspace.slug}><IssueViewProvider storage={storage}>
+      <DescriptionEditor issue={{ ...detail, descriptionRevision: revision }} members={[]} membersReady apiBase=""
+        save={save} refetch={vi.fn(async () => detail)} />
+    </IssueViewProvider></WorkspaceGuard></AuthGuard>,
+    { cachedMe: me, api: { issueCollabTicket: vi.fn(async () => ({ enabled: false as const })) } },
+  );
+  const first = renderEditor(2);
+  fireEvent.click(await screen.findByRole("button", { name: t("issueEditDescription") }));
+  fireEvent.change(screen.getByRole("textbox", { name: t("issueDescription") }), { target: { value: "" } });
+  first.unmount();
+  renderEditor(4);
+  fireEvent.click(await screen.findByRole("button", { name: t("restoreLocalDraft") }));
+  expect(screen.getByRole("textbox", { name: t("issueDescription") })).toHaveProperty("value", "");
+  fireEvent.click(screen.getByRole("button", { name: t("save") }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ description: "", revision: 2 })));
 });

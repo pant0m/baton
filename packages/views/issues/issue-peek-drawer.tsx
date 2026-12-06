@@ -24,6 +24,8 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type Keyb
 import { formatCalendarDate, t } from "../i18n";
 import { LabelDot } from "../labels/label-chip";
 import { useWorkspaceLabels } from "../labels/use-labels";
+import { useIssueDescriptionDrafts } from "../shared/issue-view-provider";
+import { useAuth } from "../platform/auth-context";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
@@ -85,6 +87,8 @@ export function IssuePeekDrawer({
   onClose: () => void;
 }) {
   const api = useApi();
+  const drafts = useIssueDescriptionDrafts();
+  const { me } = useAuth();
   const { id: wsId, slug } = useWorkspace();
   const cache = useQueryClient();
   const panelRef = useRef<HTMLElement>(null);
@@ -233,6 +237,7 @@ export function IssuePeekDrawer({
   }
 
   function handleDeleted() {
+    if (detail) drafts.clear(detail.id);
     if (onSelectIssue && currentIndex >= 0) {
       const next = issueIds[currentIndex + 1] ?? issueIds[currentIndex - 1];
       if (next) {
@@ -471,6 +476,7 @@ export function IssuePeekDrawer({
               )}
 
               <DescriptionEditor
+                key={`${me.user.id}/${wsId}/${detail.id}`}
                 issue={detail}
                 members={members ?? []}
                 membersReady={Boolean(members)}
