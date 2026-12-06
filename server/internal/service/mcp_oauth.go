@@ -274,6 +274,7 @@ func (s *MCPService) CompleteOAuthCallback(
 	}
 	var result MCPOAuthCallbackResult
 	var flowErr error
+	var agents []uuid.UUID
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		ws, app, scope := stateInfo.WorkspaceID, stateInfo.McpServerID, stateInfo.AccountScope
@@ -317,12 +318,16 @@ func (s *MCPService) CompleteOAuthCallback(
 			return err
 		}
 		result.Status = "connected"
-		return nil
+		if scope == "personal" {
+			agents, err = touchPersonalGrants(ctx, q, ws, app, s.clock())
+		}
+		return err
 	})
 	if err != nil {
 		return MCPOAuthCallbackResult{}, err
 	}
 	s.publishAppAccount(stateInfo.WorkspaceID, stateInfo.McpServerID, userID, stateInfo.AccountScope)
+	s.reportAccessChange(stateInfo.WorkspaceID, agents)
 	return result, flowErr
 }
 // CancelOAuth ends a flow the member declined at the provider, so the browser

@@ -74,3 +74,8 @@ SELECT account_scope FROM agent_mcp_servers WHERE workspace_id=$1 AND agent_id=$
 -- name: ListWorkspaceAdminLanguages :many
 SELECT m.user_id, u.interface_language FROM members m JOIN users u ON u.id = m.user_id
 WHERE m.workspace_id = @workspace_id AND m.role IN ('owner','admin') ORDER BY m.user_id;
+
+-- name: TouchAppGrants :many
+UPDATE agent_mcp_servers SET updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND mcp_server_id = @mcp_server_id AND account_scope = @account_scope
+RETURNING agent_id;

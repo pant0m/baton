@@ -87,23 +87,29 @@ func buildRunContextReceipt(bundle *protocol.RunExecutionBundle, recordedAt time
 			out.Skills = append(out.Skills, protocol.RunContextSkill{ID: skill.ID, Name: skill.Name, FileCount: len(skill.Files)})
 		}
 	}
-	for _, layer := range []struct {
-		scope   string
-		servers []protocol.MCPServerConfig
-	}{{"workspace", bundle.WorkspaceMCPServers}, {"agent_private", bundle.AgentPrivateMCPServers}} {
-		for _, server := range layer.servers {
-			out.MCPServers = append(out.MCPServers, protocol.RunContextMCPServer{
-				Name: server.Name, Scope: layer.scope, Transport: server.Transport,
-				EnvKeys: sortedKeys(server.Env), HeaderKeys: sortedKeys(server.Headers),
-			})
-		}
-	}
+	out.MCPServers = append(out.MCPServers, receiptMCPServers(bundle)...)
 	for _, input := range bundle.Inputs {
 		if input.ID == uuid.Nil {
 			out.InputsTruncated = true
 			continue
 		}
 		out.BundledInputsCount++
+	}
+	return out
+}
+
+func receiptMCPServers(bundle *protocol.RunExecutionBundle) []protocol.RunContextMCPServer {
+	var out []protocol.RunContextMCPServer
+	for _, layer := range []struct {
+		scope   string
+		servers []protocol.MCPServerConfig
+	}{{"workspace", bundle.WorkspaceMCPServers}, {"agent_private", bundle.AgentPrivateMCPServers}} {
+		for _, server := range layer.servers {
+			out = append(out, protocol.RunContextMCPServer{
+				Name: server.Name, Scope: layer.scope, Transport: server.Transport,
+				EnvKeys: sortedKeys(server.Env), HeaderKeys: sortedKeys(server.Headers),
+			})
+		}
 	}
 	return out
 }

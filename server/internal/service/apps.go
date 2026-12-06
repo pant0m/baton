@@ -1,9 +1,12 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"time"
 
 	db "baton/server/pkg/db/generated"
 
@@ -102,6 +105,18 @@ func grantedAgents(ctx context.Context, q *db.Queries, ws, app uuid.UUID, scope 
 	return agents, nil
 }
 
+// touchPersonalGrants marks the personal grants of an app as changed so a run
+// that started with the old personal credentials does not park its process
+// when it finishes; it returns the affected agents in id order.
+func touchPersonalGrants(ctx context.Context, q *db.Queries, ws, app uuid.UUID, now time.Time) ([]uuid.UUID, error) {
+	agents, err := q.TouchAppGrants(ctx, db.TouchAppGrantsParams{WorkspaceID: ws, McpServerID: app, AccountScope: "personal", UpdatedAt: now})
+	if err != nil {
+		return nil, fmt.Errorf("touch personal app grants: %w", err)
+	}
+	slices.SortFunc(agents, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	return agents, nil
+}
+
 // reportAccessChange lets idle agent processes that were started with the old
 // credentials be closed instead of waiting for their idle timeout.
 func (s *MCPService) reportAccessChange(ws uuid.UUID, agents []uuid.UUID) {
@@ -127,7 +142,7 @@ func (s *MCPService) personalWrite(ctx context.Context, ws, app, user uuid.UUID,
 		if err := write(q, row); err != nil {
 			return err
 		}
-		agents, err = grantedAgents(ctx, q, ws, app, "personal")
+		agents, err = touchPersonalGrants(ctx, q, ws, app, s.clock())
 		return err
 	})
 	if err == nil {

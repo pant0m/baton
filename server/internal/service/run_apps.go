@@ -66,6 +66,15 @@ func runAppAccount(ctx context.Context, q *db.Queries, grant db.ListEnabledWorks
 	return server, "", nil
 }
 
+func (s *RunService) appRuntimeOpts() mcpOAuthRuntimeOpts {
+	if s.MCP != nil {
+		return s.MCP.oauthOpts()
+	}
+	opts := defaultMCPOAuthRuntimeOpts()
+	opts.jwtSecret = s.masterKey
+	return opts
+}
+
 func (s *MCPService) refreshRunApps(ctx context.Context, claim db.Run, owner uuid.UUID) error {
 	user, err := appAccountUser(ctx, s.q, claim)
 	if err != nil {

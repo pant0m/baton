@@ -477,3 +477,41 @@ func (q *Queries) SetPersonalAppMachine(ctx context.Context, arg SetPersonalAppM
 	}
 	return result.RowsAffected(), nil
 }
+
+const touchAppGrants = `-- name: TouchAppGrants :many
+UPDATE agent_mcp_servers SET updated_at = $1
+WHERE workspace_id = $2 AND mcp_server_id = $3 AND account_scope = $4
+RETURNING agent_id
+`
+
+type TouchAppGrantsParams struct {
+	UpdatedAt    time.Time `json:"updated_at"`
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	McpServerID  uuid.UUID `json:"mcp_server_id"`
+	AccountScope string    `json:"account_scope"`
+}
+
+func (q *Queries) TouchAppGrants(ctx context.Context, arg TouchAppGrantsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, touchAppGrants,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.McpServerID,
+		arg.AccountScope,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var agent_id uuid.UUID
+		if err := rows.Scan(&agent_id); err != nil {
+			return nil, err
+		}
+		items = append(items, agent_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

@@ -693,12 +693,7 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		if err != nil {
 			return err
 		}
-		opts := defaultMCPOAuthRuntimeOpts()
-		opts.jwtSecret = s.masterKey
-		if s.MCP != nil {
-			opts = s.MCP.oauthOpts()
-		}
-		notices, err = loadRunApps(ctx, q, row, owner, opts, out)
+		notices, err = loadRunApps(ctx, q, row, owner, s.appRuntimeOpts(), out)
 		if err != nil {
 			return err
 		}
