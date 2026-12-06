@@ -1,12 +1,19 @@
+/** Current names of mentioned members, agents and squads, keyed by `type/id` with a lower-case id. */
+export type MentionNames = ReadonlyMap<string, string>;
+
 /**
  * Strip common Markdown & Baton mention syntax into clean plain text for compact
- * list previews (Inbox rows, My Reviews cards, etc.).
+ * list previews (Inbox rows, My Reviews cards, etc.). A mention shows the name it has
+ * now when `names` knows it, like rendered comments do, and the written label otherwise.
  */
-export function stripMarkdownPreview(raw: string): string {
+export function stripMarkdownPreview(raw: string, names?: MentionNames): string {
   if (!raw) return "";
   return raw
     // Baton mentions: [@Alice](mention://member/...) -> @Alice
-    .replace(/\[([^\]]+)\]\(mention:\/\/[^)]+\)/gu, "$1")
+    .replace(/\[([^\]]+)\]\(mention:\/\/([a-z]+)\/([^)\s]+)\)/gu, (_, label: string, type: string, id: string) => {
+      const name = names?.get(`${type}/${id.toLowerCase()}`);
+      return name ? `@${name}` : label;
+    })
     // Images: ![alt](url) -> alt
     .replace(/!\[([^\]]*)\]\([^)]+\)/gu, "$1")
     // Links: [label](url) -> label

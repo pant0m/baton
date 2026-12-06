@@ -591,3 +591,14 @@ test("confirming a picked snooze time returns focus to the list", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Second" })));
 });
+
+test("a row summary shows a mentioned member by their current name", async () => {
+  const member = "6f1c2b9e-1d2a-4c3b-8e4f-5a6b7c8d9e0f";
+  mountInbox({
+    inbox: [wireItem({ body: `[@成员](mention://member/${member}) 看看` })],
+    respond: path => path === "/api/members" ? Response.json({ members: [{
+      user_id: member, name: "Alice Chen", email: "alice@example.test", role: "member",
+    }] }) : undefined,
+  });
+  expect(await screen.findByText("@Alice Chen 看看")).toBeTruthy();
+});

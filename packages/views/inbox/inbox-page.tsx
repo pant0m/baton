@@ -1,7 +1,9 @@
 "use client";
 
 import {
+  agentsQueryOptions,
   inboxQueryOptions,
+  membersQueryOptions,
   myReviewsQuery,
   paths,
   statusesQueryOptions,
@@ -10,6 +12,7 @@ import {
   useMarkAllInboxReadMutation,
   useMarkInboxReadMutation,
   useMarkInboxUnreadMutation,
+  squadsQueryOptions,
   useSetIssueSubscribedMutation,
   useSnoozeInboxItemMutation,
   useUnarchiveInboxItemMutation,
@@ -20,7 +23,7 @@ import {
 } from "@baton/core";
 import { Badge, Button, Callout, CheckIcon, EmptyState, InboxIcon, Menu, SegmentedControl, type BadgeTone, type MenuAnchor, type MenuItem } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { snoozeMenuItems, type InboxActionsProps } from "./inbox-actions";
 import type { InboxDeparture } from "./inbox-issue-pane";
 import { formatDateTime, formatDateTimeShort, formatRelativeTime, t, useLanguage, type MessageKey } from "../i18n";
@@ -34,7 +37,7 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { TasksShell } from "../shared/tasks-shell";
 import { runFailureMessage } from "../shared/run-failure-message";
 import { isGlobalChordPending, shouldIgnorePageShortcut } from "../shared/shortcut-guard";
-import { stripMarkdownPreview } from "../shared/markdown-preview";
+import { stripMarkdownPreview, type MentionNames } from "../shared/markdown-preview";
 import { useInboxActionBarHidden } from "../shared/inbox-action-bar-preference";
 import { statusKeyLabel, statusLabel } from "../shared/status-label";
 
@@ -179,6 +182,7 @@ export function InboxPage() {
 
   const statuses = useQuery(statusesQueryOptions(api, workspace.id));
   const items = query.data?.items;
+  const mentionNames = useMentionNames(items);
   const selectedIndex = selection && items ? items.findIndex(item => rowKey(item) === selection.key) : -1;
   const departed = selection && items && selectedIndex < 0 && tab === "inbox" && selection.item.issueId &&
     !leaving.current.has(selection.key) ? selection.item : undefined;
@@ -536,6 +540,7 @@ export function InboxPage() {
                 split={Boolean(selected)}
                 selected={selectedKey === rowKey(item)}
                 statuses={statuses.data?.statuses}
+                mentionNames={mentionNames}
                 onSelect={() => selectedKey === rowKey(item) ? closePreview() : select(item, itemIndex)}
                 onOpen={() => openItem(item)}
                 onContextMenu={point => openContextMenu(item, point)}
@@ -651,6 +656,21 @@ export function InboxPage() {
   );
 }
 
+/** Current names for mentions in row summaries; each directory loads only when a summary mentions that kind. */
+function useMentionNames(items: readonly InboxItem[] | undefined): MentionNames {
+  const api = useApi();
+  const workspace = useWorkspace();
+  const text = items?.map(item => item.body).join("\n") ?? "";
+  const members = useQuery({ ...membersQueryOptions(api, workspace.id), enabled: text.includes("mention://member/"), retry: false });
+  const agents = useQuery({ ...agentsQueryOptions(api, workspace.id), enabled: text.includes("mention://agent/"), retry: false });
+  const squads = useQuery({ ...squadsQueryOptions(api, workspace.id), enabled: text.includes("mention://squad/"), retry: false });
+  return useMemo(() => new Map([
+    ...(members.data?.members ?? []).map(member => [`member/${member.userId.toLowerCase()}`, member.name] as const),
+    ...(agents.data?.agents ?? []).map(agent => [`agent/${agent.id.toLowerCase()}`, agent.name] as const),
+    ...(squads.data?.squads ?? []).map(squad => [`squad/${squad.id.toLowerCase()}`, squad.name] as const),
+  ]), [members.data, agents.data, squads.data]);
+}
+
 function InboxRow({
   item,
   actions,
@@ -658,6 +678,7 @@ function InboxRow({
   split,
   selected,
   statuses,
+  mentionNames,
   onSelect,
   onOpen,
   onContextMenu,
@@ -669,6 +690,7 @@ function InboxRow({
   split: boolean;
   selected: boolean;
   statuses?: readonly Status[];
+  mentionNames: MentionNames;
   onSelect: () => void;
   onOpen: () => void;
   onContextMenu: (point?: MenuAnchor["point"]) => void;
@@ -743,7 +765,7 @@ function InboxRow({
                   ? t("docReplyEmpty")
                   : item.kind === "run_failed"
                     ? runFailureMessage(item.body)
-                    : stripMarkdownPreview(item.body)}
+                    : stripMarkdownPreview(item.body, mentionNames)}
             </p>
           )}
 
