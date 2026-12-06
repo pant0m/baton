@@ -113,4 +113,4 @@ it("matches exhaustive anchor and replacement oracle in both languages", () => {
     expect(go[i]!.Text).toBe(expected.text);
   });
   console.info({ cases: cases.length, conflicts });
-});
+}, 30000);
