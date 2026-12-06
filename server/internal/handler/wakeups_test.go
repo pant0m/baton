@@ -19,7 +19,7 @@ func TestConditionWakeupHTTPContract(t *testing.T) {
 	path := "/api/chats/" + chatID
 	resp, body := collaborationRequest(t, f.projectFixture, "POST", path+"/wakeups",
 		`{"prompt":"Report back","delay_minutes":10,"conditon":{"type":"children_done"}}`)
-	assertStatusError(t, resp, body, 400, "validation", "")
+	assertStatusError(t, resp, body, 400, "validation", "conditon")
 	for _, tc := range []struct{ condition, field string }{
 		{`{"type":"run_finished","run_id":"invalid"}`, "condition.run_id"},
 		{`{"type":"run_finished","issue":"ACM-1","outcomes":["success"]}`, "condition.outcomes"},

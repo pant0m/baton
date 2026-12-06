@@ -602,7 +602,7 @@ func (s *AutopilotService) validateAutopilotConfig(
 	}
 	loc, locErr := time.LoadLocation(cleanTZ)
 	if locErr != nil {
-		err = ErrValidation{Field: "timezone", Message: "invalid IANA timezone"}
+		err = ErrValidation{Field: "timezone", Message: fmt.Sprintf("invalid IANA timezone %q; pass a valid IANA zone name such as \"UTC\", \"America/New_York\", or \"Asia/Shanghai\"", sanitizeErrorValue(cleanTZ))}
 		return
 	}
 	cleanCron = strings.TrimSpace(cronExpr)

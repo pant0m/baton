@@ -61,19 +61,28 @@ func lockChatUploads(ctx context.Context, q *db.Queries, chat db.Chat, userID uu
 		return nil, nil
 	}
 	if len(ids) > commentAttachmentLimit {
-		return nil, AttachmentIDsError("attachment_ids")
+		return nil, AttachmentIDError("attachment_ids", ids[commentAttachmentLimit], fmt.Sprintf("at most %d attachments are allowed", commentAttachmentLimit))
 	}
 	rows, err := lockAttachments(ctx, q, chat.WorkspaceID, ids, pgtype.UUID{})
 	if err != nil {
 		return nil, err
 	}
 	if len(rows) != len(ids) {
+		lockedSet := make(map[uuid.UUID]struct{}, len(rows))
+		for _, r := range rows {
+			lockedSet[r.ID] = struct{}{}
+		}
+		for _, id := range ids {
+			if _, ok := lockedSet[id]; !ok {
+				return nil, AttachmentIDError("attachment_ids", id, "attachment was not found in this workspace; upload the file first")
+			}
+		}
 		return nil, AttachmentIDsError("attachment_ids")
 	}
 	for _, row := range rows {
 		if row.UploaderType != ActorMember || row.UploaderID != userID || row.Size == 0 ||
 			row.IssueID.Valid || row.ChatMessageID.Valid || row.ChatID.Valid && row.ChatID.Bytes != chat.ID {
-			return nil, AttachmentIDsError("attachment_ids")
+			return nil, AttachmentIDError("attachment_ids", row.ID, "attachment is already bound or was uploaded by another actor")
 		}
 		saved, err := q.AttachmentHasSavedReference(ctx, db.AttachmentHasSavedReferenceParams{
 			WorkspaceID: chat.WorkspaceID, AttachmentID: row.ID,
@@ -82,7 +91,7 @@ func lockChatUploads(ctx context.Context, q *db.Queries, chat db.Chat, userID uu
 			return nil, fmt.Errorf("check chat upload references: %w", err)
 		}
 		if saved {
-			return nil, AttachmentIDsError("attachment_ids")
+			return nil, AttachmentIDError("attachment_ids", row.ID, "attachment is already referenced by a saved document or issue")
 		}
 	}
 	return rows, nil
@@ -137,10 +146,10 @@ func lockNewIssueAttachments(ctx context.Context, q *db.Queries, ws uuid.UUID, a
 		chatIDs = attachmentIDs(rows)
 	}
 	if len(chatIDs) > descriptionAttachmentLimit {
-		return nil, AttachmentIDsError("attachment_ids")
+		return nil, AttachmentIDError("attachment_ids", chatIDs[descriptionAttachmentLimit], fmt.Sprintf("at most %d attachments are allowed", descriptionAttachmentLimit))
 	}
 	if len(chatIDs)+len(in.DescriptionAttachmentIDs) > descriptionAttachmentLimit {
-		return nil, AttachmentIDsError("description_attachment_ids")
+		return nil, AttachmentIDError("description_attachment_ids", in.DescriptionAttachmentIDs[descriptionAttachmentLimit-len(chatIDs)], fmt.Sprintf("at most %d attachments are allowed", descriptionAttachmentLimit))
 	}
 	ids := append(slices.Clone(chatIDs), in.DescriptionAttachmentIDs...)
 	if len(ids) == 0 {
@@ -160,16 +169,16 @@ func lockNewIssueAttachments(ctx context.Context, q *db.Queries, ws uuid.UUID, a
 		delete(locked, id)
 		if i >= len(chatIDs) {
 			if !found || row.IssueID.Valid || row.ChatID.Valid || row.Size == 0 || row.UploaderType != actor.Type || row.UploaderID != actor.ID {
-				return nil, AttachmentIDsError("description_attachment_ids")
+				return nil, AttachmentIDError("description_attachment_ids", id, "attachment was not found, is already bound, or was uploaded by another actor; upload a new file with \"baton attachment upload <file>\"")
 			}
 			continue
 		}
 		if !found || !row.ChatMessageID.Valid {
-			return nil, AttachmentIDsError("attachment_ids")
+			return nil, AttachmentIDError("attachment_ids", id, "attachment is not a saved chat message attachment in this workspace")
 		}
 		if _, err := readableChatAttachment(ctx, q, actor.ID, row.ID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return nil, AttachmentIDsError("attachment_ids")
+				return nil, AttachmentIDError("attachment_ids", id, "chat attachment is not accessible to this caller")
 			}
 			return nil, fmt.Errorf("authorize chat attachment for issue: %w", err)
 		}

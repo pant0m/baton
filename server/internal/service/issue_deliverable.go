@@ -410,10 +410,10 @@ func checkIssueDeliverableActor(ctx context.Context, wsID, issueID uuid.UUID, ac
 	}
 	if run, ok := RunPrincipalFrom(ctx); ok {
 		if run.WorkspaceID != wsID {
-			return ErrRunForbidden
+			return runWorkspaceForbidden(run.WorkspaceID)
 		}
 		if !run.IsChiefOfStaff && run.Scope == "issue" && run.IssueID != issueID {
-			return ErrRunForbidden
+			return RunForbidden(fmt.Sprintf("run token is bound to issue %s and cannot modify deliverables on another issue; target your bound issue instead", run.IssueID))
 		}
 	}
 	return nil

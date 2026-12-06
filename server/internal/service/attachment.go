@@ -100,8 +100,14 @@ func checkRunUpload(ctx context.Context, wsID uuid.UUID, actor Actor) error {
 		return nil
 	}
 	ordinaryChat := run.Scope == "chat" && !run.IsChiefOfStaff && !run.IssueCreation && !run.IsDocDiscussion
-	if ordinaryChat || run.WorkspaceID != wsID || actor != (Actor{Type: ActorAgent, ID: run.AgentID}) {
-		return ErrRunForbidden
+	if run.WorkspaceID != wsID {
+		return runWorkspaceForbidden(run.WorkspaceID)
+	}
+	if ordinaryChat {
+		return RunForbidden(fmt.Sprintf("run token is scoped to ordinary chat %s and cannot upload attachments; only issue runs, document-discussion runs, or the Chief of Staff agent may upload files", run.ChatID))
+	}
+	if actor != (Actor{Type: ActorAgent, ID: run.AgentID}) {
+		return RunForbidden("run token can only upload attachments as its own agent")
 	}
 	return nil
 }
@@ -356,7 +362,18 @@ func queueAttachmentFiles(ctx context.Context, q *db.Queries, params db.LockAtta
 }
 
 func AttachmentIDsError(field string) ErrValidation {
-	return ErrValidation{Field: field, Message: "invalid attachment IDs"}
+	return ErrValidation{Field: field, Message: fmt.Sprintf("invalid %s; expected an array of uploaded attachment UUIDs (upload files first with \"baton attachment upload <file>\")", field)}
+}
+
+func AttachmentRawIDError(field, rawID string) ErrValidation {
+	return ErrValidation{
+		Field:   field,
+		Message: fmt.Sprintf("invalid attachment ID %q in %s; pass distinct unbound attachment UUIDs uploaded by this caller (upload with \"baton attachment upload <file>\")", sanitizeErrorValue(rawID), field),
+	}
+}
+
+func AttachmentIDError(field string, id uuid.UUID, _ string) ErrValidation {
+	return AttachmentRawIDError(field, id.String())
 }
 
 func (s *AttachmentService) BindCommentAttachments(ctx context.Context, tx pgx.Tx, comment Comment, ids []uuid.UUID) error {
@@ -373,12 +390,12 @@ func bindAttachments(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID
 		descriptionIssueID = pgconv.UUID(issueID)
 	}
 	if len(ids) > limit {
-		return false, AttachmentIDsError(field)
+		return false, AttachmentIDError(field, ids[limit], fmt.Sprintf("at most %d attachments are allowed", limit))
 	}
 	requested := make(map[uuid.UUID]struct{}, len(ids))
 	for _, id := range ids {
 		if _, duplicate := requested[id]; duplicate {
-			return false, AttachmentIDsError(field)
+			return false, AttachmentIDError(field, id, "duplicate attachment ID; list each attachment UUID at most once")
 		}
 		requested[id] = struct{}{}
 	}
@@ -399,18 +416,23 @@ func bindAttachments(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID
 			delete(requested, row.ID)
 		case wanted:
 			if row.IssueID.Valid || row.ChatID.Valid || row.Size == 0 || row.UploaderType != actor.Type || row.UploaderID != actor.ID {
-				return false, AttachmentIDsError(field)
+				return false, AttachmentIDError(field, row.ID, "attachment is already bound or was uploaded by another actor; upload a new file with \"baton attachment upload <file>\"")
 			}
 			bind = append(bind, row.ID)
 			delete(requested, row.ID)
 		}
 	}
 	if len(requested) > 0 {
+		for _, id := range ids {
+			if _, missing := requested[id]; missing {
+				return false, AttachmentIDError(field, id, "attachment was not found in this workspace; upload the file first with \"baton attachment upload <file>\"")
+			}
+		}
 		return false, AttachmentIDsError(field)
 	}
 	// Removal deletes the file, and deleting attachments stays with members.
 	if _, fromRun := RunPrincipalFrom(ctx); fromRun && len(remove) > 0 {
-		return false, ErrRunForbidden
+		return false, RunForbidden(fmt.Sprintf("run tokens cannot remove existing attachments; include all current attachment IDs in %q", field))
 	}
 	if len(bind) > 0 {
 		if err := q.BindAttachments(ctx, db.BindAttachmentsParams{

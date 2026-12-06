@@ -98,9 +98,8 @@ func (h *Handler) createAutopilot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	userID, ok := originatorUserID(r.Context(), member)
+	userID, ok := requireOriginatorUserID(w, r, member, "create autopilots")
 	if !ok {
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	created, err := h.autopilots.Create(r.Context(), ws.ID, userID, service.CreateAutopilotInput{

@@ -51,6 +51,15 @@ func toAttachmentResponses(rows []db.Attachment) []attachmentResponse {
 func readAttachmentIDs(w http.ResponseWriter, field string, raw json.RawMessage) ([]uuid.UUID, bool) {
 	var ids []uuid.UUID
 	if err := json.Unmarshal(raw, &ids); err != nil || ids == nil {
+		var rawStrings []string
+		if json.Unmarshal(raw, &rawStrings) == nil && rawStrings != nil {
+			for _, item := range rawStrings {
+				if _, pErr := uuid.Parse(item); pErr != nil {
+					writeValidationError(w, field, service.AttachmentRawIDError(field, item).Message)
+					return nil, false
+				}
+			}
+		}
 		writeValidationError(w, field, service.AttachmentIDsError(field).Message)
 		return nil, false
 	}
@@ -354,7 +363,7 @@ func (h *Handler) writeAttachmentError(w http.ResponseWriter, action string, err
 		serviceError{service.ErrFileTooLarge, http.StatusRequestEntityTooLarge, "file_too_large", service.ErrFileTooLarge.Error()},
 		serviceError{service.ErrAttachmentNotFound, http.StatusNotFound, "not_found", "not found"},
 		serviceError{service.ErrAttachmentForbidden, http.StatusForbidden, "forbidden", "forbidden"},
-		serviceError{service.ErrRunForbidden, http.StatusForbidden, "forbidden", "forbidden"},
+		forbiddenError(service.ErrRunForbidden),
 		serviceError{service.ErrAttachmentNotPreviewable, http.StatusUnsupportedMediaType, "unsupported_media_type", service.ErrAttachmentNotPreviewable.Error()},
 	)
 }

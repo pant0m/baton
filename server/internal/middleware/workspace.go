@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -43,7 +44,7 @@ func RequireWorkspace(deps WorkspaceDeps) func(http.Handler) http.Handler {
 				if len(headers) == 1 {
 					id, err := uuid.Parse(headers[0])
 					if err != nil || id != run.WorkspaceID {
-						httpresponse.Error(w, http.StatusForbidden, "forbidden", "forbidden", "")
+						httpresponse.Error(w, http.StatusForbidden, "forbidden", fmt.Sprintf("X-Workspace-ID does not match this run token's workspace (%s); omit X-Workspace-ID or pass %s", run.WorkspaceID, run.WorkspaceID), "")
 						return
 					}
 				}
@@ -52,7 +53,7 @@ func RequireWorkspace(deps WorkspaceDeps) func(http.Handler) http.Handler {
 				}
 				workspace, err := deps.Workspaces.GetForRun(r.Context(), run)
 				if errors.Is(err, service.ErrNotMember) {
-					httpresponse.Error(w, http.StatusForbidden, "forbidden", "forbidden", "")
+					httpresponse.Error(w, http.StatusForbidden, "forbidden", fmt.Sprintf("run token's originating member no longer has access to workspace %s", run.WorkspaceID), "")
 					return
 				}
 				if err != nil {

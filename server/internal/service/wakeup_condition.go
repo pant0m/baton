@@ -140,7 +140,7 @@ func prepareWakeup(ctx context.Context, q *db.Queries, p *db.CreateWakeupParams,
 		}
 		for _, key := range in.Statuses {
 			if !slices.Contains(keys, key) {
-				return ErrValidation{Field: "condition.statuses", Message: "unknown issue status key"}
+				return InvalidWorkspaceEnumError("condition.statuses", key, keys, workspaceEnumListCap, "baton status list")
 			}
 		}
 		p.WatchedStatuses = in.Statuses
@@ -213,7 +213,7 @@ func validateWakeupConditionFields(in *WakeupConditionInput) error {
 	switch in.Type {
 	case "issue_status", "issue_assignee", "issue_label", "children_done", "pull_request", "run_finished", "member_comment", "periodic", "review_decided":
 	default:
-		return ErrValidation{Field: "condition.type", Message: "unknown wakeup condition"}
+		return InvalidEnumError("condition.type", in.Type, AllowedWakeupConditionTypes...)
 	}
 	if len(in.Statuses) != 0 && in.Type != "issue_status" ||
 		len(in.PRStates) != 0 && in.Type != "pull_request" ||

@@ -86,7 +86,7 @@ func (s *IssueService) Batch(ctx context.Context, wsID uuid.UUID, actor Actor, r
 		return BatchIssuesResult{}, err
 	}
 	if principal, fromRun := RunPrincipalFrom(ctx); fromRun && !principal.IsChiefOfStaff {
-		return BatchIssuesResult{}, ErrRunForbidden
+		return BatchIssuesResult{}, RunForbidden("only workspace members or the Chief of Staff agent may batch-update issues; update your assigned issue directly instead")
 	}
 	if actor.Type == "" || actor.ID == uuid.Nil {
 		return BatchIssuesResult{}, errMissingActor
@@ -111,10 +111,13 @@ func (s *IssueService) Batch(ctx context.Context, wsID uuid.UUID, actor Actor, r
 		return BatchIssuesResult{}, ErrValidation{Field: "action", Message: "action must be update or delete"}
 	}
 	if in.DeferStart && (action != "update" || in.StatusKey == nil) {
-		return BatchIssuesResult{}, ErrValidation{Field: "defer_start", Message: "requires a status update"}
+		return BatchIssuesResult{}, ErrValidation{Field: "defer_start", Message: "defer_start requires a status update; pass action=\"update\" with \"status_key\" (--status)"}
 	}
 	if _, run := RunPrincipalFrom(ctx); run && (in.DeferStart || action == "delete") {
-		return BatchIssuesResult{}, ErrRunForbidden
+		if action == "delete" {
+			return BatchIssuesResult{}, RunForbidden("run tokens cannot batch-delete issues; only workspace members may delete issues in batch")
+		}
+		return BatchIssuesResult{}, RunForbidden("run token cannot set field \"defer_start\" on batch updates; omit defer_start")
 	}
 
 	out := BatchIssuesResult{
@@ -194,15 +197,16 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 
 	if in.StatusKey != nil {
 		key := strings.TrimSpace(*in.StatusKey)
-		if key == "" {
-			return IssueInput{}, nil, ErrValidation{Field: "status_key", Message: "status must be active in this workspace"}
-		}
 		statuses, err := s.queries.ListIssueStatuses(ctx, wsID)
 		if err != nil {
 			return IssueInput{}, nil, fmt.Errorf("list statuses for batch: %w", err)
 		}
-		if !slices.ContainsFunc(statuses, func(st db.IssueStatus) bool { return st.Key == key }) {
-			return IssueInput{}, nil, ErrValidation{Field: "status_key", Message: "status must be active in this workspace"}
+		if key == "" || !slices.ContainsFunc(statuses, func(st db.IssueStatus) bool { return st.Key == key }) {
+			validKeys := make([]string, 0, len(statuses))
+			for _, st := range statuses {
+				validKeys = append(validKeys, st.Key)
+			}
+			return IssueInput{}, nil, InvalidWorkspaceEnumError("status_key", key, validKeys, workspaceEnumListCap, "baton status list")
 		}
 		spec.StatusKey = &key
 		hasMutation = true
@@ -211,7 +215,7 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 	if in.Priority != nil {
 		p := strings.TrimSpace(*in.Priority)
 		if !ValidPriority(p) {
-			return IssueInput{}, nil, ErrValidation{Field: "priority", Message: "invalid issue priority"}
+			return IssueInput{}, nil, InvalidEnumError("priority", p, AllowedIssuePriorities...)
 		}
 		spec.Priority = &p
 		hasMutation = true
@@ -308,7 +312,7 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 			return IssueInput{}, nil, fmt.Errorf("read batch project: %w", err)
 		}
 		if project.ArchivedAt.Valid {
-			return IssueInput{}, nil, ErrProjectArchived
+			return IssueInput{}, nil, projectArchivedError(project)
 		}
 		val := pgconv.UUID(*in.ProjectID)
 		spec.ProjectID = &val
@@ -357,9 +361,9 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 		hasMutation = true
 	}
 	if len(in.RemoveLabelIDs) > 0 {
-		ids, err := normalizeIssueLabelIDs(in.RemoveLabelIDs)
+		ids, err := normalizeBatchLabelIDs("remove_label_ids", in.RemoveLabelIDs)
 		if err != nil {
-			return IssueInput{}, nil, ErrValidation{Field: "remove_label_ids", Message: "invalid label IDs"}
+			return IssueInput{}, nil, err
 		}
 		if slices.ContainsFunc(in.AddLabelIDs, func(id uuid.UUID) bool { return slices.Contains(ids, id) }) {
 			return IssueInput{}, nil, ErrValidation{Field: "remove_label_ids", Message: "a label cannot be added and removed together"}
@@ -370,9 +374,9 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 
 	var normalizedAddLabels []uuid.UUID
 	if len(in.AddLabelIDs) > 0 {
-		ids, err := normalizeIssueLabelIDs(in.AddLabelIDs)
+		ids, err := normalizeBatchLabelIDs("add_label_ids", in.AddLabelIDs)
 		if err != nil {
-			return IssueInput{}, nil, ErrValidation{Field: "add_label_ids", Message: "invalid label IDs"}
+			return IssueInput{}, nil, err
 		}
 		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 			locked, lockErr := s.queries.WithTx(tx).LockLabelsForShare(ctx, db.LockLabelsForShareParams{
@@ -383,7 +387,7 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 				return fmt.Errorf("verify batch labels: %w", lockErr)
 			}
 			if len(locked) != len(ids) {
-				return ErrValidation{Field: "add_label_ids", Message: "all labels must belong to this workspace"}
+				return invalidWorkspaceLabelError(ctx, s.queries.WithTx(tx), wsID, "add_label_ids", ids, locked)
 			}
 			return nil
 		})
@@ -398,6 +402,17 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 		return IssueInput{}, nil, ErrValidation{Field: "action", Message: "update batch requires at least one field to modify"}
 	}
 	return spec, normalizedAddLabels, nil
+}
+
+func normalizeBatchLabelIDs(field string, raw []uuid.UUID) ([]uuid.UUID, error) {
+	if slices.Contains(raw, uuid.Nil) {
+		return nil, ErrValidation{Field: field, Message: fmt.Sprintf("invalid label ID %q in %s; pass non-nil label UUIDs (run \"baton label list\")", uuid.Nil, field)}
+	}
+	ids, err := normalizeIssueLabelIDs(raw)
+	if err != nil {
+		return nil, ErrValidation{Field: field, Message: fmt.Sprintf("invalid label IDs in %s (got %d unique IDs, max %d; first ID %s)", field, len(raw), maxIssueLabels, raw[0])}
+	}
+	return ids, nil
 }
 
 func (s *IssueService) batchDeleteOne(ctx context.Context, wsID, issueID uuid.UUID, actor Actor, role string) (*BatchSkippedIssue, error) {

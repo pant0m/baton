@@ -23,7 +23,7 @@ func TestProjectFoldersCRUDPermissionsAndProjectAssignment(t *testing.T) {
 	// Reject unknown JSON fields on browser route.
 	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost,
 		"/api/project-folders", `{"name":"Platform","extra":true}`)
-	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "")
+	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "extra")
 
 	// Admin creates two folders; verify auto-incremented positions and created_by.
 	resp, body = workspaceResourceRequest(t, admin.client, f.server, f.ws, admin.csrf, http.MethodPost,

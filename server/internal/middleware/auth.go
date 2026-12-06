@@ -87,7 +87,7 @@ func RunPrincipalFrom(ctx context.Context) (RunPrincipal, bool) {
 }
 
 func RequireUser(deps Deps) func(http.Handler) http.Handler {
-	return deps.requirePrincipal(false)
+	return deps.requirePrincipal(false, "this endpoint requires a personal login; run tokens cannot call it")
 }
 
 func SetupTokenFrom(ctx context.Context) (service.SetupTokenPrincipal, bool) {
@@ -121,7 +121,7 @@ func RequireSetupToken(deps Deps) func(http.Handler) http.Handler {
 }
 
 func RequireActor(deps Deps) func(http.Handler) http.Handler {
-	return deps.requirePrincipal(true)
+	return deps.requirePrincipal(true, "")
 }
 
 func bearerToken(r *http.Request) (string, bool) {
@@ -135,11 +135,17 @@ func bearerToken(r *http.Request) (string, bool) {
 
 // RejectRunToken keeps restricted bearer credentials off public endpoints.
 func RejectRunToken(deps Deps) func(http.Handler) http.Handler {
+	return RejectRunTokenWithMessage(deps, "this endpoint requires a personal login; run tokens cannot call it")
+}
+
+// RejectRunTokenWithMessage authenticates run and setup tokens on endpoints
+// outside the run allowlist and refuses active run tokens with message.
+func RejectRunTokenWithMessage(deps Deps, message string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, bearer := bearerToken(r)
 			if bearer && (strings.HasPrefix(raw, "bat_run_") || strings.HasPrefix(raw, service.DaemonSetupTokenPrefix)) {
-				RequireUser(deps)(next).ServeHTTP(w, r)
+				deps.requirePrincipal(false, message)(next).ServeHTTP(w, r)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -147,7 +153,7 @@ func RejectRunToken(deps Deps) func(http.Handler) http.Handler {
 	}
 }
 
-func (deps Deps) requirePrincipal(allowRun bool) func(http.Handler) http.Handler {
+func (deps Deps) requirePrincipal(allowRun bool, runDeniedMessage string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			authorization := r.Header.Values("Authorization")
@@ -157,7 +163,7 @@ func (deps Deps) requirePrincipal(allowRun bool) func(http.Handler) http.Handler
 			}
 			if raw, bearer := bearerToken(r); bearer {
 				if strings.HasPrefix(raw, "bat_run_") {
-					deps.requireRunToken(w, r, next, raw, allowRun)
+					deps.requireRunToken(w, r, next, raw, allowRun, runDeniedMessage)
 				} else {
 					deps.requireToken(w, r, next, raw)
 				}
@@ -327,7 +333,7 @@ func SetAuthCookie(w http.ResponseWriter, cfg config.Config, name, value string,
 	http.SetCookie(w, cookie)
 }
 
-func (deps Deps) requireRunToken(w http.ResponseWriter, r *http.Request, next http.Handler, raw string, allowRun bool) {
+func (deps Deps) requireRunToken(w http.ResponseWriter, r *http.Request, next http.Handler, raw string, allowRun bool, deniedMessage string) {
 	run, err := deps.Runs.AuthenticateRunToken(r.Context(), raw)
 	switch {
 	case errors.Is(err, service.ErrInvalidRunToken):
@@ -338,7 +344,10 @@ func (deps Deps) requireRunToken(w http.ResponseWriter, r *http.Request, next ht
 		}
 		httpresponse.Error(w, http.StatusInternalServerError, "internal", "internal error", "")
 	case !allowRun:
-		httpresponse.Error(w, http.StatusForbidden, "forbidden", "forbidden", "")
+		if deniedMessage == "" {
+			deniedMessage = "this endpoint requires a personal login; run tokens cannot call it"
+		}
+		httpresponse.Error(w, http.StatusForbidden, "forbidden", deniedMessage, "")
 	default:
 		next.ServeHTTP(w, r.WithContext(service.WithRunPrincipal(r.Context(), run, raw)))
 	}

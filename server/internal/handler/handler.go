@@ -390,10 +390,14 @@ func (h *Handler) Routes() http.Handler {
 		Logger:      h.deps.Logger,
 	}
 	rejectRun := middleware.RejectRunToken(authDeps)
-	router.NotFound(rejectRun(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// Deliberate 403 for active run tokens: unmatched routes and disallowed
+	// methods still authenticate bat_run_* tokens first so revoked/expired
+	// tokens get 401, while active run tokens see a uniform default-deny 403
+	// outside RequireActor's explicit route allowlist.
+	router.NotFound(middleware.RejectRunTokenWithMessage(authDeps, "route does not exist or does not accept run tokens")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "not found")
 	})).ServeHTTP)
-	router.MethodNotAllowed(rejectRun(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	router.MethodNotAllowed(middleware.RejectRunTokenWithMessage(authDeps, "method is not allowed on this route or route does not accept run tokens")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 	})).ServeHTTP)
 	if h.deps.Config.CollabEnabled() {
@@ -690,7 +694,7 @@ func requireWorkspaceAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, member, _ := middleware.WorkspaceFrom(r.Context())
 		if !service.CanAdministerWorkspace(member.Role) {
-			writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+			writeError(w, http.StatusForbidden, "forbidden", "this action requires a workspace owner or admin")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -701,7 +705,7 @@ func requireUserOrChiefOfStaff(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if run, ok := middleware.RunPrincipalFrom(r.Context()); ok {
 			if !run.IsChiefOfStaff {
-				writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+				writeError(w, http.StatusForbidden, "forbidden", "run token cannot call this endpoint; only workspace members or the Chief of Staff agent may perform this action")
 				return
 			}
 		}
@@ -712,8 +716,12 @@ func requireUserOrChiefOfStaff(next http.Handler) http.Handler {
 func requireAdminOrChiefOfStaffAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if run, ok := middleware.RunPrincipalFrom(r.Context()); ok {
-			if !run.IsChiefOfStaff || !service.CanAdministerWorkspace(run.TriggerUserRole) {
-				writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+			if !run.IsChiefOfStaff {
+				writeError(w, http.StatusForbidden, "forbidden", "run token cannot call this endpoint; only a workspace admin or the Chief of Staff agent triggered by an admin may perform this action")
+				return
+			}
+			if !service.CanAdministerWorkspace(run.TriggerUserRole) {
+				writeError(w, http.StatusForbidden, "forbidden", "Chief of Staff run cannot perform this admin action because its originating member is not a workspace admin")
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -721,7 +729,7 @@ func requireAdminOrChiefOfStaffAdmin(next http.Handler) http.Handler {
 		}
 		_, member, _ := middleware.WorkspaceFrom(r.Context())
 		if !service.CanAdministerWorkspace(member.Role) {
-			writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+			writeError(w, http.StatusForbidden, "forbidden", "this action requires a workspace owner or admin")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -751,6 +759,15 @@ func originatorUserID(ctx context.Context, member db.Member) (uuid.UUID, bool) {
 		return uuid.Nil, false
 	}
 	return member.UserID, true
+}
+
+func requireOriginatorUserID(w http.ResponseWriter, r *http.Request, member db.Member, action string) (uuid.UUID, bool) {
+	userID, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "this run has no originating workspace member and cannot "+action+"; use a member-initiated run or a personal login")
+		return uuid.Nil, false
+	}
+	return userID, true
 }
 
 func denyChatRunWrites(next http.Handler) http.Handler {

@@ -484,10 +484,18 @@ func TestCannotBindSomeoneElsesOrOtherWorkspaceOrAlreadyBound(t *testing.T) {
 					code = "validation"
 				}
 				assertStatusError(t, resp, body, 400, code, target.field)
+				rejectedID := ids[0]
+				if len(ids) > target.limit {
+					rejectedID = ids[target.limit]
+				}
+				if !strings.Contains(body, rejectedID) {
+					t.Errorf("response %s missing rejected attachment ID %q", body, rejectedID)
+				}
+				normalized := strings.ReplaceAll(body, rejectedID, "<id>")
 				if want == "" {
-					want = body
-				} else if want != body {
-					t.Errorf("validation responses differ: %s / %s", want, body)
+					want = normalized
+				} else if want != normalized {
+					t.Errorf("validation responses differ: %s / %s", want, normalized)
 				}
 			}
 		})

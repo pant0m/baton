@@ -21,6 +21,10 @@ var (
 	ErrProjectArchiveForbidden = errors.New("only an owner, admin, creator, or project lead can archive or restore a project")
 )
 
+func projectArchivedError(project db.Project) error {
+	return wrapSentinelReason(ErrProjectArchived, fmt.Sprintf("project %q (%s) is archived; restore it with \"baton project restore %s\" or choose another active project", project.Name, project.ID, project.ID))
+}
+
 const (
 	ProjectActivityArchived = "project_archived"
 	ProjectActivityRestored = "project_restored"
@@ -58,7 +62,7 @@ func ensureProjectAcceptsIssues(ctx context.Context, q *db.Queries, wsID uuid.UU
 		if err := ensureProjectVisible(ctx, q, project, ErrValidation{Field: "project_id", Message: "project must exist in this workspace"}); err != nil {
 			return err
 		}
-		return ErrProjectArchived
+		return projectArchivedError(project)
 	}
 	return nil
 }

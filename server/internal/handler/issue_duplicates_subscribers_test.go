@@ -141,7 +141,7 @@ func TestIssueManageOtherSubscribersPermissionsAndVisibility(t *testing.T) {
 	resp, body := f.request(t, "PUT", issuePath+"/subscribers/not-a-uuid", "")
 	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "user_id")
 	resp, body = f.request(t, "PUT", issuePath+"/subscribers/"+targetID.String(), `{"extra":true}`)
-	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "")
+	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "extra")
 
 	// Non-admin, non-assignee, non-owner member CANNOT manage another subscriber -> 403.
 	resp, body = other.request(t, "PUT", issuePath+"/subscribers/"+targetID.String(), "")

@@ -173,7 +173,7 @@ func validateActiveDocFolder(ctx context.Context, q *db.Queries, wsID uuid.UUID,
 
 func (s *DocService) ListFolders(ctx context.Context, wsID uuid.UUID) ([]DocFolder, error) {
 	if run, ok := RunPrincipalFrom(ctx); ok && run.WorkspaceID != wsID {
-		return nil, ErrRunForbidden
+		return nil, runWorkspaceForbidden(run.WorkspaceID)
 	}
 	rows, err := s.queries.ListDocFolders(ctx, wsID)
 	if err != nil {
@@ -418,7 +418,7 @@ func (s *DocService) DeleteFolder(ctx context.Context, wsID, id uuid.UUID, actor
 		return err
 	}
 	if actor.Type == ActorAgent {
-		return ErrRunForbidden
+		return RunForbidden("run tokens cannot delete document folders; only a signed-in workspace member may delete a folder")
 	}
 
 	var movedDocs int64

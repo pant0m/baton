@@ -27,9 +27,11 @@ func getWakeup(ctx context.Context, q *db.Queries, wsID, id uuid.UUID) (db.Wakeu
 
 func checkWakeupEditor(ctx context.Context, q *db.Queries, row db.Wakeup, dest wakeupDestination, actor Actor) error {
 	if principal, ok := RunPrincipalFrom(ctx); ok {
-		if principal.WorkspaceID != row.WorkspaceID || actor.Type != ActorAgent ||
-			actor.ID != principal.AgentID || row.CreatedByType != actor.Type || row.CreatedByID != actor.ID {
-			return ErrRunForbidden
+		if principal.WorkspaceID != row.WorkspaceID {
+			return runWorkspaceForbidden(principal.WorkspaceID)
+		}
+		if actor.Type != ActorAgent || actor.ID != principal.AgentID || row.CreatedByType != actor.Type || row.CreatedByID != actor.ID {
+			return RunForbidden(fmt.Sprintf("run token may only update or cancel wakeups created by its own agent (%s)", principal.AgentID))
 		}
 	} else if actor.Type != ActorMember {
 		return errMissingActor
@@ -208,7 +210,7 @@ func (s *WakeupService) Update(ctx context.Context, wsID, id uuid.UUID, actor Ac
 		retry := row.Status == "failed" && status == "pending"
 		cancel := status == "cancelled" && (row.Status == "pending" || len(edit.runs) > 0)
 		if row.Status != "pending" && !retry && !cancel {
-			return ErrWakeupNotPending
+			return wakeupNotPendingError(row.ID, row.Status)
 		}
 		if retry {
 			if edit.dest.chat.ArchivedAt.Valid {

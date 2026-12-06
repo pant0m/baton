@@ -169,7 +169,7 @@ func TestPrivateChatHTTPRealtimeAndRunTokens(t *testing.T) {
 	resp, body = collaborationRequest(t, f.projectFixture, "POST", stopPath, `{"queued_action":"unknown"}`)
 	assertStatusError(t, resp, body, 400, "validation", "queued_action")
 	resp, body = collaborationRequest(t, f.projectFixture, "POST", stopPath, `{"unknown":true}`)
-	assertStatusError(t, resp, body, 400, "validation", "")
+	assertStatusError(t, resp, body, 400, "validation", "unknown")
 	stopped := collaborationFields(t, f.projectFixture, "POST", stopPath, `{"queued_action":"edit"}`, 200)
 	assertWorkflowKeys(t, stopped, "run", "restored_draft")
 	issueField(t, stopped, "restored_draft", `"Restore me"`)

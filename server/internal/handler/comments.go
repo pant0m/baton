@@ -96,7 +96,7 @@ func (h *Handler) createComment(w http.ResponseWriter, r *http.Request) {
 		if raw, present := fields[field]; present && json.Unmarshal(raw, dst) != nil {
 			message := "invalid comment field"
 			if field == "attachment_ids" {
-				message = service.AttachmentIDsError(field).Message
+				message = attachmentIDsDecodeMessage(field, raw)
 			}
 			writeValidationError(w, field, message)
 			return
@@ -304,14 +304,21 @@ func (h *Handler) deleteCommentReaction(w http.ResponseWriter, r *http.Request) 
 	}{Reactions: reactions})
 }
 
+func attachmentIDsDecodeMessage(field string, raw json.RawMessage) string {
+	var rawStrings []string
+	if json.Unmarshal(raw, &rawStrings) == nil && rawStrings != nil {
+		for _, item := range rawStrings {
+			if _, err := uuid.Parse(item); err != nil {
+				return service.AttachmentRawIDError(field, item).Message
+			}
+		}
+	}
+	return service.AttachmentIDsError(field).Message
+}
+
 func (h *Handler) readCommentJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return h.decodeJSONLimit(w, r, dst, 2<<20, func(err error) {
-		var malformed *json.UnmarshalTypeError
-		field := ""
-		if errors.As(err, &malformed) {
-			field = malformed.Field
-		}
-		writeValidationError(w, field, "expected a JSON object with comment fields")
+		writeJSONDecodeError(w, err, "", "expected a JSON object with comment fields")
 	})
 }
 

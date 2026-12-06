@@ -43,8 +43,14 @@ func (s *IssueService) CreateCheckpoint(ctx context.Context, wsID uuid.UUID, ref
 
 func (s *RunService) CreateCheckpoint(ctx context.Context, wsID uuid.UUID, ref string, in CreateIssueCheckpointInput) (IssueCheckpointResult, error) {
 	principal, ok := RunPrincipalFrom(ctx)
-	if !ok || principal.Scope != "issue" || principal.WorkspaceID != wsID || principal.AgentID == uuid.Nil {
-		return IssueCheckpointResult{}, ErrRunForbidden
+	if !ok {
+		return IssueCheckpointResult{}, RunForbidden("checkpoints require an active issue run token")
+	}
+	if principal.WorkspaceID != wsID {
+		return IssueCheckpointResult{}, runWorkspaceForbidden(principal.WorkspaceID)
+	}
+	if principal.Scope != "issue" || principal.AgentID == uuid.Nil {
+		return IssueCheckpointResult{}, RunForbidden("checkpoints require an issue-scoped run token; chat runs cannot create issue checkpoints")
 	}
 	trimmedBody := strings.TrimSpace(strings.ReplaceAll(in.Body, "\x00", ""))
 	if trimmedBody == "" || !utf8.ValidString(trimmedBody) || len(trimmedBody) > maxCheckpointBodyBytes {
@@ -77,7 +83,7 @@ func (s *RunService) CreateCheckpoint(ctx context.Context, wsID uuid.UUID, ref s
 			return err
 		}
 		if initial.ID != principal.IssueID {
-			return ErrRunForbidden
+			return runOtherIssueForbidden(ctx, q, ws, principal, initial, "create a checkpoint on")
 		}
 
 		// Rank 5: issues
@@ -86,7 +92,7 @@ func (s *RunService) CreateCheckpoint(ctx context.Context, wsID uuid.UUID, ref s
 			return issueLookupError("lock issue for checkpoint", err)
 		}
 		if issue.ID != principal.IssueID {
-			return ErrRunForbidden
+			return runOtherIssueForbidden(ctx, q, ws, principal, issue, "create a checkpoint on")
 		}
 
 		sourcePreview, err := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: principal.RunID})

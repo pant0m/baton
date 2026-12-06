@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 )
 
 type jsonDeadlineRecorder struct {
@@ -92,5 +96,197 @@ func TestDecodeJSONRejectsUnknownFieldsOutsideDaemonRoutes(t *testing.T) {
 		ServeHTTP(httptest.NewRecorder(), newRequest(`{"name":"a","added_by_newer_daemon":true}`))
 	if status, got := decode(daemonRequest); status != http.StatusOK || got.Name != "a" {
 		t.Fatalf("unknown field on a daemon protocol route: %d %+v, want it ignored", status, got)
+	}
+}
+
+func TestReadCollaborationJSONDecodeErrors(t *testing.T) {
+	type payload struct {
+		Name  string    `json:"name"`
+		Count int32     `json:"count"`
+		ID    uuid.UUID `json:"id"`
+		Tags  []string  `json:"tags"`
+	}
+
+	cases := []struct {
+		name      string
+		body      string
+		wantField string
+		mustHave  []string
+		forbid    []string
+	}{
+		{
+			name:      "unknown field names field without echoing value",
+			body:      `{"name":"ok","bogus_field":"do-not-echo-secret"}`,
+			wantField: "bogus_field",
+			mustHave:  []string{"unknown JSON field", "bogus_field"},
+			forbid:    []string{"do-not-echo-secret"},
+		},
+		{
+			name:      "type mismatch for integer names field and expected type",
+			body:      `{"count":"do-not-echo-secret"}`,
+			wantField: "count",
+			mustHave:  []string{"count", "integer", "string"},
+			forbid:    []string{"do-not-echo-secret"},
+		},
+		{
+			name:      "integer overflow does not echo literal number",
+			body:      `{"count":98765432109876543210}`,
+			wantField: "count",
+			mustHave:  []string{"count", "integer"},
+			forbid:    []string{"98765432109876543210"},
+		},
+		{
+			name:      "type mismatch for array names field and expected type",
+			body:      `{"tags":123}`,
+			wantField: "tags",
+			mustHave:  []string{"tags", "array", "number"},
+		},
+		{
+			name:      "type mismatch for UUID names field and UUID type",
+			body:      `{"id":true}`,
+			wantField: "id",
+			mustHave:  []string{"id", "UUID", "boolean"},
+		},
+		{
+			name:      "syntax error reports byte offset without echoing body",
+			body:      `{"name": bad_secret_token}`,
+			wantField: "",
+			mustHave:  []string{"syntax", "offset 10"},
+			forbid:    []string{"bad_secret_token"},
+		},
+		{
+			name:      "empty body explains JSON object expected",
+			body:      ``,
+			wantField: "",
+			mustHave:  []string{"empty", "JSON"},
+		},
+		{
+			name:      "trailing JSON value rejected clearly",
+			body:      `{"name":"first"}{"name":"second"}`,
+			wantField: "",
+			mustHave:  []string{"single JSON value"},
+			forbid:    []string{"first", "second"},
+		},
+	}
+
+	h := Handler{deps: Deps{JSONReadTimeout: 30 * time.Second}}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodPost, "/api/test", strings.NewReader(tc.body))
+			r.Header.Set("Content-Type", "application/json")
+			var dst payload
+			if h.readCollaborationJSON(w, r, &dst, 64<<10) {
+				t.Fatalf("readCollaborationJSON(%q) succeeded, want validation error", tc.body)
+			}
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400; body = %s", w.Code, w.Body.String())
+			}
+			var env struct {
+				Error struct {
+					Code    string `json:"code"`
+					Field   string `json:"field"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+				t.Fatalf("decode error response %s: %v", w.Body.String(), err)
+			}
+			if env.Error.Code != "validation" {
+				t.Errorf("code = %q, want validation", env.Error.Code)
+			}
+			if env.Error.Field != tc.wantField {
+				t.Errorf("field = %q, want %q (message = %q)", env.Error.Field, tc.wantField, env.Error.Message)
+			}
+			for _, want := range tc.mustHave {
+				if !strings.Contains(env.Error.Message, want) {
+					t.Errorf("message = %q, missing %q", env.Error.Message, want)
+				}
+			}
+			for _, bad := range tc.forbid {
+				if strings.Contains(env.Error.Message, bad) {
+					t.Errorf("message = %q, must not echo %q", env.Error.Message, bad)
+				}
+			}
+		})
+	}
+}
+
+func TestReadResourceIDNamesResourceKindAndNonUUID(t *testing.T) {
+	cases := []struct {
+		name     string
+		pattern  string
+		param    string
+		raw      string
+		mustHave []string
+	}{
+		{
+			name:     "squad non-UUID via readResourceID",
+			pattern:  "/api/squads/{id}",
+			param:    "id",
+			raw:      "frontend-squad",
+			mustHave: []string{"squad", "frontend-squad", "UUID"},
+		},
+		{
+			name:     "chat message non-UUID via readResourceID",
+			pattern:  "/api/chats/{id}/messages/{message}",
+			param:    "message",
+			raw:      "msg-1",
+			mustHave: []string{"chat message", "msg-1", "UUID"},
+		},
+		{
+			name:     "workspace member nil UUID via readResourceID",
+			pattern:  "/api/members/{user_id}/overview",
+			param:    "user_id",
+			raw:      uuid.Nil.String(),
+			mustHave: []string{"workspace member", "non-nil UUID"},
+		},
+		{
+			name:     "run non-UUID via readResourceID",
+			pattern:  "/api/runs/{id}/events",
+			param:    "id",
+			raw:      "BAT-1",
+			mustHave: []string{"run", "BAT-1", "UUID"},
+		},
+		{
+			name:     "doc non-UUID via readResourceID",
+			pattern:  "/api/docs/{id}",
+			param:    "id",
+			raw:      "architecture-notes",
+			mustHave: []string{"document", "architecture-notes", "UUID"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			router := chi.NewRouter()
+			router.Get(tc.pattern, func(w http.ResponseWriter, r *http.Request) {
+				readResourceID(w, r, tc.param)
+			})
+			target := strings.ReplaceAll(tc.pattern, "{"+tc.param+"}", tc.raw)
+			target = strings.ReplaceAll(target, "{id}", uuid.NewString())
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want 404; body = %s", w.Code, w.Body.String())
+			}
+			var env struct {
+				Error struct {
+					Code    string `json:"code"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+				t.Fatalf("decode %s: %v", w.Body.String(), err)
+			}
+			if env.Error.Code != "not_found" {
+				t.Errorf("code = %q, want not_found", env.Error.Code)
+			}
+			for _, want := range tc.mustHave {
+				if !strings.Contains(env.Error.Message, want) {
+					t.Errorf("message = %q, missing %q", env.Error.Message, want)
+				}
+			}
+		})
 	}
 }

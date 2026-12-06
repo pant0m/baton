@@ -82,7 +82,7 @@ func validateDelegatedProject(ctx context.Context, q *db.Queries, wsID, projectI
 		return fmt.Errorf("validate delegated issue project: %w", err)
 	}
 	if project.ArchivedAt.Valid {
-		return ErrProjectArchived
+		return projectArchivedError(project)
 	}
 	return nil
 }

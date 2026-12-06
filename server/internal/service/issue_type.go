@@ -464,15 +464,15 @@ func (s *IssueService) applyIssueTypeFields(ctx context.Context, q *db.Queries, 
 	if !requireFields && in.IssueTypeKey == nil && in.CustomFields == nil {
 		return nil
 	}
-	if !validIssueTypeKey(key) {
-		return ErrValidation{Field: "issue_type_key", Message: "issue type must exist in this workspace"}
-	}
 	if err := seedIssueTypes(ctx, q, row.WorkspaceID, s.now()); err != nil {
 		return err
 	}
+	if !validIssueTypeKey(key) {
+		return invalidWorkspaceIssueTypeError(ctx, q, row.WorkspaceID, "issue_type_key", key)
+	}
 	t, err := q.GetIssueTypeByKey(ctx, db.GetIssueTypeByKeyParams{WorkspaceID: row.WorkspaceID, Key: key})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrValidation{Field: "issue_type_key", Message: "issue type must exist in this workspace"}
+		return invalidWorkspaceIssueTypeError(ctx, q, row.WorkspaceID, "issue_type_key", key)
 	}
 	if err != nil {
 		return fmt.Errorf("read issue type: %w", err)
@@ -525,8 +525,11 @@ func validateIssueCustomFields(fields []IssueTypeField, input, previous map[stri
 		if value == "" {
 			continue
 		}
-		if strings.ContainsRune(value, 0) || (f.Kind == "select" && !slices.Contains(f.Options, value)) {
-			return nil, ErrValidation{Field: "custom_fields." + key, Message: "invalid field value"}
+		if strings.ContainsRune(value, 0) {
+			return nil, ErrValidation{Field: "custom_fields." + key, Message: "custom field value must not contain null characters"}
+		}
+		if f.Kind == "select" && !slices.Contains(f.Options, value) {
+			return nil, InvalidEnumError("custom_fields."+key, value, f.Options...)
 		}
 		values[key] = value
 	}

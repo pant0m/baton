@@ -772,12 +772,12 @@ func validateProjectInput(in *ProjectInput) error {
 		switch *in.Status {
 		case "planned", "in_progress", "paused", "completed", "cancelled":
 		default:
-			return ErrValidation{Field: "status", Message: "invalid project status"}
+			return InvalidEnumError("status", *in.Status, AllowedProjectStatuses...)
 		}
 	}
 	if in.Priority != nil {
 		if !ValidPriority(*in.Priority) {
-			return ErrValidation{Field: "priority", Message: "invalid project priority"}
+			return InvalidEnumError("priority", *in.Priority, AllowedIssuePriorities...)
 		}
 	}
 	if in.Visibility != nil {

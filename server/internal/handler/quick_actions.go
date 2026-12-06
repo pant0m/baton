@@ -58,9 +58,8 @@ func (h *Handler) createQuickAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	originator, ok := originatorUserID(r.Context(), member)
+	originator, ok := requireOriginatorUserID(w, r, member, "manage quick actions")
 	if !ok {
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	_, role := actorUserAndRole(r.Context(), member)
@@ -133,9 +132,8 @@ func (h *Handler) updateQuickAction(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	originator, ok := originatorUserID(r.Context(), member)
+	originator, ok := requireOriginatorUserID(w, r, member, "manage quick actions")
 	if !ok {
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	_, role := actorUserAndRole(r.Context(), member)
@@ -153,9 +151,8 @@ func (h *Handler) deleteQuickAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	originator, ok := originatorUserID(r.Context(), member)
+	originator, ok := requireOriginatorUserID(w, r, member, "manage quick actions")
 	if !ok {
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	_, role := actorUserAndRole(r.Context(), member)

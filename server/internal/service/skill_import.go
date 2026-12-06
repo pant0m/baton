@@ -40,7 +40,7 @@ func validateSkillBundle(bundle *SkillImportBundle) error {
 		bundle.SourceKind = "manual"
 	case "upload", "github", "runtime":
 	default:
-		return ErrValidation{Field: "source_kind", Message: "invalid skill source"}
+		return InvalidEnumError("source_kind", bundle.SourceKind, AllowedSkillSources...)
 	}
 	content, err := EnsureSkillFrontmatter(bundle.Name, bundle.Description, bundle.Content)
 	if err != nil {

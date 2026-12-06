@@ -115,9 +115,14 @@ func (s *IssueService) mutateReaction(ctx context.Context, wsID uuid.UUID, ref, 
 		}
 		principal, fromRun := RunPrincipalFrom(ctx)
 		if fromRun {
-			if wsID != principal.WorkspaceID || principal.IssueCreation || actor.Type != ActorAgent || actor.ID != principal.AgentID ||
-				(!principal.IsChiefOfStaff && (principal.Scope != "issue" || issue.ID != principal.IssueID)) {
-				return ErrRunForbidden
+			if wsID != principal.WorkspaceID {
+				return runWorkspaceForbidden(principal.WorkspaceID)
+			}
+			if principal.IssueCreation || actor.Type != ActorAgent || actor.ID != principal.AgentID {
+				return RunForbidden("delegated issue-creation or mismatched run token cannot react to issues")
+			}
+			if !principal.IsChiefOfStaff && (principal.Scope != "issue" || issue.ID != principal.IssueID) {
+				return runOtherIssueForbidden(ctx, q, workspace, principal, issue, "react to")
 			}
 		} else {
 			if actor.Type != ActorMember {

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -156,8 +158,8 @@ var issueInputFields = []string{
 
 func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (service.IssueInput, bool) {
 	var fields map[string]json.RawMessage
-	if !h.readJSONLimit(w, r, &fields, 2<<20, func() {
-		writeValidationError(w, "", "expected a JSON object with issue fields")
+	if !h.decodeJSONLimit(w, r, &fields, 2<<20, func(err error) {
+		writeJSONDecodeError(w, err, "", "expected a JSON object with issue fields")
 	}) {
 		return service.IssueInput{}, false
 	}
@@ -185,6 +187,7 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 	}
 	// The service scopes text edits, squad reassignments, and Chief of Staff updates to their permitted issues.
 	if r.Method == http.MethodPatch && run {
+		patchTextFields := []string{"title", "description", "description_attachment_ids", "revision", "title_revision", "description_revision"}
 		switch {
 		case principal.IsChiefOfStaff && !principal.IssueCreation:
 			allowedRunFields = []string{
@@ -194,16 +197,25 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 				"status_key", "owner_id", "review_summary", "review_comment_id", "done_checks",
 			}
 		case fields["title"] != nil || fields["description"] != nil || fields["description_attachment_ids"] != nil:
-			allowedRunFields = []string{"title", "description", "description_attachment_ids", "revision", "title_revision", "description_revision"}
+			allowedRunFields = patchTextFields
 		case len(fields) == 1 && fields["assignee"] != nil && principal.Scope == "issue" && principal.IsSquadLeader && !principal.IsGuest:
 			allowedRunFields = []string{"assignee"}
 		default:
-			writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+			allowed := patchTextFields
+			if principal.Scope == "issue" && principal.IsSquadLeader && !principal.IsGuest {
+				allowed = append(slices.Clone(allowed), "assignee")
+			}
+			keys := slices.Sorted(maps.Keys(fields))
+			if len(keys) == 0 {
+				writeError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("run token must provide at least one allowed field on PATCH; allowed fields: %s", strings.Join(allowed, ", ")))
+				return service.IssueInput{}, false
+			}
+			writeRunFieldForbidden(w, keys[0], allowed)
 			return service.IssueInput{}, false
 		}
-		for field := range fields {
+		for _, field := range slices.Sorted(maps.Keys(fields)) {
 			if !slices.Contains(allowedRunFields, field) {
-				writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+				writeRunFieldForbidden(w, field, allowedRunFields)
 				return service.IssueInput{}, false
 			}
 		}
@@ -315,11 +327,19 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 	return in, true
 }
 
+func writeRunFieldForbidden(w http.ResponseWriter, field string, allowed []string) {
+	hint := ""
+	if field == "status_key" && !slices.Contains(allowed, "status_key") {
+		hint = " (use baton issue move to change status)"
+	}
+	writeError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("run token cannot set field %q on this request; allowed fields: %s%s", field, strings.Join(allowed, ", "), hint))
+}
+
 func allowRunFields(w http.ResponseWriter, r *http.Request, fields map[string]json.RawMessage, allowed ...string) bool {
 	if principal, run := middleware.RunPrincipalFrom(r.Context()); run && !principal.IsChiefOfStaff {
-		for field := range fields {
+		for _, field := range slices.Sorted(maps.Keys(fields)) {
 			if !slices.Contains(allowed, field) {
-				writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+				writeRunFieldForbidden(w, field, allowed)
 				return false
 			}
 		}
@@ -695,8 +715,8 @@ func (h *Handler) updateIssue(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) editIssueDescription(w http.ResponseWriter, r *http.Request) {
 	var fields map[string]json.RawMessage
-	if !h.readJSONLimit(w, r, &fields, 2<<20, func() {
-		writeValidationError(w, "", "expected a JSON object with old_text and new_text")
+	if !h.decodeJSONLimit(w, r, &fields, 2<<20, func(err error) {
+		writeJSONDecodeError(w, err, "", "expected a JSON object with old_text and new_text")
 	}) {
 		return
 	}
@@ -793,8 +813,8 @@ func (h *Handler) listIssues(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) moveIssue(w http.ResponseWriter, r *http.Request) {
 	var fields map[string]json.RawMessage
-	if !h.readJSON(w, r, &fields, func() {
-		writeValidationError(w, "", "expected a JSON object with move fields")
+	if !h.decodeJSONLimit(w, r, &fields, 64<<10, func(err error) {
+		writeJSONDecodeError(w, err, "", "expected a JSON object with move fields")
 	}) {
 		return
 	}
@@ -929,12 +949,7 @@ func (h *Handler) listIssueActivities(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) reportIssueCIStatus(w http.ResponseWriter, r *http.Request) {
 	var in service.ReportIssueCIInput
 	if !h.decodeJSONLimit(w, r, &in, 256<<10, func(err error) {
-		var malformed *json.UnmarshalTypeError
-		field := ""
-		if errors.As(err, &malformed) {
-			field = malformed.Field
-		}
-		writeValidationError(w, field, "expected a JSON object with CI status fields")
+		writeJSONDecodeError(w, err, "", "expected a JSON object with CI status fields")
 	}) {
 		return
 	}
@@ -989,9 +1004,8 @@ func (h *Handler) manageIssueSubscriber(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	callerUserID, ok := originatorUserID(r.Context(), member)
+	callerUserID, ok := requireOriginatorUserID(w, r, member, "manage issue subscribers")
 	if !ok {
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	_, callerRole := actorUserAndRole(r.Context(), member)

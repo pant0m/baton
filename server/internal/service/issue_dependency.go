@@ -26,6 +26,15 @@ var (
 	ErrDependencyNotFound = errors.New("issue dependency not found")
 )
 
+func dependencyCycleError(prefix string, issue, blocker db.Issue) error {
+	issueIdent := FormatIssueIdentifier(prefix, issue.Number)
+	blockerIdent := FormatIssueIdentifier(prefix, blocker.Number)
+	if issue.ID == blocker.ID {
+		return wrapSentinelReason(ErrDependencyCycle, fmt.Sprintf("issue %s cannot depend on itself; remove %s from blockers or choose another issue", issueIdent, issueIdent))
+	}
+	return wrapSentinelReason(ErrDependencyCycle, fmt.Sprintf("adding blocker %s to %s would create a dependency cycle (%s already waits on %s); run \"baton issue dependency list %s\" to inspect and break the cycle", blockerIdent, issueIdent, blockerIdent, issueIdent, blockerIdent))
+}
+
 type IssueDependencyItem struct {
 	ID         uuid.UUID `json:"id"`
 	Identifier string    `json:"identifier"`
@@ -134,11 +143,17 @@ func (s *IssueService) changeDependency(ctx context.Context, ws uuid.UUID, ref, 
 			return err
 		}
 		if run, ok := RunPrincipalFrom(ctx); ok {
-			if run.WorkspaceID != ws || run.IsGuest || run.Scope == "chat" {
-				return ErrRunForbidden
+			if run.WorkspaceID != ws {
+				return runWorkspaceForbidden(run.WorkspaceID)
+			}
+			if run.Scope == "chat" {
+				return RunForbidden(fmt.Sprintf("run token is scoped to chat %s and cannot modify issue dependencies; only an issue run may modify dependencies", run.ChatID))
+			}
+			if run.IsGuest {
+				return RunForbidden("guest run tokens cannot modify issue dependencies")
 			}
 			if !run.IsChiefOfStaff && run.IssueID != issue.ID && !runManagesChild(run, issue) {
-				return ErrRunForbidden
+				return runOtherIssueForbidden(ctx, q, workspace, run, issue, "change dependencies on")
 			}
 		}
 		issueID = issue.ID
@@ -164,7 +179,7 @@ func (s *IssueService) changeDependency(ctx context.Context, ws uuid.UUID, ref, 
 				return fmt.Errorf("check issue dependency cycle: %w", err)
 			}
 			if cycle {
-				return ErrDependencyCycle
+				return dependencyCycleError(workspace.IssuePrefix, issue, blocker)
 			}
 			if err := s.insertIssueDependency(ctx, q, actor, ws, issueID, blockerID); err != nil {
 				return err

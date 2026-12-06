@@ -83,11 +83,11 @@ func issueWorkflowSteps(ctx context.Context, q *db.Queries, wsID, workflowID uui
 
 func (s *IssueService) lockIssueStatus(ctx context.Context, tx pgx.Tx, wsID uuid.UUID, key string) error {
 	if len(key) == 0 || len(key) > maxStatusKeyLength || !utf8.ValidString(key) || strings.ContainsRune(key, 0) {
-		return ErrValidation{Field: "status_key", Message: "status must be active in this workspace"}
+		return invalidWorkspaceStatusError(ctx, s.queries.WithTx(tx), wsID, key)
 	}
 	_, err := s.statuses.LockForUse(ctx, tx, wsID, key)
 	if errors.Is(err, ErrStatusNotFound) {
-		return ErrValidation{Field: "status_key", Message: "status must be active in this workspace"}
+		return invalidWorkspaceStatusError(ctx, s.queries.WithTx(tx), wsID, key)
 	}
 	return err
 }
@@ -140,7 +140,7 @@ func (s *IssueService) issueUpdateStatus(ctx context.Context, tx pgx.Tx, q *db.Q
 		return target, step, movesProject, nil
 	}
 	if in.StatusKey != nil {
-		return "", Step{}, false, ErrStatusNotInWorkflow
+		return "", Step{}, false, statusNotInWorkflowError(target, steps)
 	}
 	category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: row.WorkspaceID, Key: row.StatusKey})
 	if err != nil {

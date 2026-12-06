@@ -59,7 +59,7 @@ func validatePluginDataKey(key string, project *uuid.UUID) error {
 func pluginDataValue(value json.RawMessage) ([]byte, error) {
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, value); err != nil {
-		return nil, ErrValidation{Field: "value", Message: "expected a JSON value"}
+		return nil, ErrValidation{Field: "value", Message: "expected a JSON value: pass a JSON object (for example {\"count\":1}) or an array of row objects (for example [{\"id\":\"1\",\"label\":\"ok\"}])"}
 	}
 	if compact.Len() > 64<<10 {
 		return nil, ErrValidation{Field: "value", Message: "value exceeds 64 KiB"}
@@ -73,15 +73,15 @@ func pluginDataValue(value json.RawMessage) ([]byte, error) {
 	case '[':
 		var rows []json.RawMessage
 		if err := json.Unmarshal(raw, &rows); err != nil {
-			return nil, ErrValidation{Field: "value", Message: "invalid rows"}
+			return nil, ErrValidation{Field: "value", Message: "invalid rows: expected a JSON array of row objects, for example [{\"id\":\"1\",\"label\":\"ok\"}]"}
 		}
 		for i, row := range rows {
 			if row[0] != '{' {
-				return nil, ErrValidation{Field: fmt.Sprintf("value[%d]", i), Message: "expected a row object"}
+				return nil, ErrValidation{Field: fmt.Sprintf("value[%d]", i), Message: "invalid rows: expected a row object (for example {\"id\":\"1\"}), not a scalar or nested array"}
 			}
 		}
 	default:
-		return nil, ErrValidation{Field: "value", Message: "expected an object or array of rows"}
+		return nil, ErrValidation{Field: "value", Message: "expected a JSON object (for example {\"count\":1}) or an array of row objects (for example [{\"id\":\"1\"}])"}
 	}
 	return raw, nil
 }
@@ -132,8 +132,15 @@ func duplicateJSONKey(raw []byte) (field, key string, found bool) {
 func pluginDataWriter(ctx context.Context, ws uuid.UUID) (RunPrincipal, bool, error) {
 	principal, isRun := RunPrincipalFrom(ctx)
 	viewer, isMember := ViewerFromContext(ctx)
-	if isRun && (principal.WorkspaceID != ws || viewerIsGuest(ctx)) || !isRun && (!isMember || !CanAdministerWorkspace(viewer.Role)) {
-		return RunPrincipal{}, false, ErrRunForbidden
+	if isRun {
+		if principal.WorkspaceID != ws {
+			return RunPrincipal{}, false, runWorkspaceForbidden(principal.WorkspaceID)
+		}
+		if viewerIsGuest(ctx) {
+			return RunPrincipal{}, false, RunForbidden("guest-triggered runs cannot write plugin data")
+		}
+	} else if !isMember || !CanAdministerWorkspace(viewer.Role) {
+		return RunPrincipal{}, false, RunForbidden("writing plugin data requires an active run bound to the plugin or a workspace admin")
 	}
 	return principal, isRun, nil
 }
@@ -238,7 +245,7 @@ func (s *PluginService) DeleteData(ctx context.Context, ws, plugin uuid.UUID, ke
 // GetData returns nil for a key the plugin has not written.
 func (s *PluginService) GetData(ctx context.Context, ws, plugin uuid.UUID, key string, project *uuid.UUID) (json.RawMessage, error) {
 	if _, run := RunPrincipalFrom(ctx); run {
-		return nil, ErrRunForbidden
+		return nil, RunForbidden("run tokens cannot read plugin data via this endpoint; sign in as a workspace member")
 	}
 	if viewer, ok := ViewerFromContext(ctx); !ok || viewer.Role == RoleGuest {
 		return nil, ErrRunForbidden

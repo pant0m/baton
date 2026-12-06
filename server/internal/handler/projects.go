@@ -198,14 +198,15 @@ func (h *Handler) readProjectInput(w http.ResponseWriter, r *http.Request, allow
 }
 
 func writeProjectJSONError(w http.ResponseWriter, err error, field, message string) {
-	var typeErr *json.UnmarshalTypeError
-	if errors.As(err, &typeErr) && typeErr.Field != "" {
-		if field == "" {
-			field, _, _ = strings.Cut(typeErr.Field, ".")
+	if field == "" {
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) && strings.Contains(typeErr.Field, ".") {
+			top, _, _ := strings.Cut(typeErr.Field, ".")
+			writeJSONDecodeError(w, err, top, message)
+			return
 		}
-		message = "invalid JSON type for " + field
 	}
-	writeValidationError(w, field, message)
+	writeJSONDecodeError(w, err, field, message)
 }
 
 func readProjectDate(w http.ResponseWriter, field string, raw json.RawMessage) (*pgtype.Date, bool) {
@@ -359,9 +360,8 @@ func (h *Handler) archiveProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	originator, ok := originatorUserID(r.Context(), member)
+	originator, ok := requireOriginatorUserID(w, r, member, "archive or restore projects")
 	if !ok {
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	_, role := actorUserAndRole(r.Context(), member)
@@ -382,9 +382,8 @@ func (h *Handler) restoreProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	originator, ok := originatorUserID(r.Context(), member)
+	originator, ok := requireOriginatorUserID(w, r, member, "archive or restore projects")
 	if !ok {
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	_, role := actorUserAndRole(r.Context(), member)

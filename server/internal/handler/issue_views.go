@@ -83,9 +83,8 @@ func (h *Handler) listIssueViews(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	userID, ok := originatorUserID(r.Context(), member)
+	userID, ok := requireOriginatorUserID(w, r, member, "access saved issue views")
 	if !ok {
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	views, truncated, err := h.issueViews.ListWithCounts(r.Context(), workspace.ID, userID, projectID, includeCounts)
@@ -108,9 +107,8 @@ func (h *Handler) getIssueView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	userID, ok := originatorUserID(r.Context(), member)
+	userID, ok := requireOriginatorUserID(w, r, member, "access saved issue views")
 	if !ok {
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	view, err := h.issueViews.Get(r.Context(), workspace.ID, userID, id)
@@ -185,9 +183,8 @@ func (h *Handler) createIssueView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	userID, ok := originatorUserID(r.Context(), member)
+	userID, ok := requireOriginatorUserID(w, r, member, "access saved issue views")
 	if !ok {
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	view, err := h.issueViews.Create(r.Context(), workspace.ID, userID, in)
@@ -221,9 +218,8 @@ func (h *Handler) updateIssueView(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	workspace, member, _ := middleware.WorkspaceFrom(r.Context())
-	userID, ok := originatorUserID(r.Context(), member)
+	userID, ok := requireOriginatorUserID(w, r, member, "access saved issue views")
 	if !ok {
-		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
 	view, err := h.issueViews.Update(r.Context(), workspace.ID, userID, id, in)

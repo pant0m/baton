@@ -28,7 +28,7 @@ func TestCommentPinRoute(t *testing.T) {
 		assertStatusError(t, resp, response, http.StatusBadRequest, "validation", "pinned")
 	}
 	resp, response := f.request(t, "PATCH", path+"/comments/"+ids[1]+"/pin", `{"pinned":true,"position":1}`)
-	assertStatusError(t, resp, response, http.StatusBadRequest, "validation", "")
+	assertStatusError(t, resp, response, http.StatusBadRequest, "validation", "position")
 
 	f.write(t, "PATCH", path+"/comments/"+ids[1]+"/pin", `{"pinned":true}`, http.StatusOK)
 	f.write(t, "PATCH", path+"/comments/"+ids[2]+"/pin", `{"pinned":true}`, http.StatusOK)
