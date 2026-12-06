@@ -4,7 +4,7 @@
     {
       "id": "overview", "title": {"zh-CN": "任务概览", "en": "Issue overview"}, "icon": "chart", "mount": "workspace",
       "rows": [
-        [{"type": "number", "title": {"zh-CN": "任务总数（含已取消）", "en": "All issues, including cancelled"}, "source": {"kind": "issue_stats"}},
+        [{"type": "number", "title": {"zh-CN": "任务总数（含已取消）", "en": "All issues, including canceled"}, "source": {"kind": "issue_stats"}},
          {"type": "bar", "title": {"zh-CN": "按状态统计", "en": "By status"}, "source": {"kind": "issue_stats", "group_by": "status"}}],
         [{"type": "table", "title": {"zh-CN": "近期任务", "en": "Recent issues"}, "source": {"kind": "issues"}}]
       ]
@@ -12,7 +12,7 @@
     {
       "id": "breakdown", "title": {"zh-CN": "任务构成", "en": "Issue mix"}, "icon": "chart", "mount": "project",
       "rows": [
-        [{"type": "number", "title": {"zh-CN": "项目任务数（含已取消）", "en": "Project issues, including cancelled"}, "source": {"kind": "issue_stats"}},
+        [{"type": "number", "title": {"zh-CN": "项目任务数（含已取消）", "en": "Project issues, including canceled"}, "source": {"kind": "issue_stats"}},
          {"type": "bar", "title": {"zh-CN": "按类型统计", "en": "By type"}, "source": {"kind": "issue_stats", "group_by": "type"}}]
       ]
     }
