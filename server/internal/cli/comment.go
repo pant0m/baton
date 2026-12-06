@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -68,16 +69,66 @@ func commentCommand(deps Deps) *cobra.Command {
 				return printJSON(cmd, client, response)
 			}
 			var envelope struct {
-				Comment  json.RawMessage `json:"comment"`
-				Delivery string          `json:"delivery"`
+				Comment       json.RawMessage `json:"comment"`
+				TriggeredRuns *[]struct {
+					ID     string `json:"id"`
+					Status string `json:"status"`
+				} `json:"triggered_runs"`
+				RunInputs *[]struct {
+					ID     string `json:"id"`
+					RunID  string `json:"run_id"`
+					Kind   string `json:"kind"`
+					Status string `json:"status"`
+				} `json:"run_inputs"`
+				Delivery string `json:"delivery"`
 			}
-			if err := json.Unmarshal(response, &envelope); err == nil && len(envelope.Comment) > 0 && envelope.Comment[0] == '{' {
+			isEnvelope := json.Unmarshal(response, &envelope) == nil && len(envelope.Comment) > 0 && envelope.Comment[0] == '{'
+			if isEnvelope {
 				response = envelope.Comment
 			}
 			if err := printResource(cmd, client, response, func(rows []commentRow) error {
 				return printCommentTable(cmd, rows, client.actorNames(cmd.Context()))
 			}); err != nil {
 				return err
+			}
+			if isEnvelope {
+				hasRuns := envelope.TriggeredRuns != nil && len(*envelope.TriggeredRuns) > 0
+				hasInputs := envelope.RunInputs != nil && len(*envelope.RunInputs) > 0
+				if hasRuns {
+					parts := make([]string, 0, len(*envelope.TriggeredRuns))
+					for _, run := range *envelope.TriggeredRuns {
+						label := terminalText(client.redact(run.ID))
+						if run.Status != "" {
+							label += " (" + terminalText(client.redact(run.Status)) + ")"
+						}
+						parts = append(parts, label)
+					}
+					if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Triggered runs:", strings.Join(parts, ", ")); err != nil {
+						return err
+					}
+				}
+				if hasInputs {
+					parts := make([]string, 0, len(*envelope.RunInputs))
+					for _, in := range *envelope.RunInputs {
+						kind := in.Kind
+						if kind == "" {
+							kind = "input"
+						}
+						label := terminalText(client.redact(kind)) + " for run " + terminalText(client.redact(in.RunID))
+						if in.Status != "" {
+							label += " (" + terminalText(client.redact(in.Status)) + ")"
+						}
+						parts = append(parts, label)
+					}
+					if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Run inputs:", strings.Join(parts, ", ")); err != nil {
+						return err
+					}
+				}
+				if !hasRuns && !hasInputs && (envelope.TriggeredRuns != nil || envelope.RunInputs != nil) && envelope.Delivery == "" {
+					if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Triggered runs: none"); err != nil {
+						return err
+					}
+				}
 			}
 			if envelope.Delivery != "" {
 				_, err := fmt.Fprintln(cmd.OutOrStdout(), "Delivery:", terminalText(client.redact(envelope.Delivery)))

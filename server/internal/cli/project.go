@@ -237,7 +237,7 @@ func projectCreateCommand(deps Deps) *cobra.Command {
 	_ = cmd.MarkFlagRequired("name")
 	cmd.Flags().String("description", "", "Project description")
 	cmd.Flags().String("description-file", "", "Read the project description from a file")
-	cmd.Flags().StringVar(&status, "status", "", "Project status (backlog, planned, in_progress, paused, completed, cancelled)")
+	cmd.Flags().StringVar(&status, "status", "", "Project status (planned, in_progress, paused, completed, or cancelled)")
 	cmd.Flags().StringVar(&priority, "priority", "", "Project priority (none, low, medium, high, urgent)")
 	cmd.Flags().StringVar(&icon, "icon", "", "Project icon")
 	cmd.Flags().StringVar(&leadMember, "lead-member", "", "Project lead member UUID or none")
@@ -294,7 +294,7 @@ func projectUpdateCommand(deps Deps) *cobra.Command {
 				input["folder_id"] = folderRef
 			}
 			if len(input) == 0 {
-				return usageError("provide at least one field to update")
+				return emptyUpdateError("--name", "--description", "--description-file", "--status", "--priority", "--icon", "--lead-member", "--folder")
 			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -310,7 +310,7 @@ func projectUpdateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&name, "name", "", "Project name")
 	cmd.Flags().String("description", "", "Project description")
 	cmd.Flags().String("description-file", "", "Read the project description from a file")
-	cmd.Flags().StringVar(&status, "status", "", "Project status")
+	cmd.Flags().StringVar(&status, "status", "", "Project status (planned, in_progress, paused, completed, or cancelled)")
 	cmd.Flags().StringVar(&priority, "priority", "", "Project priority")
 	cmd.Flags().StringVar(&icon, "icon", "", "Project icon")
 	cmd.Flags().StringVar(&leadMember, "lead-member", "", "Project lead member UUID or none")
@@ -587,7 +587,7 @@ func projectResourceUpdateCommand(deps Deps) *cobra.Command {
 				input["ref"] = ref
 			}
 			if len(input) == 0 {
-				return usageError("provide at least one field to update")
+				return emptyUpdateError("--label", "--position", "--git-ref", "--auto-pr", "--base-branch", "--mode", "--docker-image")
 			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -733,7 +733,7 @@ func projectWorkflowCommand(deps Deps) *cobra.Command {
 					from, to, ok := strings.Cut(entry, "=")
 					from, to = strings.TrimSpace(from), strings.TrimSpace(to)
 					if !ok || from == "" || to == "" {
-						return usageError("--remap entries must be formatted as from_status=to_status")
+						return usageErrorf("--remap entries must be formatted as from_status=to_status (for example --remap in_review=in_progress), got %q", truncateRejected(entry))
 					}
 					remap[from] = to
 				}

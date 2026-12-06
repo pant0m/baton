@@ -325,7 +325,7 @@ func squadUpdateCommand(deps Deps) *cobra.Command {
 				input["members"] = members
 			}
 			if len(input) == 0 {
-				return usageError("provide at least one field to update")
+				return emptyUpdateError("--name", "--description", "--instructions", "--instructions-file", "--mode", "--leader", "--member")
 			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {

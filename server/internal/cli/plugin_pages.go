@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -18,15 +19,28 @@ type pluginDataWrite struct {
 	Value     json.RawMessage `json:"value"`
 }
 
+func validatePluginDataKeyFlag(key string) error {
+	if !pluginDataKeyPattern.MatchString(key) {
+		return usageErrorf(
+			"invalid plugin data key %q: expected 1 to 64 ASCII letters, digits, dots, underscores, or hyphens starting with a letter or digit (for example \"daily-report\")",
+			truncateRejected(key),
+		)
+	}
+	return nil
+}
+
 func putPluginData(ctx context.Context, client *Client, plugin, key string, input pluginDataWrite) error {
 	if id, err := uuid.Parse(plugin); err != nil || id == uuid.Nil {
 		return usageError("expected a plugin UUID")
 	}
-	if !pluginDataKeyPattern.MatchString(key) {
-		return usageError("expected a valid plugin data key")
+	if err := validatePluginDataKeyFlag(key); err != nil {
+		return err
 	}
 	if !json.Valid(input.Value) {
-		return usageError("value must be JSON")
+		return usageErrorf(
+			"invalid plugin data value %q: expected a JSON object or array of row objects (for example '{\"count\":1}' or '[{\"id\":\"1\",\"status\":\"ok\"}]')",
+			truncateRejected(string(input.Value)),
+		)
 	}
 	return client.Do(ctx, http.MethodPut, "/api/plugins/"+url.PathEscape(plugin)+"/data/"+url.PathEscape(key), input, nil)
 }
@@ -35,8 +49,8 @@ func deletePluginData(ctx context.Context, client *Client, plugin, key, project 
 	if id, err := uuid.Parse(plugin); err != nil || id == uuid.Nil {
 		return usageError("expected a plugin UUID")
 	}
-	if !pluginDataKeyPattern.MatchString(key) {
-		return usageError("expected a valid plugin data key")
+	if err := validatePluginDataKeyFlag(key); err != nil {
+		return err
 	}
 	path := "/api/plugins/" + url.PathEscape(plugin) + "/data/" + url.PathEscape(key)
 	if project != "" {
@@ -55,7 +69,11 @@ func pluginCommand(deps Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return putPluginData(cmd.Context(), client, args[0], args[1], pluginDataWrite{ProjectID: project, Value: json.RawMessage(value)})
+			if err := putPluginData(cmd.Context(), client, args[0], args[1], pluginDataWrite{ProjectID: project, Value: json.RawMessage(value)}); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Stored plugin data key %q for plugin %s\n", terminalText(args[1]), terminalText(args[0]))
+			return err
 		}}
 	put.Flags().StringVar(&project, "project", "", "Project UUID for a project-scoped key")
 	put.Flags().StringVar(&value, "value", "", "JSON object or array of rows")
@@ -66,7 +84,11 @@ func pluginCommand(deps Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return deletePluginData(cmd.Context(), client, args[0], args[1], deleteProject)
+			if err := deletePluginData(cmd.Context(), client, args[0], args[1], deleteProject); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Deleted plugin data key %q for plugin %s\n", terminalText(args[1]), terminalText(args[0]))
+			return err
 		}}
 	remove.Flags().StringVar(&deleteProject, "project", "", "Project UUID of a project-scoped key")
 	data.AddCommand(put, remove)
@@ -84,7 +106,10 @@ func aggregateIssues(ctx context.Context, client *Client, project, group string,
 	}
 	if len(filters) > 0 {
 		if !json.Valid(filters) {
-			return nil, usageError("filters must be JSON")
+			return nil, usageErrorf(
+				"--filters must be a valid JSON filter object (for example '{\"status_keys\":[\"todo\"],\"priority\":\"high\"}'), got %q",
+				truncateRejected(string(filters)),
+			)
 		}
 		query.Set("filters", string(filters))
 	}

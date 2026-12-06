@@ -192,7 +192,7 @@ func skillUpdateCommand(deps Deps) *cobra.Command {
 				payload["content"] = *content
 			}
 			if len(payload) == 0 {
-				return usageError("provide at least one field to update")
+				return emptyUpdateError("--name", "--description", "--content", "--content-file")
 			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {

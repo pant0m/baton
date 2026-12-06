@@ -589,6 +589,13 @@ func issueBatchCommand(deps Deps) *cobra.Command {
 			if err := client.Do(cmd.Context(), http.MethodPost, issuesPath+"/batch", payload, &raw); err != nil {
 				return err
 			}
+			if jsonOutput(cmd) {
+				return printJSON(cmd, client, raw)
+			}
+			if summary, ok := formatBatchUpdateSummary(raw, client.redact); ok {
+				_, err := fmt.Fprint(cmd.OutOrStdout(), summary)
+				return err
+			}
 			return printJSON(cmd, client, raw)
 		},
 	}
@@ -599,6 +606,33 @@ func issueBatchCommand(deps Deps) *cobra.Command {
 	updateCmd.Flags().StringArrayVar(&addLabels, "add-label", nil, "Label UUID to attach (repeatable)")
 	cmd.AddCommand(updateCmd)
 	return cmd
+}
+
+func formatBatchUpdateSummary(raw json.RawMessage, redact func(string) string) (string, bool) {
+	var res struct {
+		UpdatedIDs []string `json:"updated_ids"`
+		Skipped    []struct {
+			ID         string `json:"id"`
+			Identifier string `json:"identifier"`
+			Reason     string `json:"reason"`
+		} `json:"skipped"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil || (res.UpdatedIDs == nil && res.Skipped == nil) {
+		return "", false
+	}
+	if redact == nil {
+		redact = redactTokens
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Updated %d, skipped %d\n", len(res.UpdatedIDs), len(res.Skipped))
+	for _, sk := range res.Skipped {
+		ref := strings.TrimSpace(sk.Identifier)
+		if ref == "" {
+			ref = strings.TrimSpace(sk.ID)
+		}
+		fmt.Fprintf(&b, "Skipped %s: %s\n", terminalText(redact(ref)), terminalText(redact(sk.Reason)))
+	}
+	return b.String(), true
 }
 
 func issueCommand(deps Deps) *cobra.Command {
@@ -697,12 +731,12 @@ func parseDoneCheckFlags(values []string) ([]issueDoneCheck, error) {
 		if match := doneCheckTimeoutSuffix.FindStringSubmatch(name); match != nil {
 			seconds, err := strconv.Atoi(match[2])
 			if err != nil {
-				return nil, usageError("--done-check must be NAME=COMMAND or NAME:SECONDS=COMMAND")
+				return nil, usageErrorf("--done-check must be NAME=COMMAND or NAME:SECONDS=COMMAND (for example test:120=\"go test ./...\"), got %q", truncateRejected(value))
 			}
 			check.Name, check.TimeoutSeconds = match[1], seconds
 		}
 		if !ok || strings.TrimSpace(check.Name) == "" || strings.TrimSpace(command) == "" {
-			return nil, usageError("--done-check must be NAME=COMMAND or NAME:SECONDS=COMMAND")
+			return nil, usageErrorf("--done-check must be NAME=COMMAND or NAME:SECONDS=COMMAND (for example test:120=\"go test ./...\"), got %q", truncateRejected(value))
 		}
 		checks = append(checks, check)
 	}
@@ -806,13 +840,13 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().String("description", "", "Issue description")
 	cmd.Flags().String("description-file", "", "Read the description from a file")
 	cmd.Flags().String("body-file", "", "Read the description from a file (alias for --description-file)")
-	cmd.Flags().String("project", "", "Project UUID or none")
-	cmd.Flags().String("status", "", "Initial status key")
-	cmd.Flags().String("priority", "", "Issue priority")
+	cmd.Flags().String("project", "", "Project UUID or none (personal login, Chief of Staff, squad leader, or chat issue-creation runs)")
+	cmd.Flags().String("status", "", "Initial status key (list keys with baton status list)")
+	cmd.Flags().String("priority", "", "Issue priority (urgent, high, medium, low, or none)")
 	cmd.Flags().String("parent", "", "Parent issue UUID or identifier")
 	cmd.Flags().StringArrayVar(&attachmentValues, "attachment", nil, "Carry a chat attachment UUID, or attach a local file that inline description links can name (repeatable)")
-	cmd.Flags().StringArrayVar(&dependsOn, "depends-on", nil, "Prerequisite issue identifier or UUID (repeatable)")
-	cmd.Flags().String("assignee", "", "Set the assignee (me, none, member:<uuid>, agent:<uuid>, or squad:<uuid>)")
+	cmd.Flags().StringArrayVar(&dependsOn, "depends-on", nil, "Prerequisite issue identifier or UUID (repeatable; personal login, Chief of Staff, or squad leader runs)")
+	cmd.Flags().String("assignee", "", "Set the assignee (me, none, member:<uuid>, agent:<uuid>, or squad:<uuid>; personal login, Chief of Staff, or squad leader runs)")
 	cmd.Flags().String("assignee-squad", "", "Assign the issue to a squad UUID")
 	cmd.Flags().String("squad", "", "Assign the issue to a squad UUID (alias for --assignee-squad)")
 	cmd.Flags().StringArrayVar(&doneChecks, "done-check", nil, doneCheckFlagUsage)
@@ -1020,7 +1054,7 @@ func issueStatusCommand(deps Deps) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&summary, "review-summary", "", "Delivery summary for a human review")
+	cmd.Flags().StringVar(&summary, "review-summary", "", "Delivery summary for a human review (personal login or Chief of Staff run only; other agent runs must post a comment and pass --review-comment)")
 	cmd.Flags().StringVar(&comment, "review-comment", "", "Delivery comment UUID for a human review")
 	return cmd
 }

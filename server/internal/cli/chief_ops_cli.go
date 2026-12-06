@@ -206,7 +206,7 @@ func labelCommand(deps Deps) *cobra.Command {
 				payload["description"] = updDesc
 			}
 			if len(payload) == 0 {
-				return usageError("provide at least one field to update")
+				return emptyUpdateError("--name", "--color", "--description")
 			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -453,7 +453,10 @@ func viewCommand(deps Deps) *cobra.Command {
 			if strings.TrimSpace(createFilters) == "" {
 				filters = map[string]any{}
 			} else if err := json.Unmarshal([]byte(createFilters), &filters); err != nil || filters == nil {
-				return usageError("--filters must be a valid JSON object")
+				return usageErrorf(
+					"--filters must be a valid JSON object (for example '{\"status_keys\":[\"todo\"],\"priority\":\"high\"}'), got %q",
+					truncateRejected(createFilters),
+				)
 			}
 			payload := map[string]any{
 				"name":    createName,
@@ -480,7 +483,7 @@ func viewCommand(deps Deps) *cobra.Command {
 		},
 	}
 	createCmd.Flags().StringVar(&createName, "name", "", "View name")
-	createCmd.Flags().StringVar(&createLayout, "layout", "list", "Layout: list or board")
+	createCmd.Flags().StringVar(&createLayout, "layout", "list", "Layout: list, board, swimlane, table, or gantt")
 	createCmd.Flags().StringVar(&createProject, "project", "", "Optional project UUID")
 	createCmd.Flags().StringVar(&createFilters, "filters", "{}", "JSON object of view filters")
 	createCmd.Flags().BoolVar(&createShared, "shared", false, "Share view with workspace")
@@ -505,12 +508,15 @@ func viewCommand(deps Deps) *cobra.Command {
 			if cmd.Flags().Changed("filters") {
 				var filters map[string]any
 				if err := json.Unmarshal([]byte(updFilters), &filters); err != nil || filters == nil {
-					return usageError("--filters must be a valid JSON object")
+					return usageErrorf(
+						"--filters must be a valid JSON object (for example '{\"status_keys\":[\"todo\"],\"priority\":\"high\"}'), got %q",
+						truncateRejected(updFilters),
+					)
 				}
 				payload["filters"] = filters
 			}
 			if len(payload) == 0 {
-				return usageError("provide at least one field to update")
+				return emptyUpdateError("--name", "--layout", "--filters", "--shared")
 			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -528,7 +534,7 @@ func viewCommand(deps Deps) *cobra.Command {
 		},
 	}
 	updateCmd.Flags().StringVar(&updName, "name", "", "View name")
-	updateCmd.Flags().StringVar(&updLayout, "layout", "", "Layout: list or board")
+	updateCmd.Flags().StringVar(&updLayout, "layout", "", "Layout: list, board, swimlane, table, or gantt")
 	updateCmd.Flags().StringVar(&updFilters, "filters", "", "JSON object of view filters")
 	updateCmd.Flags().BoolVar(&updShared, "shared", false, "Share view with workspace")
 
@@ -612,7 +618,7 @@ func inboxCommand(deps Deps) *cobra.Command {
 			})
 		},
 	}
-	listCmd.Flags().StringVar(&tab, "tab", "inbox", "Inbox tab: inbox, snoozed, archived, or all")
+	listCmd.Flags().StringVar(&tab, "tab", "inbox", "Inbox tab: inbox, snoozed, or archived")
 	listCmd.Flags().IntVar(&limit, "limit", 0, "Maximum items to return (1 to 200)")
 	listCmd.Flags().BoolVar(&unreadOnly, "unread", false, "Only show unread inbox items")
 
@@ -663,15 +669,15 @@ func inboxCommand(deps Deps) *cobra.Command {
 				if len(args) == 1 {
 					var raw json.RawMessage
 					if err := client.Do(cmd.Context(), http.MethodPost, "/api/inbox/"+url.PathEscape(args[0])+"/"+suffix, nil, &raw); err != nil {
-						return err
+						return fmt.Errorf("inbox %s failed on %s (0 of 1 applied): %w", use, terminalText(args[0]), err)
 					}
 					return printJSON(cmd, client, raw)
 				}
 				items := make([]json.RawMessage, 0, len(args))
-				for _, id := range args {
+				for i, id := range args {
 					var raw json.RawMessage
 					if err := client.Do(cmd.Context(), http.MethodPost, "/api/inbox/"+url.PathEscape(id)+"/"+suffix, nil, &raw); err != nil {
-						return err
+						return fmt.Errorf("inbox %s failed on %s (%d of %d applied): %w", use, terminalText(id), i, len(args), err)
 					}
 					items = append(items, raw)
 				}
@@ -699,15 +705,15 @@ func inboxCommand(deps Deps) *cobra.Command {
 			if len(args) == 1 {
 				var raw json.RawMessage
 				if err := client.Do(cmd.Context(), http.MethodPost, "/api/inbox/"+url.PathEscape(args[0])+"/snooze", payload, &raw); err != nil {
-					return err
+					return fmt.Errorf("inbox snooze failed on %s (0 of 1 applied): %w", terminalText(args[0]), err)
 				}
 				return printJSON(cmd, client, raw)
 			}
 			items := make([]json.RawMessage, 0, len(args))
-			for _, id := range args {
+			for i, id := range args {
 				var raw json.RawMessage
 				if err := client.Do(cmd.Context(), http.MethodPost, "/api/inbox/"+url.PathEscape(id)+"/snooze", payload, &raw); err != nil {
-					return err
+					return fmt.Errorf("inbox snooze failed on %s (%d of %d applied): %w", terminalText(id), i, len(args), err)
 				}
 				items = append(items, raw)
 			}
@@ -930,7 +936,11 @@ func autopilotCommand(deps Deps) *cobra.Command {
 				payload["issue_description_template"] = uDescTmpl
 			}
 			if len(payload) == 0 {
-				return usageError("provide at least one field to update")
+				return emptyUpdateError(
+					"--name", "--description", "--execution-mode", "--enabled", "--cron", "--timezone",
+					"--payload-filter-path", "--payload-filter-value", "--project", "--assignee-type",
+					"--assignee-id", "--title-template", "--description-template",
+				)
 			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
