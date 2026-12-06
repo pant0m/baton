@@ -15,12 +15,12 @@ import (
 const createPlugin = `-- name: CreatePlugin :one
 INSERT INTO plugins (
     workspace_id, name, version, description, source_kind, template_key,
-    enabled, auto_bind, manifest_json, hooks_json, mcp_json, created_by, created_at, updated_at
+    enabled, auto_bind, manifest_json, hooks_json, mcp_json, ui_json, created_by, created_at, updated_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
-    $7, $8, $9, $10, $11, $12, $13, $13
+    $7, $8, $9, $10, $11, $12, $13, $14, $14
 )
-RETURNING id, workspace_id, name, version, description, source_kind, template_key, enabled, auto_bind, manifest_json, hooks_json, mcp_json, created_by, created_at, updated_at, source_url, source_ref, source_subpath, source_commit_sha
+RETURNING id, workspace_id, name, version, description, source_kind, template_key, enabled, auto_bind, manifest_json, hooks_json, mcp_json, created_by, created_at, updated_at, source_url, source_ref, source_subpath, source_commit_sha, ui_json
 `
 
 type CreatePluginParams struct {
@@ -35,6 +35,7 @@ type CreatePluginParams struct {
 	ManifestJson []byte    `json:"manifest_json"`
 	HooksJson    []byte    `json:"hooks_json"`
 	McpJson      []byte    `json:"mcp_json"`
+	UiJson       []byte    `json:"ui_json"`
 	CreatedBy    uuid.UUID `json:"created_by"`
 	CreatedAt    time.Time `json:"created_at"`
 }
@@ -52,6 +53,7 @@ func (q *Queries) CreatePlugin(ctx context.Context, arg CreatePluginParams) (Plu
 		arg.ManifestJson,
 		arg.HooksJson,
 		arg.McpJson,
+		arg.UiJson,
 		arg.CreatedBy,
 		arg.CreatedAt,
 	)
@@ -76,6 +78,7 @@ func (q *Queries) CreatePlugin(ctx context.Context, arg CreatePluginParams) (Plu
 		&i.SourceRef,
 		&i.SourceSubpath,
 		&i.SourceCommitSha,
+		&i.UiJson,
 	)
 	return i, err
 }
@@ -141,7 +144,7 @@ func (q *Queries) DeletePluginFiles(ctx context.Context, arg DeletePluginFilesPa
 }
 
 const getPlugin = `-- name: GetPlugin :one
-SELECT id, workspace_id, name, version, description, source_kind, template_key, enabled, auto_bind, manifest_json, hooks_json, mcp_json, created_by, created_at, updated_at, source_url, source_ref, source_subpath, source_commit_sha FROM plugins WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, name, version, description, source_kind, template_key, enabled, auto_bind, manifest_json, hooks_json, mcp_json, created_by, created_at, updated_at, source_url, source_ref, source_subpath, source_commit_sha, ui_json FROM plugins WHERE workspace_id = $1 AND id = $2
 `
 
 type GetPluginParams struct {
@@ -172,6 +175,7 @@ func (q *Queries) GetPlugin(ctx context.Context, arg GetPluginParams) (Plugin, e
 		&i.SourceRef,
 		&i.SourceSubpath,
 		&i.SourceCommitSha,
+		&i.UiJson,
 	)
 	return i, err
 }
@@ -261,7 +265,7 @@ func (q *Queries) ListAutoBindPluginIDs(ctx context.Context, workspaceID uuid.UU
 }
 
 const listEnabledAgentPlugins = `-- name: ListEnabledAgentPlugins :many
-SELECT p.id, p.workspace_id, p.name, p.version, p.description, p.source_kind, p.template_key, p.enabled, p.auto_bind, p.manifest_json, p.hooks_json, p.mcp_json, p.created_by, p.created_at, p.updated_at, p.source_url, p.source_ref, p.source_subpath, p.source_commit_sha
+SELECT p.id, p.workspace_id, p.name, p.version, p.description, p.source_kind, p.template_key, p.enabled, p.auto_bind, p.manifest_json, p.hooks_json, p.mcp_json, p.created_by, p.created_at, p.updated_at, p.source_url, p.source_ref, p.source_subpath, p.source_commit_sha, p.ui_json
 FROM agent_plugins ap
 JOIN plugins p ON p.workspace_id = ap.workspace_id AND p.id = ap.plugin_id
 WHERE ap.workspace_id = $1 AND ap.agent_id = $2 AND ap.enabled AND p.enabled
@@ -302,6 +306,7 @@ func (q *Queries) ListEnabledAgentPlugins(ctx context.Context, arg ListEnabledAg
 			&i.SourceRef,
 			&i.SourceSubpath,
 			&i.SourceCommitSha,
+			&i.UiJson,
 		); err != nil {
 			return nil, err
 		}
@@ -352,11 +357,43 @@ func (q *Queries) ListPluginFiles(ctx context.Context, arg ListPluginFilesParams
 	return items, nil
 }
 
+const listPluginPages = `-- name: ListPluginPages :many
+SELECT id, name, ui_json FROM plugins
+WHERE workspace_id = $1 AND enabled AND jsonb_array_length(ui_json->'pages') > 0
+ORDER BY lower(name), id
+`
+
+type ListPluginPagesRow struct {
+	ID     uuid.UUID `json:"id"`
+	Name   string    `json:"name"`
+	UiJson []byte    `json:"ui_json"`
+}
+
+func (q *Queries) ListPluginPages(ctx context.Context, workspaceID uuid.UUID) ([]ListPluginPagesRow, error) {
+	rows, err := q.db.Query(ctx, listPluginPages, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPluginPagesRow{}
+	for rows.Next() {
+		var i ListPluginPagesRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.UiJson); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPlugins = `-- name: ListPlugins :many
 SELECT
     p.id, p.workspace_id, p.name, p.version, p.description, p.source_kind, p.template_key,
     p.source_url, p.source_ref, p.source_subpath, p.source_commit_sha,
-    p.enabled, p.auto_bind, p.manifest_json, p.hooks_json, p.mcp_json, p.created_by, p.created_at, p.updated_at,
+    p.enabled, p.auto_bind, p.manifest_json, p.hooks_json, p.mcp_json, p.ui_json, p.created_by, p.created_at, p.updated_at,
     (SELECT count(*) FROM plugin_files pf WHERE pf.workspace_id = p.workspace_id AND pf.plugin_id = p.id)::int AS file_count
 FROM plugins p
 WHERE p.workspace_id = $1
@@ -380,6 +417,7 @@ type ListPluginsRow struct {
 	ManifestJson    []byte    `json:"manifest_json"`
 	HooksJson       []byte    `json:"hooks_json"`
 	McpJson         []byte    `json:"mcp_json"`
+	UiJson          []byte    `json:"ui_json"`
 	CreatedBy       uuid.UUID `json:"created_by"`
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
@@ -412,6 +450,7 @@ func (q *Queries) ListPlugins(ctx context.Context, workspaceID uuid.UUID) ([]Lis
 			&i.ManifestJson,
 			&i.HooksJson,
 			&i.McpJson,
+			&i.UiJson,
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -444,7 +483,7 @@ func (q *Queries) LockPluginForBinding(ctx context.Context, arg LockPluginForBin
 }
 
 const lockPluginForWrite = `-- name: LockPluginForWrite :one
-SELECT id, workspace_id, name, version, description, source_kind, template_key, enabled, auto_bind, manifest_json, hooks_json, mcp_json, created_by, created_at, updated_at, source_url, source_ref, source_subpath, source_commit_sha FROM plugins WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT id, workspace_id, name, version, description, source_kind, template_key, enabled, auto_bind, manifest_json, hooks_json, mcp_json, created_by, created_at, updated_at, source_url, source_ref, source_subpath, source_commit_sha, ui_json FROM plugins WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockPluginForWriteParams struct {
@@ -475,6 +514,7 @@ func (q *Queries) LockPluginForWrite(ctx context.Context, arg LockPluginForWrite
 		&i.SourceRef,
 		&i.SourceSubpath,
 		&i.SourceCommitSha,
+		&i.UiJson,
 	)
 	return i, err
 }
@@ -483,10 +523,10 @@ const updatePlugin = `-- name: UpdatePlugin :one
 UPDATE plugins
 SET name = $1, version = $2, description = $3,
     enabled = $4, auto_bind = $5,
-    manifest_json = $6, hooks_json = $7, mcp_json = $8,
-    updated_at = $9
-WHERE workspace_id = $10 AND id = $11
-RETURNING id, workspace_id, name, version, description, source_kind, template_key, enabled, auto_bind, manifest_json, hooks_json, mcp_json, created_by, created_at, updated_at, source_url, source_ref, source_subpath, source_commit_sha
+    manifest_json = $6, hooks_json = $7, mcp_json = $8, ui_json = $9,
+    updated_at = $10
+WHERE workspace_id = $11 AND id = $12
+RETURNING id, workspace_id, name, version, description, source_kind, template_key, enabled, auto_bind, manifest_json, hooks_json, mcp_json, created_by, created_at, updated_at, source_url, source_ref, source_subpath, source_commit_sha, ui_json
 `
 
 type UpdatePluginParams struct {
@@ -498,6 +538,7 @@ type UpdatePluginParams struct {
 	ManifestJson []byte    `json:"manifest_json"`
 	HooksJson    []byte    `json:"hooks_json"`
 	McpJson      []byte    `json:"mcp_json"`
+	UiJson       []byte    `json:"ui_json"`
 	UpdatedAt    time.Time `json:"updated_at"`
 	WorkspaceID  uuid.UUID `json:"workspace_id"`
 	ID           uuid.UUID `json:"id"`
@@ -513,6 +554,7 @@ func (q *Queries) UpdatePlugin(ctx context.Context, arg UpdatePluginParams) (Plu
 		arg.ManifestJson,
 		arg.HooksJson,
 		arg.McpJson,
+		arg.UiJson,
 		arg.UpdatedAt,
 		arg.WorkspaceID,
 		arg.ID,
@@ -538,6 +580,7 @@ func (q *Queries) UpdatePlugin(ctx context.Context, arg UpdatePluginParams) (Plu
 		&i.SourceRef,
 		&i.SourceSubpath,
 		&i.SourceCommitSha,
+		&i.UiJson,
 	)
 	return i, err
 }
@@ -550,7 +593,7 @@ SET source_url = $1,
     source_commit_sha = $4,
     updated_at = $5
 WHERE workspace_id = $6 AND id = $7
-RETURNING id, workspace_id, name, version, description, source_kind, template_key, enabled, auto_bind, manifest_json, hooks_json, mcp_json, created_by, created_at, updated_at, source_url, source_ref, source_subpath, source_commit_sha
+RETURNING id, workspace_id, name, version, description, source_kind, template_key, enabled, auto_bind, manifest_json, hooks_json, mcp_json, created_by, created_at, updated_at, source_url, source_ref, source_subpath, source_commit_sha, ui_json
 `
 
 type UpdatePluginGitSourceParams struct {
@@ -594,6 +637,7 @@ func (q *Queries) UpdatePluginGitSource(ctx context.Context, arg UpdatePluginGit
 		&i.SourceRef,
 		&i.SourceSubpath,
 		&i.SourceCommitSha,
+		&i.UiJson,
 	)
 	return i, err
 }

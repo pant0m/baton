@@ -545,6 +545,7 @@ func TestV080GitPluginPreviewInstallSyncAndSecurityGates(t *testing.T) {
 	version := "1.0.0"
 	includeBadPath := false
 	redirectMode := false
+	pageFile := ""
 
 	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 
@@ -566,10 +567,15 @@ func TestV080GitPluginPreviewInstallSyncAndSecurityGates(t *testing.T) {
 				{"path": ".mcp.json", "mode": "100644", "type": "blob", "sha": "3333333333333333333333333333333333333333", "size": 100},
 				{"path": "skills/audit/SKILL.md", "mode": "100644", "type": "blob", "sha": "4444444444444444444444444444444444444444", "size": 100},
 			}
+			if pageFile != "" {
+				entries = append(entries, map[string]any{"path": "baton-ui.json", "mode": "100644", "type": "blob", "sha": "6666666666666666666666666666666666666666", "size": len(pageFile)})
+			}
 			if includeBadPath {
 				entries = append(entries, map[string]any{"path": "../escape.txt", "mode": "100644", "type": "blob", "sha": "5555555555555555555555555555555555555555", "size": 10})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"truncated": false, "tree": entries})
+		case "/repos/acme/kit/git/blobs/6666666666666666666666666666666666666666":
+			_ = json.NewEncoder(w).Encode(map[string]any{"encoding": "base64", "content": b64(pageFile)})
 		case "/repos/acme/kit/git/blobs/1111111111111111111111111111111111111111":
 			_ = json.NewEncoder(w).Encode(map[string]any{"encoding": "base64", "content": b64(`{"name":"acme-kit","version":"` + version + `","description":"Git imported kit"}`)})
 		case "/repos/acme/kit/git/blobs/2222222222222222222222222222222222222222":
@@ -652,12 +658,21 @@ func TestV080GitPluginPreviewInstallSyncAndSecurityGates(t *testing.T) {
 	if _, err := plugins.SyncFromGit(ctx, f.ws, installed.ID, service.SyncGitPluginInput{TrustMCP: false, ExpectedCommitSHA: commitSHA}); !errors.As(err, &vErr) || vErr.Field != "trust_mcp" {
 		t.Fatalf("expected trust_mcp validation error on sync, got %v", err)
 	}
-	synced, err := plugins.SyncFromGit(ctx, f.ws, installed.ID, service.SyncGitPluginInput{TrustMCP: true, ExpectedCommitSHA: commitSHA})
+	pageFile = `{"version":1,"pages":[{"id":"report","title":"Report","mount":"workspace","rows":[[{"type":"text","markdown":"Summary"}]]}]}`
+	if _, err := plugins.SyncFromGit(ctx, f.ws, installed.ID, service.SyncGitPluginInput{TrustMCP: true, ExpectedCommitSHA: commitSHA}); !errors.As(err, &vErr) || vErr.Field != "confirm_pages" {
+		t.Fatalf("sync without page confirmation: %v", err)
+	}
+	synced, err := plugins.SyncFromGit(ctx, f.ws, installed.ID, service.SyncGitPluginInput{ConfirmPages: true, TrustMCP: true, ExpectedCommitSHA: commitSHA})
 	if err != nil {
 		t.Fatalf("sync git plugin: %v", err)
 	}
 	if synced.Version != "2.0.0" || synced.SourceCommitSHA != commitSHA {
 		t.Fatalf("unexpected synced plugin: %+v", synced)
+	}
+
+	pageFile = ""
+	if _, err := plugins.SyncFromGit(ctx, f.ws, installed.ID, service.SyncGitPluginInput{TrustMCP: true, ExpectedCommitSHA: commitSHA}); !errors.As(err, &vErr) || vErr.Field != "confirm_pages" {
+		t.Fatalf("removal without page confirmation: %v", err)
 	}
 
 	// 5) Path traversal in tree is rejected.

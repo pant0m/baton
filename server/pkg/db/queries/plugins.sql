@@ -2,7 +2,7 @@
 SELECT
     p.id, p.workspace_id, p.name, p.version, p.description, p.source_kind, p.template_key,
     p.source_url, p.source_ref, p.source_subpath, p.source_commit_sha,
-    p.enabled, p.auto_bind, p.manifest_json, p.hooks_json, p.mcp_json, p.created_by, p.created_at, p.updated_at,
+    p.enabled, p.auto_bind, p.manifest_json, p.hooks_json, p.mcp_json, p.ui_json, p.created_by, p.created_at, p.updated_at,
     (SELECT count(*) FROM plugin_files pf WHERE pf.workspace_id = p.workspace_id AND pf.plugin_id = p.id)::int AS file_count
 FROM plugins p
 WHERE p.workspace_id = $1
@@ -20,10 +20,10 @@ SELECT id FROM plugins WHERE workspace_id = $1 AND id = $2 FOR SHARE;
 -- name: CreatePlugin :one
 INSERT INTO plugins (
     workspace_id, name, version, description, source_kind, template_key,
-    enabled, auto_bind, manifest_json, hooks_json, mcp_json, created_by, created_at, updated_at
+    enabled, auto_bind, manifest_json, hooks_json, mcp_json, ui_json, created_by, created_at, updated_at
 ) VALUES (
     @workspace_id, @name, @version, @description, @source_kind, @template_key,
-    @enabled, @auto_bind, @manifest_json, @hooks_json, @mcp_json, @created_by, @created_at, @created_at
+    @enabled, @auto_bind, @manifest_json, @hooks_json, @mcp_json, @ui_json, @created_by, @created_at, @created_at
 )
 RETURNING *;
 
@@ -31,7 +31,7 @@ RETURNING *;
 UPDATE plugins
 SET name = @name, version = @version, description = @description,
     enabled = @enabled, auto_bind = @auto_bind,
-    manifest_json = @manifest_json, hooks_json = @hooks_json, mcp_json = @mcp_json,
+    manifest_json = @manifest_json, hooks_json = @hooks_json, mcp_json = @mcp_json, ui_json = @ui_json,
     updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
@@ -97,3 +97,8 @@ SET source_url = @source_url,
     updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
+
+-- name: ListPluginPages :many
+SELECT id, name, ui_json FROM plugins
+WHERE workspace_id = @workspace_id AND enabled AND jsonb_array_length(ui_json->'pages') > 0
+ORDER BY lower(name), id;

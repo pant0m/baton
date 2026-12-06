@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "pages": [
+    {
+      "id": "overview", "title": "任务概览", "icon": "chart", "mount": "workspace",
+      "rows": [
+        [{"type": "number", "title": "任务总数", "source": {"kind": "issue_stats"}},
+         {"type": "bar", "title": "按状态统计", "source": {"kind": "issue_stats", "group_by": "status"}}],
+        [{"type": "table", "title": "近期任务", "source": {"kind": "issues"}}]
+      ]
+    },
+    {
+      "id": "breakdown", "title": "任务分布", "icon": "chart", "mount": "project",
+      "rows": [
+        [{"type": "number", "title": "项目任务数", "source": {"kind": "issue_stats"}},
+         {"type": "bar", "title": "按类型统计", "source": {"kind": "issue_stats", "group_by": "type"}}]
+      ]
+    }
+  ]
+}

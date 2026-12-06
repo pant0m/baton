@@ -11,6 +11,7 @@ import (
 )
 
 func (h *Handler) pluginRoutes(scoped, writes chi.Router) {
+	scoped.Get("/api/plugins/pages", h.listPluginPages)
 	scoped.Get("/api/plugins/catalog", h.listPluginCatalog)
 	scoped.Get("/api/plugins", h.listPlugins)
 	scoped.Get("/api/plugins/{id}", h.getPlugin)
@@ -268,4 +269,16 @@ func (h *Handler) unbindPlugin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) listPluginPages(w http.ResponseWriter, r *http.Request) {
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	pages, err := h.plugins.PublishedPages(r.Context(), ws.ID)
+	if err != nil {
+		h.writePluginError(w, "list plugin pages", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Plugins []service.PublishedPluginPages `json:"plugins"`
+	}{pages})
 }
