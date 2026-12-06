@@ -14,3 +14,13 @@ export function attachmentPreviewQueryOptions(api: ApiClient, wsId: string, id: 
     staleTime: Infinity,
   });
 }
+
+/** The whole text of an attachment; dropped from the cache as soon as nothing reads it. */
+export function attachmentTextQueryOptions(api: ApiClient, wsId: string, id: string) {
+  return queryOptions({
+    queryKey: workKeys.attachmentText(wsId, id),
+    queryFn: ({ signal }) => api.attachmentText(id, { workspaceId: wsId, signal }),
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+}
