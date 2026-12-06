@@ -1,5 +1,5 @@
 export {
-  IssueViewLayoutSchema, SavedIssueViewFiltersSchema, SavedIssueViewSchema, SavedIssueViewListSchema,
+  mapSavedIssueFilters, IssueViewLayoutSchema, SavedIssueViewFiltersSchema, SavedIssueViewSchema, SavedIssueViewListSchema,
   issueViewSnapshot, sameIssueViewSnapshot, savedIssueViewBody, savedIssueViewSnapshot,
 } from "./schema";
 export type {

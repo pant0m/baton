@@ -1,3 +1,4 @@
+import type { IssueAggregateInput } from "../plugins/pages";
 import type { QueryKey } from "@tanstack/react-query";
 import { normalizeChatListFilters, type GetChatInput, type ListChatsInput } from "../chats/schema";
 import { normalizeDocListFilters, type ListDocsInput } from "../docs/schema";
@@ -213,6 +214,9 @@ export const workKeys = {
   inbox: (wsId: string, tab: InboxTab = "inbox") => [...workPrefixes.inbox(wsId), tab] as const,
   inboxCount: (wsId: string) => [...workPrefixes.inbox(wsId), "count"] as const,
   plugins: workPrefixes.plugins,
+  pluginPages: (wsId: string) => [...workPrefixes.plugins(wsId), "pages"] as const,
+  pluginData: (wsId: string, plugin: string, key: string, project?: string) => [...work(wsId, "plugin-data"), plugin, key, project ?? null] as const,
+  issueAggregate: (wsId: string, input: IssueAggregateInput) => [...work(wsId, "issue-aggregate"), input] as const,
   pluginCatalog: (wsId: string) => work(wsId, "plugin-catalog"),
   agentPlugins: (wsId: string, agentId: string) => [...workPrefixes.agentPlugins(wsId), agentId] as const,
   quickActions: workPrefixes.quickActions,

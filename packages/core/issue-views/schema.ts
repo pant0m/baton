@@ -56,6 +56,7 @@ export const SavedIssueViewFiltersSchema = z.object({
   relation: IssueRelationSchema.optional().catch(undefined),
   project_status: IssueProjectStatusSchema.optional().catch(undefined),
   due: IssueDueFilterSchema.optional().catch(undefined),
+  property_values: z.record(z.string(), z.unknown()).optional(),
   filter_rules: IssueFilterRulesSchema.optional().catch(undefined),
   status_keys: z.array(z.string()).default([]),
   hidden_columns: z.array(z.string()).default([]),
@@ -69,23 +70,9 @@ export const SavedIssueViewFiltersSchema = z.object({
   pinned: z.boolean().optional(),
 });
 
-export const IssueViewLayoutSchema = z.enum(["board", "swimlane", "list", "table", "gantt"]);
-
-export const SavedIssueViewSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  project_id: z.string().nullable().default(null),
-  layout: IssueViewLayoutSchema.catch("board"),
-  filters: SavedIssueViewFiltersSchema,
-  unavailable_filters: z.array(z.string()).default([]),
-  shared: z.boolean(),
-  owner: z.object({ id: z.string(), name: z.string() }),
-  mine: z.boolean(),
-  issue_count: z.number().int().nonnegative().optional(),
-  created_at: timestamp,
-  updated_at: timestamp,
-}).transform(({ project_id, filters, unavailable_filters, issue_count, created_at, updated_at, ...view }) => {
+export function mapSavedIssueFilters(filters: z.output<typeof SavedIssueViewFiltersSchema>): IssueViewFilters {
   const mapped: IssueViewFilters = { statusKey: filters.status_keys };
+  if (filters.property_values !== undefined) mapped.propertyValues = filters.property_values;
   if (filters.q !== undefined) mapped.q = filters.q;
   if (filters.project_id !== undefined) mapped.projectId = filters.project_id;
   if (filters.project_ids !== undefined) mapped.projectIds = filters.project_ids;
@@ -108,6 +95,26 @@ export const SavedIssueViewSchema = z.object({
   if (filters.project_status !== undefined) mapped.projectStatus = filters.project_status;
   if (filters.due !== undefined) mapped.due = filters.due;
   if (filters.filter_rules !== undefined) mapped.filterRules = filters.filter_rules;
+  return mapped;
+}
+
+export const IssueViewLayoutSchema = z.enum(["board", "swimlane", "list", "table", "gantt"]);
+
+export const SavedIssueViewSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  project_id: z.string().nullable().default(null),
+  layout: IssueViewLayoutSchema.catch("board"),
+  filters: SavedIssueViewFiltersSchema,
+  unavailable_filters: z.array(z.string()).default([]),
+  shared: z.boolean(),
+  owner: z.object({ id: z.string(), name: z.string() }),
+  mine: z.boolean(),
+  issue_count: z.number().int().nonnegative().optional(),
+  created_at: timestamp,
+  updated_at: timestamp,
+}).transform(({ project_id, filters, unavailable_filters, issue_count, created_at, updated_at, ...view }) => {
+  const mapped = mapSavedIssueFilters(filters);
   return {
     ...view,
     projectId: project_id,
@@ -174,6 +181,7 @@ export function savedIssueViewBody(input: CreateSavedIssueViewInput | UpdateSave
       ...(snapshot.filters.relation ? { relation: snapshot.filters.relation } : {}),
       ...(snapshot.filters.projectStatus ? { project_status: snapshot.filters.projectStatus } : {}),
       ...(snapshot.filters.due ? { due: snapshot.filters.due } : {}),
+      ...(snapshot.filters.propertyValues ? { property_values: snapshot.filters.propertyValues } : {}),
       ...(snapshot.filters.filterRules && snapshot.filters.filterRules.conditions.length > 0
         ? { filter_rules: snapshot.filters.filterRules } : {}),
       ...(snapshot.groupBy && snapshot.groupBy !== DEFAULT_ISSUE_DISPLAY.groupBy ? { group_by: snapshot.groupBy } : {}),
@@ -269,6 +277,7 @@ export function sameIssueViewSnapshot(a: IssueViewSnapshot, b: IssueViewSnapshot
     a.filters.relation === b.filters.relation &&
     a.filters.projectStatus === b.filters.projectStatus &&
     a.filters.due === b.filters.due &&
+    JSON.stringify(a.filters.propertyValues) === JSON.stringify(b.filters.propertyValues) &&
     rulesKey(a.filters.filterRules) === rulesKey(b.filters.filterRules) &&
     sameSet(a.filters.statusKey, b.filters.statusKey);
 }

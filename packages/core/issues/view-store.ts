@@ -33,7 +33,7 @@ export type IssueViewFilters = Pick<
   | "priority" | "priorities" | "labelId" | "labelIds" | "typeKey"
   | "creator" | "creators" | "createdWindow" | "updatedWindow"
   | "agentStatus" | "readState" | "subscribed" | "relation" | "projectStatus" | "due"
-  | "filterRules" | "q"
+  | "filterRules" | "propertyValues" | "q"
 > & {
   statusKey?: readonly string[];
 };
@@ -161,6 +161,7 @@ const savedFilter = z.object({
   relation: IssueRelationSchema.optional(),
   projectStatus: IssueProjectStatusSchema.optional(),
   due: IssueDueFilterSchema.optional(),
+  propertyValues: z.record(z.string(), z.unknown()).optional(),
   filterRules: IssueFilterRulesSchema.optional(),
 });
 const savedFilters = z.object({ workspace: savedFilter, projects: z.record(z.string(), savedFilter) });

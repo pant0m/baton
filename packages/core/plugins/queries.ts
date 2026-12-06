@@ -34,3 +34,11 @@ export function agentPluginsQueryOptions(api: ApiClient, wsId: string, agentId: 
     queryFn: ({ signal }) => fetchAgentPlugins(api, agentId, { workspaceId: wsId, signal }),
   });
 }
+
+export function publishedPluginPagesQueryOptions(api: ApiClient, wsId: string) {
+  return queryOptions({
+    queryKey: workKeys.pluginPages(wsId),
+    queryFn: ({ signal }) => api.listPluginPages({ workspaceId: wsId, signal }),
+    refetchInterval: 30_000,
+  });
+}
