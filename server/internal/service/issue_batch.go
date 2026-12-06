@@ -111,7 +111,7 @@ func (s *IssueService) Batch(ctx context.Context, wsID uuid.UUID, actor Actor, r
 		return BatchIssuesResult{}, ErrValidation{Field: "action", Message: "action must be update or delete"}
 	}
 	if in.DeferStart && (action != "update" || in.StatusKey == nil) {
-		return BatchIssuesResult{}, ErrValidation{Field: "defer_start", Message: "requires a status update"}
+		return BatchIssuesResult{}, ErrValidation{Field: "defer_start", Message: "defer_start requires a status update; pass action=\"update\" with \"status_key\" (--status)"}
 	}
 	if _, run := RunPrincipalFrom(ctx); run && (in.DeferStart || action == "delete") {
 		if action == "delete" {
@@ -361,9 +361,9 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 		hasMutation = true
 	}
 	if len(in.RemoveLabelIDs) > 0 {
-		ids, err := normalizeIssueLabelIDs(in.RemoveLabelIDs)
+		ids, err := normalizeBatchLabelIDs("remove_label_ids", in.RemoveLabelIDs)
 		if err != nil {
-			return IssueInput{}, nil, ErrValidation{Field: "remove_label_ids", Message: "invalid label IDs"}
+			return IssueInput{}, nil, err
 		}
 		if slices.ContainsFunc(in.AddLabelIDs, func(id uuid.UUID) bool { return slices.Contains(ids, id) }) {
 			return IssueInput{}, nil, ErrValidation{Field: "remove_label_ids", Message: "a label cannot be added and removed together"}
@@ -374,9 +374,9 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 
 	var normalizedAddLabels []uuid.UUID
 	if len(in.AddLabelIDs) > 0 {
-		ids, err := normalizeIssueLabelIDs(in.AddLabelIDs)
+		ids, err := normalizeBatchLabelIDs("add_label_ids", in.AddLabelIDs)
 		if err != nil {
-			return IssueInput{}, nil, ErrValidation{Field: "add_label_ids", Message: "invalid label IDs"}
+			return IssueInput{}, nil, err
 		}
 		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 			locked, lockErr := s.queries.WithTx(tx).LockLabelsForShare(ctx, db.LockLabelsForShareParams{
@@ -402,6 +402,17 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 		return IssueInput{}, nil, ErrValidation{Field: "action", Message: "update batch requires at least one field to modify"}
 	}
 	return spec, normalizedAddLabels, nil
+}
+
+func normalizeBatchLabelIDs(field string, raw []uuid.UUID) ([]uuid.UUID, error) {
+	if slices.Contains(raw, uuid.Nil) {
+		return nil, ErrValidation{Field: field, Message: fmt.Sprintf("invalid label ID %q in %s; pass non-nil label UUIDs (run \"baton label list\")", uuid.Nil, field)}
+	}
+	ids, err := normalizeIssueLabelIDs(raw)
+	if err != nil {
+		return nil, ErrValidation{Field: field, Message: fmt.Sprintf("invalid label IDs in %s (got %d unique IDs, max %d; first ID %s)", field, len(raw), maxIssueLabels, raw[0])}
+	}
+	return ids, nil
 }
 
 func (s *IssueService) batchDeleteOne(ctx context.Context, wsID, issueID uuid.UUID, actor Actor, role string) (*BatchSkippedIssue, error) {

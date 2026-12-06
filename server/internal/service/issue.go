@@ -372,10 +372,10 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		return Issue{}, ErrValidation{Field: "title", Message: "title is required"}
 	}
 	if in.Position != nil {
-		return Issue{}, ErrValidation{Field: "position", Message: "new issues start at the top of their column"}
+		return Issue{}, ErrValidation{Field: "position", Message: "new issues start at the top of their column; omit \"position\" when creating an issue"}
 	}
 	if in.Revision != nil {
-		return Issue{}, ErrValidation{Field: "revision", Message: "new issues start at revision 1"}
+		return Issue{}, ErrValidation{Field: "revision", Message: "new issues start at revision 1; omit \"revision\" when creating an issue"}
 	}
 	if err := validateIssueInput(&in); err != nil {
 		return Issue{}, err
@@ -800,13 +800,13 @@ func (s *IssueService) EditDescription(ctx context.Context, wsID uuid.UUID, ref 
 
 func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, in IssueInput, batch bool) (Issue, error) {
 	if in.DeferStart && in.StatusKey == nil {
-		return Issue{}, ErrValidation{Field: "defer_start", Message: "requires a status change"}
+		return Issue{}, ErrValidation{Field: "defer_start", Message: "defer_start requires a status change; set \"status_key\" (--status) in the same request"}
 	}
 	if in.ChatAttachmentIDs != nil {
 		return Issue{}, ErrValidation{Field: "attachment_ids", Message: "chat attachments can only be copied when creating an issue"}
 	}
 	if in.DependsOn != nil {
-		return Issue{}, ErrValidation{Field: "depends_on", Message: "use the issue dependencies endpoint"}
+		return Issue{}, ErrValidation{Field: "depends_on", Message: "depends_on cannot be updated here; use the issue dependencies endpoint via \"baton issue dependency add <issue> <blocker>\" or MCP tool \"baton_add_issue_dependency\""}
 	}
 	actor, err := ActorFromContext(ctx)
 	if err != nil {
@@ -816,7 +816,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		return Issue{}, err
 	}
 	if in.DescriptionAttachmentIDs != nil && in.Revision == nil && in.DescriptionRevision == nil {
-		return Issue{}, ErrValidation{Field: "revision", Message: "revision is required for description attachments"}
+		return Issue{}, ErrValidation{Field: "revision", Message: "revision (or description_revision) is required for description attachments; read \"revision\" from \"baton issue get <issue> --output json\" first"}
 	}
 	// Chief of Staff runs (outside delegated issue-creation sessions) may update workspace issues; other runs are limited below.
 	principal, run := RunPrincipalFrom(ctx)
@@ -944,7 +944,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		changed := lockWorkspace && target != row.StatusKey
 		statusChanged = changed
 		if in.Position != nil && !changed {
-			return ErrValidation{Field: "position", Message: "position requires a status change"}
+			return ErrValidation{Field: "position", Message: "position requires a status_key change (--status), or use \"baton issue move\" with before_id/after_id"}
 		}
 		before = row
 		oldParent = row.ParentID

@@ -374,7 +374,7 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 		out.Comment = Comment{Comment: row, Mentions: mentions, Reactions: []CommentReactionSummary{}}
 		if len(in.AttachmentIDs) != 0 {
 			if s.hooks.BindAttachments == nil {
-				return ErrValidation{Field: "attachment_ids", Message: "attachments are unavailable"}
+				return ErrValidation{Field: "attachment_ids", Message: "attachments are unavailable because file storage is not configured on this server; omit attachment_ids"}
 			}
 			if err := s.hooks.BindAttachments(ctx, tx, out.Comment, in.AttachmentIDs); err != nil {
 				return fmt.Errorf("bind comment attachments: %w", err)
@@ -646,7 +646,7 @@ func (s *CommentService) Edit(ctx context.Context, wsID, id uuid.UUID, actor Act
 		return Comment{}, errMissingActor
 	}
 	if in.Revision == nil {
-		return Comment{}, ErrValidation{Field: "revision", Message: "revision is required"}
+		return Comment{}, ErrValidation{Field: "revision", Message: "revision is required when editing a comment; read the comment's current \"revision\" from \"baton comment list <issue> --output json\" first"}
 	}
 	body, err := validateCommentBody(in.Body)
 	if err != nil {

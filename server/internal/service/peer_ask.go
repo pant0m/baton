@@ -338,7 +338,7 @@ func (s *PeerAskService) Ask(ctx context.Context, wsID uuid.UUID, ref string, in
 			return ErrAgentAlreadyArchived
 		}
 		if !targetPreview.RuntimeID.Valid {
-			return ErrValidation{Field: "target_agent_id", Message: "target agent is not bound to a runtime"}
+			return ErrValidation{Field: "target_agent_id", Message: fmt.Sprintf("target agent %q (%s) is not bound to a runtime; run \"baton agent list\" and pick a bound agent from the workspace roster", targetPreview.Name, targetPreview.ID)}
 		}
 
 		sourcePreview, err := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: principal.RunID})
@@ -437,7 +437,7 @@ func (s *PeerAskService) Ask(ctx context.Context, wsID uuid.UUID, ref string, in
 					return ErrAgentAlreadyArchived
 				}
 				if !a.RuntimeID.Valid {
-					return ErrValidation{Field: "target_agent_id", Message: "target agent is not bound to a runtime"}
+					return ErrValidation{Field: "target_agent_id", Message: fmt.Sprintf("target agent %q (%s) is not bound to a runtime; run \"baton agent list\" and pick a bound agent from the workspace roster", a.Name, a.ID)}
 				}
 				targetAgent = a
 			}

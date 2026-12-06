@@ -134,7 +134,7 @@ func (s *IssuePropertyService) Create(ctx context.Context, wsID uuid.UUID, actor
 		return IssueProperty{}, ErrValidation{Field: "name", Message: "name is required"}
 	}
 	if in.Kind == nil {
-		return IssueProperty{}, ErrValidation{Field: "kind", Message: "kind is required"}
+		return IssueProperty{}, ErrValidation{Field: "kind", Message: "kind is required; allowed kinds: " + strings.Join(issuePropertyKinds, ", ")}
 	}
 	kind, err := validateIssuePropertyKind(*in.Kind)
 	if err != nil {

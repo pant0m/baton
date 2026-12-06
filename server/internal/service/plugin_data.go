@@ -59,7 +59,7 @@ func validatePluginDataKey(key string, project *uuid.UUID) error {
 func pluginDataValue(value json.RawMessage) ([]byte, error) {
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, value); err != nil {
-		return nil, ErrValidation{Field: "value", Message: "expected a JSON value"}
+		return nil, ErrValidation{Field: "value", Message: "expected a JSON value: pass a JSON object (for example {\"count\":1}) or an array of row objects (for example [{\"id\":\"1\",\"label\":\"ok\"}])"}
 	}
 	if compact.Len() > 64<<10 {
 		return nil, ErrValidation{Field: "value", Message: "value exceeds 64 KiB"}
@@ -73,15 +73,15 @@ func pluginDataValue(value json.RawMessage) ([]byte, error) {
 	case '[':
 		var rows []json.RawMessage
 		if err := json.Unmarshal(raw, &rows); err != nil {
-			return nil, ErrValidation{Field: "value", Message: "invalid rows"}
+			return nil, ErrValidation{Field: "value", Message: "invalid rows: expected a JSON array of row objects, for example [{\"id\":\"1\",\"label\":\"ok\"}]"}
 		}
 		for i, row := range rows {
 			if row[0] != '{' {
-				return nil, ErrValidation{Field: fmt.Sprintf("value[%d]", i), Message: "expected a row object"}
+				return nil, ErrValidation{Field: fmt.Sprintf("value[%d]", i), Message: "invalid rows: expected a row object (for example {\"id\":\"1\"}), not a scalar or nested array"}
 			}
 		}
 	default:
-		return nil, ErrValidation{Field: "value", Message: "expected an object or array of rows"}
+		return nil, ErrValidation{Field: "value", Message: "expected a JSON object (for example {\"count\":1}) or an array of row objects (for example [{\"id\":\"1\"}])"}
 	}
 	return raw, nil
 }
