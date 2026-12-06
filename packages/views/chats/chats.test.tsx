@@ -1304,6 +1304,16 @@ test("selecting part of an agent reply quotes it after the draft without sending
   expect(composer.selectionStart).toBe(composer.value.length);
   expect(screen.queryByRole("button", { name: t("chatQuoteSelection") })).toBeNull();
   expect(window.getSelection()?.isCollapsed ?? true).toBe(true);
+
+  // A selection that runs past the reply, as a triple-click does, quotes only the reply's part.
+  const range = document.createRange();
+  range.setStart(replyText.firstChild!, 0);
+  range.setEnd(composer, 0);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  fireEvent.mouseUp(replyText);
+  fireEvent.click(await screen.findByRole("button", { name: t("chatQuoteSelection") }));
+  expect(composer.value).toBe("补充一点\n\n> 缓存目录不可写，\\@alice 请检查\n\n> 缓存目录不可写，\\@alice 请检查权限。\n\n");
   expect(writes).toEqual([]);
 });
 

@@ -191,9 +191,25 @@ export function ChatMessageCard({
       setSelectedQuote(null);
       return;
     }
-    const text = selection.toString().trim();
-    const inside = (node: Node | null) => node !== null && container.contains(node);
-    setSelectedQuote(text && inside(selection.anchorNode) && inside(selection.focusNode) ? text : null);
+    // Clip to the reply: a triple-click selection ends just past the paragraph it selects.
+    const range = selection.getRangeAt(0).cloneRange();
+    const bounds = document.createRange();
+    bounds.selectNodeContents(container);
+    let clipped = false;
+    if (range.compareBoundaryPoints(Range.START_TO_START, bounds) < 0) {
+      range.setStart(bounds.startContainer, bounds.startOffset);
+      clipped = true;
+    }
+    if (range.compareBoundaryPoints(Range.END_TO_END, bounds) > 0) {
+      range.setEnd(bounds.endContainer, bounds.endOffset);
+      clipped = true;
+    }
+    // Showing the clipped selection also keeps the line breaks the selection's text carries between paragraphs.
+    if (clipped) {
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+    setSelectedQuote(selection.toString().trim() || null);
   }
 
   function clearSelection() {
