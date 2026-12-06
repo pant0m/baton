@@ -446,6 +446,23 @@ func TestRunReplayExportHTMLAndMermaidXSSSafety(t *testing.T) {
 		t.Fatalf("HTML replay missing escaped text, dark mode styles, or usage cost:\n%s", htmlBody)
 	}
 
+	t.Run("offline summary", func(t *testing.T) {
+		if !strings.Contains(htmlBody, "<ol") || strings.Contains(htmlBody, "flowchart TD") {
+			t.Fatal("HTML replay must display the run flow as ordered visual steps")
+		}
+	})
+	t.Run("Chinese replay", func(t *testing.T) {
+		resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf,
+			http.MethodGet, "/api/runs/"+runID+"/export?format=html&language=zh-CN", "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("Chinese replay = %d", resp.StatusCode)
+		}
+		for _, label := range []string{`lang="zh-CN"`, "运行回放", "已完成", "模型用量", "运行流程", "工具调用", "事件时间线", "费用"} {
+			if !strings.Contains(body, label) {
+				t.Errorf("missing %q", label)
+			}
+		}
+	})
 	// 2. Export Mermaid.
 	mmdResp, mmdBody := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf,
 		http.MethodGet, "/api/runs/"+runID+"/export?format=mermaid", "")
@@ -463,4 +480,7 @@ func TestRunReplayExportHTMLAndMermaidXSSSafety(t *testing.T) {
 	badResp, badBody := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf,
 		http.MethodGet, "/api/runs/"+runID+"/export?format=pdf", "")
 	assertStatusError(t, badResp, badBody, http.StatusBadRequest, "validation", "format")
+	badResp, badBody = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf,
+		http.MethodGet, "/api/runs/"+runID+"/export?format=html&language=unknown", "")
+	assertStatusError(t, badResp, badBody, http.StatusBadRequest, "validation", "language")
 }

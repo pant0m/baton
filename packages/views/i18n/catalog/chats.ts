@@ -157,6 +157,7 @@ export const chatMessages = {
   chatErrorArchived: "此对话已归档，无法发送新消息。",
   chatErrorBusyRequiresAction: "当前智能体正在回复，请先选择实时引导或排队等待后重新发送。",
   chatErrorNotSteerable: "当前回复暂不支持实时引导，请改用排队等待或稍后重试。",
+  chatSteerTurnEnded: "上一轮已结束，草稿已保留。点击「发送」将开始新一轮对话。",
   chatErrorStateChanged: "当前运行状态已变化，请确认后重试。",
   chatErrorClientOpConflict: "发送请求冲突，请重试。",
   chatLaunchpadAgentsLabel: "或直接选择一位智能体开始",

@@ -189,12 +189,12 @@ function QuickNewChatPopover({
             <Callout tone="warning" role="alert">{chatErrorMessage(createChat.error)}</Callout>
           </div>
         )}
-        {pinError && (
-          <div className="px-1 pt-1.5">
-            <Callout tone="warning" role="alert">{pinError}</Callout>
-          </div>
-        )}
       </div>
+      {pinError ? (
+        <div className="border-t border-divider p-1.5">
+          <Callout tone="warning" role="status" aria-live="polite">{pinError}</Callout>
+        </div>
+      ) : null}
 
       <div className="border-t border-divider bg-surface-subtle/40 p-1.5">
         <button

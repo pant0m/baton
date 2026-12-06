@@ -1,13 +1,15 @@
 "use client";
 
 import { paths, type UpdateWakeupInput, type Wakeup } from "@baton/core";
-import { Badge, Button, Input, Select } from "@baton/ui";
+import { Badge, Button, Field, Input, Select, Textarea } from "@baton/ui";
 import { useState } from "react";
 import { t, type MessageKey } from "../i18n";
 import { NavigationLink } from "../platform/navigation";
 import { WAKEUP_STATUS_META, wakeupDescription, WakeupTime } from "./wakeup-description";
 
 export type WakeupPreset = "15m" | "30m" | "1h" | "4h" | "custom";
+
+const compactActionClass = "min-h-6! px-2! py-0! text-dense";
 
 export const WAKEUP_PRESETS: readonly { value: WakeupPreset; minutes?: number; label: MessageKey }[] = [
   { value: "15m", minutes: 15, label: "wakeupDelay15m" },
@@ -17,7 +19,7 @@ export const WAKEUP_PRESETS: readonly { value: WakeupPreset; minutes?: number; l
   { value: "custom", label: "wakeupCustomTime" },
 ];
 
-function toDatetimeLocalValue(iso: string): string {
+export function toDatetimeLocalValue(iso: string): string {
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return "";
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -40,7 +42,7 @@ export function WakeupItemCard({
   wakeup,
   slug,
   onReschedule30m,
-  onReschedule,
+  onUpdate,
   onCancel,
   onDelete,
   onRetry,
@@ -49,14 +51,14 @@ export function WakeupItemCard({
   wakeup: Wakeup;
   slug: string;
   onReschedule30m: () => void;
-  onReschedule: (time: Pick<UpdateWakeupInput, "fireAt" | "delayMinutes">) => Promise<void>;
+  onUpdate: (input: UpdateWakeupInput) => Promise<void>;
   onCancel: () => void;
   onDelete: () => void;
   onRetry?: () => void;
   busy: boolean;
 }) {
   const meta = WAKEUP_STATUS_META[wakeup.status] ?? WAKEUP_STATUS_META.unknown;
-  const [editingTime, setEditingTime] = useState(false);
+  const [editing, setEditing] = useState<"prompt" | "time">();
   const [preset, setPreset] = useState("custom");
   const [customLocal, setCustomLocal] = useState(() => toDatetimeLocalValue(wakeup.fireAt));
   const delayMinutes = WAKEUP_PRESETS.find(option => option.value === preset)?.minutes;
@@ -65,11 +67,15 @@ export function WakeupItemCard({
     event.preventDefault();
     const parsedMs = Date.parse(customLocal);
     if (busy || (delayMinutes === undefined && !Number.isFinite(parsedMs))) return;
+    await apply(delayMinutes === undefined ? { fireAt: new Date(parsedMs).toISOString() } : { delayMinutes });
+  }
+
+  async function apply(input: UpdateWakeupInput) {
     try {
-      await onReschedule(delayMinutes === undefined ? { fireAt: new Date(parsedMs).toISOString() } : { delayMinutes });
-      setEditingTime(false);
+      await onUpdate(input);
+      setEditing(undefined);
     } catch {
-      // The parent renders the mutation error.
+      // Keep the editor open while the parent displays the mutation error.
     }
   }
 
@@ -109,7 +115,9 @@ export function WakeupItemCard({
         </div>
       )}
 
-      {editingTime && wakeup.status === "pending" ? (
+      {editing === "prompt" && wakeup.status === "pending" ? (
+        <WakeupPromptEditor prompt={wakeup.prompt} busy={busy} onSave={prompt => void apply({ prompt })} onCancel={() => setEditing(undefined)} />
+      ) : editing === "time" && wakeup.status === "pending" ? (
         <form onSubmit={event => void saveTime(event)} className="grid gap-1.5 pt-1">
           <Select
             aria-label={t("wakeupRescheduleMode")}
@@ -134,7 +142,7 @@ export function WakeupItemCard({
             <Button type="submit" size="sm" loading={busy} disabled={delayMinutes === undefined && !customLocal}>
               {t("wakeupRescheduleSave")}
             </Button>
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditingTime(false)}>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditing(undefined)}>
               {t("cancel")}
             </Button>
           </div>
@@ -143,18 +151,26 @@ export function WakeupItemCard({
         <div className="flex flex-wrap items-center gap-1 pt-0.5">
           {wakeup.status === "pending" ? (
             <>
-              <Button variant="secondary" size="sm" disabled={busy} className="min-h-6 px-2 text-dense" onClick={onReschedule30m}>
-                {t("wakeupReschedule30m")}
+              <Button variant="secondary" size="sm" disabled={busy} className={compactActionClass} onClick={() => void apply({ wakeNow: true })}>
+                {t("issueWakeupNow")}
               </Button>
+              <Button variant="ghost" size="sm" disabled={busy} className={compactActionClass} onClick={() => setEditing("prompt")}>
+                {t("issueWakeupEditInstruction")}
+              </Button>
+              {wakeup.kind === "time" && (
+                <Button variant="secondary" size="sm" disabled={busy} className={compactActionClass} onClick={onReschedule30m}>
+                  {t("wakeupReschedule30m")}
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="sm"
                 disabled={busy}
-                className="min-h-6 px-2 text-dense"
+                className={compactActionClass}
                 onClick={() => {
                   setPreset("custom");
                   setCustomLocal(toDatetimeLocalValue(wakeup.fireAt));
-                  setEditingTime(true);
+                  setEditing("time");
                 }}
               >
                 {t("wakeupRescheduleCustom")}
@@ -163,7 +179,7 @@ export function WakeupItemCard({
                 variant="ghost"
                 size="sm"
                 disabled={busy}
-                className="min-h-6 px-2 text-dense text-danger-ink! hover:bg-danger-surface!"
+                className={`${compactActionClass} text-danger-ink! hover:bg-danger-surface!`}
                 onClick={onCancel}
               >
                 {t("wakeupCancel")}
@@ -191,4 +207,25 @@ export function WakeupItemCard({
       )}
     </li>
   );
+}
+
+export function WakeupPromptEditor({ prompt, busy, onSave, onCancel }: {
+  prompt: string;
+  busy: boolean;
+  onSave: (prompt: string) => void;
+  onCancel: () => void;
+}) {
+  return <form className="grid gap-2" onSubmit={event => {
+      event.preventDefault();
+      const prompt = String(new FormData(event.currentTarget).get("prompt") ?? "").trim();
+      if (prompt) onSave(prompt);
+    }}>
+      <Field label={t("issueWakeupInstruction")}>
+        {props => <Textarea {...props} name="prompt" defaultValue={prompt} maxLength={10000} rows={3} required autoFocus />}
+      </Field>
+      <div className="flex flex-wrap gap-1.5">
+        <Button type="submit" size="sm" loading={busy}>{t("save")}</Button>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={onCancel}>{t("cancel")}</Button>
+      </div>
+    </form>;
 }

@@ -4,6 +4,7 @@ import {
   paths,
   projectMembersQueryOptions,
   projectQueryOptions,
+  useCreateIssueWakeupMutation,
   useIssueWakeups,
   useManageIssueSubscriberMutation,
   useMarkIssueDuplicateMutation,
@@ -32,7 +33,7 @@ import { WAKEUP_STATUS_META, wakeupDescription, type WakeupDescriptionNames } fr
 import { actorLabel, memberName } from "./issue-display";
 import { SidebarSection } from "./issue-section";
 
-const WakeupForm = lazy(() => import("./issue-wakeup-form").then(module => ({ default: module.IssueWakeupForm })));
+const WakeupForm = lazy(() => import("../shared/wakeup-form").then(module => ({ default: module.WakeupForm })));
 const WakeupDetails = lazy(() => import("./issue-wakeup-details").then(module => ({ default: module.IssueWakeupDetails })));
 const remainingLabels = {
   due: "wakeupRemainingDue", days: "wakeupRemainingDays", hours: "wakeupRemainingHours", minutes: "wakeupRemainingMinutes",
@@ -410,6 +411,7 @@ export function IssueWakeupsSection({ issue, agents, members, squads, statuses }
 }) {
   const api = useApi();
   const { id: wsId } = useWorkspace();
+  const create = useCreateIssueWakeupMutation(api, wsId);
   const query = useIssueWakeups(api, wsId, issue.id);
   const [open, setOpen] = useState(true);
   const [scheduling, setScheduling] = useState(false);
@@ -442,7 +444,7 @@ export function IssueWakeupsSection({ issue, agents, members, squads, statuses }
     ) : undefined}
   >
     {scheduling && <Suspense fallback={loading}>
-      <WakeupForm issue={issue} agents={agents} members={members} squads={squads} statuses={statuses} onClose={() => setScheduling(false)} />
+      <WakeupForm busy={create.isPending} onCreate={input => create.mutateAsync({ issueId: issue.id, input })} issue={issue} agents={agents} members={members} squads={squads} statuses={statuses} onClose={() => setScheduling(false)} />
     </Suspense>}
     {query.isError && <Callout tone="warning" role="alert">{errorMessage(query.error)}</Callout>}
     {query.isSuccess && !wakeups.length && !scheduling && <p className="text-caption text-muted">{t("wakeupEmpty")}</p>}

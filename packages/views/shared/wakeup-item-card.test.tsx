@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import type { Wakeup } from "@baton/core";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { t } from "../i18n";
 import { WakeupItemCard } from "./wakeup-item-card";
 
 afterEach(cleanup);
@@ -56,6 +57,23 @@ function makeWakeup(overrides: Partial<Wakeup> = {}): Wakeup {
   };
 }
 
+it("offers the 30-minute shortcut only for time wakeups", () => {
+  const onReschedule30m = vi.fn();
+  function card(wakeup: Wakeup) {
+    return <ul><WakeupItemCard wakeup={wakeup} slug="acme" onReschedule30m={onReschedule30m}
+      onUpdate={vi.fn()} onCancel={vi.fn()} onDelete={vi.fn()} busy={false} /></ul>;
+  }
+  const periodic = makeWakeup();
+  const { rerender } = render(card(periodic));
+  const name = t("wakeupReschedule30m");
+  expect(screen.queryByRole("button", { name })).toBeNull();
+  rerender(card(makeWakeup({ condition: { ...periodic.condition!, type: "member_comment", intervalMinutes: 0 } })));
+  expect(screen.queryByRole("button", { name })).toBeNull();
+  rerender(card(makeWakeup({ kind: "time", condition: null, mode: "once" })));
+  fireEvent.click(screen.getByRole("button", { name }));
+  expect(onReschedule30m).toHaveBeenCalledOnce();
+});
+
 describe("WakeupItemCard silent check-in display", () => {
   it("renders lastCheckinNote when present", () => {
     render(
@@ -67,7 +85,7 @@ describe("WakeupItemCard silent check-in display", () => {
           })}
           slug="acme"
           onReschedule30m={vi.fn()}
-          onReschedule={vi.fn().mockResolvedValue(undefined)}
+          onUpdate={vi.fn().mockResolvedValue(undefined)}
           onCancel={vi.fn()}
           onDelete={vi.fn()}
           busy={false}
@@ -88,7 +106,7 @@ describe("WakeupItemCard silent check-in display", () => {
           })}
           slug="acme"
           onReschedule30m={vi.fn()}
-          onReschedule={vi.fn().mockResolvedValue(undefined)}
+          onUpdate={vi.fn().mockResolvedValue(undefined)}
           onCancel={vi.fn()}
           onDelete={vi.fn()}
           busy={false}

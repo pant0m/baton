@@ -158,6 +158,7 @@ export const chatMessagesEn = {
   chatErrorArchived: "This chat is archived. New messages can't be sent.",
   chatErrorBusyRequiresAction: "The agent is replying. Choose whether to add to the current turn or queue before sending.",
   chatErrorNotSteerable: "This reply can't accept input. Queue the message or try again later.",
+  chatSteerTurnEnded: "The previous turn has ended. Your draft is saved. Select Send to start a new turn.",
   chatErrorStateChanged: "The run status changed. Check it and try again.",
   chatErrorClientOpConflict: "The send request conflicted with another request. Try again.",
   chatLaunchpadAgentsLabel: "Or choose an agent to get started",

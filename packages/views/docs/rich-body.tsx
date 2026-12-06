@@ -60,6 +60,7 @@ import { BlockMenu, MentionMenu } from "./insert-menu";
 export type { BodyInfo } from "./body-decorations";
 
 import type { connectEditor, Presence } from "./live-binding";
+import { mentionTermAtCaret } from "@baton/editor/markdown-source";
 import { takeLiveTicket } from "../shared/live-tickets";
 
 type Props = {
@@ -267,15 +268,14 @@ export function RichBody(props: Props) {
         return;
       }
       const { from, to, $from } = selection;
-      const match = $from.parent
-        .textBetween(0, $from.parentOffset)
-        .match(/(?:^|\s)([@/])([^\s@/]*)$/u);
-      if (from === to && (!match || $from.parent.type.spec.code)) {
+      const before = $from.parent.textBetween(0, $from.parentOffset, undefined, "\uFFFC");
+      const mention = mentionTermAtCaret(before);
+      const term = mention ?? /(?:^|\s)\/([^\s@/]*)$/u.exec(before)?.[1];
+      if (from === to && (term === undefined || $from.parent.type.spec.code)) {
         setTrigger(undefined);
         return;
       }
-      const value =
-        from === to ? match![2]! : ed.state.doc.textBetween(from, to, "\n\n");
+      const value = from === to ? term ?? "" : ed.state.doc.textBetween(from, to, "\n\n");
       if (from !== to && value.trim() === "") {
         setTrigger(undefined);
         return;
@@ -308,7 +308,7 @@ export function RichBody(props: Props) {
         left,
         top,
         value,
-        kind: from !== to ? "comment" : match![1] === "@" ? "mention" : "block",
+        kind: from !== to ? "comment" : mention !== undefined ? "mention" : "block",
       });
     }
     async function insertAt(
@@ -403,12 +403,11 @@ export function RichBody(props: Props) {
           if (latest.current.readOnly) return false;
           // The search term belongs to this reader, including when an input
           // method delivers the trigger and the term in a single text event.
-          const match = /(?:^|\s)@([^@\s]+)$/u.exec(text);
-          if (!match || view.composing) return false;
+          const term = mentionTermAtCaret(text);
+          if (!term || view.composing) return false;
           const at = view.state.doc.resolve(from);
-          if (at.parent.type.spec.code || (match.index === 0 && text.startsWith("@") &&
+          if (at.parent.type.spec.code || (text.startsWith("@") &&
               at.parentOffset && !/\s$/u.test(at.parent.textBetween(at.parentOffset - 1, at.parentOffset)))) return false;
-          const term = match[1]!;
           view.dispatch(view.state.tr.insertText(text.slice(0, -term.length), from, to));
           setTrigger(current => current?.kind === "mention" ? { ...current, value: term } : current);
           return true;

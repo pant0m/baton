@@ -160,3 +160,28 @@ func TestCollabSnapshotNeutralizesLegacyDocMentions(t *testing.T) {
 		t.Fatalf("got %q, want %q", s.Content, want)
 	}
 }
+
+func TestLiveDuplicateParagraphRetainsNeighborAuthor(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
+	writer := service.Actor{Type: service.ActorMember, ID: addPhase3Member(t, f, "writer@example.test", service.RoleMember)}
+	d, err := docs.Create(ctx, f.ws, f.actor, service.CreateDocInput{Title: "Paragraph attribution", Content: "one\n\ntwo\n\nthree"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := docs.CollabSnapshot(ctx, f.ws, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err = docs.SaveLive(service.WithMemberActor(ctx, writer.ID), f.ws, d.ID, writer, service.LiveSave{
+		Epoch: snapshot.Epoch, Revision: d.Revision, State: []byte{1}, Content: "two\n\ntwo\n\nthree",
+		Contributors: []service.Actor{writer}, Writers: []service.WriterRange{{Start: 0, End: 5, Actor: writer}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.BlockAuthors) != 3 || d.BlockAuthors[0].Actor != writer || d.BlockAuthors[1].Actor != f.actor || d.BlockAuthors[2].Actor != f.actor {
+		t.Fatalf("paragraph authors = %+v", d.BlockAuthors)
+	}
+}

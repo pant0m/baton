@@ -53,6 +53,11 @@ test("QuickActionsSettingsPage warns on archived targets and validates prompt gu
     target: { value: "Ping [@Bot](mention://agent/00000000-0000-0000-0000-000000000001)." },
   });
   fireEvent.click(dialog.getByRole("button", { name: t("save") }));
+  expect(dialog.getByText(t("quickActionPromptMentionUnsupported")).textContent).toMatch(/成员.*智能体.*小队.*@all/u);
+  expect(writes).toEqual([]);
+
+  fireEvent.change(dialog.getByLabelText(t("quickActionPromptLabel")), { target: { value: "Notify [@all](mention://all)." } });
+  fireEvent.click(dialog.getByRole("button", { name: t("save") }));
   expect(dialog.getByText(t("quickActionPromptMentionUnsupported"))).toBeTruthy();
   expect(writes).toEqual([]);
 });

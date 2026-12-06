@@ -14,7 +14,7 @@ import { Markdown } from "../shared/markdown";
 import { MentionHighlight } from "../shared/mention-highlight";
 import { editMentionText, remapMentionOffset, serializeMentionText, useMentionText } from "../shared/mention-text";
 import {
-  groupMentionOptions, UnifiedComposerPopover,
+  detectComposerTrigger, groupMentionOptions, UnifiedComposerPopover,
   type MentionEntityType, type UnifiedMentionOption,
 } from "../shared/unified-composer-popover";
 import { VoiceDictationButton } from "../shared/voice-dictation-button";
@@ -198,10 +198,9 @@ export function CommentEditor({
       setMention(previous => selectionStart === selectionEnd && selectionEnd === previous?.end ? previous : undefined);
       return;
     }
-    const term = selectionStart === selectionEnd
-      ? /(?:^|[\s(])@([^\s@]*)$/.exec(value.slice(0, selectionEnd))?.[1]
-      : undefined;
-    setMention(term === undefined ? undefined : { start: selectionEnd - term.length - 1, end: selectionEnd, term });
+    const next = detectComposerTrigger(value, selectionStart, selectionEnd);
+    const afterLink = latestParsed.current.ranges.some(range => range.start === next?.start && range.end < selectionEnd);
+    setMention(next?.kind === "mention" && !afterLink ? next : undefined);
     setActive(0);
   }
 
@@ -392,15 +391,15 @@ export function CommentEditor({
                 onCancel?.();
                 return;
               }
-              if (!mention) return;
+              if (!open) return;
               if (event.key === "Escape") {
                 event.preventDefault();
                 setMention(undefined);
-              } else if (open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+              } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();
                 const direction = event.key === "ArrowDown" ? 1 : -1;
                 setActive((activeIndex + direction + suggestions.length) % suggestions.length);
-              } else if (open && event.key === "Enter" && (!discussion || !event.shiftKey && !event.altKey)) {
+              } else if (event.key === "Enter" && (!discussion || !event.shiftKey && !event.altKey)) {
                 event.preventDefault();
                 const option = suggestions[activeIndex];
                 if (option) selectMention(option);

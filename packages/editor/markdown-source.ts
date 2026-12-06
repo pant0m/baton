@@ -16,3 +16,9 @@ function containsLiteralAt(node: Nodes, offset: number): boolean {
 export function isMarkdownLiteralAt(source: string, offset: number): boolean {
   return containsLiteralAt(markdownSource.parse(source), offset);
 }
+
+export function mentionTermAtCaret(before: string): string | undefined {
+  const term = /(?:^|[\s(])@([\p{L}\p{M}\p{N}_.:[\] -]{0,80})$/u.exec(before)?.[1];
+  if (term?.startsWith(" ") || term?.includes("  ")) return undefined;
+  return term;
+}

@@ -1,4 +1,5 @@
 import { docsQueryOptions, type IssueDetail, type Member } from "@baton/core";
+import { mentionTermAtCaret } from "@baton/editor/markdown-source";
 import { authorColor, decode, encode, extensions } from "@baton/editor";
 import { Callout } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -88,10 +89,9 @@ export default function LiveDescription({ issue, grant, members, apiBase, onEnde
     function findTrigger(ed: Editor): Trigger | undefined {
       const { empty, from, $from } = ed.state.selection;
       if (!empty || !ed.isEditable || $from.parent.type.spec.code) return;
-      const before = $from.parent.textBetween(Math.max(0, $from.parentOffset - 64), $from.parentOffset, undefined, "￼");
-      const match = /(?:^|\s)@([^\s@￼]*)$/u.exec(before);
-      if (!match) return;
-      const term = match[1]!;
+      const before = $from.parent.textBetween(0, $from.parentOffset, undefined, "￼");
+      const term = mentionTermAtCaret(before);
+      if (term === undefined) return;
       let top = 0, left = 0;
       try {
         const caret = ed.view.coordsAtPos(from), box = element.getBoundingClientRect();

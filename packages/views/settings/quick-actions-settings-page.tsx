@@ -61,7 +61,7 @@ function LockIcon() {
 const FENCED_CODE_RE = /```[\s\S]*?```/gu;
 const INLINE_CODE_RE = /`[^`\r\n]+`/gu;
 const TEMPLATE_VAR_RE = /\{\{[^{}\r\n]+\}\}/u;
-const MENTION_URI_RE = /mention:\/\/(?:agent|squad|member|all)\//iu;
+const MENTION_URI_RE = /mention:\/\/(?:(?:agent|squad|member)\/|all(?:[^a-z0-9_-]|$))/iu;
 
 function validateQuickActionPromptText(prompt: string): string | undefined {
   if (MENTION_URI_RE.test(prompt)) return t("quickActionPromptMentionUnsupported");

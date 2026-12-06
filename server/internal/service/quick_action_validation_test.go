@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"baton/server/internal/service"
@@ -30,6 +31,14 @@ func TestQuickActionPromptValidationRejectsTemplatesAndEmbeddedMentions(t *testi
 			prompt: "Escalate to [@Sec](mention://squad/00000000-0000-0000-0000-000000000002).",
 		},
 		{
+			name:   "member mention",
+			prompt: "Ping [@Pat](mention://member/00000000-0000-0000-0000-000000000003).",
+		},
+		{
+			name:   "bare all mention",
+			prompt: "Notify [@all](mention://all).",
+		},
+		{
 			name:   "embedded all mention",
 			prompt: "Notify [@all](mention://all/workspace).",
 		},
@@ -45,6 +54,13 @@ func TestQuickActionPromptValidationRejectsTemplatesAndEmbeddedMentions(t *testi
 			if !errors.As(err, &valErr) || valErr.Field != "prompt" {
 				t.Fatalf("expected ErrValidation on field=prompt for %q, got %v", tc.prompt, err)
 			}
+			if strings.Contains(tc.prompt, "mention://") {
+				for _, target := range []string{"member", "agent", "squad", "@all", "target_agent_id"} {
+					if !strings.Contains(valErr.Message, target) {
+						t.Errorf("validation must name %q: %s", target, valErr.Message)
+					}
+				}
+			}
 		})
 	}
 
@@ -55,6 +71,11 @@ func TestQuickActionPromptValidationRejectsTemplatesAndEmbeddedMentions(t *testi
 	})
 	if err != nil {
 		t.Fatalf("expected inline-code mustache example to be allowed, got %v", err)
+	}
+
+	references := "Check [issue](mention://issue/00000000-0000-0000-0000-000000000001) and [doc](mention://doc/00000000-0000-0000-0000-000000000002)."
+	if _, err := qaSvc.Update(ctx, f.ws, created.ID, f.owner, service.RoleOwner, service.UpdateQuickActionInput{Prompt: &references}); err != nil {
+		t.Fatalf("save issue and document references: %v", err)
 	}
 
 	// Update enforces the same prompt validation guardrail.

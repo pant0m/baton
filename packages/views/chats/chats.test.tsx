@@ -1705,6 +1705,17 @@ test("shows a follow-up under its reply, opens wakeup actions, and discloses fir
     path: "/api/wakeups/wakeup-1", method: "PATCH", body: { delay_minutes: 60 },
   }));
 
+  fireEvent.click(within(wakeupRow).getByRole("button", { name: t("issueWakeupEditInstruction") }));
+  fireEvent.change(within(wakeupRow).getByLabelText(t("issueWakeupInstruction")), { target: { value: "Recheck the review" } });
+  fireEvent.click(within(wakeupRow).getByRole("button", { name: t("save") }));
+  await waitFor(() => expect(writes).toContainEqual({
+    path: "/api/wakeups/wakeup-1", method: "PATCH", body: { prompt: "Recheck the review" },
+  }));
+  fireEvent.click(await within(wakeupRow).findByRole("button", { name: t("issueWakeupNow") }));
+  await waitFor(() => expect(writes).toContainEqual({
+    path: "/api/wakeups/wakeup-1", method: "PATCH", body: { wake_now: true },
+  }));
+
   const divider = screen.getByText("回来汇报 · 条件已满足");
   expect(divider.closest("details")?.open).toBe(false);
   fireEvent.click(divider);
@@ -1904,4 +1915,64 @@ test("chat transcript shows an attachment-only message with an image and a downl
   expect(screen.getByRole("link", { name: /build.txt/ }).getAttribute("href")).toBe("https://baton.test/api/attachments/log?download=1");
   click(t("chatIssueCreate"));
   expect(within(await screen.findByRole("dialog")).getByText(/capture\.png.*build\.txt/u)).toBeTruthy();
+});
+
+test("an ended steer keeps the draft and explains the new turn before retry", async () => {
+  let active: ReturnType<typeof wireRun> | null = wireRun({ id: "running", status: "running", steerable: true });
+  const { writes } = mountSettings(<ChatDetailPage id="chat-1" />, (path, method) => {
+    if (path === "/api/chats/chat-1/messages" && method === "POST") {
+      if (active) {
+        active = null;
+        return failure("busy_run_state_changed", 409, { details: { busy_recipients: [] } });
+      }
+      return Response.json({ message: wireMessage(), run: null, run_input: null }, { status: 201 });
+    }
+    return chatRouteResponder({ ...emptyDetail, active_run: active })(path, method);
+  });
+  const composer = await screen.findByLabelText(t("chatComposerLabel"));
+  await screen.findByRole("radiogroup", { name: t("chatBusyModeLabel") });
+  fireEvent.change(composer, { target: { value: "Please check again" } });
+  click(t("chatSend"));
+  expect(await screen.findByText(/已结束.*草稿.*新一轮/u)).toBeTruthy();
+  expect(composer).toHaveProperty("value", "Please check again");
+  click(t("chatSend"));
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[0]?.body).toMatchObject({ busy_action: "steer", target_run_id: "running" });
+  expect(writes[1]?.body).not.toHaveProperty("busy_action");
+});
+
+test.each(["periodic", "review_decided"])("schedules a chat %s rule from the waiting bar", async kind => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(time) });
+  const periodicEnd = "2026-12-04T00:45:00.000Z";
+  const rule = { id: "rule", chat_id: "chat-1", workspace_id: workspace.id, agent_id: boundAgent.id,
+    prompt: "Check in", fire_at: laterTime, status: "pending", created_at: time, updated_at: time };
+  const { writes } = mountSettings(<ChatDetailPage id="chat-1" />, (path, method) => {
+    if (path.endsWith("/wakeups")) return Response.json(method === "POST" ? rule : { wakeups: [rule] });
+    return chatRouteResponder(emptyDetail)(path, method);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: t("wakeupScheduleButton") }));
+  const form = within(screen.getByRole("region", { name: t("chatWakeupsBannerLabel") }));
+  fireEvent.change(form.getByLabelText(t("issueWakeupWhen")), { target: { value: kind } });
+  if (kind === "periodic") {
+    const end = form.getByLabelText<HTMLInputElement>(t("issueWakeupPeriodicEnd"));
+    expect(new Date(end.value).toISOString()).toBe(periodicEnd);
+    expect(end.required).toBe(true);
+    const interval = form.getByLabelText<HTMLInputElement>(t("wakeupIntervalMinutes"));
+    fireEvent.change(interval, { target: { value: "10065" } });
+    expect(interval.validity.rangeOverflow).toBe(true);
+    fireEvent.change(interval, { target: { value: "10064" } });
+    expect(interval.checkValidity()).toBe(true);
+  } else {
+    fireEvent.change(form.getByLabelText(t("issueWakeupOtherIssueLabel")), { target: { value: "BAT-12" } });
+  }
+  fireEvent.change(form.getByLabelText(t("wakeupPromptLabel")), { target: { value: "Check in" } });
+  fireEvent.click(form.getByRole("button", { name: t("wakeupSubmit") }));
+  await waitFor(() => expect(writes).toContainEqual({
+    path: "/api/chats/chat-1/wakeups", method: "POST", body: expect.objectContaining({
+      prompt: "Check in",
+      ...(kind === "periodic"
+        ? { condition: { type: kind, interval_minutes: 10064 }, fire_at: periodicEnd }
+        : { condition: { type: kind, issue: "BAT-12" } }),
+    }),
+  }));
 });

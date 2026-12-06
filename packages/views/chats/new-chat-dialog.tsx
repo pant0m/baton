@@ -78,6 +78,7 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
           <>
             <fieldset className="grid gap-2">
               <legend className="font-medium text-ink">{t("chatCreateAgentLabel")}</legend>
+              {pinError && <Callout tone="warning" role="status" aria-live="polite">{pinError}</Callout>}
               <div className="grid max-h-64 gap-2 overflow-y-auto">
                 {activeAgents.map(agent => {
                   const executor = describeChatExecutor(agent, runtimes, members, executorContext);
@@ -196,9 +197,6 @@ export function NewChatDialog({ initialAgentId, onClose }: { initialAgentId?: st
 
         {createChat.isError && (
           <Callout tone="warning" role="alert">{chatErrorMessage(createChat.error)}</Callout>
-        )}
-        {pinError && (
-          <Callout tone="warning" role="alert">{pinError}</Callout>
         )}
 
         <div className="flex flex-wrap justify-end gap-2">

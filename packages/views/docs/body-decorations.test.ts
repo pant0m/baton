@@ -29,6 +29,13 @@ it("suppresses single-author and mismatched block metadata", () => {
   ).toEqual([]);
 });
 
+it("keeps the neighbor's avatar when a local edit duplicates its paragraph", () => {
+  const original = splitBlocks("first\n\nsecond");
+  const author = { id: "original", type: "member" as const, updated_at: "2026-12-02T00:00:00Z" };
+  const editor = { ...author, id: "editor" };
+  expect(blockAuthors(decode("second\n\nsecond"), original, [author, author], editor)).toEqual([editor, author]);
+});
+
 it("highlights a discussion selection spanning a mention and a hard break", () => {
   const doc = decode("see [Atlas](mention://doc/atlas)  \nnext");
   const from = 1,

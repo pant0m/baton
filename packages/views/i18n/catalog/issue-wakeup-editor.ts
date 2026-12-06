@@ -1,4 +1,7 @@
 export const wakeupEditorCopy = {
+  wakeupReviewDecided: "验收已有决定",
+  wakeupScheduleInterval: "固定间隔",
+  wakeupIntervalMinutes: "间隔（分钟）",
   issueWakeupWhen: "何时触发",
   issueWakeupAgent: "唤醒谁",
   issueWakeupInstruction: "唤醒后做什么",

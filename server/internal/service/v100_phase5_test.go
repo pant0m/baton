@@ -345,6 +345,8 @@ func TestV100Phase5EnvelopeCryptoRotationAndLogRedaction(t *testing.T) {
 		Events: []protocol.RunEventItem{
 			{Seq: 1, Kind: "message", Payload: json.RawMessage(msgPayload), CreatedAt: now},
 			{Seq: 2, Kind: "tool_start", Payload: json.RawMessage(toolPayload), CreatedAt: now},
+			{Seq: 3, Kind: "message", Payload: json.RawMessage(fmt.Sprintf(`{"type":"delta","delta":"%s"}`, secretValue[:10])), CreatedAt: now},
+			{Seq: 4, Kind: "message", Payload: json.RawMessage(fmt.Sprintf(`{"type":"delta","delta":"%s"}`, secretValue[10:])), CreatedAt: now},
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -382,7 +384,7 @@ func TestV100Phase5EnvelopeCryptoRotationAndLogRedaction(t *testing.T) {
 		t.Fatalf("expected [REDACTED] in tool event: %s", ev1)
 	}
 
-	exportedHTML, err := runs.ExportRun(memberCtx, vaultWS.ID, bundle.Run.ID, "html")
+	exportedHTML, err := runs.ExportRun(memberCtx, vaultWS.ID, bundle.Run.ID, "html", "")
 	if err != nil {
 		t.Fatal(err)
 	}

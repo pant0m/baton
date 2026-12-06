@@ -549,7 +549,8 @@ export function ChatComposer({
       return;
     }
     const nextTrigger = detectComposerTrigger(control.value, start, end, { allowSkill: true });
-    setTrigger(nextTrigger);
+    const afterLink = nextTrigger?.kind === "mention" && mentionText.ranges.some(range => range.start === nextTrigger.start && range.end < end);
+    setTrigger(afterLink ? undefined : nextTrigger);
     setActiveIndexRaw(0);
   }
 
@@ -853,7 +854,7 @@ export function ChatComposer({
               onKeyDown={event => {
                 if (event.defaultPrevented || composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
                 if (trigger) {
-                  if (event.key === "Escape") {
+                  if (popoverOpen && event.key === "Escape") {
                     event.preventDefault();
                     event.stopPropagation();
                     setTrigger(undefined);

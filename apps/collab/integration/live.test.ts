@@ -35,14 +35,16 @@ async function apiCall(
   method: string,
   path: string,
   body?: unknown,
-  token = pat,
+  token: string | null = pat,
   status = 200,
 ) {
   const response = await fetch(api + path, {
     method,
     headers: {
       "X-Workspace-ID": workspace,
-      Authorization: "Bearer " + token,
+      ...(token === null
+        ? { Cookie: process.env.LIVE_COOKIE!, "X-CSRF-Token": process.env.LIVE_CSRF! }
+        : { Authorization: "Bearer " + token }),
       "Content-Type": "application/json",
     },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -463,7 +465,8 @@ describe.skipIf(!api)("live Go and Node processes", () => {
     drop(a);
     drop(b);
     try {
-      await apiCall("DELETE", "/api/docs/" + id);
+      await apiCall("DELETE", "/api/docs/" + id, undefined, pat, 403);
+      await apiCall("DELETE", "/api/docs/" + id, undefined, null);
     } finally {
       await start();
     }
@@ -745,7 +748,7 @@ describe.skipIf(!api)("live Go and Node processes", () => {
           expected_revision: 1,
           archived: true,
         });
-      else await apiCall("DELETE", "/api/docs/" + d.id);
+      else await apiCall("DELETE", "/api/docs/" + d.id, undefined, null);
     } else {
       if (change === "replace lead") {
         await apiCall("PATCH", projectPath, { lead: null });

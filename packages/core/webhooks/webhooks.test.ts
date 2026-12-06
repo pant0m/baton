@@ -185,7 +185,8 @@ test("webhook, auth providers, session, and run export API client endpoints send
   const revoked = await api.revokeOtherSessions();
   expect(revoked).toEqual({ revoked: 3 });
 
-  const html = await api.exportRun("run-1", "html", { workspaceId: "ws-explicit" });
+  const html = await api.exportRun("run-1", "html", { workspaceId: "ws-explicit", language: "zh-CN" });
+  expect(new URL(calls.at(-1)!.url).searchParams.get("language")).toBe("zh-CN");
   expect(html).toBe("<!DOCTYPE html><html></html>");
   expect(calls.at(-1)?.headers.get("X-Workspace-ID")).toBe("ws-explicit");
 

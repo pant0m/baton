@@ -111,7 +111,7 @@ var (
 	quickActionFencedCodeRe  = regexp.MustCompile("(?s)```[^`]*```")
 	quickActionInlineCodeRe  = regexp.MustCompile("`[^`\r\n]+`")
 	quickActionTemplateVarRe = regexp.MustCompile(`\{\{[^{}\r\n]+\}\}`)
-	quickActionMentionURIRe  = regexp.MustCompile(`(?i)mention://(?:agent|squad|member|all)/`)
+	quickActionMentionURIRe  = regexp.MustCompile(`(?i)mention://(?:(?:agent|squad|member)/|all(?:[^a-z0-9_-]|$))`)
 )
 
 func validateQuickActionVisibility(raw string, allowEmpty bool) (string, error) {
@@ -131,7 +131,7 @@ func validateQuickActionPrompt(prompt string) error {
 	if quickActionMentionURIRe.MatchString(prompt) {
 		return ErrValidation{
 			Field:   "prompt",
-			Message: "prompt must not embed mention:// links; use target_agent_id or target_squad_id instead",
+			Message: "prompts cannot mention members, agents, squads, or @all. Choose an execution target with target_agent_id or target_squad_id. Issue and document references are allowed",
 		}
 	}
 	stripped := quickActionFencedCodeRe.ReplaceAllString(prompt, "")

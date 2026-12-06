@@ -9,6 +9,7 @@ import {
   projectsQueryOptions,
   useAckChatDraftRecovery,
   useChat,
+  parseBusyRunConflict,
   useChatWakeups,
   useMarkChatRead,
   useRestoreChat,
@@ -617,6 +618,10 @@ export function ChatConversationPane({ conversation, compact = false }: {
   const workflowsQuery = useQuery({ ...workflowsQueryOptions(api, workspace.id), enabled: hasWorkflowMention });
 
   const stoppingRunId = stopRun.isPending ? stopRun.variables?.runId : undefined;
+  const conflict = parseBusyRunConflict(sendMessage.error);
+  const steerEnded = sendMessage.variables?.input.busy_action === "steer" && !activeRun
+    && conflict?.code === "busy_run_state_changed" && conflict.busy_recipients.length === 0;
+  const sendError = steerEnded ? t("chatSteerTurnEnded") : sendMessage.isError ? chatErrorMessage(sendMessage.error) : undefined;
   const queuedStopError = stopRun.isError && stopRun.variables?.queuedAction ? chatErrorMessage(stopRun.error) : undefined;
   const hasTextDraft = useChatDraftStore(draftScope, state => Boolean(state.draft));
   const hasDraft = hasTextDraft || Boolean(detail?.draftAttachments.length);
@@ -881,7 +886,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
 
       {!chat.docThreadId && <div className="shrink-0 border-t border-divider bg-surface">
         {(Boolean(wakeups?.length) || Boolean(wakeupsQuery.error) || conversation.schedulingWakeup) && <Suspense fallback={null}>
-          <ChatWaitingBar key={chat.id} chatId={chat.id} archived={chat.archivedAt !== null}
+          <ChatWaitingBar key={chat.id} agents={allAgents} members={members} chatId={chat.id} archived={chat.archivedAt !== null}
             scheduling={conversation.schedulingWakeup} setScheduling={conversation.setSchedulingWakeup}
             wakeups={wakeups} reportedRunIds={reportedRunIds} queryError={wakeupsQuery.error} />
         </Suspense>}
@@ -922,7 +927,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
           autoMode={chat.autoMode}
           autoModePending={updateChat.isPending}
           onToggleAutoMode={() => updateChat.mutate({ id: chat.id, input: { auto_mode: !chat.autoMode } })}
-          error={sendMessage.isError ? chatErrorMessage(sendMessage.error) : updateChat.isError ? chatErrorMessage(updateChat.error) : undefined}
+          error={sendError ?? (updateChat.isError ? chatErrorMessage(updateChat.error) : undefined)}
           onSend={send}
           onRestoreChat={() => restoreChat.mutate(chat.id)}
         />

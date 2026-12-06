@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { agentName, useWorkspaceAgents } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
-import { formatCount, t, useLanguage } from "../i18n";
+import { formatCount, getLanguage, t, useLanguage } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
@@ -98,7 +98,7 @@ function RunExportActions({ runId, workspaceId }: { runId: string; workspaceId: 
     setExportError(undefined);
     setDownloadingHtml(true);
     try {
-      const html = await api.exportRun(runId, "html", { workspaceId });
+      const html = await api.exportRun(runId, "html", { workspaceId, language: getLanguage() });
       triggerHtmlDownload(`baton-run-${runId}.html`, html);
     } catch (cause) {
       setExportError(errorMessage(cause));
