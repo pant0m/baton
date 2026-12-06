@@ -43,12 +43,19 @@ async function visibleImage(root: Page | Locator) {
   await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(1);
 }
 
-test("upload an image in a comment, see it inline, download a non-image file", async ({ page }) => {
+test("upload an image in a comment, open its thumbnail at full size, download a non-image file", async ({ page }) => {
   await openIssue(page);
   await upload(page, png);
   await upload(page, text);
   await page.getByRole("button", { name: t("issueSend"), exact: true }).click();
-  await visibleImage(page);
+  const thumbnail = page.getByRole("button", { name: t("markdownImageOpen", { name: png.name }), exact: true });
+  await expect(thumbnail).toBeVisible();
+  await expect.poll(() => thumbnail.locator("img").evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(1);
+  await thumbnail.click();
+  const viewer = page.getByRole("dialog", { name: png.name });
+  await visibleImage(viewer);
+  await viewer.getByRole("button", { name: t("close"), exact: true }).click();
+  await expect(viewer).toBeHidden();
   const downloaded = page.waitForEvent("download");
   await fileLink(page, text.name).click();
   const file = await downloaded;

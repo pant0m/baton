@@ -198,7 +198,7 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
                   >{t("docCommentDeleteAction")}</Button>}
                 </span>
               </div>
-              <Markdown source={body} slug={slug} members={members} agents={agents} />
+              <Markdown source={body} slug={slug} members={members} agents={agents} imageThumbnails />
               {comment.chatId && comment.runId && !shownRuns.has(comment.runId) &&
                 (comment.authorType === "agent" || !answered.has(comment.runId)) && <NavigationLink
                   href={paths.chat(slug, comment.chatId, { runId: comment.runId })} className="justify-self-start text-info-ink"

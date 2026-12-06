@@ -393,7 +393,7 @@ function LiveComment({
         onKeyUp={checkSelection}
         className="min-w-0"
       >
-        <Markdown source={comment.body} slug={slug} members={context.members} agents={context.agents} membersReady={context.membersReady} membersTruncated={context.membersTruncated} apiBase={context.apiBase} />
+        <Markdown source={comment.body} slug={slug} members={context.members} agents={context.agents} membersReady={context.membersReady} membersTruncated={context.membersTruncated} apiBase={context.apiBase} imageThumbnails />
       </div>
       {selectedQuote && tray && (
         <CommentSelectionBubble

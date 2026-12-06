@@ -12,7 +12,8 @@ import { delimitedTable, delimiterFor } from "./delimited-text";
 import { LoadFeedback } from "./load-feedback";
 import { TableExplorer } from "./table-explorer";
 
-export type PreviewFile = { id: string; filename: string; size?: number };
+/** `image` opens the picture at full size instead of reading a text preview. */
+export type PreviewFile = { id: string; filename: string; size?: number; image?: boolean };
 
 const textEncoder = new TextEncoder();
 
@@ -63,7 +64,7 @@ function CsvPreview({ preview }: { preview: AttachmentPreview }) {
 export function AttachmentPreviewDialog({ file, apiBase, onClose }: { file: PreviewFile; apiBase: string; onClose: () => void }) {
   const api = useApi();
   const workspaceId = api.getWorkspaceId() ?? "";
-  const query = useQuery(attachmentPreviewQueryOptions(api, workspaceId, file.id));
+  const query = useQuery({ ...attachmentPreviewQueryOptions(api, workspaceId, file.id), enabled: !file.image });
   const preview = query.data;
   // Loaded up front so the copy runs synchronously inside the click, as clipboard writes require.
   const fullText = useQuery({ ...attachmentTextQueryOptions(api, workspaceId, file.id), enabled: Boolean(preview?.truncated) });
@@ -83,17 +84,21 @@ export function AttachmentPreviewDialog({ file, apiBase, onClose }: { file: Prev
       }
       headerActions={
         <>
-          <CopyButton variant="secondary" size="sm" disabled={!preview || (preview.truncated && fullText.isPending)}
+          {!file.image && <CopyButton variant="secondary" size="sm" disabled={!preview || (preview.truncated && fullText.isPending)}
             value={() => fullText.data ?? preview?.content ?? ""}
             copyLabel={partialCopy ? t("attachmentPreviewCopyPartial", { shown }) : t("attachmentPreviewCopy")}
-            copiedLabel={t("richMediaCopied")} />
+            copiedLabel={t("richMediaCopied")} />}
           <a href={downloadUrl} target="_blank" rel="noopener noreferrer" className={buttonClassName({ variant: "primary", size: "sm" })}>
             <DownloadIcon />
             {t("attachmentPreviewDownload")}
           </a>
         </>
       }>
-      <div className="flex min-h-0 flex-1 flex-col gap-3">
+      {file.image ? (
+        <div className="min-h-0 flex-1 overflow-auto rounded-panel bg-surface-subtle">
+          <img src={attachmentUrl(file.id, apiBase)} alt={file.filename} className="mx-auto max-w-none" />
+        </div>
+      ) : <div className="flex min-h-0 flex-1 flex-col gap-3">
         {unsupported
           ? <Callout tone="info">{t("attachmentPreviewUnsupported")}</Callout>
           : <LoadFeedback queries={[query]} />}
@@ -106,7 +111,7 @@ export function AttachmentPreviewDialog({ file, apiBase, onClose }: { file: Prev
         {preview && (preview.kind === "csv"
           ? <CsvPreview preview={preview} />
           : <TextPreview content={preview.content} label={preview.filename} />)}
-      </div>
+      </div>}
     </Dialog>,
     document.body,
   );

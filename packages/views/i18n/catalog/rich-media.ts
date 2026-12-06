@@ -28,6 +28,8 @@ export const richMediaMessages = {
   richMediaTableCopyTsv: "复制为 TSV",
   attachmentPreviewOpen: "预览 {name}",
   attachmentPreviewCopy: "复制内容",
+  markdownImage: "图片",
+  markdownImageOpen: "查看 {name} 原图",
   attachmentPreviewCopyPartial: "复制前 {shown}",
   attachmentPreviewDownload: "下载",
   attachmentPreviewTruncated: "仅显示开头 {shown}，文件共 {total}。",

@@ -30,6 +30,8 @@ export const richMediaMessagesEn = {
   richMediaTableCopyTsv: "Copy as TSV",
   attachmentPreviewOpen: "Preview {name}",
   attachmentPreviewCopy: "Copy contents",
+  markdownImage: "Image",
+  markdownImageOpen: "Open {name} at full size",
   attachmentPreviewCopyPartial: "Copy the first {shown}",
   attachmentPreviewDownload: "Download",
   attachmentPreviewTruncated: "Showing the first {shown} of {total}.",

@@ -187,3 +187,31 @@ test("Markdown without an API client renders attachment links without a preview"
   expect(screen.getByRole("link", { name: "notes.log" })).toBeTruthy();
   expect(screen.queryByRole("button")).toBeNull();
 });
+
+test("comment images show as thumbnails that open the full-size image in the preview dialog", async () => {
+  const api = previewApi(preview({ filename: "unused", content: "" }));
+  setup(<Markdown slug="acme" members={[]} apiBase="https://api.test" imageThumbnails
+    source={`Before ![screen.png](/api/attachments/${id}) after`} />, { api });
+  const open = screen.getByRole("button", { name: t("markdownImageOpen", { name: "screen.png" }) });
+  expect(open.querySelector("img")?.getAttribute("src")).toBe(`https://api.test/api/attachments/${id}`);
+  fireEvent.click(open);
+  const dialog = within(await screen.findByRole("dialog", { name: "screen.png" }));
+  const full = dialog.getByRole("img", { name: "screen.png" });
+  expect(full.getAttribute("src")).toBe(`https://api.test/api/attachments/${id}`);
+  expect(dialog.getByRole("link", { name: t("attachmentPreviewDownload") }).getAttribute("href")).toBe(`https://api.test/api/attachments/${id}?download=1`);
+  expect(dialog.queryByRole("button", { name: t("attachmentPreviewCopy") })).toBeNull();
+  expect(api.previewAttachment).not.toHaveBeenCalled();
+});
+
+test("Markdown outside comments keeps images inline without a viewer button", () => {
+  render(<Markdown slug="acme" members={[]} source={`![screen.png](/api/attachments/${id})`} />);
+  expect(screen.getByRole("img", { name: "screen.png" })).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+test("an image inside a link stays a plain image instead of a viewer button", () => {
+  render(<Markdown slug="acme" members={[]} imageThumbnails
+    source={`[![screen.png](/api/attachments/${id})](https://example.test/page)`} />);
+  expect(screen.getByRole("link").querySelector("img")).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
+});
