@@ -29,6 +29,27 @@ var (
 	errIssuePlacementChanged = errors.New("issue placement changed while locking the issue")
 )
 
+type IssueNotFoundError struct {
+	Ref    string
+	Prefix string
+}
+
+func (e IssueNotFoundError) Error() string {
+	ref := sanitizeErrorValue(e.Ref)
+	if e.Prefix != "" {
+		return fmt.Sprintf("issue %q not found; pass an issue identifier such as %s-1 or an issue UUID", ref, e.Prefix)
+	}
+	return fmt.Sprintf("issue %q not found; pass a workspace issue identifier or an issue UUID", ref)
+}
+
+func (e IssueNotFoundError) Unwrap() error {
+	return ErrIssueNotFound
+}
+
+func issueNotFoundError(prefix, ref string) error {
+	return IssueNotFoundError{Ref: ref, Prefix: prefix}
+}
+
 type StatusNotInWorkflowError struct {
 	Requested string
 	Allowed   []string
@@ -201,17 +222,28 @@ func visibleIssue(ctx context.Context, q *db.Queries, ws, id uuid.UUID) (db.Issu
 func LoadIssue(ctx context.Context, q *db.Queries, workspace db.Workspace, ref string) (db.Issue, error) {
 	id, err := uuid.Parse(ref)
 	if err == nil {
-		return visibleIssue(ctx, q, workspace.ID, id)
+		row, err := visibleIssue(ctx, q, workspace.ID, id)
+		if errors.Is(err, ErrIssueNotFound) {
+			return db.Issue{}, issueNotFoundError(workspace.IssuePrefix, ref)
+		}
+		return row, err
 	}
 	number, ok := parseIssueIdentifier(workspace.IssuePrefix, ref)
 	if !ok {
-		return db.Issue{}, ErrIssueNotFound
+		return db.Issue{}, issueNotFoundError(workspace.IssuePrefix, ref)
 	}
 	row, err := q.GetIssueByNumber(ctx, db.GetIssueByNumberParams{WorkspaceID: workspace.ID, Number: number})
 	if err != nil {
-		return db.Issue{}, issueLookupError("load issue", err)
+		err = issueLookupError("load issue", err)
+		if errors.Is(err, ErrIssueNotFound) {
+			return db.Issue{}, issueNotFoundError(workspace.IssuePrefix, ref)
+		}
+		return db.Issue{}, err
 	}
 	if err := checkIssueVisible(ctx, q, workspace.ID, row); err != nil {
+		if errors.Is(err, ErrIssueNotFound) {
+			return db.Issue{}, issueNotFoundError(workspace.IssuePrefix, ref)
+		}
 		return db.Issue{}, err
 	}
 	return row, nil

@@ -387,21 +387,139 @@ func describeExpectedJSONType(t reflect.Type) string {
 var errResourceNotFound = errors.New("not found")
 
 // readResourceID reads the UUID path parameter key. An ID that is not a UUID
-// names no resource, so it answers 404 not_found, the response an unknown ID
-// gets.
+// names no resource, so it answers 404 not_found while explaining that a UUID
+// is expected for that resource kind.
 func readResourceID(w http.ResponseWriter, r *http.Request, key string) (uuid.UUID, bool) {
 	return readResourceIDWith(w, r, key, errResourceNotFound)
 }
 
-// readResourceIDWith is readResourceID answering with the message of the
-// resource's not-found sentinel, so a malformed ID and an unknown ID get
-// byte-identical responses.
+// readResourceIDWith reads the UUID path parameter key and answers 404
+// not_found naming the resource kind and stating when the ID is not a UUID.
 func readResourceIDWith(w http.ResponseWriter, r *http.Request, key string, notFound error) (uuid.UUID, bool) {
-	id, ok := parsePathID(r, key)
-	if !ok {
-		writeError(w, http.StatusNotFound, "not_found", notFound.Error())
+	raw := chi.URLParam(r, key)
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		kind := resourceKindForParam(r, key, notFound)
+		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("%s %q not found; %s must be a UUID", kind, sanitizeJSONFieldName(raw), key))
+		return uuid.Nil, false
 	}
-	return id, ok
+	if id == uuid.Nil {
+		kind := resourceKindForParam(r, key, notFound)
+		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("%s %q not found; %s must be a non-nil UUID", kind, raw, key))
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
+func resourceKindForParam(r *http.Request, key string, notFound error) string {
+	switch key {
+	case "user_id":
+		return "workspace member"
+	case "review", "reviewId":
+		return "issue review"
+	case "commentId":
+		return "comment"
+	case "input_id":
+		return "run input"
+	case "run_id":
+		return "run"
+	case "epoch":
+		return "recovered draft"
+	case "message":
+		return "chat message"
+	case "rid":
+		return "project resource"
+	case "pid":
+		return "private MCP server"
+	case "mcp_id":
+		return "MCP server"
+	case "qaId":
+		return "quick action"
+	case "prId":
+		return "pull request"
+	case "envId":
+		return "issue environment"
+	case "ask_id":
+		return "peer ask"
+	case "property_id":
+		return "issue property"
+	}
+	if notFound != nil && notFound != errResourceNotFound {
+		if trimmed := strings.TrimSuffix(notFound.Error(), " not found"); trimmed != notFound.Error() && trimmed != "" {
+			return trimmed
+		}
+	}
+	pattern := ""
+	if rctx := chi.RouteContext(r.Context()); rctx != nil {
+		pattern = rctx.RoutePattern()
+	}
+	if pattern == "" {
+		pattern = r.URL.Path
+	}
+	parts := strings.Split(strings.Trim(pattern, "/"), "/")
+	for i := len(parts) - 1; i >= 1; i-- {
+		if parts[i] == "{"+key+"}" || i == 2 {
+			switch parts[i-1] {
+			case "squads":
+				return "squad"
+			case "chats":
+				return "chat"
+			case "runs":
+				return "run"
+			case "docs":
+				return "document"
+			case "doc-folders":
+				return "document folder"
+			case "projects":
+				return "project"
+			case "project-folders":
+				return "project folder"
+			case "agents":
+				return "agent"
+			case "labels":
+				return "label"
+			case "issue-types":
+				return "issue type"
+			case "issue-views":
+				return "issue view"
+			case "issue-properties":
+				return "issue property"
+			case "inbox":
+				return "inbox item"
+			case "attachments":
+				return "attachment"
+			case "deliverables":
+				return "deliverable"
+			case "invites":
+				return "invitation"
+			case "sessions":
+				return "session"
+			case "tokens":
+				return "access token"
+			case "workflows":
+				return "workflow"
+			case "runtimes":
+				return "runtime"
+			case "runtime-profiles":
+				return "runtime profile"
+			case "skills":
+				return "skill"
+			case "plugins":
+				return "plugin"
+			case "autopilots":
+				return "autopilot"
+			case "quick-actions":
+				return "quick action"
+			case "webhooks":
+				return "webhook"
+			case "wakeups":
+				return "wakeup"
+			case "comments":
+				return "comment"
+			}
+		}
+	}
+	return "resource"
 }
 
 // readValidatedID reads the UUID path parameter key of a route whose contract

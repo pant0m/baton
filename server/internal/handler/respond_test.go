@@ -10,7 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
+	"baton/server/internal/service"
 )
 
 type jsonDeadlineRecorder struct {
@@ -205,6 +208,92 @@ func TestReadCollaborationJSONDecodeErrors(t *testing.T) {
 			for _, bad := range tc.forbid {
 				if strings.Contains(env.Error.Message, bad) {
 					t.Errorf("message = %q, must not echo %q", env.Error.Message, bad)
+				}
+			}
+		})
+	}
+}
+
+func TestReadResourceIDNamesResourceKindAndNonUUID(t *testing.T) {
+	cases := []struct {
+		name     string
+		pattern  string
+		param    string
+		raw      string
+		sentinel error
+		mustHave []string
+	}{
+		{
+			name:     "squad non-UUID via readResourceID",
+			pattern:  "/api/squads/{id}",
+			param:    "id",
+			raw:      "frontend-squad",
+			mustHave: []string{"squad", "frontend-squad", "UUID"},
+		},
+		{
+			name:     "chat message non-UUID via readResourceID",
+			pattern:  "/api/chats/{id}/messages/{message}",
+			param:    "message",
+			raw:      "msg-1",
+			mustHave: []string{"chat message", "msg-1", "UUID"},
+		},
+		{
+			name:     "workspace member nil UUID via readResourceID",
+			pattern:  "/api/members/{user_id}/overview",
+			param:    "user_id",
+			raw:      uuid.Nil.String(),
+			mustHave: []string{"workspace member", "non-nil UUID"},
+		},
+		{
+			name:     "run non-UUID via readResourceIDWith",
+			pattern:  "/api/runs/{id}",
+			param:    "id",
+			raw:      "BAT-1",
+			sentinel: service.ErrRunNotFound,
+			mustHave: []string{"run", "BAT-1", "UUID"},
+		},
+		{
+			name:     "doc non-UUID via readResourceIDWith",
+			pattern:  "/api/docs/{id}",
+			param:    "id",
+			raw:      "architecture-notes",
+			sentinel: service.ErrDocNotFound,
+			mustHave: []string{"document", "architecture-notes", "UUID"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			router := chi.NewRouter()
+			router.Get(tc.pattern, func(w http.ResponseWriter, r *http.Request) {
+				if tc.sentinel != nil {
+					readResourceIDWith(w, r, tc.param, tc.sentinel)
+				} else {
+					readResourceID(w, r, tc.param)
+				}
+			})
+			target := strings.ReplaceAll(tc.pattern, "{"+tc.param+"}", tc.raw)
+			target = strings.ReplaceAll(target, "{id}", uuid.NewString())
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want 404; body = %s", w.Code, w.Body.String())
+			}
+			var env struct {
+				Error struct {
+					Code    string `json:"code"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+				t.Fatalf("decode %s: %v", w.Body.String(), err)
+			}
+			if env.Error.Code != "not_found" {
+				t.Errorf("code = %q, want not_found", env.Error.Code)
+			}
+			for _, want := range tc.mustHave {
+				if !strings.Contains(env.Error.Message, want) {
+					t.Errorf("message = %q, missing %q", env.Error.Message, want)
 				}
 			}
 		})
