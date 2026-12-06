@@ -1084,6 +1084,7 @@ export const settingsMessages = {
   imBindingsBoundAt: "绑定于 {time}",
   imBindingAgentUnavailable: "你已无法使用这个智能体",
   imUsageNote: "成员先私聊机器人一次，按回复中的链接完成绑定。之后发送「/任务 标题」（描述写在后面几行）即可生成任务草稿。在 Slack 私聊中如果斜杠被客户端拦截，在开头加一个空格。",
+  imUsageNoteSelf: "先私聊机器人一次，按回复中的链接绑定你的聊天账号。之后发送「/任务 标题」（描述写在后面几行）即可生成任务草稿。在 Slack 私聊中如果斜杠被客户端拦截，在开头加一个空格。",
   imBotMentionId: "群聊中的机器人标识",
   imMentionFeishu: "填写机器人的 open_id，以识别群里的 @ 提及。留空时会忽略所有群聊消息，私聊不受影响。",
   imMentionWecom: "填写群内 @ 时显示的机器人名称。留空时会忽略所有群聊消息，私聊不受影响。",

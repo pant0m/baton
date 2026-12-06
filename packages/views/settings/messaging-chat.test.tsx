@@ -90,7 +90,8 @@ test("the binding list shows platform, agent and time and confirms before unlink
   expect(within(first).getByText("Helper")).toBeTruthy();
   expect(within(first).getByText(t("imBindingsBoundAt", { time: formatDateTimeShort(timestamp) }))).toBeTruthy();
   expect(within(screen.getByText("U1").closest("li")!).getByText(t("imBindingAgentUnavailable"))).toBeTruthy();
-  expect(screen.getByText(t("imUsageNote"))).toBeTruthy();
+  expect(screen.getByText(t("imUsageNoteSelf"))).toBeTruthy();
+  expect(screen.queryByText(t("imUsageNote"))).toBeNull();
   fireEvent.click(within(first).getByRole("button", { name: t("imUnbind") }));
   expect(requests.some(request => request.method === "DELETE")).toBe(false);
   const confirm = within(await screen.findByRole("dialog", { name: t("imUnbindConfirmTitle") }));

@@ -1073,6 +1073,7 @@ export const settingsMessagesEn = {
   imBindingsBoundAt: "Linked {time}",
   imBindingAgentUnavailable: "You can no longer use this agent",
   imUsageNote: "Members message the bot privately once and follow the link to link their account. Then send “/issue Title” (description on the following lines) to create a task draft. In a Slack direct message, start with a space if the client intercepts the slash.",
+  imUsageNoteSelf: "Message the bot privately once and follow the link to link your chat account. Then send “/issue Title” (description on the following lines) to create a task draft. In a Slack direct message, start with a space if the client intercepts the slash.",
   imBotMentionId: "Bot identifier for group mentions",
   imMentionFeishu: "Enter the bot’s open_id to match mentions in group chats. While empty, all group messages are ignored; direct messages still work.",
   imMentionWecom: "Enter the bot name shown when someone mentions it in a group. While empty, all group messages are ignored; direct messages still work.",
