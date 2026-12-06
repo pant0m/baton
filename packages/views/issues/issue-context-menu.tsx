@@ -7,6 +7,7 @@ import {
   issueQueryOptions,
   paths,
   pinsQueryOptions,
+  quickActionsQueryOptions,
   useCreatePinMutation,
   useDeletePinMutation,
   useIssueDependencyMutation,
@@ -16,6 +17,7 @@ import {
   type Agent,
   type Issue,
   type Member,
+  type QuickAction,
   type Squad,
   type UpdateIssueInput,
   type WorkflowStep,
@@ -44,6 +46,7 @@ import type { MoveTarget } from "./issue-card";
 import type { IssueMenuRequest } from "./issue-context-menu-trigger";
 import { actorLabel } from "./issue-display";
 import { issuePriorityLabel } from "../shared/issue-priority";
+import { quickActionMenuItems } from "./use-quick-action-runner";
 
 export type IssueMenuDialog =
   | { kind: "rename"; issue: Issue }
@@ -73,6 +76,7 @@ export type IssueContextMenuHostProps = {
   onCopyLink: (issue: Issue, withTitle?: boolean) => void;
   onDelete: (issue: Issue) => void;
   onRefusal: (message: string) => void;
+  onRunQuickAction: (issue: Issue, action: QuickAction) => void;
 };
 
 const MENU_PRIORITIES = ["urgent", "high", "medium", "low", "none"] as const;
@@ -105,6 +109,7 @@ function IssueContextMenuPanel({
   onCopyLink,
   onDelete,
   onRefusal,
+  onRunQuickAction,
 }: Omit<IssueContextMenuHostProps, "dialog" | "onCloseDialog" | "request" | "issue"> & {
   request: IssueMenuRequest & { seq: number };
   issue: Issue;
@@ -121,6 +126,8 @@ function IssueContextMenuPanel({
   const pinPending = createPin.isPending || deletePin.isPending;
   // Deleting issues and linking dependencies or duplicates are for members.
   const guest = useIsGuest();
+  // Quick actions start agent work, which a guest never does.
+  const quickActions = useQuery({ ...quickActionsQueryOptions(api, wsId), enabled: !guest }).data?.quickActions ?? [];
   const canDelete = role === "owner" || role === "admin" ||
     (!guest && issue.creator.type === "member" && issue.creator.id === me.user.id);
 
@@ -345,6 +352,11 @@ function IssueContextMenuPanel({
         }] : []),
       ],
     },
+    ...(quickActions.length > 0 ? [{
+      id: "quick-actions",
+      label: t("issueQuickActionsHeading"),
+      submenu: quickActionMenuItems(quickActions, action => onRunQuickAction(issue, action)),
+    }] : []),
     {
       id: "open-new-tab",
       label: t("openInNewTab"),

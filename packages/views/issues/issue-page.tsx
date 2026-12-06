@@ -30,6 +30,7 @@ import { IssueActionsMenu, IssueDuplicateBanner } from "./issue-detail-chrome";
 import { IssueReactionsBar } from "./reaction-bar";
 import { IssueOutlineToggle } from "./issue-outline-toggle";
 import { IssuePresenceChip } from "./issue-presence-chip";
+import { IssueQuickActionsMenu } from "./issue-quick-actions-section";
 import { useIssueReviewActivity } from "./issue-review-activity";
 import { RememberedIssueSection } from "./issue-section";
 import { IssueSidebar } from "./issue-sidebar";
@@ -69,6 +70,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
   const [createChildSeq, setCreateChildSeq] = useState(0);
   const [copiedNotice, setCopiedNotice] = useState<string>();
   const [pinError, setPinError] = useState<unknown>();
+  const [quickActionError, setQuickActionError] = useState<unknown>();
 
   useEffect(() => {
     if (!copiedNotice) return;
@@ -215,6 +217,18 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
                   variant="chip"
                   align="end"
                 />
+                {!guest && <IssueQuickActionsMenu
+                  issue={issue}
+                  issueTypes={issueTypesQuery.data?.issueTypes}
+                  statuses={references.statuses}
+                  agents={agents}
+                  squads={squadsQuery.data?.squads}
+                  onDone={message => {
+                    setQuickActionError(undefined);
+                    setCopiedNotice(message);
+                  }}
+                  onError={setQuickActionError}
+                />}
               </div>
             )}
             <Button
@@ -251,6 +265,9 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
 
         {Boolean(pinError) && (
           <Callout tone="warning" role="alert">{errorMessage(pinError)}</Callout>
+        )}
+        {quickActionError !== undefined && !sidebarOpen && (
+          <Callout tone="warning" role="alert">{errorMessage(quickActionError)}</Callout>
         )}
 
         <div className={`grid gap-7 ${sidebarOpen ? "@4xl:grid-cols-[minmax(0,1fr)_18.5rem]" : "mx-auto w-full max-w-4xl"}`}>
