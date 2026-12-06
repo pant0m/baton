@@ -9,6 +9,13 @@ export function Icon({ children, className = "size-4 shrink-0" }: { children: Re
   );
 }
 
+export function LockIcon({ className = "size-3 shrink-0" }: { className?: string }) {
+  return <Icon className={className}>
+    <rect x="5" y="11" width="14" height="10" rx="2" />
+    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+  </Icon>;
+}
+
 export function ChecklistIcon() {
   return <Icon><rect x="5" y="3" width="14" height="18" rx="2" />
     <path d="m8 9 1.5 1.5L12 8m2 2h2m-8 5 1.5 1.5L12 14m2 2h2" />

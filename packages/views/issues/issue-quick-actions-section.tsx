@@ -1,7 +1,7 @@
 import { projectQueryOptions, quickActionsQueryOptions, resolveIssueWorkflow, workflowsQueryOptions,
   type Agent, type IssueDetail, type IssueType, type Squad, type Status,
 } from "@baton/core";
-import { Button, Callout, Icon, Menu } from "@baton/ui";
+import { Button, Callout, LockIcon, Menu } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { t } from "../i18n";
@@ -61,12 +61,7 @@ export function IssueQuickActionsSection({ issue, issueTypes, statuses, agents, 
               runner.run(issue, workflow, action, { onDone: setFeedback, onError: setFailure });
             }}
           >
-            {action.visibility === "private" && (
-              <Icon className="size-3 shrink-0 text-muted">
-                <rect x="5" y="11" width="14" height="10" rx="2" />
-                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-              </Icon>
-            )}
+            {action.visibility === "private" && <LockIcon className="size-3 shrink-0 text-muted" />}
             <span>{action.name}</span>
           </Button>
         ))}

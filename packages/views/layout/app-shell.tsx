@@ -6,7 +6,7 @@ import {
 } from "@baton/core";
 import {
   Avatar, Badge, BarChartIcon, Button, Callout, ChecklistIcon, ChevronsUpDownIcon, CollapseSidebarIcon,
-  CopyIcon, Drawer, ExpandSidebarIcon, FlowchartIcon, Icon, IconButton, LogoutIcon, Menu, MenuIcon, PlusIcon,
+  CopyIcon, Drawer, ExpandSidebarIcon, FlowchartIcon, Icon, IconButton, LockIcon, LogoutIcon, Menu, MenuIcon, PlusIcon,
   ProjectBoardIcon, SearchIcon, SettingsGearIcon, SpeechIcon, StatusDot, TeamIcon, useCopy,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -266,6 +266,8 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
                     <span className="flex min-w-0 items-center gap-1.5 text-caption">
                       {proj.icon && <span aria-hidden="true" className="shrink-0">{proj.icon}</span>}
                       <span className="truncate">{proj.name}</span>
+                      {proj.visibility === "private" && <span role="img" aria-label={t("projectVisibilityPrivateBadge")}
+                        title={t("projectVisibilityPrivateBadge")} className="inline-flex shrink-0 text-muted"><LockIcon /></span>}
                     </span>
                   </NavigationLink>
                 ))}
