@@ -185,7 +185,21 @@ func wakeupScheduleCommand(deps Deps) *cobra.Command {
 					"wait-agent", "wait-outcome", "wait-assignee-type", "wait-assignee", "wait-label", "interval-minutes", "daily-time", "time-zone",
 					"mode", "max-fires", "deadline-action"} {
 					if cmd.Flags().Changed(name) {
-						return usageError("--wait-for is required for condition wakeups")
+						rawVal := cmd.Flag(name).Value.String()
+						if vals, arrErr := cmd.Flags().GetStringArray(name); arrErr == nil && len(vals) > 0 {
+							rawVal = strings.Join(vals, ",")
+						}
+						got := truncateRejected(rawVal)
+						if name == "wait-for" {
+							return usageErrorf(
+								"--wait-for is required for condition wakeups: got %q; expected one of issue-status, issue-assignee, issue-label, children-done, pull-request, run-finished, member-comment, review-decided, or periodic (for example --wait-for issue-status --wait-status done)",
+								got,
+							)
+						}
+						return usageErrorf(
+							"--wait-for is required for condition wakeups when --%s=%q is set; pass --wait-for <type> with one of issue-status, issue-assignee, issue-label, children-done, pull-request, run-finished, member-comment, review-decided, or periodic (for example --wait-for issue-status --wait-status done)",
+							name, got,
+						)
 					}
 				}
 				if !hasDelay && !hasFireAt {

@@ -221,7 +221,7 @@ func quickActionUpdateCommand(deps Deps) *cobra.Command {
 				payload["visibility"] = v
 			}
 			if len(payload) == 0 {
-				return usageError("provide at least one field to update")
+				return emptyUpdateError("--name", "--description", "--prompt", "--agent", "--squad", "--status", "--visibility")
 			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {

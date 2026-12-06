@@ -206,7 +206,7 @@ func labelCommand(deps Deps) *cobra.Command {
 				payload["description"] = updDesc
 			}
 			if len(payload) == 0 {
-				return usageError("provide at least one field to update")
+				return emptyUpdateError("--name", "--color", "--description")
 			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -453,7 +453,10 @@ func viewCommand(deps Deps) *cobra.Command {
 			if strings.TrimSpace(createFilters) == "" {
 				filters = map[string]any{}
 			} else if err := json.Unmarshal([]byte(createFilters), &filters); err != nil || filters == nil {
-				return usageError("--filters must be a valid JSON object")
+				return usageErrorf(
+					"--filters must be a valid JSON object (for example '{\"status_keys\":[\"todo\"],\"priority\":\"high\"}'), got %q",
+					truncateRejected(createFilters),
+				)
 			}
 			payload := map[string]any{
 				"name":    createName,
@@ -505,12 +508,15 @@ func viewCommand(deps Deps) *cobra.Command {
 			if cmd.Flags().Changed("filters") {
 				var filters map[string]any
 				if err := json.Unmarshal([]byte(updFilters), &filters); err != nil || filters == nil {
-					return usageError("--filters must be a valid JSON object")
+					return usageErrorf(
+						"--filters must be a valid JSON object (for example '{\"status_keys\":[\"todo\"],\"priority\":\"high\"}'), got %q",
+						truncateRejected(updFilters),
+					)
 				}
 				payload["filters"] = filters
 			}
 			if len(payload) == 0 {
-				return usageError("provide at least one field to update")
+				return emptyUpdateError("--name", "--layout", "--filters", "--shared")
 			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -930,7 +936,11 @@ func autopilotCommand(deps Deps) *cobra.Command {
 				payload["issue_description_template"] = uDescTmpl
 			}
 			if len(payload) == 0 {
-				return usageError("provide at least one field to update")
+				return emptyUpdateError(
+					"--name", "--description", "--execution-mode", "--enabled", "--cron", "--timezone",
+					"--payload-filter-path", "--payload-filter-value", "--project", "--assignee-type",
+					"--assignee-id", "--title-template", "--description-template",
+				)
 			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {

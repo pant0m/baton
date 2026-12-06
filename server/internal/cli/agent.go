@@ -499,7 +499,11 @@ func agentUpdateCommand(deps Deps) *cobra.Command {
 				input["conversation_starters"] = starters
 			}
 			if len(input) == 0 {
-				return usageError("provide at least one field to update")
+				return emptyUpdateError(
+					"--name", "--description", "--instructions", "--instructions-file", "--runtime",
+					"--model", "--thinking-level", "--max-concurrency", "--visibility", "--shared-users",
+					"--tool-details-visibility", "--starter", "--clear-starters",
+				)
 			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {

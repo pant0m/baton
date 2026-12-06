@@ -697,12 +697,12 @@ func parseDoneCheckFlags(values []string) ([]issueDoneCheck, error) {
 		if match := doneCheckTimeoutSuffix.FindStringSubmatch(name); match != nil {
 			seconds, err := strconv.Atoi(match[2])
 			if err != nil {
-				return nil, usageError("--done-check must be NAME=COMMAND or NAME:SECONDS=COMMAND")
+				return nil, usageErrorf("--done-check must be NAME=COMMAND or NAME:SECONDS=COMMAND (for example test:120=\"go test ./...\"), got %q", truncateRejected(value))
 			}
 			check.Name, check.TimeoutSeconds = match[1], seconds
 		}
 		if !ok || strings.TrimSpace(check.Name) == "" || strings.TrimSpace(command) == "" {
-			return nil, usageError("--done-check must be NAME=COMMAND or NAME:SECONDS=COMMAND")
+			return nil, usageErrorf("--done-check must be NAME=COMMAND or NAME:SECONDS=COMMAND (for example test:120=\"go test ./...\"), got %q", truncateRejected(value))
 		}
 		checks = append(checks, check)
 	}

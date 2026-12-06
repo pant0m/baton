@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -57,6 +58,33 @@ func usageError(text string) error { return UsageError{errors.New(text)} }
 
 func usageErrorf(format string, args ...any) error {
 	return UsageError{fmt.Errorf(format, args...)}
+}
+
+func emptyUpdateError(flags ...string) error {
+	return usageErrorf("provide at least one field to update (%s)", joinWithOr(flags))
+}
+
+func joinWithOr(items []string) string {
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	case 2:
+		return items[0] + " or " + items[1]
+	default:
+		return strings.Join(items[:len(items)-1], ", ") + ", or " + items[len(items)-1]
+	}
+}
+
+func truncateRejected(value string) string {
+	clean := terminalText(value)
+	const maxRunes = 80
+	runes := []rune(clean)
+	if len(runes) > maxRunes {
+		return string(runes[:maxRunes]) + "..."
+	}
+	return clean
 }
 
 func authError(text string) error { return AuthError{errors.New(text)} }
@@ -130,18 +158,125 @@ func withExitClass(class, err error) error {
 	}
 }
 
+type commandUsageError struct {
+	err  error
+	hint string
+}
+
+func (e commandUsageError) Error() string {
+	base := e.err.Error()
+	if strings.HasSuffix(base, "\n") {
+		return base + e.hint
+	}
+	return base + "; " + e.hint
+}
+
+func (e commandUsageError) Unwrap() error { return e.err }
+
+func withCommandUsage(cmd *cobra.Command, err error) error {
+	if err == nil || cmd == nil {
+		return err
+	}
+	if errors.As(err, new(commandUsageError)) {
+		return err
+	}
+	useLine := cmd.UseLine()
+	if !cmd.HasParent() {
+		useLine = cmd.CommandPath() + " <command> [flags]"
+	}
+	return commandUsageError{
+		err:  err,
+		hint: fmt.Sprintf("usage: %s (see '%s --help')", useLine, cmd.CommandPath()),
+	}
+}
+
+func translateFlagError(cmd *cobra.Command, err error) error {
+	var invalid interface {
+		error
+		GetValue() string
+	}
+	if !errors.As(err, &invalid) {
+		return err
+	}
+	rawVal := invalid.GetValue()
+	flagName := extractFlagNameFromParseError(err.Error(), rawVal)
+	if flagName == "" {
+		return err
+	}
+	flagType := ""
+	if cmd != nil {
+		if f := cmd.Flag(flagName); f != nil && f.Value != nil {
+			flagType = f.Value.Type()
+		}
+	}
+	outOfRange := errors.Is(err, strconv.ErrRange)
+	var expected string
+	switch flagType {
+	case "int", "int8", "int16", "int32", "int64":
+		if outOfRange {
+			expected = fmt.Sprintf("integer out of range (for example --%s 10)", flagName)
+		} else {
+			expected = fmt.Sprintf("expected an integer (for example --%s 10)", flagName)
+		}
+	case "uint", "uint8", "uint16", "uint32", "uint64":
+		if outOfRange {
+			expected = fmt.Sprintf("non-negative integer out of range (for example --%s 10)", flagName)
+		} else {
+			expected = fmt.Sprintf("expected a non-negative integer (for example --%s 10)", flagName)
+		}
+	case "float32", "float64":
+		expected = fmt.Sprintf("expected a number (for example --%s 1.5)", flagName)
+	case "bool":
+		expected = fmt.Sprintf("expected true or false (for example --%s=true)", flagName)
+	case "duration":
+		expected = fmt.Sprintf("expected a duration with a unit such as s, m, or h (for example --%s 30s)", flagName)
+	case "intSlice", "int32Slice", "int64Slice":
+		expected = fmt.Sprintf("expected comma-separated integers (for example --%s 1,2)", flagName)
+	case "boolSlice":
+		expected = fmt.Sprintf("expected comma-separated booleans (for example --%s true,false)", flagName)
+	default:
+		if flagType != "" {
+			expected = fmt.Sprintf("expected a valid %s value", flagType)
+		} else {
+			return err
+		}
+	}
+	return fmt.Errorf("invalid argument %q for --%s: %s", truncateRejected(rawVal), flagName, expected)
+}
+
+func extractFlagNameFromParseError(msg, rawVal string) string {
+	prefix := fmt.Sprintf("invalid argument %q for ", rawVal)
+	rest, ok := strings.CutPrefix(msg, prefix)
+	if !ok {
+		return ""
+	}
+	quoted, _, ok := strings.Cut(rest, " flag:")
+	if !ok {
+		return ""
+	}
+	unquoted, err := strconv.Unquote(quoted)
+	if err != nil {
+		unquoted = strings.Trim(quoted, `"`)
+	}
+	if idx := strings.LastIndex(unquoted, "--"); idx >= 0 {
+		return strings.TrimSpace(unquoted[idx+2:])
+	}
+	return strings.TrimLeft(strings.TrimSpace(unquoted), "-")
+}
+
 // classifyUsageErrors makes every command-line error Cobra reports for the
-// tree under root a UsageError, keeping Cobra's text: flag parse errors,
-// argument count errors, missing required flags, flag group violations, and
-// unknown commands.
+// tree under root a UsageError with the command's use line and --help hint,
+// translating low-level flag parse failures into plain text.
 func classifyUsageErrors(root *cobra.Command) {
-	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return UsageError{err} })
+	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		return withCommandUsage(cmd, UsageError{translateFlagError(cmd, err)})
+	})
 	// Cobra reports an unknown command only for a root without Args, and a
 	// root that is not runnable answers every argument with its help. A
 	// runnable root with its own Args check reports it as a UsageError.
 	root.Args = func(cmd *cobra.Command, args []string) error {
 		if len(args) > 0 {
-			return usageErrorf("unknown command %q for %q%s", args[0], cmd.CommandPath(), commandSuggestions(cmd, args[0]))
+			return withCommandUsage(cmd, usageErrorf("unknown command %q for %q%s", args[0], cmd.CommandPath(), commandSuggestions(cmd, args[0])))
 		}
 		return nil
 	}
@@ -150,6 +285,15 @@ func classifyUsageErrors(root *cobra.Command) {
 	visit = func(cmd *cobra.Command) {
 		for _, child := range cmd.Commands() {
 			visit(child)
+		}
+		if pre := cmd.PersistentPreRunE; pre != nil {
+			cmd.PersistentPreRunE = func(active *cobra.Command, positional []string) error {
+				err := pre(active, positional)
+				if errors.As(err, new(UsageError)) {
+					return withCommandUsage(active, err)
+				}
+				return err
+			}
 		}
 		if cmd == root || !cmd.Runnable() {
 			return
@@ -167,10 +311,19 @@ func classifyUsageErrors(root *cobra.Command) {
 				cmd.ValidateFlagGroups,
 			} {
 				if err := check(); err != nil {
-					return UsageError{err}
+					return withCommandUsage(cmd, UsageError{err})
 				}
 			}
 			return nil
+		}
+		if runE := cmd.RunE; runE != nil {
+			cmd.RunE = func(cmd *cobra.Command, positional []string) error {
+				err := runE(cmd, positional)
+				if errors.As(err, new(UsageError)) {
+					return withCommandUsage(cmd, err)
+				}
+				return err
+			}
 		}
 	}
 	visit(root)
