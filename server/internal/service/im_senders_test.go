@@ -22,6 +22,9 @@ func TestIMSenderAddressing(t *testing.T) {
 		{"feishu", "ou_bot", `{"event":{"sender":{"sender_type":"user","sender_id":{"open_id":"ou_member"}},"message":{"chat_type":"group","message_type":"text","content":"{\"text\":\"@_user_1 hello\"}","mentions":[{"key":"@_user_1","id":{"open_id":"ou_peer"}}]}}}`, "", "", true},
 		{"wecom", "TeamBot", `{"chattype":"group","chatid":"group","msgtype":"text","from":{"userid":"member"},"text":{"content":"@TeamBot hello"}}`, "member", "hello", false},
 		{"wecom", "TeamBot", `{"chattype":"group","chatid":"group","from":{"userid":"member"},"text":{"content":"@TeamBot2 hello"}}`, "", "", true},
+		{"wecom", "TeamBot", `{"chattype":"group","chatid":"group","msgtype":"text","from":{"userid":"member"},"text":{"content":"@TeamBot/任务 标题"}}`, "member", "/任务 标题", false},
+		{"wecom", "TeamBot", `{"chattype":"group","chatid":"group","msgtype":"text","from":{"userid":"member"},"text":{"content":"@TeamBot／issue Title"}}`, "member", "／issue Title", false},
+		{"wecom", "TeamBot", `{"chattype":"group","chatid":"group","from":{"userid":"member"},"text":{"content":"@TeamBots/任务 标题"}}`, "", "", true},
 		{"wecom", "TeamBot", `<xml><MsgType>text</MsgType><FromUserName>member</FromUserName><Content>hello</Content></xml>`, "member", "hello", false},
 		{"dingtalk", "", `{"conversationType":"2","senderId":"sender","isInAtList":true,"text":{"content":" hello"}}`, "sender", "hello", false},
 		{"dingtalk", "", `{"conversationType":"2","senderId":"sender","text":{"content":"hello"}}`, "", "", true},
@@ -61,11 +64,50 @@ func TestMessageIssueCommand(t *testing.T) {
 		{"  /issue Leading space", "Leading space", "", true},
 		{"/issuetracker", "", "", false},
 		{"/任务清单\n明细", "清单", "明细", true},
+		{"/Issue: 冒号后的标题", "冒号后的标题", "", true},
+		{"/任务：全角冒号", "全角冒号", "", true},
+		{"/issue : spaced colon", "spaced colon", "", true},
+		{"/issue@helper_bot: addressed", "addressed", "", true},
+		{"/任务 ::只去掉一个", ":只去掉一个", "", true},
 	} {
 		title, description, ok := parseMessageIssueCommand(tc.input)
 		if title != tc.title || description != tc.description || ok != tc.command {
 			t.Errorf("%q = (%q, %q, %v)", tc.input, title, description, ok)
 		}
+	}
+}
+
+func TestMessageDraftMentionsAreReadable(t *testing.T) {
+	s := &IMChannelService{}
+	feishu, err := s.verifyAndParseInbound("feishu", "", "ou_bot", IMInboundRequest{Method: http.MethodPost, RawBody: []byte(`{"event":{"sender":{"sender_type":"user","sender_id":{"open_id":"ou_member"}},"message":{"chat_type":"group","message_type":"text","content":"{\"text\":\"@_user_1 /任务 请 @_user_2 跟进 @_user_3\"}","mentions":[{"key":"@_user_1","name":"Helper","id":{"open_id":"ou_bot"}},{"key":"@_user_2","name":"Alice","id":{"open_id":"ou_alice"}},{"key":"@_user_3","id":{"open_id":"ou_nameless"}}]}}}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		provider, text, want string
+		ev                   parsedIMInboundEvent
+	}{
+		{"slack", "请 <@U_CCC> 跟进…", "请 跟进…", parsedIMInboundEvent{}},
+		{"slack", "<@U_CCC> 跟进", "跟进", parsedIMInboundEvent{}},
+		{"slack", "请<@U_CCC>跟进", "请跟进", parsedIMInboundEvent{}},
+		{"slack", "请 <@U234|alice> 跟进", "请 @alice 跟进", parsedIMInboundEvent{}},
+		{"slack", "第一行 <@U1>\n第二行 <@U2|bob>", "第一行\n第二行 @bob", parsedIMInboundEvent{}},
+		{"feishu", feishu.Text, "/任务 请 @Alice 跟进", feishu},
+		{"telegram", "请 @alice 跟进", "请 @alice 跟进", parsedIMInboundEvent{}},
+		{"wecom", "请 <@U_CCC> 跟进", "请 <@U_CCC> 跟进", parsedIMInboundEvent{}},
+	} {
+		if got := tc.ev.readableMentions(tc.provider, tc.text); got != tc.want {
+			t.Errorf("%s %q = %q, want %q", tc.provider, tc.text, got, tc.want)
+		}
+	}
+}
+
+func TestSlackConfiguredBotMentionAnywhere(t *testing.T) {
+	s := &IMChannelService{}
+	raw := []byte(`{"type":"event_callback","event":{"type":"app_mention","user":"U1","channel":"C1","ts":"1.0","text":"<@U234> 请和 <@UBOT> 一起看"}}`)
+	ev, err := s.parseChannelInbound(t.Context(), db.AgentMessagingChannel{Provider: "slack", ExternalBotID: "UBOT"}, "", IMInboundRequest{Method: http.MethodPost, RawBody: raw})
+	if err != nil || ev.Text != "<@U234> 请和  一起看" {
+		t.Fatalf("configured Slack bot mention: %q %v", ev.Text, err)
 	}
 }
 

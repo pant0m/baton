@@ -122,6 +122,7 @@ func (h *Handler) writeIMChannelError(w http.ResponseWriter, action string, err 
 		notFoundError(service.ErrAgentNotFound),
 		notFoundError(service.ErrMessagingChannelNotFound),
 		forbiddenError(service.ErrMessagingChannelForbidden),
+		forbiddenError(service.ErrIMBindingAgentForbidden),
 		conflictError(service.ErrAgentAlreadyArchived, "agent_already_archived"),
 		serviceError{service.ErrIMSignatureInvalid, http.StatusUnauthorized, "unauthorized", service.ErrIMSignatureInvalid.Error()},
 	)

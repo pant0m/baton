@@ -40,6 +40,9 @@ func TestIMBindingPreviewAndList(t *testing.T) {
 	if preview, err := h.s.PreviewBinding(ctx, h.f.ws, peer, hidden); err != nil || preview.State != "forbidden" || preview.AgentName != "" {
 		t.Fatalf("preview without agent access: %+v %v", preview, err)
 	}
+	if err := h.s.BindSender(ctx, h.f.ws, peer, hidden); !errors.Is(err, service.ErrIMBindingAgentForbidden) {
+		t.Fatalf("binding without agent access: %v", err)
+	}
 
 	bindings, err := h.s.ListBindings(ctx, h.f.ws, h.f.owner)
 	if err != nil || len(bindings) != 1 || !bindings[0].AgentAvailable || !bindings[0].CreatedAt.Equal(statusClock()) {

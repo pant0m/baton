@@ -90,7 +90,8 @@ test("the binding list shows platform, agent and time and confirms before unlink
   expect(within(first).getByText("Helper")).toBeTruthy();
   expect(within(first).getByText(t("imBindingsBoundAt", { time: formatDateTimeShort(timestamp) }))).toBeTruthy();
   expect(within(screen.getByText("U1").closest("li")!).getByText(t("imBindingAgentUnavailable"))).toBeTruthy();
-  expect(screen.getByText(t("imUsageNote"))).toBeTruthy();
+  expect(screen.getByText(t("imUsageNoteSelf"))).toBeTruthy();
+  expect(screen.queryByText(t("imUsageNote"))).toBeNull();
   fireEvent.click(within(first).getByRole("button", { name: t("imUnbind") }));
   expect(requests.some(request => request.method === "DELETE")).toBe(false);
   const confirm = within(await screen.findByRole("dialog", { name: t("imUnbindConfirmTitle") }));
@@ -139,4 +140,19 @@ test("channel cards warn about missing group identifiers and only report real di
   expect(card("dingtalk").queryByText(t("agentSettingsChannelStatusDisconnected"))).toBeNull();
   expect(screen.getByText(t("imUsageNote"))).toBeTruthy();
   expect(card("feishu").getByRole("button", { name: t("imChannelCopyWebhook") })).toBeTruthy();
+});
+
+test("a Slack channel can name its bot user so group mentions are found anywhere", async () => {
+  const { parseMessagingChannelResponse } = await import("@baton/core");
+  const { requests } = mount(<AgentIMChannelsSection agentId="agent" agentName="Helper" canManage channels={[parseMessagingChannelResponse(channel("slack"))]} />, (_path, method) => {
+    if (method === "PUT") return Response.json(channel("slack", { external_bot_id: "U0BOT" }));
+  }, { role: "owner" });
+  const card = within(document.querySelector<HTMLElement>("[data-im-provider=\"slack\"]")!);
+  fireEvent.click(card.getByRole("button", { name: t("imChannelConnectNamed", { provider: "Slack" }) }));
+  const field = await screen.findByLabelText(t("imBotMentionId"));
+  expect(screen.getByText(t("imMentionSlack"))).toBeTruthy();
+  fireEvent.change(field, { target: { value: " U0BOT " } });
+  fireEvent.submit(field.closest("form")!);
+  await waitFor(() => expect(requests.some(request => request.method === "PUT")).toBe(true));
+  expect(requests.find(request => request.method === "PUT")?.body).toMatchObject({ external_bot_id: "U0BOT" });
 });

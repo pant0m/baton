@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -59,7 +60,62 @@ func parseMessageIssueCommand(text string) (title, description string, command b
 		}
 		rest = bot[end:]
 	}
+	rest = strings.TrimSpace(rest)
+	if after, ok := strings.CutPrefix(rest, ":"); ok {
+		rest = after
+	} else if after, ok := strings.CutPrefix(rest, "："); ok {
+		rest = after
+	}
 	return strings.TrimSpace(rest), strings.TrimSpace(body), true
+}
+
+var slackUserMention = regexp.MustCompile(`<@([^>|\s]+)(?:\|([^>]*))?>`)
+
+// readableMentions turns a platform's user mention markup into @name, or drops
+// it when the payload carries no name, so draft titles read like the chat did.
+func (ev parsedIMInboundEvent) readableMentions(provider, text string) string {
+	var pattern *regexp.Regexp
+	switch provider {
+	case "slack":
+		pattern = slackUserMention
+	case "feishu":
+		pattern = feishuMentionKey
+	default:
+		return text
+	}
+	var out strings.Builder
+	last := 0
+	for _, m := range pattern.FindAllStringSubmatchIndex(text, -1) {
+		name := ""
+		if provider == "feishu" {
+			name = ev.mentionNames[text[m[0]:m[1]]]
+		} else if m[4] >= 0 {
+			name = text[m[4]:m[5]]
+		}
+		name = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(name), "@"))
+		out.WriteString(text[last:m[0]])
+		last = m[1]
+		if name != "" {
+			out.WriteString("@" + name)
+			continue
+		}
+		next := last
+		for next < len(text) && (text[next] == ' ' || text[next] == '\t') {
+			next++
+		}
+		kept := out.String()
+		trimmed := strings.TrimRight(kept, " \t")
+		switch {
+		case next == len(text) || text[next] == '\n':
+			out.Reset()
+			out.WriteString(trimmed)
+			last = next
+		case trimmed == "" || strings.HasSuffix(trimmed, "\n") || len(trimmed) < len(kept):
+			last = next
+		}
+	}
+	out.WriteString(text[last:])
+	return out.String()
 }
 
 func isASCIIWordRune(r rune) bool {

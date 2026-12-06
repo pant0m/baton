@@ -29,7 +29,7 @@ export function MessagingBindingsCard() {
     },
   });
   return <SettingsCard title={t("imBindingsTitle")}>
-    <p className="text-caption text-muted">{t("imUsageNote")}</p>
+    <p className="text-caption text-muted">{t("imUsageNoteSelf")}</p>
     <LoadFeedback queries={[bindings]} />
     {bindings.data?.bindings.length === 0 && <p className="text-control text-muted">{t("imBindingsNone")}</p>}
     {bindings.data && bindings.data.bindings.length > 0 && <ul className="divide-y divide-divider">

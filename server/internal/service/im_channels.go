@@ -396,6 +396,8 @@ type parsedIMInboundEvent struct {
 	ExternalThreadKey string
 	Text              string
 	SessionWebhook    string
+	// mentionNames maps Feishu mention keys such as @_user_2 to display names.
+	mentionNames map[string]string
 	// The event addresses a Slack bot whose user ID neither the event nor the channel names.
 	unresolvedSlackBot bool
 }
@@ -583,8 +585,9 @@ func (s *IMChannelService) parseFeishuInbound(signingSecret, bot string, req IMI
 			Message struct {
 				ChatType string `json:"chat_type"`
 				Mentions []struct {
-					Key string `json:"key"`
-					ID  struct {
+					Key  string `json:"key"`
+					Name string `json:"name"`
+					ID   struct {
 						OpenID string `json:"open_id"`
 					} `json:"id"`
 				} `json:"mentions"`
@@ -628,9 +631,13 @@ func (s *IMChannelService) parseFeishuInbound(signingSecret, bot string, req IMI
 	}
 	group := body.Event.Message.ChatType != "p2p"
 	botKeys := make(map[string]bool)
+	names := make(map[string]string)
 	for _, mention := range body.Event.Message.Mentions {
 		if bot != "" && mention.ID.OpenID == bot && mention.Key != "" {
 			botKeys[mention.Key] = true
+		}
+		if mention.Key != "" && mention.Name != "" {
+			names[mention.Key] = mention.Name
 		}
 	}
 	if group && len(botKeys) == 0 {
@@ -665,6 +672,7 @@ func (s *IMChannelService) parseFeishuInbound(signingSecret, bot string, req IMI
 		EventKey:          eventKey,
 		ExternalThreadKey: threadKey,
 		Text:              text,
+		mentionNames:      names,
 	}, nil
 }
 
@@ -1030,7 +1038,8 @@ func (s *IMChannelService) parseWeComInbound(signingSecret, bot string, req IMIn
 		// WeCom includes the addressed bot's display name at the start of group text.
 		rest, ok := strings.CutPrefix(strings.TrimSpace(text), "@"+strings.TrimPrefix(bot, "@"))
 		first, _ := utf8.DecodeRuneInString(rest)
-		if bot == "" || !ok || (rest != "" && !unicode.IsSpace(first)) {
+		// A command may follow the name directly, as in @bot/任务.
+		if bot == "" || !ok || (rest != "" && !unicode.IsSpace(first) && first != '/' && first != '／') {
 			return parsedIMInboundEvent{Ignored: true}, nil
 		}
 		text = rest
@@ -1135,7 +1144,15 @@ func (s *IMChannelService) waitForRunReply(
 		case <-ctx.Done():
 			return ""
 		case <-deadline.C:
-			return ""
+			// A run nobody claimed stays queued; tell the sender once instead of staying silent.
+			if terminalRun.Status != "queued" {
+				return ""
+			}
+			preference, err := imReplyLanguage(ctx, s.queries, wsID, ownerUserID)
+			if err != nil {
+				s.logger.Warn("read messaging notification language", "workspace_id", wsID, "error", err)
+			}
+			return locale.Text(preference, "智能体现在不可用，你的消息已保存在 Baton，它恢复后会在 Baton 中处理。", "The agent is not available right now. Your message was saved in Baton and will be handled there when the agent is back.")
 		case <-ticker.C:
 			terminalRun, done = check()
 		}

@@ -56,6 +56,8 @@ function needsMentionId(provider: string) {
   return provider === "feishu" || provider === "wecom" || provider === "telegram";
 }
 
+const mentionHints = { feishu: "imMentionFeishu", wecom: "imMentionWecom", telegram: "imMentionTelegram", slack: "imMentionSlack" } as const;
+
 function channelStatusBadge(channel?: MessagingChannel) {
   if (!channel) return <Badge tone="neutral">{t("imChannelStatusNotConfigured")}</Badge>;
   if (channel.status === "disconnected") {
@@ -175,8 +177,8 @@ export function IMChannelConnectDialog({
               )}
             </Field>
 
-            {needsMentionId(provider) &&
-              <Field label={t("imBotMentionId")} hint={t(provider === "feishu" ? "imMentionFeishu" : provider === "wecom" ? "imMentionWecom" : "imMentionTelegram")}>
+            {provider in mentionHints &&
+              <Field label={t("imBotMentionId")} hint={t(mentionHints[provider as keyof typeof mentionHints])}>
                 {control => <Input {...control} value={externalBotId} disabled={pending} autoComplete="off" spellCheck={false}
                   onChange={event => setExternalBotId(event.currentTarget.value)} />}
               </Field>}

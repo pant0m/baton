@@ -21,8 +21,9 @@ import (
 )
 
 var (
-	ErrIMBindingNotFound = errors.New("binding link or binding not found")
-	errIMDuplicate       = errors.New("IM event already processed")
+	ErrIMBindingNotFound       = errors.New("binding link or binding not found")
+	ErrIMBindingAgentForbidden = errors.New("you cannot use this channel's agent, so this chat account cannot be linked to you")
+	errIMDuplicate             = errors.New("IM event already processed")
 )
 
 func (s *IMChannelService) BindSender(ctx context.Context, ws, user uuid.UUID, code string) error {
@@ -53,7 +54,11 @@ func (s *IMChannelService) BindSender(ctx context.Context, ws, user uuid.UUID, c
 		if err != nil {
 			return err
 		}
-		if _, err := imMemberAgent(ctx, q, row, user); err != nil {
+		_, err = imMemberAgent(ctx, q, row, user)
+		if errors.Is(err, ErrMessagingChannelForbidden) {
+			return ErrIMBindingAgentForbidden
+		}
+		if err != nil {
 			return err
 		}
 		count, err := q.CreateIMSenderBinding(ctx, db.CreateIMSenderBindingParams{WorkspaceID: ws, ChannelID: c.ChannelID, SenderID: c.SenderID, UserID: user, CreatedAt: now})
@@ -332,6 +337,8 @@ func (s *IMChannelService) processIMMessage(ctx context.Context, row db.AgentMes
 			if err := markIMEvent(ctx, q, ws, row.ID, ev.EventKey, s.now()); err != nil {
 				return err
 			}
+			title = strings.TrimSpace(ev.readableMentions(row.Provider, title))
+			desc = strings.TrimSpace(ev.readableMentions(row.Provider, desc))
 			reply, createdDraft, err = saveMessageDraft(ctx, q, row, user, ev, title, desc, language, s.appOrigin, s.jwtSecret, s.now())
 			return err
 		}
