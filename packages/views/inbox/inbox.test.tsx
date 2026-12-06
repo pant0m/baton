@@ -523,3 +523,15 @@ test("unsubscribe and archive leaves a followed issue and its undo follows it ag
     ["/api/inbox/followed/unarchive", undefined],
   ]));
 });
+
+test("an emptied inbox says it is caught up and still undoes the last archive", async () => {
+  const { requests } = mountInbox({ inbox: notes("Only"), stateful: true });
+  const row = (await screen.findByRole("button", { name: "Only" })).closest("li")!;
+  fireEvent.click(within(row).getByRole("button", { name: t("inboxArchive") }));
+  const empty = (await screen.findByText(t("inboxEmptyInboxTitle"))).parentElement!.parentElement!;
+  expect(within(empty).getByText(t("inboxArchivedNotice", { title: "Only" }))).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: t("inboxUndo") })).toHaveLength(1);
+  fireEvent.click(within(empty).getByRole("button", { name: t("inboxUndo") }));
+  await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/only/unarchive", method: "POST", body: undefined }));
+  await screen.findByRole("button", { name: "Only" });
+});

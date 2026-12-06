@@ -16,7 +16,7 @@ import {
   type InboxItem,
   type InboxTab,
 } from "@baton/core";
-import { Badge, Button, Callout, EmptyState, InboxIcon, Menu, SegmentedControl, type BadgeTone, type MenuAnchor, type MenuItem } from "@baton/ui";
+import { Badge, Button, Callout, CheckIcon, EmptyState, InboxIcon, Menu, SegmentedControl, type BadgeTone, type MenuAnchor, type MenuItem } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { formatDateTime, formatDateTimeShort, formatRelativeTime, t, useLanguage, type MessageKey } from "../i18n";
@@ -40,11 +40,10 @@ const MyReviewsPage = lazy(() =>
   import("../issues/my-reviews-page").then(({ MyReviewsPage }) => ({ default: MyReviewsPage })),
 );
 
-const tabMeta: Record<InboxTab, { label: MessageKey; emptyTitle: MessageKey; emptyDesc: MessageKey }> = {
+const tabMeta: Record<InboxTab, { label: MessageKey; emptyTitle: MessageKey; emptyDesc?: MessageKey }> = {
   inbox: {
     label: "inboxTabInbox",
     emptyTitle: "inboxEmptyInboxTitle",
-    emptyDesc: "inboxEmptyInboxDesc",
   },
   snoozed: {
     label: "inboxTabSnoozed",
@@ -426,15 +425,22 @@ export function InboxPage() {
           </Callout>
         )}
 
-        {lastAction && <UndoNotice action={lastAction} busy={undoing} onUndo={undo} />}
+        {lastAction && !(tab === "inbox" && items?.length === 0) && <UndoNotice action={lastAction} busy={undoing} onUndo={undo} />}
 
-        {items && items.length === 0 && (
+        {items && items.length === 0 && (tab === "inbox" ? (
+          <EmptyState
+            icon={<CheckIcon />}
+            title={t(copy.emptyTitle)}
+            description={lastAction && undoNoticeText(lastAction)}
+            action={lastAction && <UndoButton busy={undoing} onUndo={undo} />}
+          />
+        ) : (
           <EmptyState
             icon={<InboxIcon />}
             title={t(copy.emptyTitle)}
-            description={t(copy.emptyDesc)}
+            description={copy.emptyDesc && t(copy.emptyDesc)}
           />
-        )}
+        ))}
 
         {items && items.length > 0 && (
           <div className={`grid min-w-0 items-start gap-3 ${selected ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]" : ""}`}>
@@ -698,16 +704,22 @@ function InboxRow({
 
 type UndoableAction = { tab: InboxTab; item: InboxItem } & ({ kind: "archive" | "unsubscribe" } | { kind: "snooze"; until: string });
 
-function UndoNotice({ action, busy, onUndo }: { action: UndoableAction; busy: boolean; onUndo: () => void }) {
+function undoNoticeText(action: UndoableAction) {
   const title = action.item.issueTitle || action.item.title || action.item.issueIdentifier || t(inboxKindMeta(action.item).label);
+  return action.kind === "snooze"
+    ? t("inboxSnoozedNotice", { title, time: formatDateTimeShort(action.until) })
+    : t(action.kind === "archive" ? "inboxArchivedNotice" : "inboxUnsubscribedNotice", { title });
+}
+
+function UndoButton({ busy, onUndo }: { busy: boolean; onUndo: () => void }) {
+  return <Button variant="ghost" size="sm" aria-keyshortcuts="Z" disabled={busy} onClick={onUndo}>{t("inboxUndo")}</Button>;
+}
+
+function UndoNotice({ action, busy, onUndo }: { action: UndoableAction; busy: boolean; onUndo: () => void }) {
   return <div role="status" aria-label={t("inboxUndoNoticeLabel")}
     className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-control border border-divider bg-surface-subtle/60 px-3 py-1.5 text-caption">
-    <span className="min-w-0 truncate text-ink">
-      {action.kind === "snooze"
-        ? t("inboxSnoozedNotice", { title, time: formatDateTimeShort(action.until) })
-        : t(action.kind === "archive" ? "inboxArchivedNotice" : "inboxUnsubscribedNotice", { title })}
-    </span>
-    <Button variant="ghost" size="sm" aria-keyshortcuts="Z" disabled={busy} onClick={onUndo}>{t("inboxUndo")}</Button>
+    <span className="min-w-0 truncate text-ink">{undoNoticeText(action)}</span>
+    <UndoButton busy={busy} onUndo={onUndo} />
   </div>;
 }
 

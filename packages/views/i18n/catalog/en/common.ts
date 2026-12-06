@@ -372,7 +372,6 @@ export const commonMessagesEn = {
   inboxKindDefault: "Activity",
   inboxActorSystem: "System",
   inboxEmptyInboxTitle: "You're all caught up",
-  inboxEmptyInboxDesc: "Assignments, mentions, reviews, and issues waiting for you will show up here.",
   inboxEmptySnoozedTitle: "No snoozed notifications",
   inboxEmptySnoozedDesc: "Snoozed notifications return to the inbox when they're due.",
   inboxEmptyArchivedTitle: "No archived notifications yet",
