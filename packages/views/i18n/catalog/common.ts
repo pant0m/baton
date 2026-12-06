@@ -403,6 +403,7 @@ export const commonMessages = {
   shortcutGlobalQuickChat: "打开或收起快捷对话",
   shortcutGlobalHelp: "显示键盘快捷键帮助",
   shortcutIssueFocusMove: "上下聚焦任务",
+  shortcutIssueFocusColumn: "看板上移到左右相邻列",
   shortcutIssueStatus: "修改状态",
   shortcutIssueAssignee: "指派执行者",
   shortcutIssuePriority: "修改优先级",
