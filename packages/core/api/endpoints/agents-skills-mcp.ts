@@ -1,3 +1,4 @@
+import { AppsSchema } from "../../mcp/apps";
 import { AgentSchema, AgentListSchema, AgentPromptRevisionListSchema, AgentPromptRevisionSchema, AgentSmokeTestResultSchema, GenerateAgentDraftSchema, agentBody, generateAgentDraftBody } from "../../agents/schema";
 import { MCPServerSchema, MCPServerListSchema, MCPOAuthStartResponseSchema, parseMCPServerResponse, AgentMCPBindingSchema, AgentMCPListSchema, AgentPrivateMCPServerSchema, AgentPrivateMCPListSchema, CreateMCPServerSchema, mcpBody } from "../../mcp/schema";
 import { SkillListSchema, SkillDetailSchema, SkillFileSchema, SkillImportResultSchema, SkillRevisionListSchema, SkillRevisionSchema, AgentSkillListSchema, AgentSkillBindingSchema, CreateSkillFieldsSchema, skillFileBody, skillUploadBody } from "../../skills/schema";
@@ -112,6 +113,21 @@ export function agentSkillMCPEndpoints({ request }: RequestContext) {
     unbindAgentSkill(agentId, skillId) {
       return request(() => `${agentSkillsPath(agentId)}/${encodeURIComponent(skillId)}`, { method: "DELETE" });
     },
+    listApps(scope = {}) {
+      return request("/api/apps", scope, data => AppsSchema.parse(data));
+    },
+    addCatalogApp(id, input, scope = {}) {
+      return request(() => `/api/apps/catalog/${encodeURIComponent(id)}`, { ...scope, method: "POST", body: input }, data => MCPServerSchema.parse(data));
+    },
+    startPersonalApp(id, shared, scope = {}) {
+      return request(() => `/api/apps/${encodeURIComponent(id)}/personal/start`, { ...scope, method: "POST", body: { allow_shared_machines: shared } }, data => MCPOAuthStartResponseSchema.parse(data));
+    },
+    setPersonalAppMachine(id, shared, scope = {}) {
+      return request(() => `/api/apps/${encodeURIComponent(id)}/personal`, { ...scope, method: "PATCH", body: { allow_shared_machines: shared } });
+    },
+    disconnectPersonalApp(id, scope = {}) {
+      return request(() => `/api/apps/${encodeURIComponent(id)}/personal`, { ...scope, method: "DELETE" });
+    },
     listMCPServers(scope = {}) {
       return request(mcpServersPath, scope, data => MCPServerListSchema.parse(data));
     },
@@ -142,8 +158,8 @@ export function agentSkillMCPEndpoints({ request }: RequestContext) {
     listAgentMCPServers(agentId, scope = {}) {
       return request(() => agentMCPPath(agentId), scope, data => AgentMCPListSchema.parse(data));
     },
-    bindAgentMCP(agentId, mcpServerId, enabled) {
-      return request(() => `${agentMCPPath(agentId)}/${encodeURIComponent(mcpServerId)}`, { method: "PUT", body: { enabled } },
+    bindAgentMCP(agentId, mcpServerId, enabled, accountScope) {
+      return request(() => `${agentMCPPath(agentId)}/${encodeURIComponent(mcpServerId)}`, { method: "PUT", body: { enabled, account_scope: accountScope } },
         data => AgentMCPBindingSchema.parse(data));
     },
     unbindAgentMCP(agentId, mcpServerId) {

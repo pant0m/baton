@@ -57,6 +57,7 @@ const tabMeta: Record<InboxTab, { label: MessageKey; emptyTitle: MessageKey; emp
 const kindMeta: Record<string, { label: MessageKey; tone: BadgeTone }> = {
   doc_mentioned: { label: "docInboxMention", tone: "info" },
   doc_comment: { label: "docTabComments", tone: "neutral" },
+  app_connection_required: { label: "appConnectionNotice", tone: "warning" },
   issue_assigned: { label: "inboxKindIssueAssigned", tone: "info" },
   issue_created_on_behalf: { label: "inboxKindIssueCreatedOnBehalf", tone: "info" },
   comment_mention: { label: "inboxKindCommentMention", tone: "accent" },
@@ -94,6 +95,7 @@ function computeSnoozeUntil(preset: "1h" | "3h" | "tomorrow" | "nextWeek"): stri
 }
 
 function inboxItemTarget(slug: string, item: InboxItem) {
+  if (item.kind === "app_connection_required" && item.details?.app_id) return paths.apps(slug) + "?app=" + encodeURIComponent(item.details.app_id);
   const doc = item.details?.doc_id;
   if (doc) {
     const path = paths.doc(slug, doc);

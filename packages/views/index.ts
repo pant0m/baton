@@ -41,6 +41,7 @@ export { MyIssuesPage } from "./issues/my-issues-page";
 export { AgentsPage } from "./agents/agents-page";
 export { AgentDetailPage } from "./agents/agent-detail-page";
 export { RuntimesPage } from "./runtimes/runtimes-page";
+export { AppsPage } from "./mcp/apps-page";
 export { SkillsPage } from "./skills/skills-page";
 export { SkillDetailPage } from "./skills/skill-detail-page";
 export { RunDetailPage } from "./runs/run-detail-page";

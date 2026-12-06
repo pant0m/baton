@@ -13,3 +13,7 @@ export function agentMCPServersQueryOptions(api: ApiClient, wsId: string, agentI
 export function agentPrivateMCPServersQueryOptions(api: ApiClient, wsId: string, agentId: string) {
   return queryOptions({ queryKey: workKeys.agentPrivateMCPServers(wsId, agentId), queryFn: ({ signal }) => api.listAgentPrivateMCPServers(agentId, { workspaceId: wsId, signal }) });
 }
+
+export function appsQueryOptions(api: ApiClient, wsId: string, userId: string) {
+  return queryOptions({ queryKey: workKeys.apps(wsId, userId), queryFn: ({ signal }) => api.listApps({ workspaceId: wsId, signal }) });
+}

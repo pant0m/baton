@@ -225,6 +225,7 @@ export function refreshAgentPrivateMCPServers(client: QueryClient, wsId: string,
 export function refreshMCPServers(client: QueryClient, wsId: string, { edited = false } = {}): Promise<void> {
   return refreshQueries(client, [
     { queryKey: workKeys.mcpServers(wsId), exact: true },
+    { queryKey: workPrefixes.apps(wsId) },
     ...(edited ? [{ queryKey: workPrefixes.agentMCPServers(wsId) }] : []),
   ]);
 }

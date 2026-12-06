@@ -73,6 +73,7 @@ const metadata = { name: "Docs", description: "", transport: "http", env_keys: [
 const metadataView = { name: "Docs", description: "", transport: "http", envKeys: [], headerKeys: ["Authorization"] };
 const mcp = { ...metadata, id: "server", assigned_agent_count: 2, ...dates };
 const mcpView = {
+  allowedAccounts: "team",
   ...metadataView,
   id: "server",
   assignedAgentCount: 2,
@@ -88,7 +89,7 @@ const mcpView = {
   updatedAt: now,
 };
 const mcpBinding = { ...metadata, mcp_server_id: "server", enabled: false, updated_at: now };
-const mcpBindingView = { ...metadataView, mcpServerId: "server", enabled: false, updatedAt: now };
+const mcpBindingView = { accountScope: "team", ...metadataView, mcpServerId: "server", enabled: false, updatedAt: now };
 const privateMcp = { ...metadata, id: "private", agent_id: "agent", enabled: false, ...dates };
 const privateMcpView = { ...metadataView, id: "private", agentId: "agent", enabled: false, createdAt: now, updatedAt: now };
 

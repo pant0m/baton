@@ -4,7 +4,7 @@ import {
   agentsQueryOptions, membersQueryOptions, paths, skillsQueryOptions, squadsQueryOptions,
 } from "@baton/core";
 import {
-  BadgeRibbonIcon, BarChartIcon, BotIcon, TeamIcon, TerminalIcon, UserIcon,
+  ConnectorIcon, BadgeRibbonIcon, BarChartIcon, BotIcon, TeamIcon, TerminalIcon, UserIcon,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -14,7 +14,7 @@ import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useRuntimes } from "./runtime-display";
 
-export type TeamSection = "agents" | "squads" | "members" | "skills" | "runtimes" | "usage";
+export type TeamSection = "agents" | "squads" | "members" | "skills" | "apps" | "runtimes" | "usage";
 
 type TeamNavItem = {
   key: TeamSection;
@@ -94,6 +94,12 @@ export function TeamShell({ activeSection, children }: {
           href: paths.skills(workspace.slug),
           icon: BadgeRibbonIcon,
           count: skillsCount,
+        },
+        {
+          key: "apps",
+          label: t("teamApps"),
+          href: paths.apps(workspace.slug),
+          icon: ConnectorIcon,
         },
         {
           key: "runtimes",

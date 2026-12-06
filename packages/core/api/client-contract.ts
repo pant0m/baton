@@ -27,7 +27,8 @@ import type {
   StopChatRunResponse, ChatQueuedAction, SynthesizeChatDraftInput, SynthesizedChatDraft, ListChatsInput, CreateChatInput, GetChatInput,
   UpdateChatInput, SendChatMessageInput,
 } from "../chats/schema";
-import type { MCPServer, MCPServerList, MCPOAuthStartResponse, WorkspaceMCPServer, AgentMCPBinding, AgentMCPList, AgentPrivateMCPServer, AgentPrivateMCPList, UpdateMCPServerInput, CreateMCPServerInput, CreateAgentPrivateMCPInput, UpdateAgentPrivateMCPInput } from "../mcp/schema";
+import type { Apps, AppRegistration } from "../mcp/apps";
+import type { AccountScope, MCPServer, MCPServerList, MCPOAuthStartResponse, WorkspaceMCPServer, AgentMCPBinding, AgentMCPList, AgentPrivateMCPServer, AgentPrivateMCPList, UpdateMCPServerInput, CreateMCPServerInput, CreateAgentPrivateMCPInput, UpdateAgentPrivateMCPInput } from "../mcp/schema";
 import type {
   BrowseDirsResponse, CreateRuntimeProfileInput, DaemonSetupTokenResponse, DeleteRuntimeProfileResult,
   DeleteRuntimeResult, GetRuntimeMetricsInput, ListRuntimeModelsInput, ListRuntimeProvidersInput, LocalSkillScan, RuntimeList,
@@ -353,6 +354,11 @@ export interface ApiClient {
   listAgentSkills(agentId: string, scope?: RequestScope): Promise<AgentSkillList>;
   bindAgentSkill(agentId: string, skillId: string, enabled: boolean): Promise<AgentSkillBinding>;
   unbindAgentSkill(agentId: string, skillId: string): Promise<void>;
+  listApps(scope?: RequestScope): Promise<Apps>;
+  addCatalogApp(id: string, input: AppRegistration, scope?: WriteScope): Promise<MCPServer>;
+  startPersonalApp(id: string, shared: boolean, scope?: WriteScope): Promise<MCPOAuthStartResponse>;
+  setPersonalAppMachine(id: string, shared: boolean, scope?: WriteScope): Promise<void>;
+  disconnectPersonalApp(id: string, scope?: WriteScope): Promise<void>;
   listMCPServers(scope?: RequestScope): Promise<MCPServerList>;
   createMCPServer(input: CreateMCPServerInput): Promise<MCPServer>;
   updateMCPServer(id: string, input: UpdateMCPServerInput): Promise<MCPServer>;
@@ -360,7 +366,7 @@ export interface ApiClient {
   startMCPOAuth(id: string, scope?: WriteScope): Promise<MCPOAuthStartResponse>;
   disconnectMCPOAuth(id: string, scope?: WriteScope): Promise<WorkspaceMCPServer>;
   listAgentMCPServers(agentId: string, scope?: RequestScope): Promise<AgentMCPList>;
-  bindAgentMCP(agentId: string, mcpServerId: string, enabled: boolean): Promise<AgentMCPBinding>;
+  bindAgentMCP(agentId: string, mcpServerId: string, enabled: boolean, accountScope?: AccountScope): Promise<AgentMCPBinding>;
   unbindAgentMCP(agentId: string, mcpServerId: string): Promise<void>;
   listAgentPrivateMCPServers(agentId: string, scope?: RequestScope): Promise<AgentPrivateMCPList>;
   createAgentPrivateMCP(agentId: string, input: CreateAgentPrivateMCPInput): Promise<AgentPrivateMCPServer>;

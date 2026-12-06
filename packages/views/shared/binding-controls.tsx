@@ -1,13 +1,14 @@
 import { Button, Checkbox, Field, Select } from "@baton/ui";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { t } from "../i18n";
 
-export function BindingPicker({ options, label, emptyLabel, pending, onBind }: {
+export function BindingPicker({ options, label, emptyLabel, pending, onBind, children }: {
   options: readonly { id: string; name: string }[];
   label: string;
   emptyLabel: string;
   pending: boolean;
   onBind: (id: string, success: () => void) => void;
+  children?: (selected: string) => ReactNode;
 }) {
   const [selected, setSelected] = useState("");
   const value = options.some(item => item.id === selected) ? selected : "";
@@ -23,6 +24,7 @@ export function BindingPicker({ options, label, emptyLabel, pending, onBind }: {
           {options.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
         </Select>}
       </Field>
+      {children?.(value)}
       <Button type="submit" loading={pending} disabled={!value}>{label}</Button>
     </form>
   );

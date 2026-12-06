@@ -1,8 +1,8 @@
 import {
   agentMCPServersQueryOptions, agentPrivateMCPServersQueryOptions, mcpServersQueryOptions, refreshAgentPrivateMCPServers,
-  useBindAgentMCPMutation, useDeleteAgentPrivateMCPMutation, useUnbindAgentMCPMutation, type AgentPrivateMCPServer,
+  useBindAgentMCPMutation, useDeleteAgentPrivateMCPMutation, useUnbindAgentMCPMutation, type AgentPrivateMCPServer, type AccountScope, type WorkspaceMCPServer,
 } from "@baton/core";
-import { Button, Callout, ConfirmDialog } from "@baton/ui";
+import { Button, Callout, ConfirmDialog, Select } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { BindingControls, BindingPicker } from "../shared/binding-controls";
@@ -30,6 +30,7 @@ function SharedMCPAssignments({ agentId, canManage }: { agentId: string; canMana
   const shared = useQuery({ ...mcpServersQueryOptions(api, id), enabled: canManage });
   const bind = useBindAgentMCPMutation(api, id);
   const unbind = useUnbindAgentMCPMutation(api, id);
+  const [newScope, setNewScope] = useState<AccountScope>("team");
   const pending = bind.isPending || unbind.isPending;
   const rows = assignments.data?.mcpServers;
   const options = shared.data?.mcpServers.filter(server => !rows?.some(row => row.mcpServerId === server.id));
@@ -44,6 +45,10 @@ function SharedMCPAssignments({ agentId, canManage }: { agentId: string; canMana
         {rows.map(server => (
           <li key={server.mcpServerId} className="flex flex-wrap items-start justify-between gap-2 py-2">
             <MCPMetadata server={server} />
+            {canManage && <GrantScope value={server.accountScope}
+              policy={shared.data?.mcpServers.find(item => item.id === server.mcpServerId)?.allowedAccounts}
+              pending={pending} onChange={accountScope =>
+                bind.mutate({ agentId, mcpServerId: server.mcpServerId, enabled: server.enabled, accountScope })} />}
             <BindingControls name={server.name} enabled={server.enabled} pending={pending}
               onToggle={canManage ? enabled => {
                 unbind.reset();
@@ -55,13 +60,39 @@ function SharedMCPAssignments({ agentId, canManage }: { agentId: string; canMana
           </li>
         ))}
       </ul> : <p className="text-muted">{t("agentSharedMCPEmpty")}</p>)}
-      {canManage && rows && options && <BindingPicker options={options} label={t("agentAssignMCP")}
+      {canManage && rows && options && <BindingPicker options={options.filter(option => option.allowedAccounts !== "unknown")} label={t("agentAssignMCP")}
         emptyLabel={t("agentSharedMCPUnavailable")} pending={pending} onBind={(mcpServerId, onSuccess) => {
           unbind.reset();
-          void bind.mutateAsync({ agentId, mcpServerId, enabled: true }).then(onSuccess).catch(() => undefined);
-        }} />}
+          const policy = options.find(option => option.id === mcpServerId)?.allowedAccounts;
+          const accountScope = policy === "both" ? newScope : policy === "personal" ? "personal" : undefined;
+          void bind.mutateAsync({ agentId, mcpServerId, enabled: true, accountScope }).then(() => {
+            setNewScope("team");
+            onSuccess();
+          }).catch(() => undefined);
+        }}>
+        {selected => options.find(option => option.id === selected)?.allowedAccounts === "both" &&
+          <GrantScope value={newScope} policy="both" onChange={setNewScope} pending={pending} />}
+      </BindingPicker>}
     </section>
   );
+}
+
+function GrantScope({ value, policy, pending, onChange }: {
+  value: AccountScope | "unknown"; policy?: WorkspaceMCPServer["allowedAccounts"];
+  pending: boolean; onChange: (scope: AccountScope) => void;
+}) {
+  if (!policy || policy === "unknown" || policy === value) return null;
+  const choices: AccountScope[] = policy === "both" ? ["team", "personal"] : [policy];
+  const current = choices.find(choice => choice === value) ?? "";
+  return <label className="grid gap-1 text-caption">{t("appGrantScope")}
+    <Select value={current} disabled={pending} onChange={e => {
+      const next = e.target.value;
+      if (next === "team" || next === "personal") onChange(next);
+    }}>
+      {!current && <option value="" disabled>{t("bindingSelect")}</option>}
+      {choices.map(choice => <option key={choice} value={choice}>{t(choice === "personal" ? "appScopePersonal" : "appScopeTeam")}</option>)}
+    </Select>
+  </label>;
 }
 
 function PrivateMCPServers({ agentId, canManage }: { agentId: string; canManage: boolean }) {

@@ -35,6 +35,7 @@ export const paths = {
     return options?.runId ? `${base}?run=${encodeURIComponent(options.runId)}` : base;
   },
   runtimes: (slug: string) => `/${slug}/runtimes`,
+  apps: (slug: string) => `/${slug}/apps`,
   skills: (slug: string) => `/${slug}/skills`,
   skill: (slug: string, id: string) => `/${slug}/skills/${encodeURIComponent(id)}`,
   mcpSettings: (slug: string) => `/${slug}/settings/mcp`,
