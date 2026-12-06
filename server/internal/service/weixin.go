@@ -906,7 +906,7 @@ func (s *WeixinService) handleIncomingMessage(
 	msg ilinkMessage,
 	text string,
 ) {
-	preference, err := memberInterfaceLanguage(ctx, s.queries, row.WorkspaceID, row.OwnerUserID)
+	preference, err := imReplyLanguage(ctx, s.queries, row.WorkspaceID, row.OwnerUserID)
 	if err != nil {
 		s.logger.Warn("read WeChat notification language", "channel_id", row.ID, "error", err)
 	}

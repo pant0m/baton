@@ -61,14 +61,15 @@ func IsIMBotProvider(provider string) bool {
 	}
 }
 
-func imProviderDisplayName(provider string) string {
+// imProviderDisplayName matches the provider names of the web interface catalogs.
+func imProviderDisplayName(provider, language string) string {
 	switch provider {
 	case "feishu":
-		return "Feishu"
+		return locale.Text(language, "飞书 / Lark", "Feishu / Lark")
 	case "wecom":
-		return "WeCom"
+		return locale.Text(language, "企业微信 (WeCom)", "WeCom")
 	case "dingtalk":
-		return "DingTalk"
+		return locale.Text(language, "钉钉 (DingTalk)", "DingTalk")
 	case "telegram":
 		return "Telegram"
 	case "slack":
@@ -1163,7 +1164,7 @@ func (s *IMChannelService) waitForRunReply(
 	if terminalRun.Status == "completed" {
 		return ""
 	}
-	preference, err := memberInterfaceLanguage(ctx, s.queries, wsID, ownerUserID)
+	preference, err := imReplyLanguage(ctx, s.queries, wsID, ownerUserID)
 	if err != nil {
 		s.logger.Warn("read messaging notification language", "workspace_id", wsID, "error", err)
 	}

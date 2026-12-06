@@ -106,13 +106,24 @@ func imMemberAgent(ctx context.Context, q *db.Queries, row db.AgentMessagingChan
 	return a, requireAgentAccess(ctx, q, a, user, ErrMessagingChannelForbidden)
 }
 
-func (s *IMChannelService) bindingReply(ctx context.Context, q *db.Queries, row db.AgentMessagingChannel, ev parsedIMInboundEvent, slug string) (string, error) {
+// imReplyLanguage is the member's interface language, then the workspace owner's; empty means Chinese.
+func imReplyLanguage(ctx context.Context, q *db.Queries, ws, user uuid.UUID) (string, error) {
+	if user != uuid.Nil {
+		preference, err := memberInterfaceLanguage(ctx, q, ws, user)
+		if err != nil || preference != "" {
+			return preference, err
+		}
+	}
+	return workspaceInterfaceLanguage(ctx, q, ws)
+}
+
+func (s *IMChannelService) bindingReply(ctx context.Context, q *db.Queries, row db.AgentMessagingChannel, ev parsedIMInboundEvent, slug, language string) (string, error) {
 	path := s.appOrigin + "/" + url.PathEscape(slug) + "/messaging/bind"
 	if ev.Group {
-		return "请私聊机器人获取个人绑定链接。 Message the bot privately to link your account. " + path, nil
+		return locale.Text(language, "请先私聊机器人，按回复中的链接绑定你的 Baton 账号。", "Send the bot a direct message first and follow the link in its reply to link your Baton account."), nil
 	}
 	if ev.SessionWebhook == "" && isFixedGroupWebhook(row.Provider, row.BaseUrl) {
-		return "请为机器人配置支持私聊的回复地址。 Configure a conversation-aware reply endpoint for this bot.", nil
+		return locale.Text(language, "这个机器人还不能私聊回复，请让管理员为它配置支持私聊的回复地址。", "This bot cannot reply privately yet. Ask an admin to configure a conversation-aware reply endpoint for it."), nil
 	}
 	var token [32]byte
 	if _, err := rand.Read(token[:]); err != nil {
@@ -125,7 +136,7 @@ func (s *IMChannelService) bindingReply(ctx context.Context, q *db.Queries, row 
 		return "", err
 	}
 	err := q.PutIMBindingCode(ctx, db.PutIMBindingCodeParams{WorkspaceID: row.WorkspaceID, ChannelID: row.ID, SenderID: ev.SenderID, TokenHash: hash[:], ExpiresAt: now.Add(15 * time.Minute)})
-	return "请在 15 分钟内登录 Baton 绑定聊天账号。 Sign in to Baton within 15 minutes to link your account. " + path + "?code=" + code, err
+	return locale.Text(language, "请在 15 分钟内打开链接，登录 Baton 后绑定这个聊天账号：", "Open this link within 15 minutes and sign in to Baton to link this chat account:") + " " + path + "?code=" + code, err
 }
 
 // Incoming webhooks tied to a fixed group cannot deliver a personal binding credential.
@@ -226,7 +237,11 @@ func (s *IMChannelService) processIMMessage(ctx context.Context, row db.AgentMes
 			if err != nil {
 				return err
 			}
-			reply, err = s.bindingReply(ctx, q, row, ev, workspace.Slug)
+			language, err := imReplyLanguage(ctx, q, ws, uuid.Nil)
+			if err != nil {
+				return err
+			}
+			reply, err = s.bindingReply(ctx, q, row, ev, workspace.Slug, language)
 			if err != nil {
 				return err
 			}
@@ -238,7 +253,7 @@ func (s *IMChannelService) processIMMessage(ctx context.Context, row db.AgentMes
 		if bound != user {
 			return errors.New("IM binding changed during message processing")
 		}
-		language, err = memberInterfaceLanguage(ctx, q, ws, user)
+		language, err = imReplyLanguage(ctx, q, ws, user)
 		if err != nil {
 			return err
 		}
@@ -264,7 +279,7 @@ func (s *IMChannelService) processIMMessage(ctx context.Context, row db.AgentMes
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		title := imProviderDisplayName(row.Provider) + " · " + agent.Name
+		title := imProviderDisplayName(row.Provider, language) + " · " + agent.Name
 		if utf8.RuneCountInString(title) > 200 {
 			title = string([]rune(title)[:200])
 		}
