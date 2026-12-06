@@ -97,6 +97,10 @@ func TestNewNotificationsWaitWithASnoozedIssue(t *testing.T) {
 		if len(rows) != 1 || !rows[0].Unread {
 			t.Fatalf("%s did not bring the issue back: %+v", wake.kind, rows)
 		}
+		// The row says it came back early, like a snooze that ran out, and counts what arrived meanwhile.
+		if rows[0].ReturnedAt == nil || rows[0].ReturnedAt.After(statusNow) || rows[0].SnoozeArrivals < 1 {
+			t.Fatalf("%s brought the issue back without marking it returned: %+v", wake.kind, rows[0])
+		}
 		if got := inboxRowsByTab(t, inbox, f.ws, f.owner, "snoozed"); len(got) != 0 {
 			t.Fatalf("%s left part of the issue snoozed: %+v", wake.kind, got)
 		}

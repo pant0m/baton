@@ -323,7 +323,7 @@ func applyInboxSnooze(ctx context.Context, q *db.Queries, row db.InboxItem, now 
 	}
 	if inboxWakesSnoozedIssue(row.Kind, row.Details) {
 		if _, err := q.WakeInboxIssue(ctx, db.WakeInboxIssueParams{
-			WorkspaceID: row.WorkspaceID, UserID: row.UserID, IssueID: row.IssueID, Now: pgconv.Timestamptz(now),
+			WorkspaceID: row.WorkspaceID, UserID: row.UserID, IssueID: row.IssueID, ID: row.ID, Now: pgconv.Timestamptz(now),
 		}); err != nil {
 			return fmt.Errorf("wake snoozed inbox issue: %w", err)
 		}
