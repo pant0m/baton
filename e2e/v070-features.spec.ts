@@ -194,6 +194,10 @@ test("v0.7.0 end-to-end: plugins, autopilots, quick actions, VCS PR webhooks, in
     });
     expect(whRes.ok(), await whRes.text()).toBe(true);
 
+    // Starting an agent would archive the owner's own notifications on the issue; keep them for the inbox checks below.
+    const keepOnTrigger = await write(page, "PATCH", "/api/me/notification-preferences", owner.id, { auto_archive: "done" });
+    expect(keepOnTrigger.ok(), await keepOnTrigger.text()).toBe(true);
+
     // Owner sees PR #77 & Quick Action immediately on Issue page and executes Quick Action into review gate
     await page.goto(`/${owner.slug}/issues/${issue.identifier}`);
     await expect(page.getByText("#77")).toBeVisible({ timeout: 10_000 });

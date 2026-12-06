@@ -18,6 +18,7 @@ export const InboxItemSchema = z.object({
     app_id: z.string().optional(),
     doc_id: z.string().optional(),
     root_id: z.string().optional(),
+    comment_id: z.string().optional(),
     reply_notice: z.string().optional(),
     run_id: z.string().optional(),
     project_id: z.string().optional(),
@@ -41,6 +42,12 @@ export const InboxItemSchema = z.object({
   snoozed_until: timestamp.nullish().transform((value) => value ?? null),
   returned_at: timestamp.nullish().transform((value) => value ?? null),
   created_at: timestamp,
+  // A row stands for the member's notifications on one issue; older servers send one notification per row.
+  items_count: z.number().int().positive().nullish(),
+  unread: z.boolean().nullish(),
+  snooze_arrivals: z.number().int().nonnegative().nullish(),
+  issue_status_key: z.string().nullish(),
+  assigned_to_me: z.boolean().nullish(),
 }).transform(({
   workspace_id,
   user_id,
@@ -60,6 +67,11 @@ export const InboxItemSchema = z.object({
   snoozed_until,
   returned_at,
   created_at,
+  items_count,
+  unread,
+  snooze_arrivals,
+  issue_status_key,
+  assigned_to_me,
   ...item
 }) => ({
   ...item,
@@ -81,6 +93,11 @@ export const InboxItemSchema = z.object({
   snoozedUntil: snoozed_until,
   returnedAt: returned_at,
   createdAt: created_at,
+  itemsCount: items_count ?? 1,
+  unread: unread ?? !read_at,
+  snoozeArrivals: snooze_arrivals ?? 0,
+  issueStatusKey: issue_status_key ?? "",
+  assignedToMe: assigned_to_me ?? false,
 }));
 
 const unreadCount = z.number().int().nonnegative().optional().default(0);

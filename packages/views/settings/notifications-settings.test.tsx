@@ -28,7 +28,8 @@ test("NotificationsSettingsPage loads preferences, toggles switches, and shows s
 
   const desktopSwitch = await screen.findByRole<HTMLInputElement>("switch", { name: t("notifDesktopEnabledLabel") });
   expect(desktopSwitch.checked).toBe(true);
-  expect(screen.getAllByRole("switch")).toHaveLength(7);
+  // Seven notification switches and the inbox bar switch.
+  expect(screen.getAllByRole("switch")).toHaveLength(8);
   // A server from before the chat replies switch reports nothing for it, so it shows as on.
   expect(screen.getByRole<HTMLInputElement>("switch", { name: t("notifChatRepliesLabel") }).checked).toBe(true);
 
@@ -49,6 +50,31 @@ test("NotificationsSettingsPage loads preferences, toggles switches, and shows s
     { path: "/api/me/notification-preferences", method: "PATCH", body: { review_requested: false } },
     { path: "/api/me/notification-preferences", method: "PATCH", body: { chat_replies: false } },
   ]);
+});
+
+test("the inbox card saves the auto-archive level to the account and the bar switch only on this device", async () => {
+  let prefs: Record<string, unknown> = {
+    desktop_enabled: true, run_completed: true, run_failed: true, review_requested: true, comment_mentions: true, issue_assigned: true,
+  };
+  const { writes } = mountSettings(<NotificationsSettingsPage />, (path, method, body) => {
+    if (path !== "/api/me/notification-preferences") return failure("not_found", 404);
+    if (method === "PATCH") prefs = { ...prefs, ...(body as object) };
+    return Response.json({ preferences: prefs });
+  });
+  const level = await screen.findByLabelText<HTMLSelectElement>(t("notifAutoArchiveLabel"));
+  // A server from before the setting leaves it out; the default applies.
+  expect(level.value).toBe("done_or_trigger");
+  fireEvent.change(level, { target: { value: "done" } });
+  await waitFor(() => expect(level.value).toBe("done"));
+  expect(writes).toEqual([{ path: "/api/me/notification-preferences", method: "PATCH", body: { auto_archive: "done" } }]);
+
+  const bar = screen.getByRole<HTMLInputElement>("switch", { name: t("inboxActionBarSettingLabel") });
+  expect(bar.checked).toBe(true);
+  fireEvent.click(bar);
+  await waitFor(() => expect(bar.checked).toBe(false));
+  expect(writes).toHaveLength(1);
+  fireEvent.click(bar);
+  await waitFor(() => expect(bar.checked).toBe(true));
 });
 
 test("NotificationsSettingsPage surfaces update errors cleanly", async () => {

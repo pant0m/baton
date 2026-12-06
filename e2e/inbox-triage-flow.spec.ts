@@ -10,6 +10,7 @@ test("a member triages the inbox: archive with undo, picked snooze, unsubscribe,
   const memberPage = await memberContext.newPage();
   try {
     const member = await joinAsMember(memberPage, owner);
+    const { user: ownerUser } = await (await page.request.get("/api/me")).json() as { user: { id: string } };
     const titles = ["Triage alpha", "Triage beta", "Triage gamma", "Triage delta", "Triage epsilon"];
     const issues: Record<string, string> = {};
     for (const title of titles) {
@@ -19,19 +20,24 @@ test("a member triages the inbox: archive with undo, picked snooze, unsubscribe,
       expect(created.status()).toBe(201);
       issues[title] = (await created.json() as { id: string }).id;
     }
+    // The member still follows this issue after handing it back, so the inbox offers to unsubscribe.
+    const handedBack = await write(page, "PATCH", `/api/issues/${issues["Triage beta"]}`, owner.id, {
+      assignee: { type: "member", id: ownerUser.id },
+    });
+    expect(handedBack.status()).toBe(200);
 
     await memberPage.goto(`/${owner.slug}/inbox`);
     const list = memberPage.getByRole("list", { name: t("inboxTabInbox") });
     const row = (title: string) => list.getByRole("listitem").filter({ hasText: title });
     for (const title of titles) await expect(row(title)).toBeVisible();
 
-    // Archiving the open item opens the one that takes its place; Z brings it back.
+    // Archiving the open issue opens the one that takes its place; Z brings it back.
     await row("Triage gamma").getByRole("button", { name: /Triage gamma/u }).click();
-    const preview = memberPage.getByRole("region", { name: t("inboxPreview"), exact: true });
-    await expect(preview.getByRole("heading", { name: "Triage gamma" })).toBeVisible();
+    const preview = memberPage.getByRole("region", { name: t("inboxIssuePane"), exact: true });
+    await expect(preview.getByRole("heading", { level: 1, name: "Triage gamma" })).toBeVisible();
     await memberPage.keyboard.press("e");
     await expect(row("Triage gamma")).toHaveCount(0);
-    await expect(preview.getByRole("heading", { name: "Triage beta" })).toBeVisible();
+    await expect(preview.getByRole("heading", { level: 1, name: "Triage beta" })).toBeVisible();
     const notice = memberPage.getByRole("status", { name: t("inboxUndoNoticeLabel") });
     await expect(notice).toContainText("Triage gamma");
     await memberPage.keyboard.press("z");
@@ -40,7 +46,7 @@ test("a member triages the inbox: archive with undo, picked snooze, unsubscribe,
 
     // Snooze until a picked time.
     await row("Triage alpha").getByRole("button", { name: /Triage alpha/u }).click();
-    await expect(preview.getByRole("heading", { name: "Triage alpha" })).toBeVisible();
+    await expect(preview.getByRole("heading", { level: 1, name: "Triage alpha" })).toBeVisible();
     await preview.getByRole("button", { name: t("inboxSnooze") }).click();
     await memberPage.getByRole("menuitem", { name: t("inboxSnoozeCustom") }).click();
     const snoozeDialog = memberPage.getByRole("dialog", { name: t("inboxSnooze") });
@@ -52,7 +58,7 @@ test("a member triages the inbox: archive with undo, picked snooze, unsubscribe,
     await expect(row("Triage alpha")).toHaveCount(0);
     await expect(notice).toContainText("Triage alpha");
 
-    // The member follows issues assigned to them, so the item offers to unsubscribe.
+    // The member follows the handed-back issue without being responsible for it.
     await row("Triage beta").click({ button: "right" });
     await memberPage.getByRole("menu", { name: t("inboxContextMenu") }).getByRole("menuitem", { name: t("inboxUnsubscribeArchive") }).click();
     await expect(row("Triage beta")).toHaveCount(0);
