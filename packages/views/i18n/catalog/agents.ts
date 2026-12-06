@@ -156,7 +156,7 @@ export const agentMessages = {
   agentSettingsChannelsTitle: "消息渠道",
   agentSettingsChannelsIntro: "将外部即时通讯工具连接到此智能体，随时通过消息收发指令并同步工作区进度。",
   agentSettingsConnectWeixin: "连接微信（扫码）",
-  agentSettingsChannelsEmpty: "尚未连接任何消息渠道。点击上方按钮扫码绑定微信。",
+  agentSettingsChannelsEmpty: "尚未连接微信。",
   agentSettingsChannelProviderWeixin: "微信",
   agentSettingsChannelStatusConnected: "已连接",
   agentSettingsChannelStatusDisconnected: "已断开",

@@ -157,7 +157,7 @@ export const agentMessagesEn = {
   agentSettingsChannelsTitle: "Messaging channels",
   agentSettingsChannelsIntro: "Connect messaging apps to send instructions to this agent and receive updates.",
   agentSettingsConnectWeixin: "Connect WeChat (QR code)",
-  agentSettingsChannelsEmpty: "No channels connected. Scan a QR code to connect WeChat.",
+  agentSettingsChannelsEmpty: "WeChat is not connected.",
   agentSettingsChannelProviderWeixin: "WeChat",
   agentSettingsChannelStatusConnected: "Connected",
   agentSettingsChannelStatusDisconnected: "Disconnected",

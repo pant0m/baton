@@ -51,8 +51,14 @@ function providerMonogram(provider: IMBotProvider): { short: string; className: 
   }
 }
 
+// Group messages are only recognised by these providers when the bot's mention identifier is known.
+function needsMentionId(provider: string) {
+  return provider === "feishu" || provider === "wecom" || provider === "telegram";
+}
+
 function channelStatusBadge(channel?: MessagingChannel) {
-  if (!channel || channel.status === "disconnected") {
+  if (!channel) return <Badge tone="neutral">{t("imChannelStatusNotConfigured")}</Badge>;
+  if (channel.status === "disconnected") {
     return <Badge tone="neutral">{t("agentSettingsChannelStatusDisconnected")}</Badge>;
   }
   if (channel.status === "connected") {
@@ -169,7 +175,7 @@ export function IMChannelConnectDialog({
               )}
             </Field>
 
-            {(provider === "feishu" || provider === "wecom" || provider === "telegram") &&
+            {needsMentionId(provider) &&
               <Field label={t("imBotMentionId")} hint={t(provider === "feishu" ? "imMentionFeishu" : provider === "wecom" ? "imMentionWecom" : "imMentionTelegram")}>
                 {control => <Input {...control} value={externalBotId} disabled={pending} autoComplete="off" spellCheck={false}
                   onChange={event => setExternalBotId(event.currentTarget.value)} />}
@@ -348,8 +354,10 @@ export function AgentIMChannelsSection({
             {t("imChannelsSectionTitle")}
           </h2>
           <p className="text-caption text-muted">{t("imChannelsSectionIntro")}</p>
+          <p className="text-caption text-muted">{t("imUsageNote")}</p>
         </div>
       )}
+      {compact && configuredProviders.length > 0 && <p className="text-caption text-muted">{t("imUsageNote")}</p>}
 
       {actionError && <Callout tone="warning" role="alert">{actionError}</Callout>}
 
@@ -411,6 +419,9 @@ export function AgentIMChannelsSection({
                     {channel?.lastError && (
                       <p className="text-caption text-danger-ink wrap-anywhere">{channel.lastError}</p>
                     )}
+                    {isConfigured && needsMentionId(provider) && !channel?.externalBotId && (
+                      <p className="text-caption text-warning-ink">{t("imBotMentionMissing")}</p>
+                    )}
                   </div>
                 </div>
 
@@ -443,31 +454,33 @@ export function AgentIMChannelsSection({
               </div>
 
               {channel?.webhookUrl && (
-                <div className="flex flex-wrap items-center gap-2 border-t border-divider/70 pt-2.5">
+                <div className="grid min-w-0 gap-1.5 border-t border-divider/70 pt-2.5">
                   <span className="text-caption text-muted">{t("imChannelWebhookUrlLabel")}</span>
-                  <code className="min-w-0 flex-1 rounded-control border border-divider bg-canvas px-2 py-0.5 font-mono text-dense text-ink wrap-anywhere">
+                  <code className="block min-w-0 rounded-control border border-divider bg-canvas px-2 py-1 font-mono text-dense text-ink break-all">
                     {channel.webhookUrl}
                   </code>
-                  <CopyButton
-                    variant="secondary"
-                    size="sm"
-                    value={channel.webhookUrl}
-                    copyLabel={t("imChannelCopyWebhook")}
-                    copiedLabel={t("imChannelWebhookCopied")}
-                    failedLabel={t("imChannelWebhookCopyFailed")}
-                  />
-                  {canManage && (
-                    <Button
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <CopyButton
                       variant="secondary"
                       size="sm"
-                      aria-label={t("imChannelRotateTokenNamed", { provider: label })}
-                      loading={rotatingProvider === provider}
-                      disabled={Boolean(rotatingProvider)}
-                      onClick={() => { void handleRotateWebhook(provider); }}
-                    >
-                      {t("imChannelRotateToken")}
-                    </Button>
-                  )}
+                      value={channel.webhookUrl}
+                      copyLabel={t("imChannelCopyWebhook")}
+                      copiedLabel={t("imChannelWebhookCopied")}
+                      failedLabel={t("imChannelWebhookCopyFailed")}
+                    />
+                    {canManage && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        aria-label={t("imChannelRotateTokenNamed", { provider: label })}
+                        loading={rotatingProvider === provider}
+                        disabled={Boolean(rotatingProvider)}
+                        onClick={() => { void handleRotateWebhook(provider); }}
+                      >
+                        {t("imChannelRotateToken")}
+                      </Button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
