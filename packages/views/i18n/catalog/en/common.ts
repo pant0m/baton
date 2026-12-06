@@ -402,6 +402,7 @@ export const commonMessagesEn = {
   shortcutsOrWord: "or",
   shortcutGlobalSearch: "Open search and the command palette",
   shortcutGlobalQuickChat: "Toggle quick chat",
+  shortcutGlobalNewChat: "New chat",
   shortcutGlobalHelp: "Show keyboard shortcuts",
   shortcutIssueFocusMove: "Focus the next or previous issue",
   shortcutIssueStatus: "Change status",

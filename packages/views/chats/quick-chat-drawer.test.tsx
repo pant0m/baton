@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { AppShell } from "../layout/app-shell";
+import { ChatsWorkbench } from "./chats-page";
 import { AuthGuard } from "../shared/auth-guard";
 import { WorkspaceGuard } from "../platform/workspace-guard";
 import { failure } from "../settings/settings-test-support";
@@ -111,7 +112,6 @@ test("the floating launcher, ⌘J and Ctrl+J toggle the drawer, Escape closes it
   expect(drawer()).toBeNull();
   expect(document.activeElement).toBe(launcher());
 
-  fireEvent.keyDown(window, { key: "j", metaKey: true, shiftKey: true });
   fireEvent.keyDown(window, { key: "j" });
   expect(drawer()).toBeNull();
   fireEvent.keyDown(window, { key: "j", metaKey: true });
@@ -217,6 +217,60 @@ test("the drawer switches between recent chats and hands off to the full chat pa
   fireEvent.click(full);
   expect(navigation.push).toHaveBeenCalledWith(paths.chat(workspace.slug, "chat-2"));
   await waitFor(() => expect(drawer()).toBeNull());
+});
+
+test("Shift+⌘J and Shift+Ctrl+J start a new chat in the drawer, and close it when it already shows one", async () => {
+  const first = wireChat();
+  mountShell(paths.issues(workspace.slug), {
+    chats: [first],
+    details: { "chat-1": { chat: first, messages: [wireMessage({ body: "First transcript" })], active_run: null, queued_runs: [] } },
+  });
+  await screen.findByText("content");
+
+  fireEvent.keyDown(window, { key: "J", metaKey: true, shiftKey: true });
+  const panel = await findDrawer();
+  expect(await within(panel).findByText(t("quickChatPickerHeading"))).toBeTruthy();
+  fireEvent.keyDown(window, { key: "J", ctrlKey: true, shiftKey: true });
+  expect(drawer()).toBeNull();
+
+  // An open drawer showing a chat switches to a new one instead of closing.
+  fireEvent.keyDown(window, { key: "j", metaKey: true });
+  const reopened = await findDrawer();
+  const switcher = await within(reopened).findByRole("combobox", { name: t("quickChatSwitchLabel") });
+  await within(switcher).findByRole("option", { name: "Release notes" });
+  fireEvent.change(switcher, { target: { value: "chat-1" } });
+  expect(await within(reopened).findByText("First transcript")).toBeTruthy();
+  fireEvent.keyDown(window, { key: "J", metaKey: true, shiftKey: true });
+  expect(await within(reopened).findByText(t("quickChatPickerHeading"))).toBeTruthy();
+  expect(within(reopened).queryByText("First transcript")).toBeNull();
+});
+
+test("on the chat pages Shift+⌘J opens the new-chat picker in the list, and the shortcut sheet lists it", async () => {
+  const { navigation } = setup(
+    <AuthGuard><WorkspaceGuard slug={workspace.slug}><AppShell>
+      <ChatsWorkbench><p>content</p></ChatsWorkbench>
+    </AppShell></WorkspaceGuard></AuthGuard>,
+    { api: createApiClient({ baseUrl: "https://baton.test", fetch: vi.fn<typeof globalThis.fetch>(async url => {
+      const path = new URL(String(url)).pathname;
+      if (path === "/api/agents") return Response.json({ agents: [coder] });
+      if (path === "/api/runtimes") return Response.json({ runtimes: [runtime] });
+      if (path === "/api/members") return Response.json({ members });
+      if (path === "/api/pins") return Response.json({ pins: [] });
+      if (path === "/api/chats") return Response.json({ chats: [], next_cursor: null });
+      return failure("unexpected", 500);
+    }), getWorkspaceId: () => workspace.id }), cachedMe: me, navigation: { pathname: paths.chat(workspace.slug, "chat-1") } },
+  );
+  await screen.findByText("content");
+  fireEvent.keyDown(window, { key: "J", metaKey: true, shiftKey: true });
+  expect(await screen.findByRole("dialog", { name: t("chatQuickPickerLabel") })).toBeTruthy();
+  expect(navigation.push).toHaveBeenCalledWith(paths.chats(workspace.slug));
+  expect(drawer()).toBeNull();
+
+  fireEvent.keyDown(screen.getByRole("dialog", { name: t("chatQuickPickerLabel") }), { key: "Escape" });
+  fireEvent.keyDown(document.body, { key: "?", shiftKey: true });
+  const sheet = await screen.findByRole("dialog", { name: t("shortcutsDialogTitle") });
+  const row = within(sheet).getByText(t("shortcutGlobalNewChat")).parentElement!;
+  expect(row.textContent).toContain("J");
 });
 
 test("the command palette opens the quick-chat drawer", async () => {

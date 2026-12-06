@@ -31,7 +31,7 @@ import { SettingsDialogProvider } from "../settings/settings-dialog";
 import { useAuth } from "../platform/auth-context";
 import { monogramOf } from "../shared/monogram";
 import {
-  GLOBAL_CHORD_TIMEOUT_MS, armGlobalChord, clearGlobalChord, isGlobalChordPending, shouldIgnorePageShortcut,
+  GLOBAL_CHORD_TIMEOUT_MS, armGlobalChord, clearGlobalChord, isGlobalChordPending, isNewChatShortcut, shouldIgnorePageShortcut,
 } from "../shared/shortcut-guard";
 import { Pins } from "./pins";
 import { useInboxSnoozeWake } from "./use-inbox-snooze-wake";
@@ -678,6 +678,22 @@ function AppShellFrame({ children }: { children: ReactNode }) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleQuickChat, onChatsRoute]);
+
+  const startNewQuickChat = quickChat?.startNewChat;
+  useEffect(() => {
+    // The chat pages handle this shortcut themselves by opening the new-chat picker in their list.
+    if (!startNewQuickChat || onChatsRoute) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (!isNewChatShortcut(event)) return;
+      event.preventDefault();
+      restoreMenuFocus.current = false;
+      setDrawerOpen(false);
+      setPaletteOpen(false);
+      startNewQuickChat?.();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [startNewQuickChat, onChatsRoute]);
 
   function openPalette() {
     restoreMenuFocus.current = false;

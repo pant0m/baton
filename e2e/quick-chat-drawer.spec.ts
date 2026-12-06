@@ -68,6 +68,11 @@ test("the quick-chat drawer chats live from any page, hands off to the full page
   await expect(drawer).toBeHidden();
   await page.keyboard.press("Meta+j");
   await expect(drawer).toBeVisible();
+  // The new-chat shortcut closes a drawer already on a new chat and reopens it there.
+  await page.keyboard.press("Control+Shift+J");
+  await expect(drawer).toBeHidden();
+  await page.keyboard.press("Control+Shift+J");
+  await expect(drawer.getByText(t("quickChatPickerHeading"), { exact: true })).toBeVisible();
 
   // Start a chat inside the drawer and watch it stream and commit without leaving the issues page.
   const start = button(drawer, t("chatLaunchpadStartWith", { name: agent.name }));

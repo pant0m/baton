@@ -401,6 +401,7 @@ export const commonMessages = {
   shortcutsOrWord: "或",
   shortcutGlobalSearch: "打开命令面板与搜索",
   shortcutGlobalQuickChat: "打开或收起快捷对话",
+  shortcutGlobalNewChat: "新建对话",
   shortcutGlobalHelp: "显示键盘快捷键帮助",
   shortcutIssueFocusMove: "上下聚焦任务",
   shortcutIssueStatus: "修改状态",

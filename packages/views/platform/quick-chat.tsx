@@ -28,6 +28,8 @@ export interface QuickChatValue {
   openDrawer: (options?: QuickChatOpenOptions) => void;
   closeDrawer: () => void;
   toggleDrawer: () => void;
+  /** Open the drawer on a new chat, or close it when it already shows one. */
+  startNewChat: () => void;
   /** Switch the open drawer to a conversation, or back to the agent picker with `undefined`. */
   selectChat: (chatId: string | undefined) => void;
   clearTargetChief: () => void;
@@ -107,6 +109,11 @@ export function QuickChatProvider({ children }: { children: ReactNode }) {
 
   const closeDrawer = useCallback(() => setState(prev => ({ ...prev, open: false, targetChief: false })), []);
   const toggleDrawer = useCallback(() => setState(prev => ({ ...prev, open: !prev.open, targetChief: false })), []);
+  const startNewChat = useCallback(() => setState(prev => (
+    prev.open && !prev.chatId && !prev.targetChief
+      ? { ...prev, open: false }
+      : { ...prev, open: true, chatId: undefined, preselectedAgentId: undefined, targetChief: false }
+  )), []);
   const selectChat = useCallback((chatId: string | undefined) => {
     setState(prev => ({
       ...prev,
@@ -129,6 +136,7 @@ export function QuickChatProvider({ children }: { children: ReactNode }) {
     openDrawer,
     closeDrawer,
     toggleDrawer,
+    startNewChat,
     selectChat,
     clearTargetChief,
     consumePrefill,
@@ -141,6 +149,7 @@ export function QuickChatProvider({ children }: { children: ReactNode }) {
     openDrawer,
     closeDrawer,
     toggleDrawer,
+    startNewChat,
     selectChat,
     clearTargetChief,
     consumePrefill,

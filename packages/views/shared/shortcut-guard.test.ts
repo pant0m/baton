@@ -3,6 +3,7 @@ import {
   armGlobalChord,
   clearGlobalChord,
   isGlobalChordPending,
+  isNewChatShortcut,
   shouldIgnorePageShortcut,
 } from "./shortcut-guard";
 
@@ -112,5 +113,17 @@ describe("global G-chord coordination", () => {
     expect(isGlobalChordPending()).toBe(true);
     clearGlobalChord();
     expect(isGlobalChordPending()).toBe(false);
+  });
+});
+
+describe("isNewChatShortcut", () => {
+  it("matches Shift with Cmd or Ctrl and J, and nothing else", () => {
+    expect(isNewChatShortcut(keyEvent(document.body, { key: "J", shiftKey: true, metaKey: true }))).toBe(true);
+    expect(isNewChatShortcut(keyEvent(document.body, { key: "J", shiftKey: true, ctrlKey: true }))).toBe(true);
+    expect(isNewChatShortcut(keyEvent(document.body, { key: "j", metaKey: true }))).toBe(false);
+    expect(isNewChatShortcut(keyEvent(document.body, { key: "J", shiftKey: true }))).toBe(false);
+    expect(isNewChatShortcut(keyEvent(document.body, { key: "J", shiftKey: true, metaKey: true, altKey: true }))).toBe(false);
+    expect(isNewChatShortcut(keyEvent(document.body, { key: "K", shiftKey: true, metaKey: true }))).toBe(false);
+    expect(isNewChatShortcut(keyEvent(document.body, { key: "J", shiftKey: true, metaKey: true, isComposing: true }))).toBe(false);
   });
 });

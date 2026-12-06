@@ -55,6 +55,7 @@ export function KeyboardShortcutsDialog({ onClose }: { onClose: () => void }) {
   const globalShortcuts: readonly ShortcutEntry[] = [
     { id: "palette", label: t("shortcutGlobalSearch"), keys: ["⌘K"] },
     { id: "quick-chat", label: t("shortcutGlobalQuickChat"), keys: ["⌘J"] },
+    { id: "new-chat", label: t("shortcutGlobalNewChat"), keys: ["Shift", "⌘J"] },
     { id: "help", label: t("shortcutGlobalHelp"), keys: ["?"] },
   ];
 
