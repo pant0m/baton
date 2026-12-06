@@ -35,7 +35,7 @@ const clearIssuePropertyValue = `-- name: ClearIssuePropertyValue :one
 UPDATE issues
 SET property_values = property_values - $1::text, updated_at = $2
 WHERE workspace_id = $3 AND id = $4
-RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks
 `
 
 type ClearIssuePropertyValueParams struct {
@@ -86,6 +86,7 @@ func (q *Queries) ClearIssuePropertyValue(ctx context.Context, arg ClearIssuePro
 		&i.DescriptionRevision,
 		&i.PropertyValues,
 		&i.DependencyStartUserID,
+		&i.DoneChecks,
 	)
 	return i, err
 }
@@ -339,7 +340,7 @@ SET property_values = jsonb_set(property_values, ARRAY[$1::text], $2::jsonb),
     updated_at = $3
 WHERE workspace_id = $4 AND id = $5
     AND octet_length(jsonb_set(property_values, ARRAY[$1::text], $2::jsonb)::text) <= $6::integer
-RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id
+RETURNING id, workspace_id, number, title, description, status_key, priority, assignee_type, assignee_id, creator_type, creator_id, project_id, parent_id, start_date, due_date, position, revision, created_at, updated_at, acceptance_criteria, dependency_start_held, issue_type_key, custom_fields, owner_id, duplicate_of_id, activity_seq, start_deferred, on_behalf_of_user_id, title_revision, description_revision, property_values, dependency_start_user_id, done_checks
 `
 
 type SetIssuePropertyValueParams struct {
@@ -395,6 +396,7 @@ func (q *Queries) SetIssuePropertyValue(ctx context.Context, arg SetIssuePropert
 		&i.DescriptionRevision,
 		&i.PropertyValues,
 		&i.DependencyStartUserID,
+		&i.DoneChecks,
 	)
 	return i, err
 }

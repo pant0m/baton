@@ -551,6 +551,7 @@ type Issue struct {
 	DescriptionRevision   int32       `json:"description_revision"`
 	PropertyValues        []byte      `json:"property_values"`
 	DependencyStartUserID pgtype.UUID `json:"dependency_start_user_id"`
+	DoneChecks            []byte      `json:"done_checks"`
 }
 
 type IssueActivity struct {

@@ -16,7 +16,7 @@ export {
 export type {
   Issue, IssueDetail, IssueList, IssueChildren, MovedIssue, CreateIssueInput, UpdateIssueInput, MoveIssueInput,
   IssueReactionActor, IssueReactionSummary, IssueReactionsResponse,
-  IssueDuplicateItem, IssueSubscriberManageResult,
+  IssueDuplicateItem, IssueSubscriberManageResult, IssueDoneCheck, IssueDoneCheckInput,
   ReviewDeliveryInput, IssueDateWindow, IssueListFilters, ListIssuesInput,
   IssueAssigneeType, IssueAgentStatus, IssueReadState, IssueRelation, IssueDueFilter, IssueProjectStatus,
   IssueFilterRuleField, IssueFilterRule, IssueFilterRules,

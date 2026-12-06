@@ -190,6 +190,7 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 		if issue.AcceptanceCriteria != "" {
 			fmt.Fprintf(&prompt, "\nAcceptance criteria:\n%s\n", issue.AcceptanceCriteria)
 		}
+		writeDoneChecksPrompt(&prompt, bundle.DoneChecks)
 		if issue.ReviewFeedback != "" {
 			fmt.Fprintf(&prompt, "\nReviewer requested changes:\n%s\n", issue.ReviewFeedback)
 		}

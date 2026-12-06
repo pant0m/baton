@@ -676,6 +676,8 @@ test("RunSchema and RunContextReceiptSchema parse verification_results and verif
     durationMs: 4200,
     attempt: 2,
     outputSnippet: "FAIL packages/core",
+    fromIssue: false,
+    baseline: false,
   };
 
   expect(RunSchema.parse({ ...run, verification_results: [wireCheck] }).verificationResults).toEqual([expectedCheck]);

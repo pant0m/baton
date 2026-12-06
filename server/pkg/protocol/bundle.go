@@ -114,7 +114,11 @@ type RunExecutionBundle struct {
 	ChildFailure           *ChildFailure          `json:"child_failure,omitempty"`
 	JoinedChildren         []JoinedChildSnapshot  `json:"joined_children,omitempty"`
 	Verification           *VerificationPolicy    `json:"verification,omitempty"`
-	AddCoAuthoredBy        bool                   `json:"add_co_authored_by,omitempty"`
+	// DoneChecks are the issue's own checks; they run with Verification and block completion.
+	DoneChecks []VerificationCheck `json:"done_checks,omitempty"`
+	// DoneCheckBaseline asks the executor to run DoneChecks once before the agent starts.
+	DoneCheckBaseline bool `json:"done_check_baseline,omitempty"`
+	AddCoAuthoredBy   bool `json:"add_co_authored_by,omitempty"`
 }
 
 type VerificationCheck struct {
@@ -137,7 +141,13 @@ type VerificationCheckResult struct {
 	DurationMS    int64  `json:"duration_ms"`
 	Attempt       int    `json:"attempt"`
 	OutputSnippet string `json:"output_snippet,omitempty"`
+	// Source is VerificationSourceIssue for an issue's done checks and empty otherwise.
+	Source string `json:"source,omitempty"`
+	// Baseline marks a done check run before the agent started.
+	Baseline bool `json:"baseline,omitempty"`
 }
+
+const VerificationSourceIssue = "issue"
 
 type PluginBundle struct {
 	ID           uuid.UUID       `json:"id"`

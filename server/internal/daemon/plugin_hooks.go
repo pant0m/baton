@@ -32,6 +32,8 @@ type effectiveVerificationCheck struct {
 	BlockOnFailure bool
 	TriggerRepair  bool
 	ExtraEnv       map[string]string
+	// Source is protocol.VerificationSourceIssue for an issue's done checks.
+	Source string
 }
 
 type effectiveVerificationPolicy struct {

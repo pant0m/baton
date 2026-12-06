@@ -158,6 +158,8 @@ export const VerificationCheckResultSchema = z.object({
   duration_ms: z.number().int().nonnegative().nullish().transform(value => value ?? 0),
   attempt: z.number().int().nonnegative().nullish().transform(value => value ?? 1),
   output_snippet: z.string().nullish().transform(value => value ?? ""),
+  source: z.string().nullish(),
+  baseline: z.boolean().nullish(),
 }).transform(row => ({
   name: row.name,
   passed: row.passed,
@@ -165,6 +167,10 @@ export const VerificationCheckResultSchema = z.object({
   durationMs: row.duration_ms,
   attempt: row.attempt,
   outputSnippet: row.output_snippet,
+  /** The check is one of the issue's done checks rather than a project or plugin check. */
+  fromIssue: row.source === "issue",
+  /** The check ran before the agent started. */
+  baseline: row.source === "issue" && row.baseline === true,
 }));
 
 const verificationResultsField = z.union([

@@ -276,6 +276,9 @@ func sanitizeVerificationResults(in []protocol.VerificationCheckResult) ([]proto
 		if attempt < 0 {
 			attempt = 0
 		}
+		if r.Source != "" && r.Source != protocol.VerificationSourceIssue || r.Baseline && r.Source == "" {
+			return nil, ErrValidation{Field: "verification", Message: "verification source must be empty or issue, and only issue checks have a baseline"}
+		}
 		out = append(out, protocol.VerificationCheckResult{
 			Name:          name,
 			Passed:        r.Passed,
@@ -283,6 +286,8 @@ func sanitizeVerificationResults(in []protocol.VerificationCheckResult) ([]proto
 			DurationMS:    dur,
 			Attempt:       attempt,
 			OutputSnippet: snippet,
+			Source:        r.Source,
+			Baseline:      r.Baseline,
 		})
 	}
 	return out, nil

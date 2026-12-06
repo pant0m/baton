@@ -11,7 +11,7 @@ func chiefWorkflowMCPTools() []mcpToolDefinition {
 	return []mcpToolDefinition{
 		{
 			Name:        "baton_update_issue",
-			Description: "Update an issue's title or description. Chief of Staff runs may edit any issue in the workspace. Other runs may edit their own issue.",
+			Description: "Update an issue's title, description or done checks. Chief of Staff runs may edit any issue in the workspace. Other runs may edit the title and description of their own issue. No run may change the done checks of its own issue.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"issue"},
@@ -20,6 +20,7 @@ func chiefWorkflowMCPTools() []mcpToolDefinition {
 					"title":       map[string]any{"type": "string"},
 					"description": map[string]any{"type": "string", "description": "Full replacement description. An empty string clears it."},
 					"revision":    map[string]any{"type": "integer", "minimum": 1, "description": "Only edit at this issue revision."},
+					"done_checks": doneChecksMCPSchema,
 					"workspace":   map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
 				},
 				"additionalProperties": false,
@@ -187,4 +188,20 @@ func (s *mcpStdioServer) callWorkspaceJSON(ctx context.Context, workspace, metho
 		return toolErrorResult(err)
 	}
 	return toolSuccessResult(raw)
+}
+
+var doneChecksMCPSchema = map[string]any{
+	"type":     "array",
+	"maxItems": 3,
+	"items": map[string]any{
+		"type":     "object",
+		"required": []string{"name", "command"},
+		"properties": map[string]any{
+			"name":            map[string]any{"type": "string"},
+			"command":         map[string]any{"type": "string", "description": "Shell command run in the run's working directory."},
+			"timeout_seconds": map[string]any{"type": "integer", "minimum": 5, "maximum": 600, "description": "Defaults to 120."},
+		},
+		"additionalProperties": false,
+	},
+	"description": "Commands Baton runs before a run on the issue completes; the run fails if one fails. On update the list replaces the current one, and an empty list clears it.",
 }

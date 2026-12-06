@@ -198,6 +198,7 @@ export function useMoveIssueMutation(api: ApiClient, wsId: string) {
             attachments: alias?.attachments ?? detail.attachments,
             reactions: alias?.reactions ?? detail.reactions ?? [],
             duplicates: alias?.duplicates ?? detail.duplicates ?? [],
+            doneChecks: alias?.doneChecks ?? detail.doneChecks ?? [],
           });
         }
       }

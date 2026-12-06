@@ -223,3 +223,13 @@ test("issue, run, and squad realtime events invalidate subtask and squad active 
     client.getQueryState(subtask)?.isInvalidated,
   ]).toEqual([true, false, false]);
 });
+
+test("a finished issue run refreshes the issue detail, which carries done check results", () => {
+  const issueDetail = workKeys.issue(ws, issue);
+  for (const status of ["running", "completed"] as const) {
+    client.setQueryData(issueDetail, { id: issue, identifier: "APP-1" });
+    applyRealtimeEvents(client, ws, [{ ...changed, payload: { ...changed.payload, status } }]);
+    expect(client.getQueryState(issueDetail)?.isInvalidated).toBe(status === "completed");
+    client.clear();
+  }
+});

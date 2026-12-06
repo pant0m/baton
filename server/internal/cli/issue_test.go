@@ -829,3 +829,26 @@ func TestIssueCIReportCommand(t *testing.T) {
 
 	expectCLIError(t, "--status must be passed or failed", "issue", "ci-report", "ALP-12", "--status", "running")
 }
+
+func TestIssueDoneCheckFlags(t *testing.T) {
+	issueTestServer(t,
+		expectedRequest{
+			method: "POST", path: "/api/issues", status: 201, response: testIssue,
+			body: `{"done_checks":[{"name":"unit","command":"make test"},{"name":"e2e","command":"pnpm e2e --grep \"a=b\"","timeout_seconds":300}],"title":"Write tests"}`,
+		},
+		expectedRequest{method: "PATCH", path: "/api/issues/ALP-12", response: testIssue, body: `{"done_checks":[{"name":"unit","command":"make test"}]}`},
+		expectedRequest{method: "PATCH", path: "/api/issues/ALP-12", response: testIssue, body: `{"done_checks":[]}`},
+	)
+	for _, args := range [][]string{
+		{"issue", "create", "--title", "Write tests", "--done-check", "unit=make test", "--done-check", `e2e:300=pnpm e2e --grep "a=b"`},
+		{"issue", "update", "ALP-12", "--done-check", "unit=make test"},
+		{"issue", "update", "ALP-12", "--clear-done-checks"},
+	} {
+		if stdout, stderr, err := runIssueCLI(t, "", args...); err != nil || stderr != "" {
+			t.Fatalf("%v = %q, %q, %v", args, stdout, stderr, err)
+		}
+	}
+	expectCLIError(t, "--done-check must be NAME=COMMAND or NAME:SECONDS=COMMAND", "issue", "create", "--title", "A", "--done-check", "make test")
+	expectCLIError(t, "--done-check must be NAME=COMMAND or NAME:SECONDS=COMMAND", "issue", "update", "ALP-12", "--done-check", "=make test")
+	expectCLIError(t, "choose --done-check or --clear-done-checks", "issue", "update", "ALP-12", "--done-check", "a=b", "--clear-done-checks")
+}

@@ -923,6 +923,7 @@ func batonMCPTools() []mcpToolDefinition {
 						"items":       map[string]any{"type": "string"},
 						"description": "Optional prerequisite issue identifiers or UUIDs.",
 					},
+					"done_checks": doneChecksMCPSchema,
 					"workspace": map[string]any{
 						"type":        "string",
 						"description": "Optional workspace slug or UUID override.",
@@ -1876,17 +1877,18 @@ func (s *mcpStdioServer) callGetIssue(ctx context.Context, raw json.RawMessage) 
 
 func (s *mcpStdioServer) callCreateIssue(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
 	var args struct {
-		Title         string   `json:"title"`
-		Description   *string  `json:"description"`
-		StatusKey     string   `json:"status_key"`
-		Priority      string   `json:"priority"`
-		ProjectID     string   `json:"project_id"`
-		AssigneeType  string   `json:"assignee_type"`
-		AssigneeID    string   `json:"assignee_id"`
-		ParentID      string   `json:"parent_id"`
-		DependsOn     []string `json:"depends_on"`
-		AttachmentIDs []string `json:"attachment_ids"`
-		Workspace     string   `json:"workspace"`
+		Title         string           `json:"title"`
+		Description   *string          `json:"description"`
+		StatusKey     string           `json:"status_key"`
+		Priority      string           `json:"priority"`
+		ProjectID     string           `json:"project_id"`
+		AssigneeType  string           `json:"assignee_type"`
+		AssigneeID    string           `json:"assignee_id"`
+		ParentID      string           `json:"parent_id"`
+		DependsOn     []string         `json:"depends_on"`
+		AttachmentIDs []string         `json:"attachment_ids"`
+		Workspace     string           `json:"workspace"`
+		DoneChecks    []issueDoneCheck `json:"done_checks"`
 	}
 	if err := decodeToolArgs(raw, &args); err != nil {
 		return toolErrorResult(err)
@@ -1903,6 +1905,9 @@ func (s *mcpStdioServer) callCreateIssue(ctx context.Context, raw json.RawMessag
 	input := map[string]any{"title": args.Title}
 	if args.DependsOn != nil {
 		input["depends_on"] = args.DependsOn
+	}
+	if args.DoneChecks != nil {
+		input["done_checks"] = args.DoneChecks
 	}
 	if args.AttachmentIDs != nil {
 		input["attachment_ids"] = args.AttachmentIDs

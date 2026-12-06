@@ -77,6 +77,13 @@ func TestChiefWorkflowMCP(t *testing.T) {
 			want: `"description":""`,
 		},
 		{
+			name: "baton_update_issue",
+			args: map[string]any{"issue": "ALP-12", "done_checks": []map[string]any{}},
+			request: expectedRequest{method: "PATCH", path: path,
+				body: `{"done_checks":[]}`, response: `{"done_checks":[]}`},
+			want: `"done_checks":[]`,
+		},
+		{
 			name: "baton_add_comment",
 			args: map[string]any{"issue": "ALP-12", "body": "Also include 开业", "steer_agent_id": "文案助手"},
 			request: expectedRequest{method: "POST", path: path + "/comments", status: 201,

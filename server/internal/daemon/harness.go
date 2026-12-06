@@ -203,6 +203,7 @@ func (d *daemon) runPreCompleteVerification(
 				DurationMS:    cmdRes.DurationMS,
 				Attempt:       attempt,
 				OutputSnippet: snippet,
+				Source:        ec.Source,
 			}
 			allResults = append(allResults, res)
 			if !passed {

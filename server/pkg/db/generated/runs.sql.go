@@ -949,6 +949,32 @@ func (q *Queries) GetIssueColumnTopPosition(ctx context.Context, arg GetIssueCol
 	return position, err
 }
 
+const getIssueDoneCheckBaselineRun = `-- name: GetIssueDoneCheckBaselineRun :one
+SELECT id, claimed_at, verification_results FROM runs
+WHERE workspace_id = $1 AND issue_id = $2 AND claimed_at IS NOT NULL
+  AND verification_results @> '[{"baseline":true}]'::jsonb
+ORDER BY claimed_at, id
+LIMIT 1
+`
+
+type GetIssueDoneCheckBaselineRunParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+type GetIssueDoneCheckBaselineRunRow struct {
+	ID                  uuid.UUID          `json:"id"`
+	ClaimedAt           pgtype.Timestamptz `json:"claimed_at"`
+	VerificationResults []byte             `json:"verification_results"`
+}
+
+func (q *Queries) GetIssueDoneCheckBaselineRun(ctx context.Context, arg GetIssueDoneCheckBaselineRunParams) (GetIssueDoneCheckBaselineRunRow, error) {
+	row := q.db.QueryRow(ctx, getIssueDoneCheckBaselineRun, arg.WorkspaceID, arg.IssueID)
+	var i GetIssueDoneCheckBaselineRunRow
+	err := row.Scan(&i.ID, &i.ClaimedAt, &i.VerificationResults)
+	return i, err
+}
+
 const getRun = `-- name: GetRun :one
 SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note, transcript_purged_at, transcript_purged_by, app_user_id FROM runs WHERE workspace_id = $1 AND id = $2 AND issue_id IS NOT NULL
 `
@@ -1406,6 +1432,26 @@ func (q *Queries) IsSquadParallelDescendant(ctx context.Context, arg IsSquadPara
 	return exists, err
 }
 
+const issueHasOtherStartedRun = `-- name: IssueHasOtherStartedRun :one
+SELECT EXISTS (
+    SELECT 1 FROM runs
+    WHERE workspace_id = $1 AND issue_id = $2 AND id <> $3 AND started_at IS NOT NULL
+)
+`
+
+type IssueHasOtherStartedRunParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	RunID       uuid.UUID   `json:"run_id"`
+}
+
+func (q *Queries) IssueHasOtherStartedRun(ctx context.Context, arg IssueHasOtherStartedRunParams) (bool, error) {
+	row := q.db.QueryRow(ctx, issueHasOtherStartedRun, arg.WorkspaceID, arg.IssueID, arg.RunID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const latestTaskDeliveries = `-- name: LatestTaskDeliveries :many
 SELECT DISTINCT ON (r.issue_id) r.issue_id, r.id, r.finished_at, r.branch_name,
  (r.branch_name='' AND COALESCE(r.context_receipt->'daemon_ack'->>'worktree_branch','')<>'')::boolean AS empty_delivery,
@@ -1669,6 +1715,45 @@ func (q *Queries) ListIssueDescendants(ctx context.Context, arg ListIssueDescend
 			&i.Title,
 			&i.Depth,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIssueDoneCheckRuns = `-- name: ListIssueDoneCheckRuns :many
+SELECT id, claimed_at, verification_results FROM runs
+WHERE workspace_id = $1 AND issue_id = $2 AND claimed_at IS NOT NULL
+  AND verification_results @> '[{"source":"issue"}]'::jsonb
+ORDER BY claimed_at DESC, id DESC
+LIMIT 20
+`
+
+type ListIssueDoneCheckRunsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+type ListIssueDoneCheckRunsRow struct {
+	ID                  uuid.UUID          `json:"id"`
+	ClaimedAt           pgtype.Timestamptz `json:"claimed_at"`
+	VerificationResults []byte             `json:"verification_results"`
+}
+
+func (q *Queries) ListIssueDoneCheckRuns(ctx context.Context, arg ListIssueDoneCheckRunsParams) ([]ListIssueDoneCheckRunsRow, error) {
+	rows, err := q.db.Query(ctx, listIssueDoneCheckRuns, arg.WorkspaceID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueDoneCheckRunsRow{}
+	for rows.Next() {
+		var i ListIssueDoneCheckRunsRow
+		if err := rows.Scan(&i.ID, &i.ClaimedAt, &i.VerificationResults); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

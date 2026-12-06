@@ -512,6 +512,8 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string | null, ev
           include(workKeys.issueUsage(wsId, change.issue_id));
           const identifier = cachedIssue(client, wsId, change.issue_id)?.identifier;
           if (identifier) include(workKeys.issueUsage(wsId, identifier));
+          // The issue detail carries each done check's latest result.
+          if (change.status === "completed" || change.status === "failed") includeIssueDetail(change.issue_id, identifier);
           for (const query of client.getQueryCache().findAll({ queryKey: workPrefixes.issueUsage(wsId) })) {
             if (query.queryKey[query.queryKey.length - 1] === "descendants") {
               include(query.queryKey);

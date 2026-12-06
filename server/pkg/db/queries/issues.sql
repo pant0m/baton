@@ -716,3 +716,8 @@ WHERE c.workspace_id = @workspace_id
 -- name: FilterMemberVisibleIssueIDs :many
 SELECT issue_id FROM member_visible_issues
 WHERE workspace_id = @workspace_id AND user_id = @user_id AND issue_id = ANY(@issue_ids::uuid[]);
+
+-- name: SetIssueDoneChecks :one
+UPDATE issues SET done_checks = sqlc.narg(done_checks)::jsonb, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
