@@ -312,6 +312,36 @@ func (q *Queries) ListVisibleAppAgents(ctx context.Context, arg ListVisibleAppAg
 	return items, nil
 }
 
+const listWorkspaceAdminLanguages = `-- name: ListWorkspaceAdminLanguages :many
+SELECT m.user_id, u.interface_language FROM members m JOIN users u ON u.id = m.user_id
+WHERE m.workspace_id = $1 AND m.role IN ('owner','admin') ORDER BY m.user_id
+`
+
+type ListWorkspaceAdminLanguagesRow struct {
+	UserID            uuid.UUID `json:"user_id"`
+	InterfaceLanguage string    `json:"interface_language"`
+}
+
+func (q *Queries) ListWorkspaceAdminLanguages(ctx context.Context, workspaceID uuid.UUID) ([]ListWorkspaceAdminLanguagesRow, error) {
+	rows, err := q.db.Query(ctx, listWorkspaceAdminLanguages, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWorkspaceAdminLanguagesRow{}
+	for rows.Next() {
+		var i ListWorkspaceAdminLanguagesRow
+		if err := rows.Scan(&i.UserID, &i.InterfaceLanguage); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockAppConnectionsForRotation = `-- name: LockAppConnectionsForRotation :many
 SELECT id, workspace_id, mcp_server_id, user_id, access_token_enc, refresh_token_enc, expires_at, secret_key_version, allow_shared_machines, refresh_failed FROM mcp_personal_connections WHERE mcp_personal_connections.workspace_id=$1 ORDER BY id FOR UPDATE
 `

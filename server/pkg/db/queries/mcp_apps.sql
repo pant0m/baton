@@ -70,3 +70,7 @@ AND (sqlc.narg(account_scope)::text IS NULL OR account_scope = sqlc.narg(account
 
 -- name: GetAgentAppScope :one
 SELECT account_scope FROM agent_mcp_servers WHERE workspace_id=$1 AND agent_id=$2 AND mcp_server_id=$3;
+
+-- name: ListWorkspaceAdminLanguages :many
+SELECT m.user_id, u.interface_language FROM members m JOIN users u ON u.id = m.user_id
+WHERE m.workspace_id = @workspace_id AND m.role IN ('owner','admin') ORDER BY m.user_id;

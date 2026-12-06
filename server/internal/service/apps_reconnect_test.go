@@ -276,3 +276,41 @@ func TestAppNoticeNamesTheTaskThatNeededIt(t *testing.T) {
 		t.Fatalf("notice does not name the task: %q", body)
 	}
 }
+
+func TestExpiredTeamAccountIsLeftOutAndAdminsAskedOnce(t *testing.T) {
+	f := newAppFixture(t)
+	ctx := t.Context()
+	admin := addPhase3Member(t, f.runFixture, "admin@example.test", "admin")
+	member := addPhase3Member(t, f.runFixture, "member@example.test", "member")
+	f.connect(t, f.owner, "team", "team")
+	f.expire(t)
+	if _, err := f.mcp.AssignScope(ctx, f.ws, f.agent, f.app.ID, true, "team"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		got := f.claimAs(t, member)
+		if len(got.WorkspaceMCPServers) != 0 {
+			t.Fatal("run received a team token whose refresh failed")
+		}
+		if !strings.Contains(got.Agent.Instructions, "- remote: the team account's authorization has expired") {
+			t.Fatalf("run context does not explain the omission:\n%s", got.Agent.Instructions)
+		}
+	}
+	notices := func(user uuid.UUID) int {
+		t.Helper()
+		var n int
+		if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM inbox_items WHERE workspace_id=$1 AND user_id=$2 AND kind='app_connection_required' AND details->>'app_id'=$3`, f.ws, user, f.app.ID.String()).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if notices(f.owner) != 1 || notices(admin) != 1 || notices(member) != 0 {
+		t.Fatalf("notices owner=%d admin=%d member=%d, want 1 1 0", notices(f.owner), notices(admin), notices(member))
+	}
+	f.connect(t, f.owner, "team-again", "team")
+	f.expire(t)
+	f.claimAs(t, member)
+	if notices(admin) != 2 {
+		t.Fatal("a later failure after reconnecting did not ask again")
+	}
+}
