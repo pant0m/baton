@@ -491,6 +491,8 @@ func readIssueList(w http.ResponseWriter, r *http.Request) (service.IssueListInp
 				writeValidationError(w, key, "include_subtasks must be true or false")
 				return service.IssueListInput{}, false
 			}
+		case "property_values":
+			in.PropertyValues = json.RawMessage(value)
 		case "filter_rules":
 			if value != "" {
 				var rules service.IssueFilterRules
@@ -1113,4 +1115,22 @@ func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err erro
 		conflictError(service.ErrParentCycle, "parent_cycle"),
 		conflictError(service.ErrProjectArchived, "project_archived"),
 	)
+}
+
+func (h *Handler) aggregateIssues(w http.ResponseWriter, r *http.Request) {
+	values, ok := readCollaborationQuery(w, r, "filters", "project_id", "group_by")
+	if !ok {
+		return
+	}
+	project, ok := pluginPageProjectID(w, values.Get("project_id"))
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	result, err := h.issues.Aggregate(r.Context(), ws.ID, json.RawMessage(values.Get("filters")), project, values.Get("group_by"))
+	if err != nil {
+		h.writeIssueError(w, "aggregate issues", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }

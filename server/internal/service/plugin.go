@@ -670,6 +670,9 @@ func (s *PluginService) Delete(ctx context.Context, wsID, id uuid.UUID) error {
 		if _, err := q.LockPluginForWrite(ctx, db.LockPluginForWriteParams{WorkspaceID: wsID, ID: id}); err != nil {
 			return pluginWriteError("lock plugin for delete", err)
 		}
+		if err := q.DeletePluginData(ctx, db.DeletePluginDataParams{WorkspaceID: wsID, PluginID: id}); err != nil {
+			return fmt.Errorf("delete plugin data: %w", err)
+		}
 		if err := q.DeletePluginFiles(ctx, db.DeletePluginFilesParams{WorkspaceID: wsID, PluginID: id}); err != nil {
 			return fmt.Errorf("delete plugin files: %w", err)
 		}
@@ -742,8 +745,17 @@ func (s *PluginService) UnbindPlugin(ctx context.Context, wsID, agentID, pluginI
 		}
 		return err
 	}
-	_, err := s.q.DeleteAgentPlugin(ctx, db.DeleteAgentPluginParams{WorkspaceID: wsID, AgentID: agentID, PluginID: pluginID})
-	return err
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		if _, err := q.LockPluginForBinding(ctx, db.LockPluginForBindingParams{WorkspaceID: wsID, ID: pluginID}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			return fmt.Errorf("lock plugin for unbinding: %w", err)
+		}
+		_, err := q.DeleteAgentPlugin(ctx, db.DeleteAgentPluginParams{WorkspaceID: wsID, AgentID: agentID, PluginID: pluginID})
+		return err
+	})
 }
 
 // LoadEnabledAgentPlugins reads through the caller's execution-bundle snapshot.

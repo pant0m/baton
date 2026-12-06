@@ -529,6 +529,9 @@ func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, 
 		if err := q.DeleteProjectResources(ctx, db.DeleteProjectResourcesParams{WorkspaceID: wsID, ProjectID: id}); err != nil {
 			return fmt.Errorf("delete project's resources: %w", err)
 		}
+		if err := q.DeleteProjectPluginData(ctx, db.DeleteProjectPluginDataParams{WorkspaceID: wsID, ProjectID: pgconv.UUID(id)}); err != nil {
+			return fmt.Errorf("delete project plugin data: %w", err)
+		}
 		if err := q.DeleteProject(ctx, db.DeleteProjectParams{WorkspaceID: wsID, ID: id}); err != nil {
 			return fmt.Errorf("delete project: %w", err)
 		}

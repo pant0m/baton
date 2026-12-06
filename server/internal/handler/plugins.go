@@ -5,12 +5,14 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
 )
 
 func (h *Handler) pluginRoutes(scoped, writes chi.Router) {
+	scoped.Get("/api/plugins/{id}/data/{key}", h.getPluginData)
 	scoped.Get("/api/plugins/pages", h.listPluginPages)
 	scoped.Get("/api/plugins/catalog", h.listPluginCatalog)
 	scoped.Get("/api/plugins", h.listPlugins)
@@ -31,6 +33,8 @@ func (h *Handler) pluginRoutes(scoped, writes chi.Router) {
 func (h *Handler) writePluginError(w http.ResponseWriter, action string, err error) {
 	h.writeServiceError(w, action, err,
 		notFoundError(service.ErrPluginNotFound),
+		notFoundError(service.ErrProjectNotFound),
+		forbiddenError(service.ErrRunForbidden),
 		notFoundError(service.ErrPluginTemplateNotFound),
 		notFoundError(service.ErrAgentNotFound),
 		conflictError(service.ErrPluginNameConflict, "plugin_name_conflict"),
@@ -282,4 +286,67 @@ func (h *Handler) listPluginPages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
 		Plugins []service.PublishedPluginPages `json:"plugins"`
 	}{pages})
+}
+
+func requirePluginDataWriter(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := middleware.RunPrincipalFrom(r.Context()); ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+		middleware.RequirePAT(requireWorkspaceAdmin(next)).ServeHTTP(w, r)
+	})
+}
+
+func (h *Handler) putPluginData(w http.ResponseWriter, r *http.Request) {
+	id, ok := readValidatedID(w, r, "id", "expected a plugin UUID")
+	if !ok {
+		return
+	}
+	var in service.PluginDataInput
+	if !h.readCollaborationJSON(w, r, &in, 128<<10) {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	if err := h.plugins.PutData(r.Context(), ws.ID, id, chi.URLParam(r, "key"), in); err != nil {
+		h.writePluginError(w, "write plugin data", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) getPluginData(w http.ResponseWriter, r *http.Request) {
+	id, ok := readValidatedID(w, r, "id", "expected a plugin UUID")
+	if !ok {
+		return
+	}
+	values, ok := readCollaborationQuery(w, r, "project_id")
+	if !ok {
+		return
+	}
+	project, ok := pluginPageProjectID(w, values.Get("project_id"))
+	if !ok {
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	value, err := h.plugins.GetData(r.Context(), ws.ID, id, chi.URLParam(r, "key"), project)
+	if err != nil {
+		h.writePluginError(w, "read plugin data", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Value json.RawMessage `json:"value"`
+	}{value})
+}
+
+func pluginPageProjectID(w http.ResponseWriter, raw string) (*uuid.UUID, bool) {
+	if raw == "" {
+		return nil, true
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil || id == uuid.Nil {
+		writeValidationError(w, "project_id", "expected a project UUID")
+		return nil, false
+	}
+	return &id, true
 }

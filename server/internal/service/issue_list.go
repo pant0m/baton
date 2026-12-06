@@ -32,6 +32,7 @@ type IssueFilterRules struct {
 }
 
 type IssueListInput struct {
+	PropertyValues                       json.RawMessage
 	ProjectID, AssigneeID, ParentID      pgtype.UUID
 	ProjectIDs                           []uuid.UUID
 	AssigneeType                         string
@@ -217,6 +218,7 @@ func ValidateIssueFilterRules(field string, rules *IssueFilterRules) error {
 }
 
 type issueFilterParams struct {
+	propertyValues     []byte
 	filterViewer       bool
 	viewerUserID       uuid.UUID
 	currentUserID      pgtype.UUID
@@ -353,7 +355,12 @@ func buildIssueFilterParams(ctx context.Context, now time.Time, in IssueListInpu
 		filterRulesJSON = raw
 	}
 
+	properties, err := normalizePropertyFilter(in.PropertyValues)
+	if err != nil {
+		return issueFilterParams{}, err
+	}
 	return issueFilterParams{
+		propertyValues:     properties,
 		filterViewer:       filterViewer,
 		viewerUserID:       viewerUserID,
 		currentUserID:      currentUserID,
@@ -406,6 +413,7 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 	}
 	params := db.ListIssuesParams{
 		WorkspaceID:        wsID,
+		PropertyValues:     fp.propertyValues,
 		FilterViewer:       fp.filterViewer,
 		ViewerUserID:       fp.viewerUserID,
 		CurrentUserID:      fp.currentUserID,
@@ -552,14 +560,21 @@ func attachIssueCardMeta(ctx context.Context, q *db.Queries, wsID uuid.UUID, iss
 	return nil
 }
 
-func countIssuesWithTx(ctx context.Context, q *db.Queries, wsID uuid.UUID, prefix string, now time.Time, in IssueListInput) (int64, error) {
+func aggregateIssuesWithTx(ctx context.Context, q *db.Queries, wsID uuid.UUID, prefix string, now time.Time, in IssueListInput, group string) (IssueAggregate, error) {
 	fp, err := buildIssueFilterParams(ctx, now, in)
 	if err != nil {
-		return 0, err
+		return IssueAggregate{}, err
 	}
 	exactNumber, _ := parseIssueIdentifier(prefix, strings.TrimSpace(in.Query))
-	return q.CountIssues(ctx, db.CountIssuesParams{
+	propertyID := ""
+	if id, ok := strings.CutPrefix(group, "property:"); ok {
+		group = "property"
+		propertyID = strings.ToLower(id)
+	}
+	rows, err := q.AggregateIssues(ctx, db.AggregateIssuesParams{
+		GroupBy: group, PropertyID: propertyID,
 		WorkspaceID:        wsID,
+		PropertyValues:     fp.propertyValues,
 		FilterViewer:       fp.filterViewer,
 		ViewerUserID:       fp.viewerUserID,
 		CurrentUserID:      fp.currentUserID,
@@ -590,6 +605,23 @@ func countIssuesWithTx(ctx context.Context, q *db.Queries, wsID uuid.UUID, prefi
 		FilterRulesOp:      fp.filterRulesOp,
 		FilterRules:        fp.filterRules,
 	})
+	if err != nil {
+		return IssueAggregate{}, fmt.Errorf("aggregate issues: %w", err)
+	}
+	out := IssueAggregate{Groups: []IssueGroupCount{}}
+	for _, row := range rows {
+		if row.IsTotal {
+			out.Total = row.Count
+		} else {
+			out.Groups = append(out.Groups, IssueGroupCount{Key: row.Key, Count: row.Count})
+		}
+	}
+	return out, nil
+}
+
+func countIssuesWithTx(ctx context.Context, q *db.Queries, wsID uuid.UUID, prefix string, now time.Time, in IssueListInput) (int64, error) {
+	result, err := aggregateIssuesWithTx(ctx, q, wsID, prefix, now, in, "")
+	return result.Total, err
 }
 
 func issueListOrder(sortKey, order string) (string, int32, error) {

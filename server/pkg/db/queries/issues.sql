@@ -155,6 +155,7 @@ WITH entries AS (
             OR (COALESCE(cardinality(@project_ids::uuid[]), 0) > 0 AND i.project_id = ANY(@project_ids::uuid[]))
             OR (@without_project::boolean AND i.project_id IS NULL)
         )
+        AND i.property_values @> @property_values::jsonb
         AND (COALESCE(cardinality(@status_keys::text[]), 0) = 0 OR i.status_key = ANY(@status_keys::text[]))
         AND (
             (COALESCE(cardinality(@assignee_refs::text[]), 0) = 0 AND NOT @without_assignee::boolean)
@@ -351,8 +352,9 @@ SELECT sqlc.embed(i), page.sort_primary, page.sort_value, page.sort_position,
 FROM page JOIN issues i ON i.workspace_id = page.workspace_id AND i.id = page.id
 ORDER BY page.sort_primary, page.sort_value, page.sort_position, page.id;
 
--- name: CountIssues :one
-SELECT count(*) FROM issues i
+-- name: AggregateIssues :many
+WITH matched AS NOT MATERIALIZED (
+SELECT i.id, i.workspace_id, i.status_key, i.issue_type_key, i.assignee_type, i.assignee_id, i.property_values FROM issues i
 WHERE i.workspace_id = @workspace_id
     AND (
         NOT @filter_viewer::boolean
@@ -376,7 +378,8 @@ WHERE i.workspace_id = @workspace_id
         OR (COALESCE(cardinality(@project_ids::uuid[]), 0) > 0 AND i.project_id = ANY(@project_ids::uuid[]))
         OR (@without_project::boolean AND i.project_id IS NULL)
     )
-    AND (COALESCE(cardinality(@status_keys::text[]), 0) = 0 OR i.status_key = ANY(@status_keys::text[]))
+    AND i.property_values @> @property_values::jsonb
+        AND (COALESCE(cardinality(@status_keys::text[]), 0) = 0 OR i.status_key = ANY(@status_keys::text[]))
     AND (
         (COALESCE(cardinality(@assignee_refs::text[]), 0) = 0 AND NOT @without_assignee::boolean)
         OR (COALESCE(cardinality(@assignee_refs::text[]), 0) > 0 AND i.assignee_type IS NOT NULL AND i.assignee_id IS NOT NULL
@@ -557,7 +560,30 @@ WHERE i.workspace_id = @workspace_id
                 FROM jsonb_array_elements(@filter_rules::jsonb) AS cond
             ) evaluated
         ), TRUE)
-    );
+    )
+), buckets AS (
+    SELECT CASE @group_by::text
+        WHEN 'status' THEN m.status_key
+        WHEN 'type' THEN m.issue_type_key
+        WHEN 'assignee' THEN m.assignee_type || ':' || m.assignee_id::text
+        WHEN 'label' THEN il.label_id::text
+        WHEN 'property' THEN CASE WHEN jsonb_typeof(item.value) = 'object'
+            THEN (item.value->>'type') || ':' || (item.value->>'id')
+            ELSE item.value #>> '{}' END
+    END AS bucket_key
+    FROM matched m
+    LEFT JOIN issue_labels il ON @group_by::text = 'label' AND il.workspace_id = m.workspace_id AND il.issue_id = m.id
+    LEFT JOIN LATERAL jsonb_array_elements(CASE
+        WHEN @group_by::text <> 'property' THEN '[]'::jsonb
+        WHEN jsonb_typeof(m.property_values -> @property_id::text) = 'array' THEN m.property_values -> @property_id::text
+        ELSE jsonb_build_array(m.property_values -> @property_id::text) END) AS item(value) ON TRUE
+    WHERE @group_by::text <> ''
+)
+SELECT TRUE AS is_total, ''::text AS key, count(*)::bigint AS count FROM matched
+UNION ALL
+SELECT FALSE AS is_total, COALESCE(bucket_key, '')::text AS key, count(*)::bigint AS count
+FROM buckets GROUP BY bucket_key
+ORDER BY is_total DESC, count DESC, key;
 
 -- name: IssueColumnPositions :many
 SELECT id, position FROM issues
