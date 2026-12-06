@@ -61,6 +61,11 @@ func TestMessageIssueCommand(t *testing.T) {
 		{"  /issue Leading space", "Leading space", "", true},
 		{"/issuetracker", "", "", false},
 		{"/任务清单\n明细", "清单", "明细", true},
+		{"/Issue: 冒号后的标题", "冒号后的标题", "", true},
+		{"/任务：全角冒号", "全角冒号", "", true},
+		{"/issue : spaced colon", "spaced colon", "", true},
+		{"/issue@helper_bot: addressed", "addressed", "", true},
+		{"/任务 ::只去掉一个", ":只去掉一个", "", true},
 	} {
 		title, description, ok := parseMessageIssueCommand(tc.input)
 		if title != tc.title || description != tc.description || ok != tc.command {

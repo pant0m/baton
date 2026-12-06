@@ -59,6 +59,12 @@ func parseMessageIssueCommand(text string) (title, description string, command b
 		}
 		rest = bot[end:]
 	}
+	rest = strings.TrimSpace(rest)
+	if after, ok := strings.CutPrefix(rest, ":"); ok {
+		rest = after
+	} else if after, ok := strings.CutPrefix(rest, "："); ok {
+		rest = after
+	}
 	return strings.TrimSpace(rest), strings.TrimSpace(body), true
 }
 
