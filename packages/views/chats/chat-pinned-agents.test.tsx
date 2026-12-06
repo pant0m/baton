@@ -336,3 +336,30 @@ test("QuickChatDrawer shows pinned agents bar in picker mode and starts a chat i
   });
   expect(selectChat).toHaveBeenCalledWith("chat-quick-1");
 });
+
+test("the new-chat shortcut opens the picker beside an open chat and Escape returns focus to where it was", async () => {
+  const { navigation } = mount(
+    <ChatsWorkbench><button type="button">Chat composer</button></ChatsWorkbench>,
+    paths.chat(workspace.slug, "chat-1"),
+    (path, method) => {
+      if (path === "/api/chats" && method === "GET") return Response.json({ chats: [], next_cursor: null });
+      if (path === "/api/agents") return Response.json({ agents: [alphaAgent] });
+      if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+      if (path === "/api/members") return Response.json({ members });
+      if (path === "/api/chat/pinned-agents" && method === "GET") return Response.json({ pinned_agents: [] });
+      return failure("unexpected", 500);
+    },
+  );
+
+  const composer = await screen.findByRole("button", { name: "Chat composer" });
+  composer.focus();
+  fireEvent.keyDown(window, { key: "J", metaKey: true, shiftKey: true });
+  const picker = await screen.findByRole("dialog", { name: t("chatQuickPickerLabel") });
+  expect(navigation.push).not.toHaveBeenCalled();
+  await waitFor(() => expect(document.activeElement).toBe(within(picker).getByRole("searchbox")));
+
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: t("chatQuickPickerLabel") })).toBeNull());
+  expect(document.activeElement).toBe(composer);
+  expect(navigation.push).not.toHaveBeenCalled();
+});

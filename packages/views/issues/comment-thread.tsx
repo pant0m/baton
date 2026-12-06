@@ -15,7 +15,7 @@ import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { runWaitLabel } from "../runs/run-display";
 import { useCommentDraft } from "../shared/issue-view-provider";
-import { AttachmentLinks } from "./attachment-list";
+import { CommentAttachments } from "./attachment-list";
 import { BusyRunDialog } from "./busy-run-dialog";
 import {
   CommentAnnotationTray,
@@ -410,7 +410,7 @@ function LiveComment({
           }}
         />
       )}
-      {comment.attachments.length > 0 && <AttachmentLinks files={comment.attachments} apiBase={context.apiBase} compact />}
+      {comment.attachments.length > 0 && <CommentAttachments body={comment.body} files={comment.attachments} apiBase={context.apiBase} />}
       {!action && (
         <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
           <CommentReactionsBar issueId={context.issueId} comment={comment} />

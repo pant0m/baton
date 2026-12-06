@@ -3,7 +3,7 @@
 import { chatSuggestionsQueryOptions, useRefreshChatSuggestions, type ChatMessage, type Run } from "@baton/core";
 import { Button } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 
@@ -11,6 +11,34 @@ function isCompletedAssistantTurn(message: ChatMessage | undefined): message is 
   if (!message || message.role !== "assistant") return false;
   if (message.status !== "committed") return false;
   return message.body.trim().length > 0;
+}
+
+const VIEWPORT_MARGIN = 8;
+
+/** How far a card that starts at `left` must move so it stays inside the viewport; its start edge wins when it cannot fit. */
+export function followUpCardShift(left: number, width: number, viewportWidth: number, margin = VIEWPORT_MARGIN): number {
+  const overflowEnd = left + width - (viewportWidth - margin);
+  const shifted = overflowEnd > 0 ? left - overflowEnd : left;
+  return Math.max(shifted, margin) - left;
+}
+
+/** Opens above its chip, starting at the chip's start edge, and moves sideways to stay on screen. */
+function FollowUpCard({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [shift, setShift] = useState(0);
+  useLayoutEffect(() => {
+    function place() {
+      const card = ref.current;
+      const anchor = card?.parentElement;
+      if (!card || !anchor) return;
+      const viewport = document.documentElement.clientWidth || window.innerWidth;
+      setShift(followUpCardShift(anchor.getBoundingClientRect().left, card.getBoundingClientRect().width, viewport));
+    }
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, []);
+  return <div ref={ref} data-followup-card="" style={{ left: shift }} className="absolute bottom-full z-20 pb-2">{children}</div>;
 }
 
 export interface ChatFollowUpChipsProps {
@@ -187,17 +215,21 @@ export function ChatFollowUpChips({
             </button>
 
             {showPreview && (
-              <div className="absolute bottom-full start-0 z-20 pb-2">
+              <FollowUpCard>
                 <div
                   role="group"
                   aria-labelledby={`${cardId}-heading`}
                   data-testid={`followup-preview-${item.id}`}
-                  className="grid w-max max-w-xs min-w-56 gap-2 rounded-panel border border-divider bg-surface p-2.5 text-caption shadow-(--shadow-popover)"
+                  className="grid w-max max-w-[min(20rem,calc(100vw-1rem))] min-w-[min(14rem,calc(100vw-1rem))] gap-2 rounded-panel border border-divider bg-surface p-2.5 text-caption shadow-(--shadow-popover)"
                 >
                   <span id={`${cardId}-heading`} className="text-dense font-medium text-muted">
                     {t("chatFollowUpPreviewHeading")}
                   </span>
-                  <p id={`${cardId}-prompt`} className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-ink select-text">
+                  <p id={`${cardId}-prompt`} className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-ink select-text"
+                    // A triple-click would also take the line breaks up to the buttons below.
+                    onClick={event => {
+                      if (event.detail === 3) window.getSelection()?.selectAllChildren(event.currentTarget);
+                    }}>
                     {item.prompt}
                   </p>
                   <div className="flex justify-end gap-1.5">
@@ -211,7 +243,7 @@ export function ChatFollowUpChips({
                     </Button>
                   </div>
                 </div>
-              </div>
+              </FollowUpCard>
             )}
           </div>
         );

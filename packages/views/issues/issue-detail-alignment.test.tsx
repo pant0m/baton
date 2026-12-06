@@ -205,6 +205,16 @@ test("with the sidebar closed, the header offers workspace and private quick act
   expect(await within(header).findByText(t("issueQuickActionsRan", { name: "Run QA" }))).toBeTruthy();
 });
 
+test("with the sidebar closed, the header shows how many issues this one waits on", async () => {
+  mountDetail({ record: { waiting_count: 2 } });
+  await screen.findByRole("heading", { level: 1, name: "Align issue detail UX" });
+  const header = screen.getByRole("banner");
+  fireEvent.click(screen.getByRole("button", { name: t("issueHideSidebar") }));
+  expect(await within(header).findByText(t("issueWaitingCount", { count: 2 }))).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: t("issueShowSidebar") }));
+  await waitFor(() => expect(within(header).queryByText(t("issueWaitingCount", { count: 2 }))).toBeNull());
+});
+
 test("title and empty description support direct click-to-edit, and duplicate/parent banners appear above and below title", async () => {
   const canonical = { ...issue(9, "in_progress", { title: "Canonical tracking task" }), attachments: [] };
   const parentTask = { ...issue(5, "todo", { title: "Epic parent", sub_issue_count: 3, sub_issue_done_count: 1 }), attachments: [] };

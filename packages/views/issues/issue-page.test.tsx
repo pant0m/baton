@@ -495,14 +495,16 @@ test("description saves text, retained attachment IDs, new uploads and revision 
   }));
 });
 
-test("a comment lists its own image and download attachments with sizes", async () => {
+test("a comment shows its own image as a thumbnail and lists its download attachments with sizes", async () => {
   mount({ comments: [comment({ attachments: [file, upload] }), comment({ id: "other", body: "Other comment" })] });
   const first = (await screen.findByText("Initial comment")).closest("article");
   const second = (await screen.findByText("Other comment")).closest("article");
   if (!first || !second) throw Error("Comment articles are missing");
   expect(within(first).getByRole("link", { name: file.filename }).getAttribute("href")).toBe(`https://baton.test${file.url}?download=1`);
-  expect(within(first).getByRole("link", { name: upload.filename }).getAttribute("href")).toBe(`https://baton.test${upload.url}`);
-  expect(within(first).getAllByText("2 KiB")).toHaveLength(2);
+  const thumbnail = within(first).getByRole("button", { name: t("markdownImageOpen", { name: upload.filename }) });
+  expect(thumbnail.querySelector("img")?.getAttribute("src")).toBe(`https://baton.test${upload.url}`);
+  expect(within(first).queryByRole("link", { name: upload.filename })).toBeNull();
+  expect(within(first).getAllByText("2 KiB")).toHaveLength(1);
   expect(within(second).queryByRole("list")).toBeNull();
 });
 

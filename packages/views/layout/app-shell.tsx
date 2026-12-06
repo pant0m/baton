@@ -766,9 +766,12 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   };
 
   return (
-    // Bottom-anchored elements on the pages offset themselves by --shell-bottom-inset to stay clear of the bar.
-    <div className={`${fullHeight ? "flex h-dvh flex-col" : "min-h-dvh"} md:grid ${collapsed ? "md:grid-cols-[3.5rem_minmax(0,1fr)]" : "md:grid-cols-[13.75rem_minmax(0,1fr)]"}
-      ${quickChat ? "md:[--shell-bottom-inset:2rem]" : ""}`}>
+    // Fixed elements on the pages offset themselves by these insets to stay clear of the chrome: --shell-left-inset for the
+    // sidebar, --shell-bottom-inset for the bottom bar, and --shell-launcher-inset for the floating quick chat button.
+    <div className={`${fullHeight ? "flex h-dvh flex-col" : "min-h-dvh"} md:grid ${collapsed
+      ? "md:grid-cols-[3.5rem_minmax(0,1fr)] md:[--shell-left-inset:3.5rem]"
+      : "md:grid-cols-[13.75rem_minmax(0,1fr)] md:[--shell-left-inset:13.75rem]"}
+      ${quickChat ? "md:[--shell-bottom-inset:2rem]" : ""} ${quickChat && !onChatsRoute ? "max-md:[--shell-launcher-inset:3rem]" : ""}`}>
       <aside className={`border-b border-divider bg-chrome md:sticky md:top-0 md:z-30 md:flex md:h-dvh md:flex-col
         md:gap-4 md:overflow-y-auto md:border-r md:border-b-0 ${collapsed ? "md:px-2 md:py-3" : "md:p-3"}`}>
         <div

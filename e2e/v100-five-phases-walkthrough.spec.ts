@@ -768,6 +768,21 @@ test("Phase 4 UI Walkthrough (Modules 14-16): Enhanced Cmd+K Full-Text Search, 5
     await followUpCard.getByRole("button", { name: t("chatFollowUpEdit"), exact: true }).click();
     await expect(composer).toHaveValue(firstFollowUp);
     await expect(followUpCard).toBeHidden();
+
+    // On a phone-sized window the card of the last suggestion stays on screen, and a triple-click takes only its prompt.
+    await composer.fill("");
+    await page.setViewportSize({ width: 390, height: 844 });
+    const lastChip = chipGroup.getByRole("button", { name: t("chatFollowUpSendAria", { label: "Draft the release checklist" }), exact: true });
+    await lastChip.scrollIntoViewIfNeeded();
+    await lastChip.hover();
+    await expect(followUpCard).toBeVisible();
+    await expect.poll(async () => {
+      const box = (await followUpCard.boundingBox())!;
+      return box.x >= 0 && box.x + box.width <= 390;
+    }).toBe(true);
+    const prompt = followUpCard.locator("p");
+    await prompt.click({ clickCount: 3 });
+    expect(await page.evaluate(() => String(getSelection()))).toBe(await prompt.textContent());
   });
 });
 

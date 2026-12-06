@@ -43,7 +43,8 @@ function QuickNewChatPopover({
   runtimes: readonly Runtime[] | undefined;
   members: readonly Member[] | undefined;
   executorContext: ChatExecutorContext;
-  onClose: () => void;
+  /** `cancelled` is set when the member backs out with Escape, so focus can go back where it was. */
+  onClose: (cancelled?: boolean) => void;
   onOpenAdvanced: () => void;
 }) {
   const api = useApi();
@@ -81,7 +82,7 @@ function QuickNewChatPopover({
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        onClose(true);
       }
     }
     document.addEventListener("pointerdown", handlePointerDown);
@@ -217,7 +218,10 @@ function ChatList({ selected }: { selected: boolean }) {
   const { me } = useAuth();
   const { push } = useNavigation();
   const headingId = useId();
+  const sectionRef = useRef<HTMLElement>(null);
   const pickerAnchorRef = useRef<HTMLDivElement>(null);
+  const pickerTriggerRef = useRef<HTMLButtonElement>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
   const [includeArchived, setIncludeArchived] = useState(false);
   const [visibility, setVisibility] = useState<ChatVisibilityFilter>("all");
   const [search, setSearch] = useState("");
@@ -229,13 +233,21 @@ function ChatList({ selected }: { selected: boolean }) {
     function onKeyDown(event: KeyboardEvent) {
       if (!isNewChatShortcut(event)) return;
       event.preventDefault();
-      // On a narrow screen an open chat hides the list, so go back to it.
-      if (selected) push(paths.chats(workspace.slug));
-      setPickerOpen(true);
+      returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      // On a narrow screen an open chat hides the list and its picker, so the full dialog opens over the chat instead.
+      if (sectionRef.current && getComputedStyle(sectionRef.current).display === "none") setAdvancedOpen(true);
+      else setPickerOpen(true);
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selected, push, workspace.slug]);
+  }, []);
+
+  function closePicker(cancelled?: boolean) {
+    setPickerOpen(false);
+    if (!cancelled) return;
+    const target = returnFocusRef.current;
+    (target?.isConnected ? target : pickerTriggerRef.current)?.focus();
+  }
 
   const chatsQuery = useInfiniteChats(api, workspace.id, { includeArchived, visibility });
   const { agentsQuery, runtimesQuery, membersQuery, executorContext, agents, runtimes, members } = useChatExecutorData();
@@ -261,8 +273,9 @@ function ChatList({ selected }: { selected: boolean }) {
     });
   }, [chats, query, agents]);
 
-  return (
+  return (<>
     <section
+      ref={sectionRef}
       aria-labelledby={headingId}
       className={`flex min-h-0 w-full flex-1 flex-col bg-surface md:w-80 md:flex-none md:shrink-0 md:border-r md:border-divider
         ${selected ? "max-md:hidden" : ""}`}
@@ -278,10 +291,14 @@ function ChatList({ selected }: { selected: boolean }) {
           </Button>
           <div ref={pickerAnchorRef} className="relative shrink-0">
             <Button
+              ref={pickerTriggerRef}
               variant="ghost" aria-label={t("chatNew")} className="size-7 min-h-0! p-0!"
               aria-haspopup="dialog"
               aria-expanded={pickerOpen}
-              onClick={() => setPickerOpen(open => !open)}
+              onClick={event => {
+                returnFocusRef.current = event.currentTarget;
+                setPickerOpen(open => !open);
+              }}
             >
               <PlusIcon />
             </Button>
@@ -292,7 +309,7 @@ function ChatList({ selected }: { selected: boolean }) {
                 runtimes={runtimes}
                 members={members}
                 executorContext={executorContext}
-                onClose={() => setPickerOpen(false)}
+                onClose={closePicker}
                 onOpenAdvanced={() => {
                   setPickerOpen(false);
                   setAdvancedOpen(true);
@@ -386,12 +403,11 @@ function ChatList({ selected }: { selected: boolean }) {
           </div>
         )}
       </div>
-
-      {advancedOpen && (
-        <Suspense fallback={<OverlayLoading />}><NewChatDialog onClose={() => setAdvancedOpen(false)} /></Suspense>
-      )}
     </section>
-  );
+    {advancedOpen && (
+      <Suspense fallback={<OverlayLoading />}><NewChatDialog onClose={() => setAdvancedOpen(false)} /></Suspense>
+    )}
+  </>);
 }
 
 /**

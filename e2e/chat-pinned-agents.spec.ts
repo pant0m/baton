@@ -42,7 +42,10 @@ test("pin chat agents from picker and detail page, reorder with persistence, sta
 
   const atlasBarButton = bar.getByRole("button", { name: t("chatPinnedAgentStart", { name: atlas.name }), exact: true });
   await atlasBarButton.focus();
+  const saved = page.waitForResponse(response =>
+    response.request().method() === "PUT" && new URL(response.url()).pathname.endsWith("/pinned-agents/order"));
   await page.keyboard.press("Shift+ArrowRight");
+  expect((await saved).ok()).toBe(true);
   await expect(bar.getByRole("button").nth(0)).toHaveAccessibleName(t("chatPinnedAgentStart", { name: beacon.name }));
   await expect(bar.getByRole("button").nth(1)).toHaveAccessibleName(t("chatPinnedAgentStart", { name: atlas.name }));
 

@@ -40,6 +40,8 @@ export function ChatWaitingBar({ chatId, archived, scheduling, setScheduling, ag
   const current = nextPending ?? latestReported;
   const panelId = useId();
   const expanded = open || scheduling;
+  // The interval editor shows its own save errors next to its input.
+  const updateError = updateWakeup.variables?.input.intervalMinutes === undefined ? updateWakeup.error : null;
   const mutationBusy = createWakeup.isPending || updateWakeup.isPending || deleteWakeup.isPending;
 
   if (!wakeups.length && !queryError && (!scheduling || archived || !supported)) return null;
@@ -132,9 +134,9 @@ export function ChatWaitingBar({ chatId, archived, scheduling, setScheduling, ag
             !scheduling && <p className="text-caption text-muted">{t("wakeupEmpty")}</p>
           )}
 
-          {(updateWakeup.isError || deleteWakeup.isError) && (
+          {(updateError || deleteWakeup.isError) && (
             <Callout tone="warning" role="alert">
-              {chatErrorMessage(updateWakeup.error ?? deleteWakeup.error)}
+              {chatErrorMessage(updateError ?? deleteWakeup.error)}
             </Callout>
           )}
         </div>

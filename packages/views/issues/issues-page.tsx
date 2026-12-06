@@ -152,7 +152,8 @@ function BoardScrollContainer({ layoutKey, children }: { layoutKey: string; chil
 
   return (
     <div className="relative min-w-0">
-      <div ref={scrollerRef} data-board-scroller className="grid min-w-0 content-start gap-4 overflow-x-auto pb-2">
+      {/* The inline scroll padding keeps a card scrolled into view by the keyboard clear of the edge fades and scroll buttons. */}
+      <div ref={scrollerRef} data-board-scroller className="grid min-w-0 scroll-px-12 content-start gap-4 overflow-x-auto pb-2">
         {children}
       </div>
       {scrollState.left && (

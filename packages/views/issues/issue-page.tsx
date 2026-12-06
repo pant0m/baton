@@ -30,6 +30,7 @@ import { IssueActionsMenu, IssueDuplicateBanner } from "./issue-detail-chrome";
 import { IssueReactionsBar } from "./reaction-bar";
 import { IssueOutlineToggle } from "./issue-outline-toggle";
 import { IssuePresenceChip } from "./issue-presence-chip";
+import { IssueWaitingBadge } from "./issue-dependencies";
 import { IssueQuickActionsMenu } from "./issue-quick-actions-section";
 import { useIssueReviewActivity } from "./issue-review-activity";
 import { RememberedIssueSection } from "./issue-section";
@@ -192,6 +193,7 @@ function IssueDetailView({ issue, routeRef, apiBase, onDeleting, onDeleted }: {
             />
             {!sidebarOpen && (
               <div className="hidden @4xl:flex items-center gap-1.5">
+                <IssueWaitingBadge issue={issue} align="end" />
                 <IssueStatusProperty
                   issue={issue}
                   issueTypes={issueTypesQuery.data?.issueTypes}
