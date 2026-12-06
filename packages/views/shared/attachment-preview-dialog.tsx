@@ -1,4 +1,4 @@
-import { ApiError, attachmentPreviewQueryOptions, type AttachmentPreview } from "@baton/core";
+import { ApiError, attachmentPreviewQueryOptions, attachmentTextQueryOptions, type AttachmentPreview } from "@baton/core";
 import {
   buttonClassName, Callout, CopyButton, Dialog, DownloadIcon, EyeIcon, IconButton, SegmentedControl,
 } from "@baton/ui";
@@ -12,7 +12,8 @@ import { delimitedTable, delimiterFor } from "./delimited-text";
 import { LoadFeedback } from "./load-feedback";
 import { TableExplorer } from "./table-explorer";
 
-export type PreviewFile = { id: string; filename: string; size?: number };
+/** `image` opens the picture at full size instead of reading a text preview. */
+export type PreviewFile = { id: string; filename: string; size?: number; image?: boolean };
 
 const textEncoder = new TextEncoder();
 
@@ -62,8 +63,13 @@ function CsvPreview({ preview }: { preview: AttachmentPreview }) {
  */
 export function AttachmentPreviewDialog({ file, apiBase, onClose }: { file: PreviewFile; apiBase: string; onClose: () => void }) {
   const api = useApi();
-  const query = useQuery(attachmentPreviewQueryOptions(api, api.getWorkspaceId() ?? "", file.id));
+  const workspaceId = api.getWorkspaceId() ?? "";
+  const query = useQuery({ ...attachmentPreviewQueryOptions(api, workspaceId, file.id), enabled: !file.image });
   const preview = query.data;
+  // Loaded up front so the copy runs synchronously inside the click, as clipboard writes require.
+  const fullText = useQuery({ ...attachmentTextQueryOptions(api, workspaceId, file.id), enabled: Boolean(preview?.truncated) });
+  const shown = preview ? formatByteSize(textEncoder.encode(preview.content).length) : "";
+  const partialCopy = Boolean(preview?.truncated) && fullText.isError;
   const size = preview?.size ?? file.size;
   const downloadUrl = `${attachmentUrl(file.id, apiBase)}?download=1`;
   const unsupported = query.error instanceof ApiError && query.error.code === "unsupported_media_type";
@@ -78,30 +84,34 @@ export function AttachmentPreviewDialog({ file, apiBase, onClose }: { file: Prev
       }
       headerActions={
         <>
-          <CopyButton variant="secondary" size="sm" disabled={!preview} value={() => preview?.content ?? ""}
-            copyLabel={t("attachmentPreviewCopy")} copiedLabel={t("richMediaCopied")} />
+          {!file.image && <CopyButton variant="secondary" size="sm" disabled={!preview || (preview.truncated && fullText.isPending)}
+            value={() => fullText.data ?? preview?.content ?? ""}
+            copyLabel={partialCopy ? t("attachmentPreviewCopyPartial", { shown }) : t("attachmentPreviewCopy")}
+            copiedLabel={t("richMediaCopied")} />}
           <a href={downloadUrl} target="_blank" rel="noopener noreferrer" className={buttonClassName({ variant: "primary", size: "sm" })}>
             <DownloadIcon />
             {t("attachmentPreviewDownload")}
           </a>
         </>
       }>
-      <div className="flex min-h-0 flex-1 flex-col gap-3">
+      {file.image ? (
+        <div className="min-h-0 flex-1 overflow-auto rounded-panel bg-surface-subtle">
+          <img src={attachmentUrl(file.id, apiBase)} alt={file.filename} className="mx-auto max-w-none" />
+        </div>
+      ) : <div className="flex min-h-0 flex-1 flex-col gap-3">
         {unsupported
           ? <Callout tone="info">{t("attachmentPreviewUnsupported")}</Callout>
           : <LoadFeedback queries={[query]} />}
         {preview?.truncated && (
           <Callout tone="info">
-            {t("attachmentPreviewTruncated", {
-              shown: formatByteSize(textEncoder.encode(preview.content).length), total: formatByteSize(preview.size),
-            })}{" "}
+            {t("attachmentPreviewTruncated", { shown, total: formatByteSize(preview.size) })}{" "}
             <a href={downloadUrl} target="_blank" rel="noopener noreferrer" className="font-medium underline">{t("attachmentPreviewDownloadFull")}</a>
           </Callout>
         )}
         {preview && (preview.kind === "csv"
           ? <CsvPreview preview={preview} />
           : <TextPreview content={preview.content} label={preview.filename} />)}
-      </div>
+      </div>}
     </Dialog>,
     document.body,
   );

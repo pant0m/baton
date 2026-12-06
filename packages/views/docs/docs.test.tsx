@@ -848,6 +848,42 @@ test("archived document page is read-only, shows archived badge and restore acti
   );
 });
 
+test("a workspace without documents introduces docs and creates the first one", async () => {
+  const { writes } = mountIssues(<DocsPage />, {
+    respond: (url, method) => {
+      if (url.pathname === "/api/docs" && method === "GET") return Response.json({ docs: [] });
+      if (url.pathname === "/api/docs" && method === "POST") {
+        return Response.json({ ...makeDocSummary("doc-first", "Untitled"), content: "" }, { status: 201 });
+      }
+      if (url.pathname === "/api/doc-folders") return Response.json({ folders: [] });
+      return undefined;
+    },
+  });
+  const intro = await screen.findByRole("region", { name: t("docsIntroTitle") });
+  for (const key of ["docsIntroAgents", "docsIntroDiscussions", "docsIntroHistory"] as const) {
+    expect(within(intro).getByText(t(key))).toBeTruthy();
+  }
+  fireEvent.click(within(intro).getByRole("button", { name: t("docsNewDoc") }));
+  await waitFor(() => expect(writes.some(write => write.path === "/api/docs" && write.method === "POST")).toBe(true));
+});
+
+test("an empty docs view keeps the short empty state once the workspace has folders", async () => {
+  mountIssues(<DocsPage />, {
+    respond: (url) => {
+      if (url.pathname === "/api/docs") return Response.json({ docs: [] });
+      if (url.pathname === "/api/doc-folders") {
+        return Response.json({ folders: [{
+          id: "folder-1", workspace_id: workspace.id, parent_id: null, name: "Specs", position: 0,
+          created_by_type: "member", created_by_id: "alice", created_at: timestamp, updated_at: timestamp,
+        }] });
+      }
+      return undefined;
+    },
+  });
+  expect(await screen.findByText(t("docsEmptyTitle"))).toBeTruthy();
+  expect(screen.queryByRole("region", { name: t("docsIntroTitle") })).toBeNull();
+});
+
 test("a missing document exposes the local draft kept for this reader", async () => {
   localStorage.clear();
   const copy = vi.fn(async () => {});

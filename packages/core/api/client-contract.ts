@@ -474,6 +474,8 @@ export interface ApiClient {
   deleteAttachment(id: string): Promise<void>;
   /** The start of a text attachment the caller may download; `unsupported_media_type` for other files. */
   previewAttachment(id: string, scope?: RequestScope): Promise<AttachmentPreview>;
+  /** The whole attachment read as text, for copying a file whose preview was cut short. */
+  attachmentText(id: string, scope?: RequestScope): Promise<string>;
   listIssueAttachments(issueId: string, scope?: RequestScope): Promise<IssueAttachmentList>;
   listPins(scope?: RequestScope): Promise<PinList>;
   createPin(input: CreatePinInput): Promise<Pin>;

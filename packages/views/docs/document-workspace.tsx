@@ -701,6 +701,7 @@ export default function DocumentWorkspace({
               id={inspectorId}
               doc={{ ...updated, archivedAt: doc.archivedAt, revision: Math.max(updated.revision, doc.revision) }}
               attached={info.attached}
+              edited={info.edited}
               outline={info.outline}
               slug={slug}
               members={members}

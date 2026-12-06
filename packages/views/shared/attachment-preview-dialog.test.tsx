@@ -80,6 +80,36 @@ test("a truncated preview says how much is shown and links the full download", a
   expect(dialog.getByRole("link", { name: t("attachmentPreviewDownloadFull") }).getAttribute("href")).toBe(`/api/attachments/${id}?download=1`);
 });
 
+test("Copy contents of a truncated preview copies the whole file", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const full = "a".repeat(1024) + "rest of the file\n";
+  const attachmentText = vi.fn<ApiClient["attachmentText"]>().mockResolvedValue(full);
+  setup(<AttachmentLinks files={[file("big.txt", undefined, 200_000)]} apiBase="" />, {
+    api: { ...previewApi(preview({ filename: "big.txt", content: "a".repeat(1024), size: 200_000, truncated: true })), attachmentText },
+  });
+  const dialog = await openPreview("big.txt");
+  const copy = dialog.getByRole("button", { name: t("attachmentPreviewCopy") });
+  await waitFor(() => expect((copy as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(copy);
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(full));
+  expect(attachmentText).toHaveBeenCalledWith(id, expect.objectContaining({ workspaceId: "" }));
+});
+
+test("a truncated preview whose full file cannot be loaded labels the copy as partial", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const shown = "a".repeat(1024);
+  const attachmentText = vi.fn<ApiClient["attachmentText"]>().mockRejectedValue(new ApiError("unreachable", { status: 0, code: "network" }));
+  setup(<AttachmentLinks files={[file("big.txt", undefined, 200_000)]} apiBase="" />, {
+    api: { ...previewApi(preview({ filename: "big.txt", content: shown, size: 200_000, truncated: true })), attachmentText },
+  });
+  const dialog = await openPreview("big.txt");
+  const copy = await dialog.findByRole("button", { name: t("attachmentPreviewCopyPartial", { shown: formatByteSize(1024) }) });
+  fireEvent.click(copy);
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(shown));
+});
+
 test("a CSV preview shows a sortable, filterable table and the raw text", async () => {
   const content = 'name,count\n"Lee, Ada",10\nGrace,9\n\nLin,100\n';
   setup(<AttachmentLinks files={[file("people.csv")]} apiBase="" />, {
@@ -155,5 +185,33 @@ test("a Markdown attachment link keeps downloading and adds a preview that survi
 test("Markdown without an API client renders attachment links without a preview", () => {
   render(<Markdown slug="acme" members={[]} source={`[notes.log](/api/attachments/${id})`} />);
   expect(screen.getByRole("link", { name: "notes.log" })).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+test("comment images show as thumbnails that open the full-size image in the preview dialog", async () => {
+  const api = previewApi(preview({ filename: "unused", content: "" }));
+  setup(<Markdown slug="acme" members={[]} apiBase="https://api.test" imageThumbnails
+    source={`Before ![screen.png](/api/attachments/${id}) after`} />, { api });
+  const open = screen.getByRole("button", { name: t("markdownImageOpen", { name: "screen.png" }) });
+  expect(open.querySelector("img")?.getAttribute("src")).toBe(`https://api.test/api/attachments/${id}`);
+  fireEvent.click(open);
+  const dialog = within(await screen.findByRole("dialog", { name: "screen.png" }));
+  const full = dialog.getByRole("img", { name: "screen.png" });
+  expect(full.getAttribute("src")).toBe(`https://api.test/api/attachments/${id}`);
+  expect(dialog.getByRole("link", { name: t("attachmentPreviewDownload") }).getAttribute("href")).toBe(`https://api.test/api/attachments/${id}?download=1`);
+  expect(dialog.queryByRole("button", { name: t("attachmentPreviewCopy") })).toBeNull();
+  expect(api.previewAttachment).not.toHaveBeenCalled();
+});
+
+test("Markdown outside comments keeps images inline without a viewer button", () => {
+  render(<Markdown slug="acme" members={[]} source={`![screen.png](/api/attachments/${id})`} />);
+  expect(screen.getByRole("img", { name: "screen.png" })).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+test("an image inside a link stays a plain image instead of a viewer button", () => {
+  render(<Markdown slug="acme" members={[]} imageThumbnails
+    source={`[![screen.png](/api/attachments/${id})](https://example.test/page)`} />);
+  expect(screen.getByRole("link").querySelector("img")).toBeTruthy();
   expect(screen.queryByRole("button")).toBeNull();
 });

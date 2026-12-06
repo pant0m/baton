@@ -77,3 +77,14 @@ describe("api.previewAttachment", () => {
     expect((error as ApiError).code).toBe(code);
   });
 });
+
+describe("api.attachmentText", () => {
+  test("reads the whole attachment from its download route as text", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response("line one\nline two\n", { status: 200 }));
+    const api = createApiClient({ baseUrl: "http://baton.test", fetch: fetchMock });
+    await expect(api.attachmentText("file/1", { workspaceId: "ws-1" })).resolves.toBe("line one\nline two\n");
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("http://baton.test/api/attachments/file%2F1");
+    expect(new Headers(init?.headers).get("X-Workspace-ID")).toBe("ws-1");
+  });
+});

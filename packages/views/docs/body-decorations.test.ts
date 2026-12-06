@@ -1,6 +1,6 @@
 import { authorsForBlocks, decode, splitBlocks } from "@baton/editor";
 import { expect, it } from "vitest";
-import { attachedThreadIds, blockAuthors, decorations, selectionAnchor } from "./body-decorations";
+import { anchoredThreads, blockAuthors, decorations, selectionAnchor } from "./body-decorations";
 
 it("anchors the selected occurrence of repeated marked text", () => {
   const doc = decode("first **quote** here\n\nsecond *quote* there");
@@ -93,7 +93,7 @@ it("hides inactive resolved highlights while keeping attachment status and marki
   };
 
   // Both open and resolved anchored passages remain attached.
-  expect(attachedThreadIds(doc, comments)).toEqual(new Set(["open-1", "resolved-1"]));
+  expect(anchoredThreads(doc, comments)).toEqual({ attached: new Set(["open-1", "resolved-1"]), edited: new Set() });
 
   // Without an active thread, only the open thread is highlighted.
   const idle = decorations(doc, [], comments, noAvatar, () => "").find();
@@ -106,4 +106,32 @@ it("hides inactive resolved highlights while keeping attachment status and marki
     type?: { attrs?: Record<string, string> };
   };
   expect(resolvedDeco.type?.attrs?.["data-thread-active"]).toBe("true");
+});
+
+it("keeps a thread on its passage when the quoted text was edited between unchanged neighbours", () => {
+  const anchor = (id: string, quote: string, prefix: string, suffix: string) =>
+    ({ id, parentId: null, anchorQuote: quote, anchorPrefix: prefix, anchorSuffix: suffix, resolvedAt: null });
+  const doc = decode("Intro line here.\n\nThe launch moves to Friday after review.\n\nClosing words.");
+  const comments = [
+    anchor("edited", "moves to Monday", "Intro line here.\n\nThe launch ", " after review."),
+    anchor("at-start", "Opening", "", " line here."),
+    anchor("lost", "vanished words", "nothing like this ", " anywhere else"),
+    anchor("deleted", "gone", "Intro line here.", "\n\nThe launch"),
+    anchor("exact", "Closing", "review.\n\n", " words."),
+  ];
+  expect(anchoredThreads(doc, comments)).toEqual({
+    attached: new Set(["edited", "at-start", "exact"]),
+    edited: new Set(["edited", "at-start"]),
+  });
+  const marks = decorations(doc, [], comments, () => { throw new Error("unexpected avatar"); }, () => "").find();
+  const edited = marks.find(d => d.spec.thread === "edited")!;
+  expect(doc.textBetween(edited.from, edited.to)).toBe("moves to Friday");
+  const start = marks.find(d => d.spec.thread === "at-start")!;
+  expect(doc.textBetween(start.from, start.to)).toBe("Intro");
+});
+
+it("does not guess a passage when the unchanged neighbours occur more than once", () => {
+  const doc = decode("See the plan below.\n\nSee the draft below.");
+  const comments = [{ id: "ambiguous", parentId: null, anchorQuote: "final", anchorPrefix: "See the ", anchorSuffix: " below.", resolvedAt: null }];
+  expect(anchoredThreads(doc, comments)).toEqual({ attached: new Set(), edited: new Set() });
 });

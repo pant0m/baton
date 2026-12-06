@@ -20,7 +20,7 @@ import {
 } from "./paths";
 
 /** Squads, chats, issues published from chats, comments, activities, and attachments. */
-export function collaborationEndpoints({ request, baseUrl, options, requestHeaders }: RequestContext) {
+export function collaborationEndpoints({ request, requestText, baseUrl, options, requestHeaders }: RequestContext) {
   return {
     listSquads({ includeArchived } = {}, scope = {}) {
       return request(() => withQuery(squadsPath, { include_archived: includeArchived }), scope,
@@ -269,6 +269,9 @@ export function collaborationEndpoints({ request, baseUrl, options, requestHeade
     },
     previewAttachment(id, scope = {}) {
       return request(() => `${attachmentsPath}/${encodeURIComponent(id)}/preview`, scope, data => AttachmentPreviewSchema.parse(data));
+    },
+    attachmentText(id, scope = {}) {
+      return requestText(() => `${attachmentsPath}/${encodeURIComponent(id)}`, scope);
     },
     listIssueAttachments(issueId, scope = {}) {
       return request(() => `${issuePath(issueId)}/attachments`, scope, (data, headers) => ({ ...IssueAttachmentListSchema.parse(data), truncated: truncated(headers) }));

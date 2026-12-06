@@ -78,6 +78,7 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   activities: ["issue-1"],
   issueAttachments: ["issue-1"],
   attachmentPreview: ["attachment-1"],
+  attachmentText: ["attachment-1"],
   pins: [],
   issueViews: ["project-1"],
   issueView: ["view-1"],

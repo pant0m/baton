@@ -37,11 +37,13 @@ function mountDoc(
   id: string,
   content: string,
   extraRespond?: (url: URL, method: string, body: unknown) => Response | Promise<Response> | undefined,
-  navigation?: { search?: string },
+  options?: { search?: string; role?: "member" },
 ) {
   let doc = makeDoc(id, "UX Doc", content);
+  const { role, ...navigation } = options ?? {};
   return mountIssues(<DocsPage selectedDocId={id} />, {
     navigation,
+    role,
     respond: (url, method, body) => {
       const custom = extraRespond?.(url, method, body);
       if (custom) return custom;
@@ -487,7 +489,8 @@ test("comment panel provides open/resolved tabs with counts and renders live in-
     await client.invalidateQueries();
   });
   await waitFor(() => {
-    expect(within(inspector).getByText("Updated the intro section.")).toBeTruthy();
+    // The agent reply sits behind the collapsed thread's reply count.
+    expect(within(inspector).getByRole("button", { name: t("docThreadReplyCount", { count: 1 }) })).toBeTruthy();
     expect(within(inspector).queryByText(t("docThreadAgentRunning"))).toBeNull();
   });
 });
@@ -807,19 +810,19 @@ test("discussions sync active body highlight, hide inactive resolved highlights,
   });
 });
 
-test("long doc discussion threads fold earlier replies beyond 3, expand on click, and start expanded on deep link or body highlight", async () => {
-  const id = "doc-fold-threads";
-  const makeComment = (commentId: string, parentId: string | null, body: string, anchorQuote = "") => ({
+test("doc discussion cards collapse unselected threads, keep thread actions in the header, and mark edited passages", async () => {
+  const id = "doc-thread-cards";
+  const makeComment = (commentId: string, parentId: string | null, body: string, anchor?: [string, string, string], author = "alice") => ({
     id: commentId,
     workspace_id: workspace.id,
     doc_id: id,
     parent_id: parentId,
-    anchor_quote: anchorQuote,
-    anchor_prefix: "",
-    anchor_suffix: "",
+    anchor_quote: anchor?.[0] ?? "",
+    anchor_prefix: anchor?.[1] ?? "",
+    anchor_suffix: anchor?.[2] ?? "",
     body,
     author_type: "member",
-    author_id: "alice",
+    author_id: author,
     resolved_at: null,
     resolved_by: null,
     chat_id: null,
@@ -827,119 +830,82 @@ test("long doc discussion threads fold earlier replies beyond 3, expand on click
     created_at: timestamp,
     updated_at: timestamp,
   });
-
   const comments = [
-    // Thread with exactly 3 replies -> stays completely unfolded.
-    makeComment("t-short", null, "Short root", "Alpha passage"),
-    makeComment("s-1", "t-short", "Short reply 1"),
-    makeComment("s-2", "t-short", "Short reply 2"),
-    makeComment("s-3", "t-short", "Short reply 3"),
-    // Thread with 5 replies -> shows root, "Show 3 earlier replies", and latest 2 replies.
-    makeComment("t-long", null, "Long root", "Beta passage"),
-    makeComment("l-1", "t-long", "Long reply 1"),
-    makeComment("l-2", "t-long", "Long reply 2"),
-    makeComment("l-3", "t-long", "Long reply 3"),
-    makeComment("l-4", "t-long", "Long reply 4"),
-    makeComment("l-5", "t-long", "Long reply 5"),
-    // Second long thread with 4 replies -> used to test highlight activation expansion.
-    makeComment("t-highlight", null, "Highlight root", "Gamma passage"),
-    makeComment("h-1", "t-highlight", "Highlight reply 1"),
-    makeComment("h-2", "t-highlight", "Highlight reply 2"),
-    makeComment("h-3", "t-highlight", "Highlight reply 3"),
-    makeComment("h-4", "t-highlight", "Highlight reply 4"),
+    makeComment("t-alpha", null, "Alpha root", ["Alpha passage", "", " and Beta"]),
+    makeComment("a-1", "t-alpha", "Alpha reply from Bob", undefined, "bob"),
+    makeComment("a-2", "t-alpha", "Alpha reply from me"),
+    makeComment("t-beta", null, "Beta root", ["Beta passage", "Alpha passage and ", " and Gamma"]),
+    makeComment("b-1", "t-beta", "Beta reply 1"),
+    // The quote was rewritten in place; its neighbours are unchanged.
+    makeComment("t-edited", null, "Edited root", ["Gamma words", "Beta passage and ", "."]),
+    makeComment("t-lost", null, "Lost root", ["Removed sentence", "nowhere ", " at all"]),
   ];
-
   const first = mountDoc(id, "Alpha passage and Beta passage and Gamma passage.", (url, method) => {
-    if (url.pathname === `/api/docs/${id}/comments` && method === "GET") {
-      return Response.json({ comments });
-    }
+    if (url.pathname === `/api/docs/${id}/comments` && method === "GET") return Response.json({ comments });
     return undefined;
-  });
+  }, { role: "member" });
 
   const bodyEl = await screen.findByLabelText(t("docContentLabel"));
   fireEvent.click(screen.getByRole("button", { name: new RegExp(t("docTabComments")) }));
-  const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
-
-  // 3-reply thread shows all 3 replies without a fold toggle.
-  const shortThread = await waitFor(() => {
-    const node = document.getElementById("thread-t-short");
+  await screen.findByRole("complementary", { name: t("docInspectorLabel") });
+  const alpha = await waitFor(() => {
+    const node = document.getElementById("thread-t-alpha");
     expect(node).toBeTruthy();
     return node!;
   });
-  expect(within(shortThread).getByText("Short root")).toBeTruthy();
-  expect(within(shortThread).getByText("Short reply 1")).toBeTruthy();
-  expect(within(shortThread).getByText("Short reply 2")).toBeTruthy();
-  expect(within(shortThread).getByText("Short reply 3")).toBeTruthy();
-  expect(within(shortThread).queryByRole("button", { name: /更早|earlier/i })).toBeNull();
 
-  // 5-reply thread folds replies 1..3 and exposes "Show 3 earlier replies" + replies 4..5.
-  const longThread = document.getElementById("thread-t-long")!;
-  expect(within(longThread).getByText("Long root")).toBeTruthy();
-  expect(within(longThread).queryByText("Long reply 1")).toBeNull();
-  expect(within(longThread).queryByText("Long reply 2")).toBeNull();
-  expect(within(longThread).queryByText("Long reply 3")).toBeNull();
-  expect(within(longThread).getByText("Long reply 4")).toBeTruthy();
-  expect(within(longThread).getByText("Long reply 5")).toBeTruthy();
+  // An unselected thread shows only its first message and how many replies follow.
+  expect(within(alpha).getByText("Alpha root")).toBeTruthy();
+  expect(within(alpha).queryByText("Alpha reply from Bob")).toBeNull();
+  const alphaReplies = within(alpha).getByRole("button", { name: t("docThreadReplyCount", { count: 2 }) });
+  expect(alphaReplies.getAttribute("aria-expanded")).toBe("false");
+  expect(within(alpha).queryByRole("button", { name: t("docCommentDeleteAction") })).toBeNull();
+  expect(within(alpha).getAllByRole("button", { name: t("docCommentResolveAction") })).toHaveLength(1);
 
-  fireEvent.click(within(longThread).getAllByRole("button", { name: t("docCommentDeleteAction") })[0]!);
-  const confirmDelete = await screen.findByRole("dialog", { name: t("docCommentDeleteAction") });
-  expect(within(confirmDelete).getByText(t("docDeleteThreadReplies", { count: 5 }))).toBeTruthy();
-  fireEvent.click(within(confirmDelete).getByRole("button", { name: t("cancel") }));
+  // Opening a thread by keyboard-reachable button expands it; a member may delete only their own messages.
+  fireEvent.click(alphaReplies);
+  await waitFor(() => expect(alpha.getAttribute("data-active")).toBe("true"));
+  expect(within(alpha).getByText("Alpha reply from Bob")).toBeTruthy();
+  expect(within(alpha).getAllByRole("button", { name: t("docCommentResolveAction") })).toHaveLength(1);
+  expect(within(alpha).getAllByRole("button", { name: t("docCommentDeleteAction") })).toHaveLength(2);
+  expect(within(document.getElementById("comment-a-1")!).queryByRole("button", { name: t("docCommentDeleteAction") })).toBeNull();
+  expect(within(document.getElementById("comment-a-2")!).getByRole("button", { name: t("docCommentDeleteAction") })).toBeTruthy();
+  expect(within(alpha).getAllByRole("button", { name: t("docCommentReply") })).toHaveLength(1);
 
-  const expandBtn = within(longThread).getByRole("button", {
-    name: t("docCommentShowEarlierReplies", { count: 3 }),
-  });
-  fireEvent.click(expandBtn);
-  expect(within(longThread).getByText("Long reply 1")).toBeTruthy();
-  expect(within(longThread).getByText("Long reply 2")).toBeTruthy();
-  expect(within(longThread).getByText("Long reply 3")).toBeTruthy();
-  expect(within(longThread).queryByRole("button", { name: t("docCommentShowEarlierReplies", { count: 3 }) })).toBeNull();
-
-  // Clicking the document highlight for a folded 4-reply thread activates and expands it.
-  const highlightThread = document.getElementById("thread-t-highlight")!;
-  expect(within(highlightThread).queryByText("Highlight reply 1")).toBeNull();
-  expect(within(highlightThread).getByRole("button", { name: t("docCommentShowEarlierReplies", { count: 2 }) })).toBeTruthy();
+  // Clicking another thread's highlighted text selects it and collapses the previous one.
+  const beta = document.getElementById("thread-t-beta")!;
   const mark = await waitFor(() => {
-    const el = bodyEl.querySelector('[data-thread="t-highlight"]');
+    const el = bodyEl.querySelector('[data-thread="t-beta"]');
     expect(el).toBeTruthy();
     return el!;
   });
   fireEvent.click(mark);
-  await waitFor(() => {
-    expect(within(highlightThread).getByText("Highlight reply 1")).toBeTruthy();
-    expect(within(highlightThread).getByText("Highlight reply 2")).toBeTruthy();
-    expect(highlightThread.getAttribute("data-active")).toBe("true");
-  });
-  expect(within(inspector).queryByRole("button", { name: t("docCommentShowEarlierReplies", { count: 2 }) })).toBeNull();
+  await waitFor(() => expect(within(beta).getByText("Beta reply 1")).toBeTruthy());
+  expect(within(alpha).queryByText("Alpha reply from Bob")).toBeNull();
+
+  // An edited quote keeps its highlight with a distinct mark; a vanished one is marked as lost.
+  const edited = document.getElementById("thread-t-edited")!;
+  expect(within(edited).getByText(t("docCommentQuoteEdited"))).toBeTruthy();
+  expect(within(edited).getByRole("button", { name: t("docJumpToPassage") })).toBeTruthy();
+  expect(bodyEl.querySelector('[data-thread="t-edited"]')?.textContent).toBe("Gamma passage");
+  const lost = document.getElementById("thread-t-lost")!;
+  expect(within(lost).getByText(t("docCommentDetached"))).toBeTruthy();
+  expect(within(lost).queryByText(t("docCommentQuoteEdited"))).toBeNull();
   first.unmount();
 
-  // Deep-linking to an earlier reply (?thread=l-2) starts that thread expanded immediately.
-  const second = mountDoc(
-    id,
-    "Alpha passage and Beta passage and Gamma passage.",
-    (url, method) => {
-      if (url.pathname === `/api/docs/${id}/comments` && method === "GET") {
-        return Response.json({ comments });
-      }
-      return undefined;
-    },
-    { search: "?thread=l-2" },
-  );
-  const deepInspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
-  const deepLongThread = await waitFor(() => {
-    const node = document.getElementById("thread-t-long");
-    expect(node).toBeTruthy();
+  // Deep-linking to a reply starts that thread expanded with the reply highlighted.
+  const second = mountDoc(id, "Alpha passage and Beta passage and Gamma passage.", (url, method) => {
+    if (url.pathname === `/api/docs/${id}/comments` && method === "GET") return Response.json({ comments });
+    return undefined;
+  }, { search: "?thread=a-1" });
+  const deep = await waitFor(() => {
+    const node = document.getElementById("thread-t-alpha");
+    expect(node?.getAttribute("data-active")).toBe("true");
     return node!;
   });
-  expect(deepLongThread.getAttribute("data-active")).toBe("true");
-  expect(document.getElementById("comment-l-2")?.getAttribute("data-highlighted")).toBe("true");
-  expect(within(deepLongThread).getByText("Long reply 1")).toBeTruthy();
-  expect(within(deepLongThread).getByText("Long reply 2")).toBeTruthy();
-  expect(within(deepLongThread).queryByRole("button", { name: t("docCommentShowEarlierReplies", { count: 3 }) })).toBeNull();
-  // Other non-active long thread remains folded.
-  const otherLong = within(deepInspector).getByText("Highlight root").closest("li[id^='thread-']") as HTMLElement;
-  expect(within(otherLong).queryByText("Highlight reply 1")).toBeNull();
-  expect(within(otherLong).getByRole("button", { name: t("docCommentShowEarlierReplies", { count: 2 }) })).toBeTruthy();
+  expect(document.getElementById("comment-a-1")?.getAttribute("data-highlighted")).toBe("true");
+  // Owners and admins keep their moderation rights over every message.
+  expect(within(deep).getAllByRole("button", { name: t("docCommentDeleteAction") })).toHaveLength(3);
   second.unmount();
 });
 

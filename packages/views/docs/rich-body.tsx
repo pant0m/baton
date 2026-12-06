@@ -22,7 +22,7 @@ import { Markdown } from "../shared/markdown";
 import { MermaidDiagram } from "../shared/mermaid-diagram";
 import { escapeMentionLabel } from "../shared/unified-composer-popover";
 import {
-  attachedThreadIds,
+  anchoredThreads,
   blockAuthors,
   bodyInfo,
   decorations,
@@ -95,7 +95,7 @@ type Trigger = {
 };
 const key = new PluginKey<DecorationSet>("document-margin");
 function editorInfo(editor: Editor, comments: readonly DocComment[]): BodyInfo {
-  return { ...bodyInfo(editor.state.doc), attached: attachedThreadIds(editor.state.doc, comments) };
+  return { ...bodyInfo(editor.state.doc), ...anchoredThreads(editor.state.doc, comments) };
 }
 export function selectionToolbarPlacement(editorTop: number, selectionTop: number, selectionBottom: number) {
   const above = selectionTop >= 56;

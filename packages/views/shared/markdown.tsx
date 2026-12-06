@@ -7,7 +7,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import remarkGfm from "remark-gfm";
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -42,6 +42,19 @@ function ExternalLink({ href, children, download }: { href?: string; children: R
   return href && (download || external.test(href))
     ? <a href={href} rel="noopener noreferrer" target="_blank">{children}</a>
     : <>{children}</>;
+}
+
+// A thumbnail inside a link stays a plain image, so the page never nests a button in a link.
+const InsideLink = createContext(false);
+
+function ImageThumbnail({ src, alt, onOpen }: { src: string; alt: string; onOpen: () => void }) {
+  const image = <img src={src} alt={alt} loading="lazy" className="max-h-48 max-w-full rounded-control border border-divider object-contain" />;
+  if (useContext(InsideLink)) return image;
+  const label = t("markdownImageOpen", { name: alt || t("markdownImage") });
+  return <button type="button" aria-label={label} title={label} onClick={onOpen}
+    className="inline-block max-w-full cursor-zoom-in rounded-control align-bottom focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action">
+    {image}
+  </button>;
 }
 
 function containsImage(node: MarkdownElement["children"][number]): boolean {
@@ -238,7 +251,7 @@ function pastedDocId(href: string | undefined, slug: string, apiBase: string) {
 
 export function Markdown({
   source, slug, members, agents, squads, projects, workflows, membersReady = true, membersTruncated = false, apiBase = "",
-  headingIdPrefix, issueLinks,
+  headingIdPrefix, imageThumbnails = false, issueLinks,
 }: {
   source: string;
   slug: string;
@@ -251,6 +264,8 @@ export function Markdown({
   membersTruncated?: boolean;
   apiBase?: string;
   headingIdPrefix?: string;
+  /** Show attached images as small thumbnails that open at full size, as in comments. */
+  imageThumbnails?: boolean;
   issueLinks?: {
     resolveHref: (href: string) => string | undefined;
     render: (identifier: string, label: ReactNode, href?: string) => ReactNode;
@@ -263,6 +278,105 @@ export function Markdown({
   const nextHeadingSlug = createDocHeadingSlugger();
   const headingId = (node: MarkdownElement | undefined) =>
     headingIdPrefix && node ? `${headingIdPrefix}${nextHeadingSlug(plainText(node))}` : undefined;
+  function link({ href, children, node }: { href?: string; children?: ReactNode; node?: MarkdownElement }) {
+    if (href === allMention) {
+      return <span className="rounded-control bg-info-surface px-1.5" data-mention-kind="all">@{t("chatMentionAll")}</span>;
+    }
+    const shorthandIdent = href?.match(issueShorthand)?.[1];
+    if (shorthandIdent) {
+      if (issueLinks) return issueLinks.render(shorthandIdent, children);
+      return (
+        <IssueHoverCard identifier={shorthandIdent} slug={slug} members={members} agents={agents}>
+          <NavigationLink href={paths.issue(slug, shorthandIdent)} className="rounded-control bg-info-surface px-1.5 font-mono text-dense no-underline!"
+            data-issue-shorthand={shorthandIdent} title={t("mentionIssue")}>
+            {children}
+          </NavigationLink>
+        </IssueHoverCard>
+      );
+    }
+    const match = href?.match(mention);
+    const [, kind, identifier] = match ?? [];
+    const docId = kind === "doc" ? identifier : pastedDocId(href, slug, apiBase);
+    if (docId) return <DocumentChip id={docId.toLowerCase()} slug={slug} />;
+    if (!kind || !identifier) {
+      const issueId = href && issueLinks?.resolveHref(href);
+      if (issueId && issueLinks) return issueLinks.render(issueId, children, href);
+      const path = href?.match(attachment)?.[1];
+      if (!path) return <ExternalLink href={href}>{children}</ExternalLink>;
+      const filename = node ? plainText(node).trim() : "";
+      const file = { id: path.slice("/api/attachments/".length).toLowerCase(), filename };
+      return <>
+        <ExternalLink href={apiBase.replace(/\/+$/, "") + path + "?download=1"} download>{children}</ExternalLink>
+        {api && attachmentPreviewKind(filename) && (
+          <IconButton size="sm" aria-label={t("attachmentPreviewOpen", { name: filename })} title={t("attachmentPreviewOpen", { name: filename })}
+            onClick={() => setPreviewing(file)} className="ms-0.5 size-5! align-text-bottom">
+            <EyeIcon />
+          </IconButton>
+        )}
+      </>;
+    }
+    const id = identifier.toLowerCase();
+    const label = node ? plainText(node) : "";
+    const withAt = (text: string) => (text.startsWith("@") ? text : `@${text}`);
+    if (kind === "issue") {
+      if (issueLinks) return issueLinks.render(id, children);
+      return (
+        <ReferenceAccess kind="issue" id={id}><IssueHoverCard identifier={id} slug={slug} members={members} agents={agents}>
+          <NavigationLink href={paths.issue(slug, id)} className="rounded-control bg-info-surface px-1.5 no-underline!"
+            data-mention-kind="issue" title={t("mentionIssue")}>
+            {label}
+          </NavigationLink>
+        </IssueHoverCard></ReferenceAccess>
+      );
+    }
+    if (kind === "project") {
+      const project = projects && indexBy(projects, lowerCaseId).get(id);
+      const displayLabel = project ? withAt(project.name) : withAt(label);
+      const chip = (
+        <NavigationLink href={paths.project(slug, id)} className="rounded-control bg-info-surface px-1.5 no-underline!"
+          data-mention-kind="project" title={t("mentionProject")}>
+          {displayLabel}
+        </NavigationLink>
+      );
+      return project ? chip : <ReferenceAccess kind="project" id={id}>{chip}</ReferenceAccess>;
+    }
+    if (kind === "agent") {
+      const agent = agents && indexBy(agents, lowerCaseId).get(id);
+      const displayLabel = agent ? withAt(agent.name) : withAt(label);
+      return (
+        <NavigationLink href={paths.agent(slug, id)} className="rounded-control bg-info-surface px-1.5 no-underline!"
+          data-mention-kind="agent" title={t("mentionAgent")}>
+          {displayLabel}
+        </NavigationLink>
+      );
+    }
+    if (kind === "squad") {
+      const squad = squads && indexBy(squads, lowerCaseId).get(id);
+      const displayLabel = squad ? withAt(squad.name) : withAt(label);
+      return (
+        <NavigationLink href={paths.squad(slug, id)} className="rounded-control bg-info-surface px-1.5 no-underline!"
+          data-mention-kind="squad" title={t("mentionSquad")}>
+          {displayLabel}
+        </NavigationLink>
+      );
+    }
+    if (kind === "workflow") {
+      const workflow = workflows && indexBy(workflows, lowerCaseId).get(id);
+      const displayLabel = workflow ? withAt(workflow.name) : withAt(label);
+      const chip = (
+        <span className="rounded-control bg-info-surface px-1.5" data-mention-kind="workflow" title={t("mentionWorkflow")}>
+          {displayLabel}
+        </span>
+      );
+      return workflow ? chip : <ReferenceAccess kind="workflow" id={id}>{chip}</ReferenceAccess>;
+    }
+    const member = indexBy(members, lowerCaseUserId).get(id);
+    const former = membersReady && !membersTruncated && !member;
+    const style = member ? "bg-info-surface" : former ? "bg-canvas text-muted" : "border border-divider text-muted";
+    return <span className={`rounded-control px-1.5 ${style}`} title={former ? t("workflowFormerMember") : undefined}>
+      {member ? `@${member.name}` : membersTruncated ? t("issueMemberUnavailable") : label}
+    </span>;
+  }
   const components: Components = {
     h1: ({ children, node }) => <h3 id={headingId(node)} className="scroll-mt-4 text-heading font-semibold">{children}</h3>,
     h2: ({ children, node }) => <h4 id={headingId(node)} className="scroll-mt-4 font-semibold">{children}</h4>,
@@ -270,108 +384,14 @@ export function Markdown({
     h4: SmallHeading,
     h5: SmallHeading,
     h6: SmallHeading,
-    a: ({ href, children, node }) => {
-      if (href === allMention) {
-        return <span className="rounded-control bg-info-surface px-1.5" data-mention-kind="all">@{t("chatMentionAll")}</span>;
-      }
-      const shorthandIdent = href?.match(issueShorthand)?.[1];
-      if (shorthandIdent) {
-        if (issueLinks) return issueLinks.render(shorthandIdent, children);
-        return (
-          <IssueHoverCard identifier={shorthandIdent} slug={slug} members={members} agents={agents}>
-            <NavigationLink href={paths.issue(slug, shorthandIdent)} className="rounded-control bg-info-surface px-1.5 font-mono text-dense no-underline!"
-              data-issue-shorthand={shorthandIdent} title={t("mentionIssue")}>
-              {children}
-            </NavigationLink>
-          </IssueHoverCard>
-        );
-      }
-      const match = href?.match(mention);
-      const [, kind, identifier] = match ?? [];
-      const docId = kind === "doc" ? identifier : pastedDocId(href, slug, apiBase);
-      if (docId) return <DocumentChip id={docId.toLowerCase()} slug={slug} />;
-      if (!kind || !identifier) {
-        const issueId = href && issueLinks?.resolveHref(href);
-        if (issueId && issueLinks) return issueLinks.render(issueId, children, href);
-        const path = href?.match(attachment)?.[1];
-        if (!path) return <ExternalLink href={href}>{children}</ExternalLink>;
-        const filename = node ? plainText(node).trim() : "";
-        const file = { id: path.slice("/api/attachments/".length).toLowerCase(), filename };
-        return <>
-          <ExternalLink href={apiBase.replace(/\/+$/, "") + path + "?download=1"} download>{children}</ExternalLink>
-          {api && attachmentPreviewKind(filename) && (
-            <IconButton size="sm" aria-label={t("attachmentPreviewOpen", { name: filename })} title={t("attachmentPreviewOpen", { name: filename })}
-              onClick={() => setPreviewing(file)} className="ms-0.5 size-5! align-text-bottom">
-              <EyeIcon />
-            </IconButton>
-          )}
-        </>;
-      }
-      const id = identifier.toLowerCase();
-      const label = node ? plainText(node) : "";
-      const withAt = (text: string) => (text.startsWith("@") ? text : `@${text}`);
-      if (kind === "issue") {
-        if (issueLinks) return issueLinks.render(id, children);
-        return (
-          <ReferenceAccess kind="issue" id={id}><IssueHoverCard identifier={id} slug={slug} members={members} agents={agents}>
-            <NavigationLink href={paths.issue(slug, id)} className="rounded-control bg-info-surface px-1.5 no-underline!"
-              data-mention-kind="issue" title={t("mentionIssue")}>
-              {label}
-            </NavigationLink>
-          </IssueHoverCard></ReferenceAccess>
-        );
-      }
-      if (kind === "project") {
-        const project = projects && indexBy(projects, lowerCaseId).get(id);
-        const displayLabel = project ? withAt(project.name) : withAt(label);
-        const chip = (
-          <NavigationLink href={paths.project(slug, id)} className="rounded-control bg-info-surface px-1.5 no-underline!"
-            data-mention-kind="project" title={t("mentionProject")}>
-            {displayLabel}
-          </NavigationLink>
-        );
-        return project ? chip : <ReferenceAccess kind="project" id={id}>{chip}</ReferenceAccess>;
-      }
-      if (kind === "agent") {
-        const agent = agents && indexBy(agents, lowerCaseId).get(id);
-        const displayLabel = agent ? withAt(agent.name) : withAt(label);
-        return (
-          <NavigationLink href={paths.agent(slug, id)} className="rounded-control bg-info-surface px-1.5 no-underline!"
-            data-mention-kind="agent" title={t("mentionAgent")}>
-            {displayLabel}
-          </NavigationLink>
-        );
-      }
-      if (kind === "squad") {
-        const squad = squads && indexBy(squads, lowerCaseId).get(id);
-        const displayLabel = squad ? withAt(squad.name) : withAt(label);
-        return (
-          <NavigationLink href={paths.squad(slug, id)} className="rounded-control bg-info-surface px-1.5 no-underline!"
-            data-mention-kind="squad" title={t("mentionSquad")}>
-            {displayLabel}
-          </NavigationLink>
-        );
-      }
-      if (kind === "workflow") {
-        const workflow = workflows && indexBy(workflows, lowerCaseId).get(id);
-        const displayLabel = workflow ? withAt(workflow.name) : withAt(label);
-        const chip = (
-          <span className="rounded-control bg-info-surface px-1.5" data-mention-kind="workflow" title={t("mentionWorkflow")}>
-            {displayLabel}
-          </span>
-        );
-        return workflow ? chip : <ReferenceAccess kind="workflow" id={id}>{chip}</ReferenceAccess>;
-      }
-      const member = indexBy(members, lowerCaseUserId).get(id);
-      const former = membersReady && !membersTruncated && !member;
-      const style = member ? "bg-info-surface" : former ? "bg-canvas text-muted" : "border border-divider text-muted";
-      return <span className={`rounded-control px-1.5 ${style}`} title={former ? t("workflowFormerMember") : undefined}>
-        {member ? `@${member.name}` : membersTruncated ? t("issueMemberUnavailable") : label}
-      </span>;
-    },
+    a: props => <InsideLink.Provider value={true}>{link(props)}</InsideLink.Provider>,
     img: ({ src, alt }) => {
       const url = typeof src === "string" ? src : undefined;
       const path = url?.match(attachment)?.[1];
+      if (path && imageThumbnails) {
+        return <ImageThumbnail src={apiBase.replace(/\/+$/, "") + path} alt={alt ?? ""}
+          onOpen={() => setPreviewing({ id: path.slice(path.lastIndexOf("/") + 1), filename: alt || t("markdownImage"), image: true })} />;
+      }
       return path
         ? <img src={apiBase.replace(/\/+$/, "") + path} alt={alt ?? ""} loading="lazy" className="max-h-96 max-w-full rounded-control object-contain" />
         : <ExternalLink href={url}>{alt || (url && <span className="inline-block max-w-full truncate align-bottom">{url}</span>)}</ExternalLink>;
