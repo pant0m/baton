@@ -261,7 +261,7 @@ make update                            # 拉取最新代码、执行数据库迁
 
 在「设置 → 插件」安装内置模板 **issue-insights** 后，侧栏「扩展」会显示任务概览，每个项目会增加「任务构成」标签。示例里的任务数包含已取消的任务，因此可能比项目「任务」标签上的数字大。正式成员按自己的权限查看，项目标签里的所有数据源都限定在当前项目。停用插件会移除入口，直接打开原地址会显示「页面不可用」。
 
-在插件根目录放入 `baton-ui.json` 即可声明只读页面。预览会列出页面标题、挂载位置、数据来源和需要留意的问题，管理员确认后才生效。凡是增加或修改页面及其数据来源的操作都需要这一步确认：安装模板、导入、Git 安装和同步、通过 `PATCH /api/plugins/<ID>` 替换文件（请求体带 `"confirm_pages": true`），以及替换页面。要修改导入插件或模板插件的页面且保留数据，在已安装插件上点「编辑页面」，粘贴或载入新的 `baton-ui.json`，预览后确认（`POST /api/plugins/preview-ui`，再 `PUT /api/plugins/<ID>/ui`）。Git 插件通过同步修改页面。JSON 语法错误会给出行号和列号，其他错误会给出字段和原因。
+在插件根目录放入 `baton-ui.json` 即可声明只读页面。预览会列出页面标题、挂载位置、数据来源和需要留意的问题，管理员确认后才生效。凡是增加或修改页面及其数据来源的操作都需要这一步确认：安装模板、导入、Git 安装和同步、通过 `PATCH /api/plugins/<ID>` 替换文件（请求体带 `"confirm_pages": true`），以及替换页面。要修改导入插件或模板插件的页面且保留数据，在已安装插件上点「编辑页面」，对话框预填当前的 `baton-ui.json`，修改、粘贴或载入新的描述，预览后确认（`POST /api/plugins/preview-ui`，再 `PUT /api/plugins/<ID>/ui`）。Git 插件通过同步修改页面。JSON 语法错误会给出行号和列号，其他错误会给出字段和原因。
 
 ```json
 {
@@ -291,9 +291,9 @@ make update                            # 拉取最新代码、执行数据库迁
 | `text` | `markdown` 最多 4,000 个字符，标题可选 |
 | `link` | 标题和最多 2,048 个字符的 `href`。`/issues` 这样的路径在当前工作区打开，HTTP(S) 地址在新标签页打开 |
 
-数据块需要 `title` 和 `source`。当前版本不认识的块类型只要是带小写 `type` 的对象就会保留：预览把它列为「这一版不支持」，页面在原位显示「需要更新 Baton」的占位，其余内容照常显示。引用了工作区中还不存在的自定义属性或状态时，预览会给出提醒但不拒绝。任务表格的优先级和状态列按定义的顺序排序。两种任务来源都接收保存视图的 `filters`，其中 `property_values` 以自定义属性 UUID 为键。任务统计可按 `status`、`type`、`label`、`assignee` 或 `property:<uuid>` 分组。用量的 `range` 支持 `7d`、`30d`（默认）、`90d`，`metric` 支持 `run_count`（默认）、`total_tokens`、`cost_usd`、`duration_ms`。内置示例包含两种挂载位置。[issue-insights 页面描述](server/internal/service/templates/issue-insights/baton-ui.json)
+数据块需要 `title` 和 `source`。当前版本不认识的块类型只要是带小写 `type` 的对象就会保留：预览把它列为「这一版不支持」，页面在原位显示该块的标题（如有）和「需要更新 Baton」的占位，其余内容照常显示。这类块的任何字符串都不能是 `javascript:` 或 `data:` 链接，嵌套不超过 8 层；其余内容由认识该类型的 Baton 版本在插件下次安装或页面下次变更时校验。引用了工作区中还不存在的自定义属性或状态时，预览会给出提醒但不拒绝。任务表格的优先级和状态列按定义的顺序排序。两种任务来源都接收保存视图的 `filters`，其中 `property_values` 以自定义属性 UUID 为键。任务统计可按 `status`、`type`、`label`、`assignee` 或 `property:<uuid>` 分组。用量的 `range` 支持 `7d`、`30d`（默认）、`90d`，`metric` 支持 `run_count`（默认）、`total_tokens`、`cost_usd`、`duration_ms`。内置示例包含两种挂载位置。[issue-insights 页面描述](server/internal/service/templates/issue-insights/baton-ui.json)
 
-`plugin_data` 来源通过 `key` 读取值。绑定了启用插件的智能体可在运行中使用 `baton plugin data put <插件 ID> score --value '{"value":7}'` 或 MCP 工具 `baton_plugin_data_put` 写入。工作区所有者和管理员也能用个人访问令牌向 `PUT /api/plugins/<插件 ID>/data/score` 发送 `{"value":{"value":7}}`。命令行的 `--project <ID>` 和请求体中的 `project_id` 可指定项目。同名工作区键和项目键分别保存。正式成员只能读取工作区键和自己可见项目的键，从未写入的键返回 `{"value": null}`。删除键可用 `baton plugin data delete <插件 ID> score`、MCP 工具 `baton_plugin_data_delete` 或 `DELETE /api/plugins/<插件 ID>/data/score`，权限与写入相同。每个值最多 64 KiB，每个插件最多 128 个键、总计 1 MiB。卸载时删除该插件的页面和全部数据。
+`plugin_data` 来源通过 `key` 读取值。绑定了启用插件的智能体可在运行中使用 `baton plugin data put <插件 ID> score --value '{"value":7}'` 或 MCP 工具 `baton_plugin_data_put` 写入。工作区所有者和管理员也能用个人访问令牌向 `PUT /api/plugins/<插件 ID>/data/score` 发送 `{"value":{"value":7}}`。命令行的 `--project <ID>` 和请求体中的 `project_id` 可指定项目。同名工作区键和项目键分别保存。正式成员只能读取工作区键和自己可见项目的键，从未写入的键返回 `{"value": null}`。任一层对象有重复键的值会被拒绝。删除键可用 `baton plugin data delete <插件 ID> score`、MCP 工具 `baton_plugin_data_delete` 或 `DELETE /api/plugins/<插件 ID>/data/score`，权限与写入相同；项目键用查询参数 `?project_id=<ID>` 指定，带请求体会被拒绝。每个值最多 64 KiB，每个插件最多 128 个键、总计 1 MiB。卸载时删除该插件的页面和全部数据。
 
 ## 工作流交接、小队与私密对话
 
