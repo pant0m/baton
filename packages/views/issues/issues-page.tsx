@@ -34,7 +34,7 @@ import { actorLabel, memberName } from "./issue-display";
 import { IssueFamilyProvider } from "./issue-family-context";
 import { useIssueFilters } from "./issue-filters";
 import { IssuePeekContext } from "./issue-peek-context";
-import { issuePriorityLabel, priorities } from "./issue-priority";
+import { issuePriorityLabel, priorities } from "../shared/issue-priority";
 import { useIssueViewMenu } from "./issue-view-menu";
 import { IssueList } from "./issue-list";
 import { useIssueView, useWorkspaceAssigneePicks } from "../shared/issue-view-provider";

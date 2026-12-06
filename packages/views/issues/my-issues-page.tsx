@@ -22,7 +22,7 @@ import { CreateIssueDialog } from "./create-issue-dialog";
 import { priorityTones } from "./issue-card";
 import { IssueWaitingBadge } from "./issue-dependencies";
 import { IssueTime } from "./issue-display";
-import { issuePriorityLabel, priorities } from "./issue-priority";
+import { issuePriorityLabel, priorities } from "../shared/issue-priority";
 
 type Scope = "assigned" | "inProgress" | "created" | "agents" | "all";
 type SortMode = "updated" | "priority" | "created";

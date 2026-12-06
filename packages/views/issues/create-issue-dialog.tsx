@@ -16,7 +16,7 @@ import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { LabelPicker } from "../labels/label-picker";
 import { useWorkspaceLabels } from "../labels/use-labels";
 import { useApi } from "../platform/api-context";
-import { issuePriorityLabel, priorities } from "./issue-priority";
+import { issuePriorityLabel, priorities } from "../shared/issue-priority";
 import { actorLabel, memberName } from "./issue-display";
 import { useWorkspaceAssigneePicks } from "../shared/issue-view-provider";
 import { useWorkspaceIssueTypes } from "./use-issue-types";

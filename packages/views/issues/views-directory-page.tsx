@@ -48,7 +48,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { describeError, errorMessage, validationField } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { TasksShell } from "../shared/tasks-shell";
-import { issuePriorityLabel, priorities } from "./issue-priority";
+import { issuePriorityLabel, priorities } from "../shared/issue-priority";
 
 type Notice = { tone: "info" | "warning"; text: string };
 

@@ -37,9 +37,13 @@ import {
   useNavigation,
   WorkspaceGuard,
 } from "@baton/views";
-import { useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { DesktopPersonalRealtime, DesktopRealtime } from "./realtime";
 import { decodeSegment, workspaceRouteOf } from "./routes";
+
+const PluginPageRoute = lazy(() =>
+  import("@baton/views/shared/plugin-page").then(({ PluginPageRoute }) => ({ default: PluginPageRoute })),
+);
 
 function WorkspaceHomeRedirect({ slug }: { slug: string }) {
   const { replace } = useNavigation();
@@ -101,6 +105,8 @@ function renderWorkspaceRoute(slug: string, rest: readonly string[], search: str
       return <TeamMembersPage />;
     case "usage":
       return <TeamUsagePage />;
+    case "pluginPage":
+      return <Suspense fallback={null}><PluginPageRoute pluginId={route.pluginId} pageId={route.pageId} /></Suspense>;
     case "dashboard":
       return <DashboardPage />;
     case "runCompare": {

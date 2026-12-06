@@ -41,6 +41,7 @@
     "./runs/run-compare-page": "./runs/run-compare-page.tsx",
     "./runs/run-detail-page": "./runs/run-detail-page.tsx",
     "./runtimes/runtimes-page": "./runtimes/runtimes-page.tsx",
+    "./shared/plugin-page": "./shared/plugin-page.tsx",
     "./shared/auth-guard": "./shared/auth-guard.tsx",
     "./shared/issue-view-provider": "./shared/issue-view-provider.tsx",
     "./skills/skill-detail-page": "./skills/skill-detail-page.tsx",

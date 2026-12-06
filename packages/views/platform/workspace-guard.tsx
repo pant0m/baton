@@ -11,7 +11,7 @@ import { useAuth } from "./auth-context";
 
 const guestRestrictedPages = [
   paths.agents, paths.squads, paths.members, paths.usage, paths.dashboard, paths.runtimes, paths.chats, paths.skills,
-  paths.settingsMembers, paths.settingsAutopilots,
+  paths.settingsMembers, paths.settingsAutopilots, paths.extensions,
 ];
 
 const WorkspaceContext = createContext<Workspace | null>(null);

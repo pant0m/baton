@@ -20,7 +20,7 @@ import {
 import { Button, Input, Select } from "@baton/ui";
 import { useState } from "react";
 import { t, type MessageKey } from "../i18n";
-import { issuePriorityLabel, priorities } from "./issue-priority";
+import { issuePriorityLabel, priorities } from "../shared/issue-priority";
 
 const FIELD_OPTIONS: readonly { field: IssueFilterRuleField; label: MessageKey }[] = [
   { field: "status_key", label: "issueFilterFacetStatus" },
