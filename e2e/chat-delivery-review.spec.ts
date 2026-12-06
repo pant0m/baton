@@ -97,7 +97,7 @@ test("a private draft survives switching surfaces and current-page context is re
   await expect(page.getByRole("heading", { name: "Release planning", exact: true })).toBeVisible();
   const detail = `/${ws.slug}/issues/${identifier}`;
   await page.goto(detail);
-  await page.getByRole("button", { name: t("quickChatLauncher"), exact: true }).click();
+  await page.getByRole("region", { name: t("shellBarLabel") }).getByRole("button", { name: t("quickChatNew"), exact: true }).click();
   const drawer = page.getByRole("region", { name: t("quickChatTitle") });
   await drawer.getByLabel(t("quickChatSwitchLabel")).selectOption(id);
   const editor = drawer.getByLabel(t("chatComposerLabel"), { exact: true });
@@ -131,7 +131,7 @@ test("a private draft survives switching surfaces and current-page context is re
   await expect(receipt).toBeVisible();
   const receiptText = await receipt.innerText();
   await page.goto(detail);
-  await page.getByRole("button", { name: t("quickChatLauncher"), exact: true }).click();
+  await page.getByRole("region", { name: t("shellBarLabel") }).getByRole("button", { name: t("quickChatNew"), exact: true }).click();
   await drawer.getByLabel(t("quickChatSwitchLabel")).selectOption(id);
   await expect(drawer.getByRole("link", { name: receiptText })).toBeVisible();
 });

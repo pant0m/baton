@@ -9,6 +9,8 @@ type ChatDetail = { active_run: { id: string } | null; messages: { role: string;
 const button = (root: Page | Locator, name: string) => root.getByRole("button", { name, exact: true });
 const drawerOf = (page: Page) => page.getByRole("region", { name: t("quickChatTitle"), exact: true });
 const launcherOf = (page: Page) => button(page, t("quickChatLauncher"));
+const barOf = (page: Page) => page.getByRole("region", { name: t("shellBarLabel"), exact: true });
+const tabName = (title: string, status: "quickChatTabReplying" | "quickChatTabUnread") => t("quickChatTabName", { title, status: t(status) });
 
 const test = base.extend<{ stack: { owner: Awaited<ReturnType<typeof workspace>>; daemon: TestDaemon } }>({
   stack: async ({ page, context }, use) => {
@@ -53,15 +55,19 @@ test("the quick-chat drawer chats live from any page, hands off to the full page
   await socket.connected();
   const navigations = documentNavigations(page);
 
-  // Launcher, Escape and both shortcut flavours.
-  await expect(launcherOf(page)).toHaveAttribute("aria-keyshortcuts", "Meta+J Control+J");
-  await launcherOf(page).click();
+  // Wide windows reach the drawer from the bottom bar instead of the floating launcher; Escape and both shortcut flavours.
+  const bar = barOf(page);
+  const newChat = button(bar, t("quickChatNew"));
+  await expect(launcherOf(page)).toBeHidden();
+  await expect(newChat).toHaveAttribute("aria-keyshortcuts", "Meta+Shift+J Control+Shift+J");
+  await newChat.click();
   const drawer = drawerOf(page);
   await expect(drawer).toBeVisible();
-  await expect(launcherOf(page)).toBeHidden();
+  const [drawerBox, barBox] = [await drawer.boundingBox(), await bar.boundingBox()];
+  expect(drawerBox!.y + drawerBox!.height).toBeLessThanOrEqual(barBox!.y);
   await page.keyboard.press("Escape");
   await expect(drawer).toBeHidden();
-  await expect(launcherOf(page)).toBeFocused();
+  await expect(newChat).toBeFocused();
   await page.keyboard.press("Control+j");
   await expect(drawer).toBeVisible();
   await page.keyboard.press("Control+j");
@@ -118,11 +124,13 @@ test("the quick-chat drawer chats live from any page, hands off to the full page
   }).toBeDefined();
   await button(drawer, t("quickChatClose")).click();
   await expect(drawer).toBeHidden();
-  await expect(button(page, t("quickChatLauncherRunning", { count: 1 }))).toBeVisible();
+  // The bar keeps a tab for the chat: replying while the run is live, unread once it finishes, plain after reading.
+  await expect(button(bar, tabName(title, "quickChatTabReplying"))).toBeVisible();
   await releasePi(daemon, runId!, "finish");
-  await expect(launcherOf(page)).toBeVisible();
+  await expect(button(bar, tabName(title, "quickChatTabUnread"))).toBeVisible();
   await expect(page.getByRole("link", { name: `${t("navChats")} 1 ${t("chatUnreadCountUnit")}`, exact: true })).toBeVisible();
-  await launcherOf(page).click();
+  await button(bar, tabName(title, "quickChatTabUnread")).click();
+  await expect(button(bar, title)).toBeVisible();
   await expect(button(drawer, t("chatStop"))).toBeHidden();
   await expect(drawer.getByRole("article").filter({ hasText: /Streaming the first reply\./u })).toBeVisible();
   await expect(page.getByRole("link", { name: t("navChats"), exact: true })).toBeVisible();
@@ -136,6 +144,8 @@ test("the quick-chat drawer chats live from any page, hands off to the full page
   await expect(page.getByRole("article").filter({ hasText: /Streaming the first reply\./u })).toBeVisible();
   await expect(drawer).toBeHidden();
   await expect(launcherOf(page)).toBeHidden();
+  await expect(bar).toBeVisible();
+  await expect(newChat).toHaveCount(0);
   await page.keyboard.press("Meta+j");
   await expect(drawer).toBeHidden();
 
@@ -166,4 +176,14 @@ test("the quick-chat drawer chats live from any page, hands off to the full page
   await button(drawer, t("quickChatClose")).click();
   await expect(drawer).toBeHidden();
   expect(navigations.filter(url => !url.endsWith(`/squads/${squad.id}`))).toEqual([]);
+
+  // Narrow windows drop the bar and fall back to the floating launcher.
+  await page.setViewportSize({ width: 600, height: 800 });
+  await expect(bar).toBeHidden();
+  await expect(launcherOf(page)).toHaveAttribute("aria-keyshortcuts", "Meta+J Control+J");
+  await launcherOf(page).click();
+  await expect(drawer).toBeVisible();
+  await expect(launcherOf(page)).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(launcherOf(page)).toBeFocused();
 });

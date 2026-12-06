@@ -56,7 +56,7 @@ test("pin chat agents from picker and detail page, reorder with persistence, sta
 
   // 5. Quick-Chat drawer (picker view) shows the pinned agents bar and starts a chat inside the drawer.
   await page.goto(`/${owner.slug}/issues`);
-  await page.getByRole("button", { name: t("quickChatLauncher"), exact: true }).click();
+  await page.getByRole("region", { name: t("shellBarLabel") }).getByRole("button", { name: t("quickChatNew"), exact: true }).click();
   const drawer = page.getByRole("region", { name: t("quickChatTitle"), exact: true });
   const drawerBar = drawer.getByRole("region", { name: t("chatPinnedAgentsLabel"), exact: true });
   await expect(drawerBar).toBeVisible();
