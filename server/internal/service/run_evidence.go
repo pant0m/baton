@@ -3,8 +3,11 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/protocol"
@@ -127,4 +130,54 @@ func recordRunEvidence(ctx context.Context, q *db.Queries, run db.Run, req proto
 		return db.Run{}, fmt.Errorf("record run evidence: %w", err)
 	}
 	return saved, nil
+}
+
+const maxCarriedFailedChecks = 5
+
+// loadPreviousRunFailure returns the failing checks of the issue's previous run
+// when that run ended on a check failure.
+func loadPreviousRunFailure(ctx context.Context, q *db.Queries, run db.Run) (*protocol.PreviousRunFailure, error) {
+	if !run.IssueID.Valid || run.ChatID.Valid {
+		return nil, nil
+	}
+	prev, err := q.GetPreviousIssueRun(ctx, db.GetPreviousIssueRunParams{
+		WorkspaceID: run.WorkspaceID, IssueID: run.IssueID.Bytes, RunID: run.ID, CreatedAt: run.CreatedAt,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read previous issue run: %w", err)
+	}
+	if prev.Status != "failed" || !isCheckFailureMessage(prev.FailureMessage) {
+		return nil, nil
+	}
+	var results []protocol.VerificationCheckResult
+	if err := json.Unmarshal(prev.VerificationResults, &results); err != nil {
+		return nil, nil
+	}
+	failing := lastFailingChecks(results)
+	if len(failing) == 0 {
+		return nil, nil
+	}
+	var files []string
+	_ = json.Unmarshal(prev.FailedChangedFiles, &files)
+	return &protocol.PreviousRunFailure{
+		RunID: prev.ID, Repeated: prev.FailureMessage == runVerificationRepeated, Checks: failing, ChangedFiles: files,
+	}, nil
+}
+
+// lastFailingChecks returns the failed results of the final verification attempt.
+func lastFailingChecks(results []protocol.VerificationCheckResult) []protocol.VerificationCheckResult {
+	last := 0
+	for _, r := range results {
+		last = max(last, r.Attempt)
+	}
+	var failing []protocol.VerificationCheckResult
+	for _, r := range results {
+		if r.Attempt == last && !r.Passed && len(failing) < maxCarriedFailedChecks {
+			failing = append(failing, r)
+		}
+	}
+	return failing
 }

@@ -122,3 +122,29 @@ func worktreeChangedFiles(ctx context.Context, cfg WorkspaceConfig, work *worksp
 	}
 	return files
 }
+
+// writePreviousRunFailure tells the next run on the issue which checks the
+// previous run failed, with their output tail and the files it had changed.
+func writePreviousRunFailure(prompt *strings.Builder, failure *protocol.PreviousRunFailure) {
+	if failure == nil || len(failure.Checks) == 0 {
+		return
+	}
+	prompt.WriteString("\n## Previous Run Failed a Check\n")
+	if failure.Repeated {
+		fmt.Fprintf(prompt, "The previous run on this issue (run %s) failed the checks below the same way twice, so repairing again within that run was stopped.\n", failure.RunID)
+	} else {
+		fmt.Fprintf(prompt, "The previous run on this issue (run %s) ended because the checks below failed.\n", failure.RunID)
+	}
+	for _, check := range failure.Checks {
+		fmt.Fprintf(prompt, "\n### Failing check: %s\n- Exit code: %d\n", check.Name, check.ExitCode)
+		if snippet := strings.TrimSpace(check.OutputSnippet); snippet != "" {
+			prompt.WriteString("- Output (tail):\n```\n")
+			prompt.WriteString(strings.ReplaceAll(snippet, "```", "'''"))
+			prompt.WriteString("\n```\n")
+		}
+	}
+	if len(failure.ChangedFiles) > 0 {
+		fmt.Fprintf(prompt, "\nFiles changed by that run: %s\n", strings.Join(failure.ChangedFiles, ", "))
+	}
+	prompt.WriteString("Start from this failure: find its cause before changing anything else. Baton runs the same checks again before this run completes.\n")
+}

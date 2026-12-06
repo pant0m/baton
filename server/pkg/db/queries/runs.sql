@@ -161,6 +161,14 @@ UPDATE runs SET evidence = @evidence, evidence_checks = @evidence_checks,
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
 
+-- name: GetPreviousIssueRun :one
+-- The issue run finished most recently before this run was created.
+SELECT * FROM runs
+WHERE workspace_id = @workspace_id AND issue_id = sqlc.arg(issue_id)::uuid AND id <> sqlc.arg(run_id)::uuid
+    AND chat_id IS NULL AND status IN ('completed', 'failed', 'cancelled') AND created_at <= @created_at
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
 -- name: RunProducedOutput :one
 -- A run produced output when it left a code change, a comment or a deliverable version.
 SELECT (

@@ -184,3 +184,28 @@ func TestVerificationRepairStopsOnRepeatedFailure(t *testing.T) {
 		}
 	})
 }
+
+func TestIssuePromptCarriesThePreviousCheckFailure(t *testing.T) {
+	bundle := &protocol.RunExecutionBundle{
+		Run:   protocol.RunDescriptor{Scope: "issue", TriggerKind: "retry"},
+		Issue: protocol.IssueSnapshot{Identifier: "BAT-7", Title: "Fix parsing"},
+		PreviousFailure: &protocol.PreviousRunFailure{
+			RunID:        uuid.MustParse("00000000-0000-4000-8000-000000000007"),
+			Repeated:     true,
+			Checks:       []protocol.VerificationCheckResult{{Name: "unit", ExitCode: 2, OutputSnippet: "want 3, got 2"}},
+			ChangedFiles: []string{"parse.go", "parse_test.go"},
+		},
+	}
+	for _, resumed := range []bool{false, true} {
+		prompt := buildRunPrompt(bundle, resumed)
+		for _, want := range []string{"## Previous Run Failed a Check", "same way twice", "### Failing check: unit", "Exit code: 2", "want 3, got 2", "parse.go, parse_test.go"} {
+			if !strings.Contains(prompt, want) {
+				t.Fatalf("resumed=%v prompt lacks %q:\n%s", resumed, want, prompt)
+			}
+		}
+	}
+	bundle.PreviousFailure = nil
+	if strings.Contains(buildRunPrompt(bundle, false), "Previous Run Failed") {
+		t.Fatal("prompt mentions a previous failure that did not happen")
+	}
+}

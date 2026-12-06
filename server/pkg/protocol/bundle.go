@@ -115,6 +115,16 @@ type RunExecutionBundle struct {
 	JoinedChildren         []JoinedChildSnapshot  `json:"joined_children,omitempty"`
 	Verification           *VerificationPolicy    `json:"verification,omitempty"`
 	AddCoAuthoredBy        bool                   `json:"add_co_authored_by,omitempty"`
+	PreviousFailure        *PreviousRunFailure    `json:"previous_failure,omitempty"`
+}
+
+// PreviousRunFailure is the check failure of the issue's previous run, given to
+// the next run so it starts from what went wrong.
+type PreviousRunFailure struct {
+	RunID        uuid.UUID                 `json:"run_id"`
+	Repeated     bool                      `json:"repeated,omitempty"`
+	Checks       []VerificationCheckResult `json:"checks"`
+	ChangedFiles []string                  `json:"changed_files,omitempty"`
 }
 
 type VerificationCheck struct {

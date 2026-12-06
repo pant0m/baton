@@ -127,3 +127,59 @@ func TestFinishRunStoresEvidenceLevel(t *testing.T) {
 		}
 	})
 }
+
+func TestNextRunCarriesThePreviousCheckFailure(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+
+	t.Run("member retry after a check failure", func(t *testing.T) {
+		failed := f.startEvidenceRun(t, "repo_worktree")
+		f.finishEvidenceRun(t, failed, protocol.FinishRunRequest{
+			Outcome: "failed", FailureKind: "permanent", FailureCode: "verification_repeated",
+			Verification: []protocol.VerificationCheckResult{
+				{Name: "unit", ExitCode: 1, Attempt: 1, OutputSnippet: "want 3, got 2"},
+				{Name: "lint", Passed: true, Attempt: 1},
+				{Name: "unit", ExitCode: 2, Attempt: 2, OutputSnippet: "want 3, got 2 (again)"},
+				{Name: "lint", Passed: true, Attempt: 2},
+			},
+			ChangedFiles: []string{"parse.go"},
+		})
+		retry, err := f.runs.RetryRun(ctx, f.ws, f.actor, failed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundle := f.mustClaim(t, retry.ID)
+		prev := bundle.PreviousFailure
+		if prev == nil || prev.RunID != failed || !prev.Repeated {
+			t.Fatalf("previous failure = %+v, want the repeated failure of %s", prev, failed)
+		}
+		if len(prev.Checks) != 1 || prev.Checks[0].Name != "unit" || prev.Checks[0].ExitCode != 2 || prev.Checks[0].OutputSnippet != "want 3, got 2 (again)" {
+			t.Fatalf("previous checks = %+v, want only the last failing attempt", prev.Checks)
+		}
+		if len(prev.ChangedFiles) != 1 || prev.ChangedFiles[0] != "parse.go" {
+			t.Fatalf("previous changed files = %v", prev.ChangedFiles)
+		}
+	})
+
+	t.Run("re-assignment after a check failure", func(t *testing.T) {
+		failed := f.startEvidenceRun(t, "repo_worktree")
+		run := f.finishEvidenceRun(t, failed, protocol.FinishRunRequest{
+			Outcome: "failed", FailureKind: "permanent", FailureCode: "verification_failed",
+			Verification: []protocol.VerificationCheckResult{{Name: "unit", ExitCode: 1, Attempt: 1, OutputSnippet: "boom"}},
+		})
+		next := f.seedRun(t, run.IssueID.Bytes)
+		bundle := f.mustClaim(t, next)
+		if bundle.PreviousFailure == nil || bundle.PreviousFailure.Repeated || bundle.PreviousFailure.Checks[0].Name != "unit" {
+			t.Fatalf("previous failure = %+v", bundle.PreviousFailure)
+		}
+	})
+
+	t.Run("other failures are not carried", func(t *testing.T) {
+		failed := f.startEvidenceRun(t, "repo_worktree")
+		run := f.finishEvidenceRun(t, failed, protocol.FinishRunRequest{Outcome: "failed", FailureKind: "permanent", FailureCode: "run_budget_exceeded"})
+		bundle := f.mustClaim(t, f.seedRun(t, run.IssueID.Bytes))
+		if bundle.PreviousFailure != nil {
+			t.Fatalf("previous failure = %+v, want none", bundle.PreviousFailure)
+		}
+	})
+}

@@ -967,6 +967,91 @@ func (q *Queries) GetIssueColumnTopPosition(ctx context.Context, arg GetIssueCol
 	return position, err
 }
 
+const getPreviousIssueRun = `-- name: GetPreviousIssueRun :one
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note, transcript_purged_at, transcript_purged_by, app_user_id, evidence, evidence_checks, failed_changed_files FROM runs
+WHERE workspace_id = $1 AND issue_id = $2::uuid AND id <> $3::uuid
+    AND chat_id IS NULL AND status IN ('completed', 'failed', 'cancelled') AND created_at <= $4
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+type GetPreviousIssueRunParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	RunID       uuid.UUID `json:"run_id"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// The issue run finished most recently before this run was created.
+func (q *Queries) GetPreviousIssueRun(ctx context.Context, arg GetPreviousIssueRunParams) (Run, error) {
+	row := q.db.QueryRow(ctx, getPreviousIssueRun,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.RunID,
+		arg.CreatedAt,
+	)
+	var i Run
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.AgentID,
+		&i.RuntimeID,
+		&i.TriggerKind,
+		&i.TriggeredByType,
+		&i.TriggeredByID,
+		&i.Status,
+		&i.Attempt,
+		&i.RetryOfRunID,
+		&i.Generation,
+		&i.FailureKind,
+		&i.FailureMessage,
+		&i.SessionID,
+		&i.ClaimedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.LastHeartbeatAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.AckedSeq,
+		&i.ChatID,
+		&i.ChatTurnSeq,
+		&i.SquadID,
+		&i.IsGuest,
+		&i.WorkflowStep,
+		&i.TriggerContext,
+		&i.RunMode,
+		&i.Steerable,
+		&i.BranchName,
+		&i.LeftoverRef,
+		&i.ContextReceipt,
+		&i.FirstDeliveryAt,
+		&i.DeliveryTrackingEnabled,
+		&i.DirectoryWaitBlockerID,
+		&i.PrUrl,
+		&i.VerificationResults,
+		&i.RouteIndex,
+		&i.RoutedFromRunID,
+		&i.RouteReason,
+		&i.EffectiveModel,
+		&i.EffectiveThinkingLevel,
+		&i.ContextSeq,
+		&i.ContinuationSummary,
+		&i.ContinuationFreshSession,
+		&i.ContinuationHop,
+		&i.WakeupID,
+		&i.SilentCheckinAt,
+		&i.SilentCheckinNote,
+		&i.TranscriptPurgedAt,
+		&i.TranscriptPurgedBy,
+		&i.AppUserID,
+		&i.Evidence,
+		&i.EvidenceChecks,
+		&i.FailedChangedFiles,
+	)
+	return i, err
+}
+
 const getRun = `-- name: GetRun :one
 SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note, transcript_purged_at, transcript_purged_by, app_user_id, evidence, evidence_checks, failed_changed_files FROM runs WHERE workspace_id = $1 AND id = $2 AND issue_id IS NOT NULL
 `
