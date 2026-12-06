@@ -44,6 +44,7 @@ type issueRow struct {
 		Rule               string `json:"rule"`
 		RequestedStatusKey string `json:"requested_status_key"`
 		StatusKey          string `json:"status_key"`
+		Pending            bool   `json:"pending,omitempty"`
 		DeliverySubmitted  bool   `json:"delivery_submitted"`
 		NextStep           string `json:"next_step"`
 	} `json:"completion_review"`

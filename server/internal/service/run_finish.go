@@ -348,6 +348,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 	var rebalanced bool
 	var changedPeerAsks []db.PeerAsk
 	var wakePeerAskers bool
+	var settlePendingRunID uuid.UUID
 	ctx, inboxHints := WithInboxHints(ctx)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -446,6 +447,9 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		out.Status = row.Status
 		out.FinishedAt = row.FinishedAt.Time
 		if terminalRun(row.Status) {
+			if row.Status == "completed" && row.PendingCompletionStatusKey != "" {
+				settlePendingRunID = row.ID
+			}
 			if row.Status == "cancelled" && owner != uuid.Nil && (req.BranchName != "" || req.LeftoverRef != "" || req.PRURL != "") &&
 				(row.BranchName == "" || row.LeftoverRef == "" || row.PrUrl == "") {
 				updated, err := q.SetCancelledRunDelivery(ctx, db.SetCancelledRunDeliveryParams{
@@ -816,8 +820,11 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			return err
 		}
 		if owner != uuid.Nil && finished.Status == "completed" && sessionID != "" && saveIssueSession &&
-			!(hasContinuation && row.ContinuationFreshSession) && escalated.ID == uuid.Nil {
+			!(hasContinuation && row.ContinuationFreshSession) && escalated.ID == uuid.Nil && finished.PendingCompletionStatusKey == "" {
 			out.KeepSession = s.issueSessionStillWanted(ctx, q, wsID, owner, row, issue, squad, agent)
+		}
+		if finished.Status == "completed" && finished.PendingCompletionStatusKey != "" {
+			settlePendingRunID = finished.ID
 		}
 
 		if finished.Status == "failed" && retry.ID == uuid.Nil && root.ID != uuid.Nil {
@@ -897,6 +904,9 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		if rebalanced {
 			s.publish(wsID, actor, EventIssuePositionsChanged, "todo")
 		}
+	}
+	if settlePendingRunID != uuid.Nil {
+		s.settlePendingCompletion(context.WithoutCancel(ctx), wsID, settlePendingRunID)
 	}
 	if finished.IssueID.Valid {
 		id := uuid.UUID(finished.IssueID.Bytes)

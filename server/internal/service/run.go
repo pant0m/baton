@@ -35,6 +35,7 @@ type RunService struct {
 	TokenTTL             time.Duration
 	MaxClaimBundleBytes  int
 	Inbox                *InboxService
+	Issues               *IssueService
 	MCP                  *MCPService
 	OnShipPR             func(ctx context.Context, wsID, issueID uuid.UUID, prURL, branchName string)
 	OnRunQueued          func(workspaceID, runtimeID uuid.UUID)

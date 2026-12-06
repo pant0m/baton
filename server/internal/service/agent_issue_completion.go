@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"baton/server/internal/locale"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 )
@@ -48,6 +49,7 @@ type CompletionReviewOutcome struct {
 	Rule               string             `json:"rule"`
 	RequestedStatusKey string             `json:"requested_status_key"`
 	StatusKey          string             `json:"status_key"`
+	Pending            bool               `json:"pending,omitempty"`
 	Reviewer           CompletionReviewer `json:"reviewer"`
 	DeliverySubmitted  bool               `json:"delivery_submitted"`
 	NextStep           string             `json:"next_step"`
@@ -99,6 +101,28 @@ type agentCompletionPlan struct {
 	redirectStatusKey  string
 	reviewerID         uuid.UUID
 	reviewerName       string
+	deferToRun         bool
+}
+
+type settlingCompletionContextKey struct{}
+
+type settlingCompletionRun struct {
+	runID              uuid.UUID
+	requestedStatusKey string
+	evidence           string
+}
+
+var errPendingCompletionAlreadySettled = errors.New("pending completion already settled")
+
+func formatPendingCompletionNextStep(identifier, requestedStatusKey, reviewerName string, reviewerID uuid.UUID) string {
+	reviewer := fmt.Sprintf("member:%s", reviewerID)
+	if reviewerName != "" {
+		reviewer = fmt.Sprintf("%s (member:%s)", reviewerName, reviewerID)
+	}
+	return fmt.Sprintf(
+		"Workspace rule agent_issue_completion=checked recorded your request to move %s to %s: %s will be completed when this run ends with passed machine checks; if the checks do not pass or none run, it will go to %s for review. Finish this run so Baton can run the checks and complete or route %s.",
+		identifier, requestedStatusKey, identifier, reviewer, identifier,
+	)
 }
 
 func formatCompletionNextStep(identifier, rule, reviewerName string, reviewerID uuid.UUID, deliverySubmitted bool) string {
@@ -276,7 +300,7 @@ func resolveAgentCompletionReviewer(ctx context.Context, q *db.Queries, issue db
 // locking issue_statuses or issues, so redirecting done -> in_review locks only
 // the effective target status and target column.
 func planAgentIssueCompletion(ctx context.Context, q *db.Queries, workspace db.Workspace, before db.Issue, in IssueInput) (*agentCompletionPlan, error) {
-	_, isRun := RunPrincipalFrom(ctx)
+	principal, isRun := RunPrincipalFrom(ctx)
 	if !isRun || in.StatusKey == nil || *in.StatusKey == before.StatusKey {
 		return nil, nil
 	}
@@ -339,10 +363,15 @@ func planAgentIssueCompletion(ctx context.Context, q *db.Queries, workspace db.W
 	}
 
 	var evidence string
+	settling, isSettling := ctx.Value(settlingCompletionContextKey{}).(settlingCompletionRun)
 	if level == AgentIssueCompletionChecked {
-		evidence, err = latestFinishedIssueRunEvidence(ctx, q, workspace.ID, before.ID)
-		if err != nil {
-			return nil, err
+		if isSettling {
+			evidence = settling.evidence
+		} else {
+			evidence, err = latestFinishedIssueRunEvidence(ctx, q, workspace.ID, before.ID)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	gated, rule := ShouldGateAgentIssueCompletion(level, true, false, true, requestedStep.Category, false, evidence)
@@ -353,6 +382,15 @@ func planAgentIssueCompletion(ctx context.Context, q *db.Queries, workspace db.W
 	reviewerID, reviewerName, err := resolveAgentCompletionReviewer(ctx, q, candidate)
 	if err != nil {
 		return nil, err
+	}
+	if !isSettling && rule == AgentIssueCompletionChecked && principal.Scope == "issue" && principal.IssueID == before.ID && principal.RunID != uuid.Nil && !principal.IsGuest {
+		return &agentCompletionPlan{
+			rule:               rule,
+			requestedStatusKey: requestedKey,
+			reviewerID:         reviewerID,
+			reviewerName:       reviewerName,
+			deferToRun:         true,
+		}, nil
 	}
 	identifier := FormatIssueIdentifier(workspace.IssuePrefix, before.Number)
 	gate, hasInReview := findIssueStep(steps, "in_review")
@@ -443,4 +481,389 @@ func submitRedirectedCompletionReview(ctx context.Context, q *db.Queries, actor 
 	}
 	reviewer := &Actor{Type: ActorMember, ID: plan.reviewerID}
 	return reviewer, &round, deliverySubmitted, nil
+}
+
+func fenceSettlingRunWrite(ctx context.Context, q *db.Queries, settling settlingCompletionRun, locked db.Run, agent db.Agent) error {
+	if locked.ID != settling.runID || locked.Status != "completed" || locked.PendingCompletionStatusKey != settling.requestedStatusKey {
+		return errPendingCompletionAlreadySettled
+	}
+	if locked.ChatID.Valid || locked.IsGuest || !locked.IssueID.Valid {
+		return ErrRunForbidden
+	}
+	if agent.ID == uuid.Nil || agent.ArchivedAt.Valid {
+		return ErrRunForbidden
+	}
+	if locked.TriggeredByType == ActorMember {
+		member, err := isIssueMember(ctx, q, locked.WorkspaceID, locked.TriggeredByID)
+		if err != nil {
+			return err
+		}
+		if !member {
+			return ErrRunForbidden
+		}
+		if agent.Visibility == AgentVisibilityMembers {
+			allowed, err := canAccessAgent(ctx, q, agent, locked.TriggeredByID)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				return ErrRunForbidden
+			}
+		}
+	}
+	return nil
+}
+
+func fenceAndClearPendingCompletion(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID, clearPending bool, now func() time.Time) error {
+	if settling, isSettling := ctx.Value(settlingCompletionContextKey{}).(settlingCompletionRun); isSettling {
+		locked, err := q.LockRun(ctx, db.LockRunParams{WorkspaceID: wsID, ID: settling.runID})
+		if err != nil {
+			return runLookupError(err)
+		}
+		if locked.Status != "completed" || locked.PendingCompletionStatusKey != settling.requestedStatusKey {
+			return errPendingCompletionAlreadySettled
+		}
+		_, err = q.SetRunPendingCompletion(ctx, db.SetRunPendingCompletionParams{
+			WorkspaceID: wsID, ID: locked.ID, PendingCompletionStatusKey: "", UpdatedAt: now(),
+		})
+		return err
+	}
+	principal, ok := RunPrincipalFrom(ctx)
+	if ok && clearPending && principal.Scope == "issue" && principal.IssueID == issueID && principal.RunID != uuid.Nil {
+		if err := DenyChatRunPrincipal(ctx); err != nil {
+			return err
+		}
+		locked, err := q.LockRun(ctx, db.LockRunParams{WorkspaceID: wsID, ID: principal.RunID})
+		if err != nil {
+			return runLookupError(err)
+		}
+		if err := fenceLockedRunWrite(ctx, q, locked, now); err != nil {
+			return err
+		}
+		if locked.PendingCompletionStatusKey != "" {
+			if _, err := q.SetRunPendingCompletion(ctx, db.SetRunPendingCompletionParams{
+				WorkspaceID: wsID, ID: locked.ID, PendingCompletionStatusKey: "", UpdatedAt: now(),
+			}); err != nil {
+				return fmt.Errorf("clear pending run completion: %w", err)
+			}
+		}
+		return nil
+	}
+	return fenceRunWrite(ctx, q, wsID, now)
+}
+
+func isPermanentPendingCompletionError(err error) bool {
+	var valErr ErrValidation
+	return errors.Is(err, ErrIssueNotFound) ||
+		errors.Is(err, ErrProjectNotFound) ||
+		errors.Is(err, ErrStatusNotInWorkflow) ||
+		errors.Is(err, ErrRunForbidden) ||
+		errors.Is(err, ErrWorkflowStepMoved) ||
+		errors.Is(err, ErrReviewRequired) ||
+		errors.Is(err, ErrReviewConflict) ||
+		errors.Is(err, ErrReviewForbidden) ||
+		errors.Is(err, ErrDeliveryRequired) ||
+		errors.Is(err, ErrNotMember) ||
+		errors.Is(err, ErrAgentNotFound) ||
+		errors.As(err, &valErr)
+}
+
+func (s *RunService) issueServiceForSettlement() *IssueService {
+	if s.Issues != nil {
+		return s.Issues
+	}
+	return &IssueService{
+		pool:        s.pool,
+		queries:     s.queries,
+		now:         s.now,
+		statuses:    NewStatusService(s.pool, s.queries, s.now, StatusUsage{}),
+		Runs:        s,
+		Inbox:       s.Inbox,
+		eventSource: s.eventSource,
+	}
+}
+
+func (s *RunService) clearPendingCompletionBestEffort(ctx context.Context, wsID, runID uuid.UUID, expectedKey string) {
+	_ = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		locked, err := q.LockRun(ctx, db.LockRunParams{WorkspaceID: wsID, ID: runID})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		if locked.PendingCompletionStatusKey == "" || (expectedKey != "" && locked.PendingCompletionStatusKey != expectedKey) {
+			return nil
+		}
+		_, err = q.SetRunPendingCompletion(ctx, db.SetRunPendingCompletionParams{
+			WorkspaceID: wsID, ID: runID, PendingCompletionStatusKey: "", UpdatedAt: s.now(),
+		})
+		return err
+	})
+}
+
+func (s *RunService) checkPendingCompletions(ctx context.Context, wsID uuid.UUID) {
+	ids, err := s.queries.ListPendingCompletionRunIDs(ctx, wsID)
+	if err != nil {
+		if s.logger != nil && ctx.Err() == nil {
+			s.logger.WarnContext(ctx, "list pending issue completions", "workspace_id", wsID, "error", err)
+		}
+		return
+	}
+	for _, runID := range ids {
+		if ctx.Err() != nil {
+			return
+		}
+		s.settlePendingCompletion(ctx, wsID, runID)
+	}
+}
+
+func (s *RunService) settlePendingCompletion(ctx context.Context, wsID, runID uuid.UUID) {
+	runRow, err := s.queries.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: runID})
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) && s.logger != nil && ctx.Err() == nil {
+			s.logger.WarnContext(ctx, "read run for pending completion", "workspace_id", wsID, "run_id", runID, "error", err)
+		}
+		return
+	}
+	if runRow.Status != "completed" || runRow.PendingCompletionStatusKey == "" {
+		return
+	}
+	expectedKey := runRow.PendingCompletionStatusKey
+	if !runRow.IssueID.Valid || runRow.ChatID.Valid || runRow.IsGuest {
+		s.clearPendingCompletionBestEffort(ctx, wsID, runID, expectedKey)
+		return
+	}
+	agentRow, err := s.queries.GetAgent(ctx, db.GetAgentParams{WorkspaceID: wsID, ID: runRow.AgentID})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && agentRow.ArchivedAt.Valid) {
+		s.clearPendingCompletionBestEffort(ctx, wsID, runID, expectedKey)
+		return
+	}
+	if err != nil {
+		if s.logger != nil && ctx.Err() == nil {
+			s.logger.WarnContext(ctx, "read agent for pending completion", "workspace_id", wsID, "run_id", runID, "error", err)
+		}
+		return
+	}
+	var triggerUserID uuid.UUID
+	var triggerUserRole string
+	if runRow.TriggeredByType == ActorMember {
+		triggerUserID = runRow.TriggeredByID
+		member, mErr := s.queries.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: runRow.TriggeredByID})
+		if errors.Is(mErr, pgx.ErrNoRows) {
+			s.clearPendingCompletionBestEffort(ctx, wsID, runID, expectedKey)
+			return
+		}
+		if mErr != nil {
+			if s.logger != nil && ctx.Err() == nil {
+				s.logger.WarnContext(ctx, "read trigger member for pending completion", "workspace_id", wsID, "run_id", runID, "error", mErr)
+			}
+			return
+		}
+		triggerUserRole = member.Role
+	}
+	if agentRow.Visibility == AgentVisibilityMembers {
+		if aErr := requireAgentAccess(ctx, s.queries, agentRow, triggerUserID, ErrInvalidRunToken); aErr != nil {
+			if errors.Is(aErr, ErrInvalidRunToken) {
+				s.clearPendingCompletionBestEffort(ctx, wsID, runID, expectedKey)
+			}
+			return
+		}
+	}
+	var squadID uuid.UUID
+	var isSquadLeader bool
+	if runRow.SquadID.Valid && !runRow.IsGuest {
+		squad, sqErr := s.queries.GetSquad(ctx, db.GetSquadParams{WorkspaceID: wsID, ID: runRow.SquadID.Bytes})
+		if sqErr != nil && !errors.Is(sqErr, pgx.ErrNoRows) {
+			return
+		}
+		if sqErr == nil && !squad.ArchivedAt.Valid {
+			squadID = squad.ID
+			isSquadLeader = squad.LeaderAgentID == runRow.AgentID
+		}
+	}
+
+	principal := RunPrincipal{
+		WorkflowStep:    runRow.WorkflowStep,
+		RunID:           runRow.ID,
+		AgentID:         runRow.AgentID,
+		IssueID:         runRow.IssueID.Bytes,
+		WorkspaceID:     wsID,
+		SquadID:         squadID,
+		WakeupID:        runRow.WakeupID.Bytes,
+		Scope:           "issue",
+		IsGuest:         runRow.IsGuest,
+		IsChiefOfStaff:  agentRow.IsChiefOfStaff,
+		IsSquadLeader:   isSquadLeader,
+		TriggerUserID:   triggerUserID,
+		TriggerUserRole: triggerUserRole,
+	}
+	settling := settlingCompletionRun{
+		runID:              runRow.ID,
+		requestedStatusKey: expectedKey,
+		evidence:           runRow.Evidence,
+	}
+	moveCtx := context.WithValue(WithRunPrincipal(ctx, principal, ""), settlingCompletionContextKey{}, settling)
+	if runRow.AppUserID.Valid {
+		moveCtx = context.WithValue(moveCtx, appTriggerMemberKey{}, uuid.UUID(runRow.AppUserID.Bytes))
+	}
+
+	_, err = s.issueServiceForSettlement().Move(moveCtx, wsID, uuid.UUID(runRow.IssueID.Bytes).String(), IssueMoveInput{
+		StatusKey: expectedKey,
+	})
+	if err == nil || errors.Is(err, errPendingCompletionAlreadySettled) {
+		return
+	}
+	var reqErr *AgentCompletionReviewRequiredError
+	if errors.As(err, &reqErr) {
+		s.settleNoReviewStepPendingCompletion(moveCtx, wsID, runRow, settling, reqErr)
+		return
+	}
+	if isPermanentPendingCompletionError(err) {
+		s.clearPendingCompletionBestEffort(ctx, wsID, runID, expectedKey)
+		return
+	}
+	if s.logger != nil && ctx.Err() == nil {
+		s.logger.WarnContext(ctx, "settle pending issue completion", "workspace_id", wsID, "run_id", runID, "error", err)
+	}
+}
+
+func (s *RunService) settleNoReviewStepPendingCompletion(ctx context.Context, wsID uuid.UUID, runRow db.Run, settling settlingCompletionRun, reqErr *AgentCompletionReviewRequiredError) {
+	actor := Actor{Type: ActorAgent, ID: runRow.AgentID}
+	var notifiedUsers []uuid.UUID
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		notifiedUsers = nil
+		q := s.queries.WithTx(tx)
+		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+			return err
+		}
+		ws, err := issueWorkspace(ctx, q, wsID)
+		if err != nil {
+			return err
+		}
+		issue, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: runRow.IssueID.Bytes})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fenceAndClearPendingCompletion(ctx, q, wsID, runRow.IssueID.Bytes, false, s.now)
+		}
+		if err != nil {
+			return err
+		}
+		cat, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: issue.StatusKey})
+		if err != nil {
+			return err
+		}
+		if cat == "done" || cat == "closed" {
+			return fenceAndClearPendingCompletion(ctx, q, wsID, issue.ID, false, s.now)
+		}
+		if _, err := resolveIssueRunTrigger(ctx, q, actor, &issue, &issue, Step{}, issueTriggerOptions{checkOwner: true}, s.now); err != nil {
+			return err
+		}
+		if s.Inbox == nil {
+			return nil
+		}
+		recipientSet := make(map[uuid.UUID]bool, 4)
+		addRecipient := func(id uuid.UUID) {
+			if id == uuid.Nil || recipientSet[id] {
+				return
+			}
+			if ok, cErr := reviewerCanOpenIssue(ctx, q, issue, id); cErr == nil && ok {
+				recipientSet[id] = true
+			}
+		}
+		if issue.AssigneeType.String == ActorMember && issue.AssigneeID.Valid {
+			addRecipient(issue.AssigneeID.Bytes)
+		}
+		if issue.OwnerID.Valid {
+			addRecipient(issue.OwnerID.Bytes)
+		}
+		if issue.CreatorType == ActorMember && issue.CreatorID != uuid.Nil {
+			addRecipient(issue.CreatorID)
+		}
+		if runRow.TriggeredByType == ActorMember && runRow.TriggeredByID != uuid.Nil {
+			addRecipient(runRow.TriggeredByID)
+		} else if chainMember, cErr := resolveRunChainTriggerMember(ctx, q, wsID, runRow.ID); cErr == nil && chainMember != uuid.Nil {
+			addRecipient(chainMember)
+		}
+		if len(recipientSet) == 0 && reqErr.ReviewerID != uuid.Nil {
+			addRecipient(reqErr.ReviewerID)
+		}
+		if len(recipientSet) == 0 {
+			return nil
+		}
+		ids := make([]uuid.UUID, 0, len(recipientSet))
+		for id := range recipientSet {
+			ids = append(ids, id)
+		}
+		now := s.now()
+		identifier := FormatIssueIdentifier(ws.IssuePrefix, issue.Number)
+		issueID := issue.ID
+		agentID := runRow.AgentID
+		for _, userID := range sortUUIDs(ids) {
+			pref, pErr := memberInterfaceLanguage(ctx, q, wsID, userID)
+			if pErr != nil {
+				return pErr
+			}
+			body := locale.Text(pref,
+				"本次运行结束时没有通过的机器检查，且工作流没有验收步骤，需要成员来完成此任务。",
+				"This run ended without passed machine checks and the workflow has no review step; a member needs to complete this issue.",
+			)
+			if reqErr.Rule == AgentIssueCompletionReviewed {
+				body = locale.Text(pref,
+					"当前工作区要求成员验收，且工作流没有验收步骤，需要成员来完成此任务。",
+					"This workspace requires member review and the workflow has no review step; a member needs to complete this issue.",
+				)
+			}
+			params, pErr := inboxItemParams(ctx, q, CreateInboxItemInput{
+				WorkspaceID:     wsID,
+				UserID:          userID,
+				IssueID:         &issueID,
+				IssueIdentifier: identifier,
+				Kind:            "issue_blocked",
+				Title:           issue.Title,
+				Body:            body,
+				ActorType:       ActorAgent,
+				ActorID:         &agentID,
+				Details: map[string]any{
+					"run_id":               runRow.ID,
+					"rule":                 reqErr.Rule,
+					"requested_status_key": settling.requestedStatusKey,
+					"status_key":           issue.StatusKey,
+				},
+			}, now)
+			if pErr != nil {
+				return pErr
+			}
+			created, cErr := q.CreateInboxItem(ctx, params)
+			if errors.Is(cErr, pgx.ErrNoRows) {
+				continue
+			}
+			if cErr != nil {
+				return cErr
+			}
+			if err := applyInboxSnooze(ctx, q, created, now); err != nil {
+				return err
+			}
+			notifiedUsers = append(notifiedUsers, userID)
+		}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, errPendingCompletionAlreadySettled) {
+			return
+		}
+		if isPermanentPendingCompletionError(err) {
+			s.clearPendingCompletionBestEffort(ctx, wsID, runRow.ID, settling.requestedStatusKey)
+			return
+		}
+		if s.logger != nil && ctx.Err() == nil {
+			s.logger.WarnContext(ctx, "notify unreviewable pending completion", "workspace_id", wsID, "run_id", runRow.ID, "error", err)
+		}
+		return
+	}
+	if s.Inbox != nil {
+		for _, userID := range notifiedUsers {
+			s.Inbox.publishInboxChanged(wsID, userID, actor)
+		}
+	}
 }
