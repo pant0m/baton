@@ -143,7 +143,8 @@ func (t issueRunTrigger) persist(ctx context.Context, q *db.Queries, issue *db.I
 }
 
 type issueTriggerOptions struct {
-	setsAssignee, checkOwner, startDeferred bool
+	setsAssignee, checkOwner, startDeferred, clearPendingCompletion bool
+	pendingCompletionStatusKey                                      *string
 }
 
 func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, before *db.Issue, row *db.Issue, step Step, opts issueTriggerOptions, now func() time.Time) (issueRunTrigger, error) {
@@ -311,7 +312,11 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 		}
 	}
 	if checking {
-		if err := fenceLockedRunWrite(ctx, q, source, now); err != nil {
+		if settling, isSettling := ctx.Value(settlingCompletionContextKey{}).(settlingCompletionRun); isSettling {
+			if err := fenceSettlingRunWrite(ctx, q, settling, source, agents[source.AgentID]); err != nil {
+				return out, err
+			}
+		} else if err := fenceLockedRunWrite(ctx, q, source, now); err != nil {
 			return out, err
 		}
 		// The run of the parent issue may cancel or reassign a sub-issue; Move and Update limit it to that.
@@ -351,6 +356,25 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 						outcome:     "maker_checker_pass",
 					})
 				}
+			}
+		}
+		if _, isSettling := ctx.Value(settlingCompletionContextKey{}).(settlingCompletionRun); isSettling {
+			if _, err := q.SetRunPendingCompletion(ctx, db.SetRunPendingCompletionParams{
+				WorkspaceID: ws, ID: source.ID, PendingCompletionStatusKey: "", UpdatedAt: now(),
+			}); err != nil {
+				return out, fmt.Errorf("clear settled run completion: %w", err)
+			}
+		} else if opts.pendingCompletionStatusKey != nil {
+			if _, err := q.SetRunPendingCompletion(ctx, db.SetRunPendingCompletionParams{
+				WorkspaceID: ws, ID: source.ID, PendingCompletionStatusKey: *opts.pendingCompletionStatusKey, UpdatedAt: now(),
+			}); err != nil {
+				return out, fmt.Errorf("record pending run completion: %w", err)
+			}
+		} else if opts.clearPendingCompletion && source.IssueID.Valid && source.IssueID.Bytes == before.ID && source.PendingCompletionStatusKey != "" {
+			if _, err := q.SetRunPendingCompletion(ctx, db.SetRunPendingCompletionParams{
+				WorkspaceID: ws, ID: source.ID, PendingCompletionStatusKey: "", UpdatedAt: now(),
+			}); err != nil {
+				return out, fmt.Errorf("clear pending run completion: %w", err)
 			}
 		}
 	}

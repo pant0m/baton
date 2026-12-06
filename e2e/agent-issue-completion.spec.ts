@@ -1,7 +1,16 @@
+import { execFileSync } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { t } from "../packages/views/i18n";
+import { withMultiCLIDaemon } from "./support/daemon";
 import { webUrl } from "./support/ports";
 import { column, workspace, write } from "./support/work";
+
+const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+function git(repo: string, ...args: string[]) {
+  execFileSync("git", ["-C", repo, "-c", "core.hooksPath=/dev/null", ...args], { env: gitEnv, timeout: 10_000 });
+}
 
 async function created<T>(page: Page, method: "POST" | "PUT" | "PATCH", path: string, workspaceId: string, data: object, status = 201) {
   const response = await write(page, method, path, workspaceId, data);
@@ -11,8 +20,8 @@ async function created<T>(page: Page, method: "POST" | "PUT" | "PATCH", path: st
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-test("self-completed issues show in insights and filters, and the workspace closing setting redirects unverified agent closes to review", async ({ page, context }) => {
-  test.setTimeout(90_000);
+test("self-completed issues show in insights and filters, and the checked setting judges the working run", async ({ page, context }) => {
+  test.setTimeout(120_000);
   await context.route(url => url.origin !== webUrl, route => route.abort());
   const ws = await workspace(page);
   const headers = { "X-Workspace-ID": ws.id };
@@ -109,7 +118,7 @@ test("self-completed issues show in insights and filters, and the workspace clos
     await expect(doneColumn.getByRole("link", { name: /Member closed task/u })).toHaveCount(0);
   });
 
-  await test.step("Administrator changes the workspace setting to checked and an unverified agent close redirects to review", async () => {
+  await test.step("Administrator changes the workspace setting to checked and an unverified working run defers then redirects to review on finish", async () => {
     await page.goto(`/${ws.slug}/settings/general`);
     const select = page.getByLabel(t("generalAgentCompletionTitle"), { exact: true });
     await expect(select).toHaveValue("allowed");
@@ -143,12 +152,13 @@ test("self-completed issues show in insights and filters, and the workspace clos
     expect(moved2.status()).toBe(200);
     const moved2Body = await moved2.json() as Record<string, unknown>;
     expect(moved2Body).toMatchObject({
-      status_key: "in_review",
-      assignee: { type: "member", id: me.user.id },
+      status_key: "in_progress",
+      assignee: { type: "agent", id: agent.id },
       completion_review: {
         rule: "checked",
         requested_status_key: "done",
-        status_key: "in_review",
+        status_key: "in_progress",
+        pending: true,
         reviewer: { id: me.user.id },
         delivery_submitted: true,
       },
@@ -158,8 +168,96 @@ test("self-completed issues show in insights and filters, and the workspace clos
       headers: daemonHeaders, data: { ...daemon, outcome: "completed", final_text: "Sent to review." },
     })).ok()).toBe(true);
 
+    const settledGated = await (await page.request.get(`/api/issues/${gatedIssue.id}`, { headers })).json() as Record<string, unknown>;
+    expect(settledGated).toMatchObject({
+      status_key: "in_review",
+      assignee: { type: "member", id: me.user.id },
+    });
+    expect(Boolean(settledGated.self_completed)).toBe(false);
+
     await page.goto(`/${ws.slug}/issues/${gatedIssue.identifier}`);
     await expect(page.getByRole("region", { name: t("reviewTitle") })).toBeVisible();
     await expect(page.getByText(t("issueSelfCompletedBadge"), { exact: true })).toHaveCount(0);
+  });
+
+  await test.step("Under checked, a working run on the fake executor passes a project verification command and completes on finish", async () => {
+    await withMultiCLIDaemon(page, ws.id, async realDaemon => {
+      const repo = join(dirname(realDaemon.projectDir), "checked-close-repo");
+      await mkdir(repo, { recursive: true });
+      git(repo, "init", "-q", "-b", "main");
+      await writeFile(join(repo, "README.md"), "# Checked close\n");
+      git(repo, "add", "README.md");
+      git(repo, "-c", "user.name=Baton E2E", "-c", "user.email=e2e@example.test", "commit", "-q", "-m", "initial commit");
+
+      const runtimes = await (await page.request.get("/api/runtimes", { headers })).json() as {
+        runtimes: Array<{ id: string; machine_id: string }>;
+      };
+      const machineId = runtimes.runtimes.find(r => r.id === realDaemon.runtimes.codex)!.machine_id;
+      const checkedProject = await created<{ id: string }>(page, "POST", "/api/projects", ws.id, { name: "Checked Executor" });
+      await created(page, "POST", `/api/projects/${checkedProject.id}/resources`, ws.id, {
+        kind: "local_directory",
+        label: "checked-close-repo",
+        ref: { machine_id: machineId, path: repo, mode: "worktree" },
+        verification_policy: {
+          checks: [{ name: "verify-file", command: "test -f verified.txt", timeout_seconds: 30 }],
+          max_repair_attempts: 1,
+          block_on_failure: true,
+        },
+      });
+      const codexAgent = await created<{ id: string }>(page, "POST", "/api/agents", ws.id, {
+        name: "Codex Checked Builder", runtime_id: realDaemon.runtimes.codex, model: "gpt-5.3-codex", max_concurrency: 1,
+      });
+
+      // Create an unowned agent-authored issue on checkedProject, then assign Codex Checked Builder.
+      await created(page, "POST", "/api/issues", ws.id, {
+        title: "Seed checked issue author", status_key: "in_progress", assignee: { type: "agent", id: agent.id },
+      });
+      const seedClaim = await page.request.post("/api/daemon/runs/claim", { headers: daemonHeaders, data: daemon });
+      expect(seedClaim.status()).toBe(200);
+      const { run: seedRun, run_token: seedToken } = await seedClaim.json() as { run: { id: string }; run_token: string };
+      expect((await page.request.post(`/api/daemon/runs/${seedRun.id}/start`, {
+        headers: daemonHeaders, data: { ...daemon, context_ack: { workspace_strategy: "repo_worktree", staged_skill_count: 0 } },
+      })).ok()).toBe(true);
+      const checkedIssueRes = await page.request.post("/api/issues", {
+        headers: { ...headers, Authorization: `Bearer ${seedToken}` },
+        data: { title: "[e2e:checked-close] Verified close by working run", status_key: "backlog" },
+      });
+      expect(checkedIssueRes.status()).toBe(201);
+      const checkedIssue = await checkedIssueRes.json() as { id: string; identifier: string };
+      expect((await page.request.post(`/api/daemon/runs/${seedRun.id}/finish`, {
+        headers: daemonHeaders, data: { ...daemon, outcome: "completed", final_text: "Created checked issue." },
+      })).ok()).toBe(true);
+
+      await created(page, "PATCH", `/api/issues/${checkedIssue.id}`, ws.id, {
+        project_id: checkedProject.id, owner_id: null,
+      }, 200);
+      await created(page, "PATCH", `/api/issues/${checkedIssue.id}`, ws.id, {
+        assignee: { type: "agent", id: codexAgent.id }, status_key: "in_progress",
+      }, 200);
+
+      let finishedRunId = "";
+      await expect.poll(async () => {
+        const res = await page.request.get(`/api/issues/${checkedIssue.id}/runs`, { headers });
+        const run = ((await res.json()) as { runs: Array<{ id: string; status: string; failure_message?: string }> }).runs[0];
+        if (run?.status === "failed") throw new Error(`checked run failed: ${run.failure_message ?? ""}`);
+        if (run?.status === "completed") finishedRunId = run.id;
+        return run?.status;
+      }, { timeout: 60_000 }).toBe("completed");
+
+      const runDetail = await (await page.request.get(`/api/runs/${finishedRunId}`, { headers })).json() as { evidence?: string };
+      expect(runDetail.evidence).toBe("checked");
+
+      await expect.poll(async () => {
+        const res = await page.request.get(`/api/issues/${checkedIssue.id}`, { headers });
+        return await res.json() as { status_key?: string; self_completed?: boolean };
+      }, { timeout: 10_000 }).toMatchObject({
+        status_key: "done",
+        self_completed: true,
+      });
+
+      await page.goto(`/${ws.slug}/issues/${checkedIssue.identifier}`);
+      await expect(page.getByText(t("issueSelfCompletedBadge"), { exact: true }).first()).toBeVisible();
+      await expect(page.getByRole("region", { name: t("reviewTitle") })).toHaveCount(0);
+    });
   });
 });

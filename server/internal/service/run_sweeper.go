@@ -66,6 +66,7 @@ func (s *RunSweeper) Start(ctx context.Context) <-chan struct{} {
 		defer close(done)
 		defer ticker.Stop()
 		lastSweep := make(map[uuid.UUID]time.Time)
+		s.recoverPendingCompletions(ctx)
 		for ctx.Err() == nil {
 			select {
 			case <-ctx.Done():
@@ -99,6 +100,20 @@ func (s *RunSweeper) recoverReplacements(ctx context.Context) {
 	}
 }
 
+func (s *RunSweeper) recoverPendingCompletions(ctx context.Context) {
+	workspaces, err := s.runs.queries.ListSweepWorkspaceIDs(ctx)
+	if err != nil {
+		s.logError(ctx, "list workspaces for pending completion recovery", err)
+		return
+	}
+	for _, wsID := range workspaces {
+		if ctx.Err() != nil {
+			return
+		}
+		s.runs.checkPendingCompletions(ctx, wsID)
+	}
+}
+
 func (s *RunSweeper) sweep(ctx context.Context, started time.Time, lastSweep map[uuid.UUID]time.Time) {
 	now := s.runs.now()
 	workspaces, err := s.runs.queries.ListSweepWorkspaceIDs(ctx)
@@ -116,6 +131,7 @@ func (s *RunSweeper) sweep(ctx context.Context, started time.Time, lastSweep map
 				s.logError(ctx, "prune intermediate document revisions", err)
 			}
 		}
+		s.runs.checkPendingCompletions(ctx, wsID)
 		s.runs.checkHeldIssues(ctx, wsID, Actor{}, nil)
 		parents, err := s.runs.queries.ListSynthesisParents(ctx, db.ListSynthesisParentsParams{WorkspaceID: wsID})
 		if err != nil {

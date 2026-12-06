@@ -198,6 +198,7 @@ func NewIssueService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Ti
 			s.Runs = hooks.RunService
 		}
 	}
+	s.Runs.Issues = s
 	return s
 }
 
@@ -865,6 +866,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		}
 		lockWorkspace = lockWorkspace || changesPlacement(before) || changesSquadAssignee(before) || in.CustomFields != nil || in.IssueTypeKey != nil || in.OwnerID != nil
 		var target string
+		var deferredTarget string
 		var step Step
 		var movesProject bool
 		var typed *db.Issue
@@ -894,7 +896,15 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 			}
 			statusIn := in
 			if completionPlan != nil {
-				statusIn.StatusKey = &completionPlan.redirectStatusKey
+				if completionPlan.deferToRun {
+					deferredTarget, _, _, err = s.issueUpdateStatus(ctx, tx, q, before, IssueInput{StatusKey: in.StatusKey, ProjectID: in.ProjectID, IssueTypeKey: in.IssueTypeKey})
+					if err != nil {
+						return err
+					}
+					statusIn.StatusKey = nil
+				} else {
+					statusIn.StatusKey = &completionPlan.redirectStatusKey
+				}
 			}
 			target, step, movesProject, err = s.issueUpdateStatus(ctx, tx, q, before, statusIn)
 			if err != nil {
@@ -970,7 +980,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err := validateIssueDates(row.StartDate, row.DueDate); err != nil {
 			return err
 		}
-		if changed || completionPlan != nil {
+		if changed || (completionPlan != nil && !completionPlan.deferToRun) {
 			row.StatusKey = target
 			if changed && in.Position == nil {
 				row.Position, err = IssuePositionAtTop(ctx, q, wsID, target)
@@ -978,6 +988,8 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 					return err
 				}
 			}
+		} else if completionPlan != nil && completionPlan.deferToRun {
+			row.StatusKey = before.StatusKey
 		}
 		if in.ParentID != nil {
 			row.ParentID = *in.ParentID
@@ -985,8 +997,12 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		updatedAt := s.now()
 		assignedMemberID, reviewReviewerID = nil, nil
 		submittedReview = nil
-		if changed || movesProject || before.IssueTypeKey != row.IssueTypeKey || completionPlan != nil {
-			revOut, err := s.transitionReview(ctx, q, actor, before, row, in.ReviewDelivery, nil, completionPlan)
+		var reviewPlan *agentCompletionPlan
+		if completionPlan != nil && !completionPlan.deferToRun {
+			reviewPlan = completionPlan
+		}
+		if changed || movesProject || before.IssueTypeKey != row.IssueTypeKey || reviewPlan != nil {
+			revOut, err := s.transitionReview(ctx, q, actor, before, row, in.ReviewDelivery, nil, reviewPlan)
 			if err != nil {
 				return err
 			}
@@ -1003,20 +1019,49 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 				rid := *step.Handler.ID
 				reviewReviewerID = &rid
 			}
-			if completionPlan != nil {
+			if reviewPlan != nil {
 				identifier := FormatIssueIdentifier(workspace.IssuePrefix, row.Number)
 				completionOutcome = &CompletionReviewOutcome{
-					Rule:               completionPlan.rule,
-					RequestedStatusKey: completionPlan.requestedStatusKey,
+					Rule:               reviewPlan.rule,
+					RequestedStatusKey: reviewPlan.requestedStatusKey,
 					StatusKey:          target,
 					Reviewer: CompletionReviewer{
 						Type: ActorMember,
-						ID:   completionPlan.reviewerID,
-						Name: completionPlan.reviewerName,
+						ID:   reviewPlan.reviewerID,
+						Name: reviewPlan.reviewerName,
 					},
 					DeliverySubmitted: revOut.deliverySubmitted,
-					NextStep:          formatCompletionNextStep(identifier, completionPlan.rule, completionPlan.reviewerName, completionPlan.reviewerID, revOut.deliverySubmitted),
+					NextStep:          formatCompletionNextStep(identifier, reviewPlan.rule, reviewPlan.reviewerName, reviewPlan.reviewerID, revOut.deliverySubmitted),
 				}
+			}
+		}
+		if completionPlan != nil && completionPlan.deferToRun {
+			if _, err := validatedReviewText(in.ReviewDelivery.Summary, "review_summary", false); err != nil {
+				return err
+			}
+			_, cErr := reviewDeliveryComment(ctx, q, row, in.ReviewDelivery.CommentID)
+			if cErr != nil {
+				if errors.Is(cErr, pgx.ErrNoRows) {
+					if in.ReviewDelivery.CommentID != nil {
+						return invalidReviewDelivery()
+					}
+				} else {
+					return fmt.Errorf("read run delivery comment: %w", cErr)
+				}
+			}
+			identifier := FormatIssueIdentifier(workspace.IssuePrefix, row.Number)
+			completionOutcome = &CompletionReviewOutcome{
+				Rule:               completionPlan.rule,
+				RequestedStatusKey: deferredTarget,
+				StatusKey:          row.StatusKey,
+				Pending:            true,
+				Reviewer: CompletionReviewer{
+					Type: ActorMember,
+					ID:   completionPlan.reviewerID,
+					Name: completionPlan.reviewerName,
+				},
+				DeliverySubmitted: cErr == nil || strings.TrimSpace(in.ReviewDelivery.Summary) != "",
+				NextStep:          formatPendingCompletionNextStep(identifier, deferredTarget, completionPlan.reviewerName, completionPlan.reviewerID),
 			}
 		}
 		if reviewReviewerID == nil && in.SetAssignee && (before.AssigneeID != row.AssigneeID || before.AssigneeType != row.AssigneeType) {
@@ -1082,7 +1127,16 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		}
 		var trigger issueRunTrigger
 		if !runTextEdit {
-			trigger, err = resolveIssueRunTrigger(ctx, q, actor, &before, &row, step, issueTriggerOptions{setsAssignee: in.SetAssignee, checkOwner: runWrite || chiefWrite}, s.now)
+			var pendingKey *string
+			if completionPlan != nil && completionPlan.deferToRun {
+				pendingKey = &deferredTarget
+			}
+			trigger, err = resolveIssueRunTrigger(ctx, q, actor, &before, &row, step, issueTriggerOptions{
+				setsAssignee:               in.SetAssignee,
+				checkOwner:                 runWrite || chiefWrite,
+				pendingCompletionStatusKey: pendingKey,
+				clearPendingCompletion:     in.StatusKey != nil && pendingKey == nil,
+			}, s.now)
 			if err != nil {
 				return err
 			}
@@ -1100,9 +1154,10 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 				return err
 			}
 		}
-		fieldsChanged = !reflect.DeepEqual(row, before) || attachmentsChanged || labelsChanged || doneChecksChanged || completionPlan != nil
+		fieldsChanged = !reflect.DeepEqual(row, before) || attachmentsChanged || labelsChanged || doneChecksChanged || reviewPlan != nil
 		if !fieldsChanged {
 			issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, row)
+			issue.CompletionReview = completionOutcome
 			return err
 		}
 		updated, err := q.UpdateIssue(ctx, db.UpdateIssueParams{

@@ -66,6 +66,20 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		if err != nil {
 			return err
 		}
+		_, isSettling := ctx.Value(settlingCompletionContextKey{}).(settlingCompletionRun)
+		if isSettling {
+			currentCategory, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: row.StatusKey})
+			if err != nil {
+				return err
+			}
+			if currentCategory == "done" || currentCategory == "closed" {
+				if err := fenceAndClearPendingCompletion(ctx, q, wsID, row.ID, false, s.now); err != nil {
+					return err
+				}
+				result.Issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, row)
+				return err
+			}
+		}
 		if run && !principal.IsChiefOfStaff && row.ID != principal.IssueID {
 			// On a sub-issue of its own issue a run may only cancel; finishing it stays with its assignee.
 			if !runManagesChild(principal, row) || in.Delivery.CommentID != nil {
@@ -149,11 +163,11 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			return err
 		}
 		effectiveStatusKey := in.StatusKey
-		if completionPlan != nil {
+		if completionPlan != nil && !completionPlan.deferToRun {
 			effectiveStatusKey = completionPlan.redirectStatusKey
 		}
 		target, step, _, statusErr := s.issueUpdateStatus(ctx, tx, q, row, IssueInput{StatusKey: &effectiveStatusKey})
-		if completionPlan == nil && run && !principal.IsChiefOfStaff && !row.ParentID.Valid && row.StatusKey != in.StatusKey {
+		if (completionPlan == nil || completionPlan.deferToRun) && run && !principal.IsChiefOfStaff && !row.ParentID.Valid && row.StatusKey != in.StatusKey {
 			if errors.Is(statusErr, ErrStatusNotInWorkflow) {
 				category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: in.StatusKey})
 				if err != nil {
@@ -176,6 +190,55 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		}
 		if statusErr != nil {
 			return statusErr
+		}
+		if completionPlan != nil && completionPlan.deferToRun {
+			if _, err := validatedReviewText(in.Delivery.Summary, "review_summary", false); err != nil {
+				return err
+			}
+			row, err = q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: row.ID})
+			if err != nil {
+				return issueLookupError("lock issue for deferred completion", err)
+			}
+			if run && principal.WorkflowStep != "" && principal.WorkflowStep != row.StatusKey && !runManagesChild(principal, row) {
+				return ErrWorkflowStepMoved
+			}
+			_, cErr := reviewDeliveryComment(ctx, q, row, in.Delivery.CommentID)
+			if cErr != nil {
+				if errors.Is(cErr, pgx.ErrNoRows) {
+					if in.Delivery.CommentID != nil {
+						return invalidReviewDelivery()
+					}
+				} else {
+					return fmt.Errorf("read run delivery comment: %w", cErr)
+				}
+			}
+			if _, err := resolveIssueRunTrigger(ctx, q, actor, &row, &row, Step{}, issueTriggerOptions{
+				checkOwner: true, pendingCompletionStatusKey: &target,
+			}, s.now); err != nil {
+				return err
+			}
+			deliverySubmitted := cErr == nil || strings.TrimSpace(in.Delivery.Summary) != ""
+			issue, err := readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, row)
+			if err != nil {
+				return err
+			}
+			result = IssueMoveResult{
+				Issue: issue,
+				CompletionReview: &CompletionReviewOutcome{
+					Rule:               completionPlan.rule,
+					RequestedStatusKey: target,
+					StatusKey:          row.StatusKey,
+					Pending:            true,
+					Reviewer: CompletionReviewer{
+						Type: ActorMember,
+						ID:   completionPlan.reviewerID,
+						Name: completionPlan.reviewerName,
+					},
+					DeliverySubmitted: deliverySubmitted,
+					NextStep:          formatPendingCompletionNextStep(issue.Identifier, target, completionPlan.reviewerName, completionPlan.reviewerID),
+				},
+			}
+			return nil
 		}
 		column, err := q.IssueColumnPositions(ctx, db.IssueColumnPositionsParams{WorkspaceID: wsID, StatusKey: target})
 		if err != nil {
@@ -273,7 +336,9 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 				}
 			}
 			trigger, err := resolveIssueRunTrigger(ctx, q, actor, &previous, &row, step, issueTriggerOptions{
-				setsAssignee: fallback != nil || automaticApproval || in.mergedReviewID != uuid.Nil, checkOwner: statusChanged,
+				setsAssignee: fallback != nil || automaticApproval || in.mergedReviewID != uuid.Nil,
+				checkOwner:   statusChanged || completionPlan != nil,
+				clearPendingCompletion: true,
 			}, s.now)
 			if err != nil {
 				return err
@@ -313,10 +378,12 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		}
 		result = IssueMoveResult{Issue: issue, Rebalanced: rebalance, CompletionReview: completionOutcome}
 		if run && !statusChanged && completionPlan == nil {
-			if err := fenceRunWrite(ctx, q, wsID, s.now); err != nil {
+			if err := fenceAndClearPendingCompletion(ctx, q, wsID, row.ID, step.Category != "done", s.now); err != nil {
 				return err
 			}
-			submittedReview, err = s.resubmitRunReview(ctx, q, row, principal, in.Delivery.CommentID)
+			if !isSettling {
+				submittedReview, err = s.resubmitRunReview(ctx, q, row, principal, in.Delivery.CommentID)
+			}
 		} else if memberDelivery && !statusChanged {
 			submittedReview, err = s.resubmitMemberReview(ctx, q, row, actor, in.Delivery)
 		}

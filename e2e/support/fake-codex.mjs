@@ -123,6 +123,15 @@ if (prompt.includes("[e2e:plugin-hooks-secret]") && !isFollowUpReview && !isFoll
     "package demo\n\n// Answer computes the release verification value.\nfunc Answer() int {\n\treturn 42\n}\n",
   );
   writeFileSync(join(process.cwd(), "status.txt"), "broken\n");
+} else if (prompt.includes("[e2e:checked-close]")) {
+  writeFileSync(join(process.cwd(), "verified.txt"), "verified\n");
+  const res = spawnSync(process.env.BATON_CLI, ["issue", "status", issue, "done"], {
+    stdio: ["ignore", "pipe", "pipe"], timeout: 8000, encoding: "utf8",
+  });
+  if (res.status !== 0) fail(`baton issue status done failed (${res.status}): ${res.stderr || res.stdout}`);
+  if (!res.stdout.includes("in_progress") || !res.stdout.includes("passed machine checks") || !res.stdout.includes("Finish this run")) {
+    fail(`Expected pending completion guidance from baton issue status, got: ${res.stdout}`);
+  }
 } else if (isFollowUpReview) {
   writeFileSync(join(process.cwd(), "audit.txt"), "audited\n");
 } else if (isFollowUpRepair) {

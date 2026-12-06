@@ -138,7 +138,8 @@ WHERE workspace_id = $1 AND id = $2;
 -- name: SetRunTerminal :one
 UPDATE runs SET status = $3, failure_kind = $4, failure_message = $5,
     session_id = $6, branch_name = $7, leftover_ref = $8, pr_url = $9,
-    finished_at = $10, updated_at = $10, directory_wait_blocker_id = NULL
+    finished_at = $10, updated_at = $10, directory_wait_blocker_id = NULL,
+    pending_completion_status_key = CASE WHEN $3 = 'completed' THEN pending_completion_status_key ELSE '' END
 WHERE workspace_id = $1 AND id = $2
 RETURNING *;
 
@@ -324,6 +325,21 @@ WHERE workspace_id = @workspace_id
     AND status IN ('completed', 'failed', 'cancelled')
 ORDER BY finished_at DESC NULLS LAST, created_at DESC, id DESC
 LIMIT 1;
+
+-- name: SetRunPendingCompletion :one
+UPDATE runs
+SET pending_completion_status_key = @pending_completion_status_key, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
+-- name: ListPendingCompletionRunIDs :many
+SELECT id
+FROM runs
+WHERE workspace_id = @workspace_id
+    AND status = 'completed'
+    AND pending_completion_status_key <> ''
+ORDER BY finished_at ASC NULLS LAST, id ASC
+LIMIT 100;
 
 -- name: GetRunInitialSourceRunID :one
 SELECT source_run_id
