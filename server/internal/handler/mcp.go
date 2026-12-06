@@ -19,6 +19,7 @@ func (h *Handler) mcpRoutes(scoped, writes chi.Router) {
 	scoped.Post("/api/apps/{id}/personal/start", h.personalAppMachine)
 	scoped.Patch("/api/apps/{id}/personal", h.personalAppMachine)
 	scoped.Delete("/api/apps/{id}/personal", h.disconnectPersonalApp)
+	writes.Post("/api/apps/catalog/{catalog}", h.addCatalogApp)
 	scoped.Get("/api/mcp-servers", h.listMCPServers)
 	scoped.With(h.requireVisibleAgent).Get("/api/agents/{id}/mcp-servers", h.listMCPAssignments)
 	scoped.With(h.requireVisibleAgent).Get("/api/agents/{id}/private-mcp-servers", h.listPrivateMCPServers)

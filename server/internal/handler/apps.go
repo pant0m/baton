@@ -6,6 +6,8 @@ import (
 	"baton/server/internal/config"
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
+
+	"github.com/go-chi/chi/v5"
 )
 
 func (h *Handler) listApps(w http.ResponseWriter, r *http.Request) {
@@ -19,7 +21,20 @@ func (h *Handler) listApps(w http.ResponseWriter, r *http.Request) {
 		h.writeMCPError(w, "list apps", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"apps": apps})
+	writeJSON(w, http.StatusOK, map[string]any{"apps": apps, "catalog": service.AppCatalog()})
+}
+func (h *Handler) addCatalogApp(w http.ResponseWriter, r *http.Request) {
+	var in service.AppInstallInput
+	if !h.readMCPJSON(w, r, &in) {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	row, err := h.mcp.AddCatalogApp(r.Context(), ws.ID, member.UserID, chi.URLParam(r, "catalog"), config.Origin(h.deps.Config.AppURL)+"/api/mcp/oauth/callback", in)
+	if err != nil {
+		h.writeMCPError(w, "add catalog app", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, row)
 }
 func (h *Handler) personalAppMachine(w http.ResponseWriter, r *http.Request) {
 	id, ok := readResourceIDWith(w, r, "id", service.ErrMCPNotFound)
