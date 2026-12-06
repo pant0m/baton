@@ -1,14 +1,14 @@
 "use client";
 
 import { paths, useDeleteWakeupMutation, useUpdateWakeupMutation, type UpdateWakeupInput, type Wakeup } from "@baton/core";
-import { Button, Callout, Field, Input, Textarea } from "@baton/ui";
+import { Button, Callout, Field, Input } from "@baton/ui";
 import { useState } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
-import { plusThirtyMinutesIso, wakeupFailureMessage } from "../shared/wakeup-item-card";
+import { plusThirtyMinutesIso, wakeupFailureMessage, WakeupPromptEditor } from "../shared/wakeup-item-card";
 
 export function IssueWakeupDetails({ wakeup, issueId, creator, agent, onDelete }: {
   wakeup: Wakeup;
@@ -68,19 +68,8 @@ export function IssueWakeupDetails({ wakeup, issueId, creator, agent, onDelete }
       </>}
     </dl>
 
-    {editing === "prompt" && pending ? <form className="grid gap-2" onSubmit={event => {
-      event.preventDefault();
-      const prompt = String(new FormData(event.currentTarget).get("prompt") ?? "").trim();
-      if (prompt) void apply({ prompt });
-    }}>
-      <Field label={t("issueWakeupInstruction")}>
-        {props => <Textarea {...props} name="prompt" defaultValue={wakeup.prompt} maxLength={10000} rows={3} required autoFocus />}
-      </Field>
-      <div className="flex flex-wrap gap-1.5">
-        <Button type="submit" size="sm" loading={update.isPending}>{t("save")}</Button>
-        <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditing(undefined)}>{t("cancel")}</Button>
-      </div>
-    </form> : <div className="grid gap-1">
+    {editing === "prompt" && pending ? <WakeupPromptEditor prompt={wakeup.prompt} busy={busy} onSave={prompt => void apply({ prompt })}
+      onCancel={() => setEditing(undefined)} /> : <div className="grid gap-1">
       <p className="font-medium text-ink">{t("issueWakeupInstruction")}</p>
       <p className="whitespace-pre-wrap wrap-anywhere">{wakeup.prompt}</p>
       {pending && <Button variant="ghost" size="sm" className="justify-self-start" disabled={busy} onClick={() => setEditing("prompt")}>

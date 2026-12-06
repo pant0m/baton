@@ -118,6 +118,11 @@ func TestRunTokenChatHistoryAndSilentWakeupCheckin(t *testing.T) {
 	wResp, wBody := f.bearer(t, turn3.RunToken, http.MethodPost, "/api/chats/"+chat1ID+"/wakeups", fmt.Sprintf(`{"fire_at":%q,"prompt":"Quiet periodic check"}`, fireAt))
 	wakeupID := fieldID(t, projectFields(t, wResp, wBody, 201)["id"])
 
+	for _, update := range []string{`{"prompt":"Updated instruction"}`, `{"wake_now":true}`} {
+		resp, body = workspaceResourceRequest(t, otherMember.client, otherMember.server, otherMember.ws, otherMember.csrf, http.MethodPatch, "/api/wakeups/"+wakeupID, update)
+		assertStatusError(t, resp, body, 404, "not_found", "")
+	}
+
 	// Non-wakeup run token cannot check in on wakeupID.
 	resp, body = f.bearer(t, turn3.RunToken, http.MethodPost, "/api/wakeups/"+wakeupID+"/checkin", `{"note":"not a wakeup run"}`)
 	assertStatusError(t, resp, body, 403, "forbidden", "")

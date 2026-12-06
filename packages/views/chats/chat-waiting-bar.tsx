@@ -211,7 +211,7 @@ export function ChatWaitingBar({ chatId, archived, scheduling, setScheduling, wa
                       input: { fireAt: plusThirtyMinutesIso(wakeup.fireAt) },
                     });
                   }}
-                  onReschedule={async input => {
+                  onUpdate={async input => {
                     await updateWakeup.mutateAsync({ id: wakeup.id, chatId, input });
                   }}
                   onCancel={() => {

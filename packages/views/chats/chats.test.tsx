@@ -1705,6 +1705,17 @@ test("shows a follow-up under its reply, opens wakeup actions, and discloses fir
     path: "/api/wakeups/wakeup-1", method: "PATCH", body: { delay_minutes: 60 },
   }));
 
+  fireEvent.click(within(wakeupRow).getByRole("button", { name: t("issueWakeupEditInstruction") }));
+  fireEvent.change(within(wakeupRow).getByLabelText(t("issueWakeupInstruction")), { target: { value: "Recheck the review" } });
+  fireEvent.click(within(wakeupRow).getByRole("button", { name: t("save") }));
+  await waitFor(() => expect(writes).toContainEqual({
+    path: "/api/wakeups/wakeup-1", method: "PATCH", body: { prompt: "Recheck the review" },
+  }));
+  fireEvent.click(await within(wakeupRow).findByRole("button", { name: t("issueWakeupNow") }));
+  await waitFor(() => expect(writes).toContainEqual({
+    path: "/api/wakeups/wakeup-1", method: "PATCH", body: { wake_now: true },
+  }));
+
   const divider = screen.getByText("回来汇报 · 条件已满足");
   expect(divider.closest("details")?.open).toBe(false);
   fireEvent.click(divider);
