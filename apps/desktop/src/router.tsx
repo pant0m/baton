@@ -37,9 +37,12 @@ import {
   useNavigation,
   WorkspaceGuard,
 } from "@baton/views";
-import { useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { DesktopPersonalRealtime, DesktopRealtime } from "./realtime";
 import { decodeSegment, workspaceRouteOf } from "./routes";
+
+const MessageDraftPage = lazy(() => import("@baton/views/issues/message-draft-page").then(module => ({ default: module.MessageDraftPage })));
+const MessagingBindPage = lazy(() => import("@baton/views/settings/messaging-bind-page").then(module => ({ default: module.MessagingBindPage })));
 
 function WorkspaceHomeRedirect({ slug }: { slug: string }) {
   const { replace } = useNavigation();
@@ -61,6 +64,10 @@ function renderWorkspaceRoute(slug: string, rest: readonly string[], search: str
       return <ViewsDirectoryPage />;
     case "issue":
       return <IssuePage issue={route.issue} />;
+    case "messageDraft":
+      return <Suspense><MessageDraftPage id={route.id} /></Suspense>;
+    case "messagingBind":
+      return <Suspense><MessagingBindPage key={search} /></Suspense>;
     case "inbox":
       return <InboxPage />;
     case "myIssues":

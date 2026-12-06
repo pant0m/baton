@@ -88,6 +88,10 @@ export function refreshNotificationPreferences(client: QueryClient): Promise<voi
   return refreshExactQuery(client, notificationKeys.preferences);
 }
 
+export function refreshMessagingBindings(client: QueryClient, wsId: string, userId: string): Promise<void> {
+  return refreshExactQuery(client, workKeys.messagingBindings(wsId, userId));
+}
+
 export function refreshMessagingChannels(client: QueryClient, wsId: string): Promise<void> {
   return refreshQueries(client, [{ queryKey: workPrefixes.messagingChannels(wsId) }]);
 }

@@ -1,3 +1,4 @@
+import type { MessageDraft, MessagingBindings } from "../messaging-channels/message-drafts";
 /** The API client contract. Type-only, so endpoint modules can type against it without importing the factory. */
 import type {
   CreateWorkspaceInviteInput, CreateWorkspaceInviteResponse, DepartureImpact, GuestProjects, Member, MemberList, MemberOverview, PersonalInvite, PublicInvite,
@@ -179,6 +180,12 @@ export interface ApiClient {
   updateWebhook(id: string, input: UpdateWebhookInput): Promise<Webhook>;
   deleteWebhook(id: string): Promise<void>;
   testWebhook(id: string): Promise<Webhook>;
+  getMessageDraft(id: string, scope?: RequestScope): Promise<MessageDraft>;
+  confirmMessageDraft(id: string, input: CreateIssueInput, scope?: WriteScope): Promise<IssueDetail>;
+  discardMessageDraft(id: string, scope?: WriteScope): Promise<void>;
+  listMessagingBindings(scope?: RequestScope): Promise<MessagingBindings>;
+  bindMessagingSender(code: string, scope?: WriteScope): Promise<void>;
+  removeMessagingBinding(id: string, scope?: WriteScope): Promise<void>;
   listMessagingChannels(agentId?: string, scope?: RequestScope): Promise<MessagingChannelList>;
   upsertAgentMessagingChannel(
     agentId: string,

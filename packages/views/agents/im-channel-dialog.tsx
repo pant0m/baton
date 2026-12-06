@@ -25,6 +25,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { useApi } from "../platform/api-context";
+import { imProviderLabel } from "../shared/im-provider-label";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 
@@ -33,25 +34,6 @@ export type IMBotProvider = (typeof IM_BOT_PROVIDERS)[number];
 
 export function isIMBotProvider(provider: string): provider is IMBotProvider {
   return (IM_BOT_PROVIDERS as readonly string[]).includes(provider);
-}
-
-export function imProviderLabel(provider: string): string {
-  switch (provider.toLowerCase()) {
-    case "weixin":
-      return t("agentSettingsChannelProviderWeixin");
-    case "feishu":
-      return t("imProviderFeishu");
-    case "wecom":
-      return t("imProviderWecom");
-    case "dingtalk":
-      return t("imProviderDingtalk");
-    case "telegram":
-      return t("imProviderTelegram");
-    case "slack":
-      return t("imProviderSlack");
-    default:
-      return provider;
-  }
 }
 
 function providerMonogram(provider: IMBotProvider): { short: string; className: string } {
@@ -105,6 +87,7 @@ export function IMChannelConnectDialog({
   const workspace = useWorkspace();
   const queryClient = useQueryClient();
 
+  const [externalBotId, setExternalBotId] = useState(channel?.externalBotId ?? "");
   const [appId, setAppId] = useState(channel?.appId ?? "");
   const [botToken, setBotToken] = useState("");
   const [signingSecret, setSigningSecret] = useState("");
@@ -141,6 +124,7 @@ export function IMChannelConnectDialog({
         provider,
         {
           app_id: trimmedAppId,
+          ...(externalBotId.trim() !== (channel?.externalBotId ?? "") ? { externalBotId: externalBotId.trim() } : {}),
           ...(trimmedBotToken ? { bot_token: trimmedBotToken } : {}),
           ...(trimmedSigningSecret ? { signing_secret: trimmedSigningSecret } : {}),
           base_url: trimmedBaseUrl,
@@ -184,6 +168,12 @@ export function IMChannelConnectDialog({
                 />
               )}
             </Field>
+
+            {(provider === "feishu" || provider === "wecom" || provider === "telegram") &&
+              <Field label={t("imBotMentionId")} hint={t(provider === "feishu" ? "imMentionFeishu" : provider === "wecom" ? "imMentionWecom" : "imMentionTelegram")}>
+                {control => <Input {...control} value={externalBotId} disabled={pending} autoComplete="off" spellCheck={false}
+                  onChange={event => setExternalBotId(event.currentTarget.value)} />}
+              </Field>}
 
             <Field
               label={t("imChannelBotTokenLabel")}

@@ -55,6 +55,7 @@ const tabMeta: Record<InboxTab, { label: MessageKey; emptyTitle: MessageKey; emp
 };
 
 const kindMeta: Record<string, { label: MessageKey; tone: BadgeTone }> = {
+  message_issue_draft: { label: "messageDraftInbox", tone: "info" },
   doc_mentioned: { label: "docInboxMention", tone: "info" },
   doc_comment: { label: "docTabComments", tone: "neutral" },
   issue_assigned: { label: "inboxKindIssueAssigned", tone: "info" },
@@ -94,6 +95,7 @@ function computeSnoozeUntil(preset: "1h" | "3h" | "tomorrow" | "nextWeek"): stri
 }
 
 function inboxItemTarget(slug: string, item: InboxItem) {
+  if (item.kind === "message_issue_draft" && item.details?.draft_id) return paths.messageDraft(slug, item.details.draft_id);
   const doc = item.details?.doc_id;
   if (doc) {
     const path = paths.doc(slug, doc);

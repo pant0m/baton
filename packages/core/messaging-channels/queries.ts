@@ -16,3 +16,18 @@ export function messagingChannelsQueryOptions(client: ApiClient, workspaceId: st
 export function pollWeixinQR(client: ApiClient, agentId: string, sessionId: string, scope?: RequestScope) {
   return client.pollWeixinQR(agentId, sessionId, scope);
 }
+
+export function messageDraftQueryOptions(client: ApiClient, workspaceId: string, userId: string, id: string) {
+  return queryOptions({
+    queryKey: workKeys.messageDraft(workspaceId, userId, id),
+    queryFn: ({ signal }) => client.getMessageDraft(id, { workspaceId, signal }),
+    staleTime: 0,
+  });
+}
+
+export function messagingBindingsQueryOptions(client: ApiClient, workspaceId: string, userId: string) {
+  return queryOptions({
+    queryKey: workKeys.messagingBindings(workspaceId, userId),
+    queryFn: ({ signal }) => client.listMessagingBindings({ workspaceId, signal }),
+  });
+}

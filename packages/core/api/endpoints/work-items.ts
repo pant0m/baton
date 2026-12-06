@@ -265,6 +265,17 @@ export function workItemEndpoints({ request }: RequestContext) {
     removeIssueDependency(id, blockerId) {
       return request(() => `${issuePath(id)}/dependencies/${encodeURIComponent(blockerId)}`, { method: "DELETE" });
     },
+    async getMessageDraft(id, scope = {}) {
+      const { MessageDraftSchema } = await import("../../messaging-channels/message-drafts");
+      return request(() => `/api/message-drafts/${encodeURIComponent(id)}`, scope, data => MessageDraftSchema.parse(data));
+    },
+    confirmMessageDraft(id, input, scope = {}) {
+      return request(() => `/api/message-drafts/${encodeURIComponent(id)}/confirm`,
+        { ...scope, method: "POST", body: issueBody(input) }, data => IssueDetailSchema.parse(data));
+    },
+    discardMessageDraft(id, scope = {}) {
+      return request(() => `/api/message-drafts/${encodeURIComponent(id)}/discard`, { ...scope, method: "POST", body: {} });
+    },
     createIssue(input, scope = {}) {
       return request("/api/issues", { ...scope, method: "POST", body: issueBody(input) }, (data) => IssueDetailSchema.parse(data));
     },
