@@ -8,6 +8,7 @@ import {
   NotificationPreferencesSchema,
   notificationPreferencesQueryOptions,
   updateNotificationPreferences,
+  updateNotificationPreferencesBody,
 } from "../index";
 
 const wirePrefs = {
@@ -19,7 +20,7 @@ const wirePrefs = {
   issue_assigned: true,
 };
 
-test("NotificationPreferencesSchema maps fields and DEFAULT_NOTIFICATION_PREFERENCES enables all 6 flags", () => {
+test("NotificationPreferencesSchema maps fields and DEFAULT_NOTIFICATION_PREFERENCES enables all 7 flags", () => {
   expect(DEFAULT_NOTIFICATION_PREFERENCES).toEqual({
     desktopEnabled: true,
     runCompleted: true,
@@ -27,8 +28,10 @@ test("NotificationPreferencesSchema maps fields and DEFAULT_NOTIFICATION_PREFERE
     reviewRequested: true,
     commentMentions: true,
     issueAssigned: true,
+    chatReplies: true,
   });
 
+  // A server from before the chat replies switch leaves it out, so it stays on.
   expect(NotificationPreferencesSchema.parse(wirePrefs)).toEqual({
     desktopEnabled: true,
     runCompleted: false,
@@ -36,7 +39,10 @@ test("NotificationPreferencesSchema maps fields and DEFAULT_NOTIFICATION_PREFERE
     reviewRequested: true,
     commentMentions: false,
     issueAssigned: true,
+    chatReplies: true,
   });
+  expect(NotificationPreferencesSchema.parse({ ...wirePrefs, chat_replies: false }).chatReplies).toBe(false);
+  expect(updateNotificationPreferencesBody({ chatReplies: false })).toEqual({ chat_replies: false });
 
   expect(() => NotificationPreferencesSchema.parse({})).toThrow();
 });

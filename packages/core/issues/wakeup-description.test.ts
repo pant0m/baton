@@ -54,6 +54,10 @@ test("serializes retry with an optional change of time", () => {
   expect(updateWakeupBody({ status: "pending", delayMinutes: 15 })).toEqual({ status: "pending", delay_minutes: 15 });
 });
 
+test("serializes a new check interval", () => {
+  expect(updateWakeupBody({ intervalMinutes: 30 })).toEqual({ interval_minutes: 30 });
+});
+
 test("describes a filtered issue run and daily check", () => {
   const run = WakeupSchema.parse({
     ...wire, kind: "condition", mode: "repeat", max_fires: 20, fire_count: 2, deadline_action: "end",

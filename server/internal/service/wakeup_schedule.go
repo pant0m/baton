@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	defaultWakeupMaxFires = 20
-	hardWakeupMaxFires    = 200
+	defaultWakeupMaxFires    = 20
+	hardWakeupMaxFires       = 200
+	maxWakeupIntervalMinutes = 7 * 24 * 60
 )
 
 func prepareWakeupOptions(p *db.CreateWakeupParams, in CreateIssueWakeupInput, defaultZone string) error {
@@ -59,7 +60,7 @@ func prepareWakeupOptions(p *db.CreateWakeupParams, in CreateIssueWakeupInput, d
 		return ErrValidation{Field: "fire_at", Message: "a periodic wakeup requires an explicit end time"}
 	}
 	c := in.Condition
-	if c.IntervalMinutes < 0 || c.IntervalMinutes > 7*24*60 || (c.DailyTime != "") == (c.IntervalMinutes > 0) {
+	if c.IntervalMinutes < 0 || c.IntervalMinutes > maxWakeupIntervalMinutes || (c.DailyTime != "") == (c.IntervalMinutes > 0) {
 		return ErrValidation{Field: "condition.interval_minutes", Message: "provide a daily time or an interval of 1 to 10080 minutes"}
 	}
 	if c.TimeZone != "" && c.DailyTime == "" {

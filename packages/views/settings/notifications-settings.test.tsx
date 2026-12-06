@@ -28,7 +28,9 @@ test("NotificationsSettingsPage loads preferences, toggles switches, and shows s
 
   const desktopSwitch = await screen.findByRole<HTMLInputElement>("switch", { name: t("notifDesktopEnabledLabel") });
   expect(desktopSwitch.checked).toBe(true);
-  expect(screen.getAllByRole("switch")).toHaveLength(6);
+  expect(screen.getAllByRole("switch")).toHaveLength(7);
+  // A server from before the chat replies switch reports nothing for it, so it shows as on.
+  expect(screen.getByRole<HTMLInputElement>("switch", { name: t("notifChatRepliesLabel") }).checked).toBe(true);
 
   fireEvent.click(desktopSwitch);
   await waitFor(() => expect(desktopSwitch.checked).toBe(false));
@@ -38,9 +40,14 @@ test("NotificationsSettingsPage loads preferences, toggles switches, and shows s
   fireEvent.click(reviewSwitch);
   await waitFor(() => expect(reviewSwitch.checked).toBe(false));
 
+  const chatSwitch = screen.getByRole<HTMLInputElement>("switch", { name: t("notifChatRepliesLabel") });
+  fireEvent.click(chatSwitch);
+  await waitFor(() => expect(chatSwitch.checked).toBe(false));
+
   expect(writes).toEqual([
     { path: "/api/me/notification-preferences", method: "PATCH", body: { desktop_enabled: false } },
     { path: "/api/me/notification-preferences", method: "PATCH", body: { review_requested: false } },
+    { path: "/api/me/notification-preferences", method: "PATCH", body: { chat_replies: false } },
   ]);
 });
 

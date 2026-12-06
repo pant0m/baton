@@ -61,6 +61,12 @@ function isEditableContext(element: Element | null): boolean {
   return element.closest(EDITABLE_SELECTOR) !== null;
 }
 
+/** Shift+Cmd+J on macOS, Shift+Ctrl+J elsewhere: start a new chat. */
+export function isNewChatShortcut(event: KeyboardEvent): boolean {
+  return !event.isComposing && !event.altKey && event.shiftKey && (event.metaKey || event.ctrlKey)
+    && event.key.toLowerCase() === "j";
+}
+
 export function shouldIgnorePageShortcut(
   event: KeyboardEvent,
   opts?: { allowShift?: boolean },

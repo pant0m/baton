@@ -68,6 +68,11 @@ test("the quick-chat drawer chats live from any page, hands off to the full page
   await expect(drawer).toBeHidden();
   await page.keyboard.press("Meta+j");
   await expect(drawer).toBeVisible();
+  // The new-chat shortcut closes a drawer already on a new chat and reopens it there.
+  await page.keyboard.press("Control+Shift+J");
+  await expect(drawer).toBeHidden();
+  await page.keyboard.press("Control+Shift+J");
+  await expect(drawer.getByText(t("quickChatPickerHeading"), { exact: true })).toBeVisible();
 
   // Start a chat inside the drawer and watch it stream and commit without leaving the issues page.
   const start = button(drawer, t("chatLaunchpadStartWith", { name: agent.name }));
@@ -133,6 +138,20 @@ test("the quick-chat drawer chats live from any page, hands off to the full page
   await expect(launcherOf(page)).toBeHidden();
   await page.keyboard.press("Meta+j");
   await expect(drawer).toBeHidden();
+
+  // Quote part of the reply into the composer without sending it.
+  const reply = page.getByRole("article").filter({ hasText: /Streaming the first reply\./u });
+  await reply.getByText(/Streaming the first reply\./u).click({ clickCount: 3 });
+  await button(reply, t("chatQuoteSelection")).click();
+  const fullComposer = page.getByLabel(t("chatComposerLabel"), { exact: true });
+  await expect(fullComposer).toHaveValue(/^> Streaming the first reply\./u);
+  await expect(fullComposer).toBeFocused();
+
+  // On the chat pages the new-chat shortcut opens the list's picker instead of the drawer.
+  await page.keyboard.press("Meta+Shift+J");
+  await expect(page.getByRole("dialog", { name: t("chatQuickPickerLabel"), exact: true })).toBeVisible();
+  await expect(drawer).toBeHidden();
+  await page.keyboard.press("Escape");
 
   // The squad roster opens the drawer with that agent suggested first.
   await page.goto(`/${owner.slug}/squads/${squad.id}`);

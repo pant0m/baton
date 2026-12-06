@@ -22,6 +22,7 @@ const preferenceItems: readonly {
   { key: "desktopEnabled", labelKey: "notifDesktopEnabledLabel", descKey: "notifDesktopEnabledDesc" },
   { key: "runCompleted", labelKey: "notifRunCompletedLabel", descKey: "notifRunCompletedDesc" },
   { key: "runFailed", labelKey: "notifRunFailedLabel", descKey: "notifRunFailedDesc" },
+  { key: "chatReplies", labelKey: "notifChatRepliesLabel", descKey: "notifChatRepliesDesc" },
   { key: "reviewRequested", labelKey: "notifReviewRequestedLabel", descKey: "notifReviewRequestedDesc" },
   { key: "commentMentions", labelKey: "notifCommentMentionsLabel", descKey: "notifCommentMentionsDesc" },
   { key: "issueAssigned", labelKey: "notifIssueAssignedLabel", descKey: "notifIssueAssignedDesc" },

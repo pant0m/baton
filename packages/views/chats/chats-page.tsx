@@ -18,6 +18,7 @@ import { findById } from "../shared/actor-directory";
 import { agentName } from "../shared/actor-options";
 import { ChatAgentPinButton } from "../shared/chat-agent-pin-button";
 import { LoadFeedback, OverlayLoading } from "../shared/load-feedback";
+import { isNewChatShortcut } from "../shared/shortcut-guard";
 import { orderStartableAgents } from "./chat-agent-start";
 import { chatErrorMessage, describeChatExecutor, type ChatExecutorContext } from "./chat-composer";
 import { useChatExecutorData } from "./chat-executor-data";
@@ -223,6 +224,18 @@ function ChatList({ selected }: { selected: boolean }) {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (!isNewChatShortcut(event)) return;
+      event.preventDefault();
+      // On a narrow screen an open chat hides the list, so go back to it.
+      if (selected) push(paths.chats(workspace.slug));
+      setPickerOpen(true);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selected, push, workspace.slug]);
 
   const chatsQuery = useInfiniteChats(api, workspace.id, { includeArchived, visibility });
   const { agentsQuery, runtimesQuery, membersQuery, executorContext, agents, runtimes, members } = useChatExecutorData();

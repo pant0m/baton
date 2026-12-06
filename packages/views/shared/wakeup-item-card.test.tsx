@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import type { Wakeup } from "@baton/core";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MAX_WAKEUP_INTERVAL_MINUTES, type Wakeup } from "@baton/core";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n";
 import { WakeupItemCard } from "./wakeup-item-card";
@@ -116,4 +116,33 @@ describe("WakeupItemCard silent check-in display", () => {
 
     expect(screen.getByText(/最近一次检查无异常|Last silent check-in: nothing to report/)).toBeTruthy();
   });
+});
+
+it("changes the check interval of an interval-based periodic wakeup within the creation limits", async () => {
+  const onUpdate = vi.fn().mockResolvedValue(undefined);
+  function card(wakeup: Wakeup) {
+    return <ul><WakeupItemCard wakeup={wakeup} slug="acme" onReschedule30m={vi.fn()}
+      onUpdate={onUpdate} onCancel={vi.fn()} onDelete={vi.fn()} busy={false} /></ul>;
+  }
+  const periodic = makeWakeup();
+  const { rerender } = render(card(periodic));
+  fireEvent.click(screen.getByRole("button", { name: t("wakeupChangeInterval") }));
+  const input = screen.getByLabelText(t("wakeupIntervalMinutes")) as HTMLInputElement;
+  expect(input.value).toBe("15");
+  expect(input.min).toBe("1");
+  expect(input.max).toBe(String(MAX_WAKEUP_INTERVAL_MINUTES));
+  fireEvent.change(input, { target: { value: "45" } });
+  fireEvent.click(screen.getByRole("button", { name: t("wakeupRescheduleSave") }));
+  await waitFor(() => expect(onUpdate).toHaveBeenCalledWith({ intervalMinutes: 45 }));
+  await waitFor(() => expect(screen.queryByLabelText(t("wakeupIntervalMinutes"))).toBeNull());
+
+  // A daily check, an event rule and an ended wakeup have no interval to change.
+  for (const wakeup of [
+    makeWakeup({ condition: { ...periodic.condition!, intervalMinutes: 0, dailyTime: "09:00", timeZone: "UTC" } }),
+    makeWakeup({ condition: { ...periodic.condition!, type: "member_comment", intervalMinutes: 0 } }),
+    makeWakeup({ status: "expired" }),
+  ]) {
+    rerender(card(wakeup));
+    expect(screen.queryByRole("button", { name: t("wakeupChangeInterval") })).toBeNull();
+  }
 });

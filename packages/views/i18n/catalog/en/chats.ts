@@ -93,6 +93,7 @@ export const chatMessagesEn = {
   chatSuggestionReview: "Review the recent changes for obvious issues.",
   chatSuggestionPlan: "Help me break a new feature into steps before I start.",
   chatCopyMessage: "Copy",
+  chatQuoteSelection: "Quote in reply",
   chatCopied: "Copied",
   chatCopyFailed: "Couldn't copy",
   chatTurnElapsed: "Elapsed: {duration}",

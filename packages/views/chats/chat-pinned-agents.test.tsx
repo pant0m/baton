@@ -291,6 +291,7 @@ test("QuickChatDrawer shows pinned agents bar in picker mode and starts a chat i
         pendingPrefill: undefined,
         openDrawer: vi.fn(),
         toggleDrawer: vi.fn(),
+        startNewChat: vi.fn(),
         closeDrawer: vi.fn(),
         selectChat,
         clearTargetChief: vi.fn(),

@@ -2,9 +2,9 @@ import type { voiceAndSuggestionMessages } from "../voice-and-suggestions";
 
 export const voiceAndSuggestionMessagesEn = {
   chatFollowUpGroupLabel: "Suggested follow-ups",
-  chatFollowUpPreviewHeading: "Full prompt to send",
+  chatFollowUpPreviewHeading: "Full prompt",
   chatFollowUpSendAria: "Send follow-up immediately: {label}",
-  chatFollowUpEditAria: "Insert into composer to edit: {label}",
+  chatFollowUpEdit: "Edit",
   voiceDictationStart: "Start voice dictation",
   voiceDictationStop: "Stop voice dictation",
   voiceDictationListening: "Listening...",

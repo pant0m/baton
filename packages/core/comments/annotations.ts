@@ -25,6 +25,16 @@ export function escapeQuotedMentions(quote: string): string {
     .replace(/(?<!\\)@/gu, "\\@");
 }
 
+/** Turns a passage into a Markdown blockquote whose mentions stay inert. */
+export function formatMarkdownQuote(quote: string): string {
+  const trimmed = quote.trim();
+  if (!trimmed) return "";
+  return escapeQuotedMentions(trimmed)
+    .split(/\r?\n/u)
+    .map(line => `> ${line}`)
+    .join("\n");
+}
+
 function escapeMentionLabel(name: string): string {
   return name.replace(/[\\[\]`]/gu, "\\$&");
 }
@@ -64,10 +74,7 @@ export function formatConsolidatedAnnotations(
     if (!rawQuote && !rawNote) continue;
     const blockParts: string[] = [];
     if (rawQuote) {
-      const escapedLines = escapeQuotedMentions(rawQuote)
-        .split(/\r?\n/u)
-        .map(line => `> ${line}`);
-      blockParts.push(escapedLines.join("\n"));
+      blockParts.push(formatMarkdownQuote(rawQuote));
     }
     if (rawNote) {
       blockParts.push(rawNote);

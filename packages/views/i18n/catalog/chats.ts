@@ -92,6 +92,7 @@ export const chatMessages = {
   chatSuggestionReview: "检查最近的改动里有没有明显的问题。",
   chatSuggestionPlan: "我想实现一个新功能，先帮我拆成几个步骤。",
   chatCopyMessage: "复制",
+  chatQuoteSelection: "引用到输入框",
   chatCopied: "已复制",
   chatCopyFailed: "复制失败",
   chatTurnElapsed: "已用时 {duration}",

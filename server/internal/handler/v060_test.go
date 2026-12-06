@@ -311,14 +311,15 @@ func TestUserNotificationPreferences(t *testing.T) {
 			ReviewRequested bool `json:"review_requested"`
 			CommentMentions bool `json:"comment_mentions"`
 			IssueAssigned   bool `json:"issue_assigned"`
+			ChatReplies     bool `json:"chat_replies"`
 		} `json:"preferences"`
 	}
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatal(err)
 	}
 	p := got.Preferences
-	if !p.DesktopEnabled || !p.RunCompleted || !p.RunFailed || !p.ReviewRequested || !p.CommentMentions || !p.IssueAssigned {
-		t.Fatalf("expected all 6 defaults true, got %+v", p)
+	if !p.DesktopEnabled || !p.RunCompleted || !p.RunFailed || !p.ReviewRequested || !p.CommentMentions || !p.IssueAssigned || !p.ChatReplies {
+		t.Fatalf("expected all 7 defaults true, got %+v", p)
 	}
 
 	// Partial PATCH merges cleanly.
@@ -343,8 +344,20 @@ func TestUserNotificationPreferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	p = got.Preferences
-	if p.DesktopEnabled || p.RunCompleted || !p.RunFailed || !p.ReviewRequested || !p.CommentMentions || p.IssueAssigned {
+	if p.DesktopEnabled || p.RunCompleted || !p.RunFailed || !p.ReviewRequested || !p.CommentMentions || p.IssueAssigned || !p.ChatReplies {
 		t.Fatalf("unexpected merged prefs 2: %+v", p)
+	}
+
+	// Chat replies have their own switch.
+	resp, body = authRequest(t, client, s, http.MethodPatch, "/api/me/notification-preferences", `{"chat_replies":false}`, csrf)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PATCH 3 = %d %s", resp.StatusCode, body)
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatal(err)
+	}
+	if p = got.Preferences; p.ChatReplies || p.IssueAssigned || !p.RunFailed {
+		t.Fatalf("unexpected merged prefs 3: %+v", p)
 	}
 }
 

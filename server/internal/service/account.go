@@ -415,6 +415,7 @@ type NotificationPreferences struct {
 	ReviewRequested bool `json:"review_requested"`
 	CommentMentions bool `json:"comment_mentions"`
 	IssueAssigned   bool `json:"issue_assigned"`
+	ChatReplies     bool `json:"chat_replies"`
 }
 
 type UpdateNotificationPreferencesInput struct {
@@ -424,6 +425,7 @@ type UpdateNotificationPreferencesInput struct {
 	ReviewRequested *bool `json:"review_requested"`
 	CommentMentions *bool `json:"comment_mentions"`
 	IssueAssigned   *bool `json:"issue_assigned"`
+	ChatReplies     *bool `json:"chat_replies"`
 }
 
 func defaultNotificationPreferences() NotificationPreferences {
@@ -434,6 +436,7 @@ func defaultNotificationPreferences() NotificationPreferences {
 		ReviewRequested: true,
 		CommentMentions: true,
 		IssueAssigned:   true,
+		ChatReplies:     true,
 	}
 }
 
@@ -482,6 +485,9 @@ func (s *AccountService) UpdateNotificationPreferences(ctx context.Context, user
 		}
 		if in.IssueAssigned != nil {
 			prefs.IssueAssigned = *in.IssueAssigned
+		}
+		if in.ChatReplies != nil {
+			prefs.ChatReplies = *in.ChatReplies
 		}
 		encoded, err := json.Marshal(prefs)
 		if err != nil {
