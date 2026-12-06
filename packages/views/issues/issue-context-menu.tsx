@@ -46,6 +46,7 @@ import type { MoveTarget } from "./issue-card";
 import type { IssueMenuRequest } from "./issue-context-menu-trigger";
 import { actorLabel } from "./issue-display";
 import { issuePriorityLabel } from "../shared/issue-priority";
+import { localDateOnly } from "../shared/local-date";
 import { quickActionMenuItems } from "./use-quick-action-runner";
 
 export type IssueMenuDialog =
@@ -81,14 +82,6 @@ export type IssueContextMenuHostProps = {
 
 const MENU_PRIORITIES = ["urgent", "high", "medium", "low", "none"] as const;
 
-function localDateOnly(offsetDays = 0): string {
-  const date = new Date();
-  date.setDate(date.getDate() + offsetDays);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
 
 function IssueContextMenuPanel({
   request,

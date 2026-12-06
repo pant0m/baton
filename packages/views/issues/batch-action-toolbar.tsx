@@ -13,7 +13,7 @@ import {
   type Status,
 } from "@baton/core";
 import { Badge, Button, Callout, ConfirmDialog, Select } from "@baton/ui";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { t } from "../i18n";
 import { useWorkspaceLabels } from "../labels/use-labels";
 import { useApi } from "../platform/api-context";
@@ -22,6 +22,16 @@ import { ActorOptions, useWorkspaceSquads } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { useIssueStartConfirmation } from "./issue-start-confirm";
 import { issuePriorityLabel, priorities } from "../shared/issue-priority";
+import { localDateOnly } from "../shared/local-date";
+
+const BatchDateDialog = lazy(() => import("./batch-edit-dialogs").then(module => ({ default: module.BatchDateDialog })));
+const BatchParentDialog = lazy(() => import("./batch-edit-dialogs").then(module => ({ default: module.BatchParentDialog })));
+
+const DATE_PRESETS = [
+  { offset: 0, label: "issueActionDateToday" },
+  { offset: 1, label: "issueActionDateTomorrow" },
+  { offset: 7, label: "issueActionDateNextWeek" },
+] as const;
 
 export interface BatchOutcomeBanner {
   tone: "info" | "warning";
@@ -90,6 +100,7 @@ export function BatchActionToolbar({
 
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [actionError, setActionError] = useState<string>();
+  const [dialog, setDialog] = useState<{ kind: "date"; field: "start" | "due" } | { kind: "parent" }>();
 
   if (selectedIds.length === 0) return null;
 
@@ -103,7 +114,8 @@ export function BatchActionToolbar({
     if (!start.confirmBacklogExit(moves, statusKey, apply, { batch: true })) apply();
   }
 
-  async function runBatch(patch: Omit<BatchIssuesInput, "issueIds">) {
+  /** Resolves to the error message when the request fails. */
+  async function runBatch(patch: Omit<BatchIssuesInput, "issueIds">): Promise<string | undefined> {
     if (batch.isPending) return;
     setActionError(undefined);
     try {
@@ -114,9 +126,39 @@ export function BatchActionToolbar({
       const banner = formatBatchOutcome(patch.action, result);
       onCompleted(result, banner);
       setConfirmDelete(false);
+      return undefined;
     } catch (cause) {
-      setActionError(errorMessage(cause));
+      const message = errorMessage(cause);
+      setActionError(message);
+      return message;
     }
+  }
+
+  function setDate(field: "start" | "due", date: string) {
+    return runBatch({ action: "update", ...(field === "start" ? { startDate: date } : { dueDate: date }) });
+  }
+
+  function dateSelect(field: "start" | "due") {
+    const label = t(field === "start" ? "batchActionStartDate" : "batchActionDueDate");
+    return (
+      <Select
+        aria-label={label}
+        className="h-8 w-auto! min-w-28 text-caption"
+        value=""
+        disabled={batch.isPending}
+        onChange={event => {
+          const raw = event.currentTarget.value;
+          if (raw === "__pick__") setDialog({ kind: "date", field });
+          else if (raw === "__clear__") void runBatch({ action: "update", ...(field === "start" ? { clearStartDate: true } : { clearDueDate: true }) });
+          else if (raw) void setDate(field, localDateOnly(Number(raw)));
+        }}
+      >
+        <option value="">{label}</option>
+        {DATE_PRESETS.map(preset => <option key={preset.offset} value={preset.offset}>{t(preset.label)}</option>)}
+        <option value="__pick__">{t("batchActionDatePick")}</option>
+        <option value="__clear__">{t("issueActionDateClear")}</option>
+      </Select>
+    );
   }
 
   return (
@@ -129,7 +171,7 @@ export function BatchActionToolbar({
           ? "grid w-full gap-2 rounded-control border border-divider bg-surface-subtle/60 px-3 py-2"
           : "fixed inset-x-0 bottom-5 z-30 mx-auto grid w-fit max-w-[calc(100vw-2rem)] gap-2 rounded-panel border border-divider bg-surface px-3.5 py-2.5 shadow-(--shadow-popover)"}
       >
-        {actionError && !confirmDelete && (
+        {actionError && !confirmDelete && !dialog && (
           <Callout tone="warning" role="alert">
             {actionError}
           </Callout>
@@ -247,6 +289,47 @@ export function BatchActionToolbar({
             </Select>
           )}
 
+          {labels.length > 0 && (
+            <Select
+              aria-label={t("batchActionRemoveLabel")}
+              className="h-8 w-auto! min-w-28 text-caption"
+              value=""
+              disabled={batch.isPending}
+              onChange={event => {
+                const raw = event.currentTarget.value;
+                if (raw === "__clear__") void runBatch({ action: "update", clearLabels: true });
+                else if (raw) void runBatch({ action: "update", removeLabelIds: [raw] });
+              }}
+            >
+              <option value="">{t("batchActionRemoveLabel")}</option>
+              <option value="__clear__">{t("batchActionClearLabels")}</option>
+              {labels.map(label => (
+                <option key={label.id} value={label.id}>
+                  {label.name}
+                </option>
+              ))}
+            </Select>
+          )}
+
+          {dateSelect("start")}
+          {dateSelect("due")}
+
+          <Select
+            aria-label={t("batchActionParent")}
+            className="h-8 w-auto! min-w-28 text-caption"
+            value=""
+            disabled={batch.isPending}
+            onChange={event => {
+              const raw = event.currentTarget.value;
+              if (raw === "__set__") setDialog({ kind: "parent" });
+              else if (raw === "__clear__") void runBatch({ action: "update", clearParent: true });
+            }}
+          >
+            <option value="">{t("batchActionParent")}</option>
+            <option value="__set__">{t("batchActionSetParent")}</option>
+            <option value="__clear__">{t("issueClearParent")}</option>
+          </Select>
+
           {projects.length > 0 && (
             <Select
               aria-label={t("batchActionProject")}
@@ -298,6 +381,13 @@ export function BatchActionToolbar({
       </div>
 
       {start.dialog}
+      {dialog && (
+        <Suspense fallback={null}>
+          {dialog.kind === "date"
+            ? <BatchDateDialog field={dialog.field} onSubmit={date => setDate(dialog.field, date)} onClose={() => setDialog(undefined)} />
+            : <BatchParentDialog onSubmit={parentId => runBatch({ action: "update", parentId })} onClose={() => setDialog(undefined)} />}
+        </Suspense>
+      )}
       {confirmDelete && (
         <ConfirmDialog
           title={t("batchDeleteConfirmTitle")}

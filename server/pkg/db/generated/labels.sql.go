@@ -47,6 +47,38 @@ func (q *Queries) CreateLabel(ctx context.Context, arg CreateLabelParams) (Label
 	return i, err
 }
 
+const deleteIssueLabelsByIDs = `-- name: DeleteIssueLabelsByIDs :many
+DELETE FROM issue_labels
+WHERE workspace_id = $1 AND issue_id = $2 AND label_id = ANY($3::uuid[])
+RETURNING label_id
+`
+
+type DeleteIssueLabelsByIDsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueID     uuid.UUID   `json:"issue_id"`
+	LabelIds    []uuid.UUID `json:"label_ids"`
+}
+
+func (q *Queries) DeleteIssueLabelsByIDs(ctx context.Context, arg DeleteIssueLabelsByIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, deleteIssueLabelsByIDs, arg.WorkspaceID, arg.IssueID, arg.LabelIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var label_id uuid.UUID
+		if err := rows.Scan(&label_id); err != nil {
+			return nil, err
+		}
+		items = append(items, label_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteIssueLabelsByIssue = `-- name: DeleteIssueLabelsByIssue :exec
 DELETE FROM issue_labels WHERE workspace_id = $1 AND issue_id = $2
 `
