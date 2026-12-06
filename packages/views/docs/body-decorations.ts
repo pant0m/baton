@@ -12,6 +12,7 @@ export type Author = NonNullable<DocDetail["block_authors"]>[number];
 export type BodyInfo = {
   outline: DocOutlineHeading[];
   attached?: ReadonlySet<string>;
+  edited?: ReadonlySet<string>;
 };
 function leafText(node: Node): string {
   if (node.type.name === "hardBreak") return "\n";
@@ -90,6 +91,26 @@ interface MatchedAnchor {
   resolvedAt?: string | null;
   from: number;
   to: number;
+  edited?: boolean;
+}
+
+/**
+ * Finds the single span between the quote's saved neighbours when the quote itself no longer
+ * occurs. An empty neighbour stands for the start or end of the document.
+ */
+function editedSpan(text: string, prefix: string, suffix: string, quoteLength: number): [number, number] | undefined {
+  if (!prefix && !suffix) return undefined;
+  // A rewrite that grows far beyond the original quote is no longer the same passage.
+  const limit = quoteLength * 2 + 200;
+  let found: [number, number] | undefined;
+  for (let i = prefix ? text.indexOf(prefix) : 0; i >= 0; i = prefix ? text.indexOf(prefix, i + 1) : -1) {
+    const start = i + prefix.length;
+    const end = suffix ? text.indexOf(suffix, start) : text.length;
+    if (end <= start || end - start > limit) continue;
+    if (found) return undefined;
+    found = [start, end];
+  }
+  return found;
 }
 
 function matchAnchorRanges(
@@ -125,7 +146,12 @@ function matchAnchorRanges(
     let quote = c.anchorQuote;
     if (!text.includes(quote)) {
       // Older discussions selected source Markdown, including formatting.
-      if (!encode(doc).includes(quote)) continue;
+      if (!encode(doc).includes(quote)) {
+        const span = editedSpan(text, c.anchorPrefix, c.anchorSuffix, quote.length);
+        const inside = span ? positions.slice(span[0], span[1]).filter(p => p >= 0) : [];
+        if (inside.length) matched.push({ id: c.id, resolvedAt: c.resolvedAt, from: inside[0]!, to: inside.at(-1)! + 1, edited: true });
+        continue;
+      }
       const decoded = decode(quote, doc.type.schema);
       quote = decoded.textBetween(0, decoded.content.size, "\n\n", leafText);
       if (!quote || text.indexOf(quote) !== text.lastIndexOf(quote)) continue;
@@ -165,16 +191,21 @@ function matchAnchorRanges(
   return matched;
 }
 
-/** Returns IDs of all anchored root comments (open or resolved) whose passage still matches `doc`. */
-export function attachedThreadIds(
+/**
+ * Splits anchored root comments (open or resolved) into those whose passage is still found in
+ * `doc` and, among them, those whose quoted text has since been edited.
+ */
+export function anchoredThreads(
   doc: Node,
   comments: readonly AnchorComment[],
-): Set<string> {
-  const attached = new Set<string>();
+): { attached: Set<string>; edited: Set<string> } {
+  const attached = new Set<string>(), edited = new Set<string>();
   for (const match of matchAnchorRanges(doc, comments)) {
-    if (match.id) attached.add(match.id);
+    if (!match.id) continue;
+    attached.add(match.id);
+    if (match.edited) edited.add(match.id);
   }
-  return attached;
+  return { attached, edited };
 }
 
 export function decorations(

@@ -40,6 +40,7 @@ export function DocInspectorPane({
   doc,
   id,
   attached,
+  edited,
   slug,
   members,
   membersTruncated,
@@ -51,6 +52,7 @@ export function DocInspectorPane({
   doc: DocDetail;
   id: string;
   attached?: ReadonlySet<string>;
+  edited?: ReadonlySet<string>;
   slug: string;
   members: readonly Member[];
   membersTruncated?: boolean;
@@ -188,7 +190,7 @@ export function DocInspectorPane({
 
       {activeTab === "comments" && <Suspense fallback={<p role="status" className="text-caption text-muted">{t("loading")}</p>}>
         <DocDiscussionPanel docId={doc.id} slug={slug} members={members} membersTruncated={membersTruncated} agents={agents}
-          attached={attached} draft={draft} thread={thread} onSelectThread={onSelectThread} onStartDraft={onStartDraft} onEndDraft={onEndDraft} />
+          attached={attached} edited={edited} draft={draft} thread={thread} onSelectThread={onSelectThread} onStartDraft={onStartDraft} onEndDraft={onEndDraft} />
       </Suspense>}
 
       {activeTab === "history" && (

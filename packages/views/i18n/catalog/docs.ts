@@ -127,7 +127,9 @@ export const docMessages = {
   docCommentSubmit: "发送",
   docCommentsEmpty: "暂无讨论。选中正文可对那段文字发表评论。",
   docJumpToPassage: "跳转到原文",
-  docCommentDetached: "原文已改动",
+  docCommentDetached: "找不到原文",
+  docCommentQuoteEdited: "原文已修改",
+  docThreadReplyCount: "{count} 条回复",
   docCommentResolved: "已解决",
   docCommentResolvedBy: "{actor} 于 {time} 标记为已解决",
   docCommentResolveAction: "解决",
@@ -196,5 +198,4 @@ export const docMessages = {
   docHistorySourceComment: "来自评论：{label}",
   docHistorySourceChat: "来自对话：{label}",
   docHistorySourceIssue: "来自任务：{label}",
-  docCommentShowEarlierReplies: "显示更早的 {count} 条回复",
 } as const;

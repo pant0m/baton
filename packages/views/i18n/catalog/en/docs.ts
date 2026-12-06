@@ -126,7 +126,9 @@ export const docMessagesEn = {
   docCommentSubmit: "Send",
   docCommentsEmpty: "No discussions yet. Select text to comment on it.",
   docJumpToPassage: "Jump to passage",
-  docCommentDetached: "Original text changed",
+  docCommentDetached: "Passage no longer found",
+  docCommentQuoteEdited: "Text edited",
+  docThreadReplyCount: "{count} replies",
   docCommentResolved: "Resolved",
   docCommentResolvedBy: "Resolved by {actor} · {time}",
   docCommentResolveAction: "Resolve",
@@ -194,5 +196,4 @@ export const docMessagesEn = {
   docHistorySourceComment: "From comment: {label}",
   docHistorySourceChat: "From chat: {label}",
   docHistorySourceIssue: "From issue: {label}",
-  docCommentShowEarlierReplies: "Show {count} earlier replies",
 } satisfies Record<keyof typeof docMessages, string>;

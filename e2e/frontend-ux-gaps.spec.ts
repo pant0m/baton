@@ -19,7 +19,7 @@ async function apiWrite<T>(
 
 test.use({ viewport: { width: 1440, height: 920 } });
 
-test("quick status dialog lists every status, slash menu supports pinyin, long doc discussions fold, and list items expose drag handles", async ({
+test("quick status dialog lists every status, slash menu supports pinyin, doc discussion cards expand when selected, and list items expose drag handles", async ({
   page,
 }) => {
   test.setTimeout(90_000);
@@ -152,7 +152,7 @@ test("quick status dialog lists every status, slash menu supports pinyin, long d
   await expect(taskList.locator("> li")).toHaveCount(1);
 
   // =========================================================================
-  // 3. Long discussion folding in doc comments (+ deep link auto-expand)
+  // 3. Discussion cards collapse until selected (+ deep link auto-expand)
   // =========================================================================
   const rootComment = await apiWrite<{ id: string }>(page, "POST", ws.id, `/api/docs/${createdDoc.id}/comments`, {
     body: "Long thread root",
@@ -170,22 +170,18 @@ test("quick status dialog lists every status, slash menu supports pinyin, long d
   await page.reload();
   await page.getByRole("button", { name: t("docTabComments") + " 1", exact: true }).click();
   const inspector = page.getByRole("complementary", { name: t("docInspectorLabel") });
-  await expect(inspector.getByText("Long thread root")).toBeVisible();
-  await expect(inspector.getByText("Earlier reply #1")).toHaveCount(0);
-  await expect(inspector.getByText("Earlier reply #2")).toHaveCount(0);
-  await expect(inspector.getByText("Earlier reply #3")).toHaveCount(0);
-  await expect(inspector.getByText("Earlier reply #4")).toBeVisible();
-  await expect(inspector.getByText("Earlier reply #5")).toBeVisible();
+  const thread = inspector.locator(`#thread-${rootComment.id}`);
+  await expect(thread.getByText("Long thread root")).toBeVisible();
+  await expect(thread.getByText(/Earlier reply #/u)).toHaveCount(0);
+  await expect(thread.getByRole("button", { name: t("docCommentResolveAction"), exact: true })).toHaveCount(1);
 
-  const expandBtn = inspector.getByRole("button", {
-    name: t("docCommentShowEarlierReplies", { count: 3 }),
-    exact: true,
-  });
-  await expect(expandBtn).toBeVisible();
-  await expandBtn.click();
-  await expect(inspector.getByText("Earlier reply #1")).toBeVisible();
-  await expect(inspector.getByText("Earlier reply #2")).toBeVisible();
-  await expect(inspector.getByText("Earlier reply #3")).toBeVisible();
+  const expandBtn = thread.getByRole("button", { name: t("docThreadReplyCount", { count: 5 }), exact: true });
+  await expandBtn.focus();
+  await page.keyboard.press("Enter");
+  await expect(thread).toHaveAttribute("data-active", "true");
+  await expect(thread.getByText(/Earlier reply #/u)).toHaveCount(5);
+  await expect(thread.getByRole("button", { name: t("docCommentResolveAction"), exact: true })).toHaveCount(1);
+  await expect(thread.getByRole("button", { name: t("docCommentReply"), exact: true })).toHaveCount(1);
   await expect(expandBtn).toHaveCount(0);
 
   // Deep link to an earlier reply starts the thread expanded immediately.
@@ -193,7 +189,4 @@ test("quick status dialog lists every status, slash menu supports pinyin, long d
   const deepInspector = page.getByRole("complementary", { name: t("docInspectorLabel") });
   await expect(deepInspector.getByText("Earlier reply #2")).toBeVisible();
   await expect(deepInspector.getByText("Earlier reply #1")).toBeVisible();
-  await expect(
-    deepInspector.getByRole("button", { name: t("docCommentShowEarlierReplies", { count: 3 }), exact: true }),
-  ).toHaveCount(0);
 });
