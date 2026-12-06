@@ -24,14 +24,14 @@ const waitingStartText = {
   none: "issueWaitingStartNone",
 } as const satisfies Record<WaitingStart, string>;
 
-function WaitingCard({ id, issue }: { id: string; issue: WaitingIssue }) {
+function WaitingCard({ id, issue, align }: { id: string; issue: WaitingIssue; align: "start" | "end" }) {
   const api = useApi();
   const workspace = useWorkspace();
   const query = useQuery(issueDependenciesQueryOptions(api, workspace.id, issue.id));
   const statuses = useQuery(statusesQueryOptions(api, workspace.id)).data?.statuses ?? [];
   const explained = query.data && waitingExplanation(query.data, Boolean(issue.startDeferred));
   return <div id={id} role="tooltip"
-    className="absolute start-0 top-full z-50 mt-1.5 grid w-80 max-w-[calc(100vw-2rem)] gap-2 rounded-panel border border-divider bg-surface p-3 text-start text-caption text-ink shadow-(--shadow-popover)">
+    className={`absolute ${align === "end" ? "end-0" : "start-0"} top-full z-50 mt-1.5 grid w-80 max-w-[calc(100vw-2rem)] gap-2 rounded-panel border border-divider bg-surface p-3 text-start text-caption text-ink shadow-(--shadow-popover)`}>
     {!explained ? <span className="text-muted">{query.isError ? errorMessage(query.error) : t("loading")}</span> : <>
       <p className="font-medium">{t("issueWaitingProgress", { done: explained.done, total: explained.total })}</p>
       <ul className="grid gap-1">
@@ -48,7 +48,8 @@ function WaitingCard({ id, issue }: { id: string; issue: WaitingIssue }) {
   </div>;
 }
 
-export function IssueWaitingBadge({ issue }: { issue: WaitingIssue }) {
+/** `align="end"` opens the explanation leftwards, for badges near the right edge. */
+export function IssueWaitingBadge({ issue, align = "start" }: { issue: WaitingIssue; align?: "start" | "end" }) {
   const cardId = useId();
   const { open, handlers } = useHoverDisclosure();
   if (!issue.waitingCount) return null;
@@ -59,7 +60,7 @@ export function IssueWaitingBadge({ issue }: { issue: WaitingIssue }) {
         {t("issueWaitingCount", { count: issue.waitingCount })}
       </Badge>
     </button>
-    {open && <WaitingCard id={cardId} issue={issue} />}
+    {open && <WaitingCard id={cardId} issue={issue} align={align} />}
   </span>;
 }
 
