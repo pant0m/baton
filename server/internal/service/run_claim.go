@@ -566,6 +566,9 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 				return issueLookupError("read execution issue", err)
 			}
 			issueRow = issue
+			if err := attachIssueDoneChecks(ctx, q, out, issue, row.ID); err != nil {
+				return err
+			}
 			out.TaskRelationships, err = loadTaskRelationships(ctx, q, issue, workspace.IssuePrefix, claim.AgentID)
 			if err != nil {
 				return fmt.Errorf("read issue relationships: %w", err)

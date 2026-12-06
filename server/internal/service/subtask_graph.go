@@ -87,8 +87,11 @@ func countRunVerification(raw []byte) (passed, total int) {
 	if err := json.Unmarshal(raw, &results); err != nil {
 		return 0, 0
 	}
-	total = len(results)
 	for _, r := range results {
+		if r.Baseline {
+			continue
+		}
+		total++
 		if r.Passed {
 			passed++
 		}

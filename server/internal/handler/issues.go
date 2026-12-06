@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
 	"baton/server/pkg/db/pgconv"
+	"baton/server/pkg/protocol"
 )
 
 type issueResponse struct {
@@ -70,6 +72,7 @@ type issueDetailResponse struct {
 	Attachments        []attachmentResponse            `json:"attachments"`
 	Reactions          []service.IssueReactionSummary  `json:"reactions"`
 	Duplicates         []service.IssueDuplicateSummary `json:"duplicates"`
+	DoneChecks         []service.IssueDoneCheckStatus  `json:"done_checks"`
 }
 
 func toIssueDetailResponse(row service.Issue) issueDetailResponse {
@@ -87,6 +90,10 @@ func toIssueDetailResponse(row service.Issue) issueDetailResponse {
 		Attachments:        toAttachmentResponses(row.Attachments),
 		Reactions:          reactions,
 		Duplicates:         duplicates,
+		DoneChecks:         row.DoneCheckStatuses,
+	}
+	if out.DoneChecks == nil {
+		out.DoneChecks = service.IssueDoneCheckDefinitions(row.Issue)
 	}
 	if row.DependencyStartHeld {
 		out.WaitReason = "prerequisites"
@@ -141,6 +148,7 @@ var issueInputFields = []string{
 	"depends_on", "title", "description", "acceptance_criteria", "review_summary", "review_comment_id",
 	"description_attachment_ids", "attachment_ids", "label_ids", "status_key", "priority", "revision", "title_revision", "description_revision", "project_id",
 	"parent_id", "start_date", "due_date", "assignee", "position", "issue_type_key", "custom_fields", "owner_id", "defer_start",
+	"done_checks",
 }
 
 func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (service.IssueInput, bool) {
@@ -162,6 +170,10 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 	if r.Method == http.MethodPost && principal.IssueCreation {
 		allowedRunFields = []string{"title", "description", "description_attachment_ids", "priority", "status_key", "project_id", "issue_type_key", "custom_fields"}
 	}
+	// A new issue is never the one the run works on, so a run may give it done checks.
+	if r.Method == http.MethodPost {
+		allowedRunFields = append(allowedRunFields, "done_checks")
+	}
 	if r.Method == http.MethodPost && run && principal.IsSquadLeader && !principal.IsGuest {
 		allowedRunFields = append(allowedRunFields, "assignee", "project_id", "depends_on")
 	}
@@ -176,7 +188,7 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 				"title", "description", "description_attachment_ids", "acceptance_criteria", "revision", "title_revision", "description_revision",
 				"assignee", "priority", "project_id", "label_ids", "parent_id",
 				"due_date", "start_date", "custom_fields", "issue_type_key",
-				"status_key", "owner_id", "review_summary", "review_comment_id",
+				"status_key", "owner_id", "review_summary", "review_comment_id", "done_checks",
 			}
 		case fields["title"] != nil || fields["description"] != nil || fields["description_attachment_ids"] != nil:
 			allowedRunFields = []string{"title", "description", "description_attachment_ids", "revision", "title_revision", "description_revision"}
@@ -222,6 +234,8 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 			in.Description, ok = readIssueValue[string](w, field, raw)
 		case "acceptance_criteria":
 			in.AcceptanceCriteria, ok = readIssueValue[string](w, field, raw)
+		case "done_checks":
+			in.DoneChecks, ok = readIssueDoneChecks(w, raw)
 		case "review_summary":
 			var value *string
 			value, ok = readIssueValue[string](w, field, raw)
@@ -317,6 +331,27 @@ func readIssueValue[T any](w http.ResponseWriter, field string, raw json.RawMess
 		return nil, false
 	}
 	return value, true
+}
+
+type issueDoneCheckInput struct {
+	Name           string `json:"name"`
+	Command        string `json:"command"`
+	TimeoutSeconds int    `json:"timeout_seconds"`
+}
+
+func readIssueDoneChecks(w http.ResponseWriter, raw json.RawMessage) (*[]protocol.VerificationCheck, bool) {
+	var items []issueDoneCheckInput
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&items); err != nil || items == nil {
+		writeValidationError(w, "done_checks", "expected a list of done checks with name, command and timeout_seconds")
+		return nil, false
+	}
+	checks := make([]protocol.VerificationCheck, 0, len(items))
+	for _, item := range items {
+		checks = append(checks, protocol.VerificationCheck{Name: item.Name, Command: item.Command, TimeoutSeconds: item.TimeoutSeconds})
+	}
+	return &checks, true
 }
 
 func readIssueUUID(w http.ResponseWriter, field string, raw json.RawMessage) (*pgtype.UUID, bool) {
@@ -1107,6 +1142,8 @@ func (h *Handler) writeIssueError(w http.ResponseWriter, action string, err erro
 		forbiddenError(service.ErrIssueDeleteForbidden),
 		forbiddenError(service.ErrIssueSubscriberForbidden),
 		forbiddenError(service.ErrRunForbidden),
+		forbiddenError(service.ErrGuestDoneChecksForbidden),
+		forbiddenError(service.ErrOwnDoneChecksForbidden),
 		conflictError(service.ErrWorkflowStepMoved, "workflow_step_moved"),
 		conflictError(service.ErrStatusNotInWorkflow, "status_not_in_workflow"),
 		conflictError(service.ErrStaleNeighbours, "stale_neighbours"),

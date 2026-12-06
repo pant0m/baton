@@ -83,7 +83,7 @@ func TestCreateIssueDefaultsAndNumbering(t *testing.T) {
 	assertWorkflowKeys(t, first, "id", "number", "identifier", "title", "description", "status_key", "priority", "assignee",
 		"creator", "project_id", "parent_id", "start_date", "due_date", "duplicate_of_id", "duplicate_of_identifier",
 		"unread", "subscribed", "subscriber_ids", "position", "revision", "title_revision", "description_revision", "created_at", "updated_at",
-		"sub_issue_count", "sub_issue_done_count", "waiting_count", "has_cancelled_blocker", "labels", "property_values", "attachments", "reactions", "duplicates")
+		"sub_issue_count", "sub_issue_done_count", "waiting_count", "has_cancelled_blocker", "labels", "property_values", "attachments", "reactions", "duplicates", "done_checks")
 	for key, want := range map[string]string{"number": "1", "title": `"First"`, "identifier": `"ACM-1"`, "status_key": `"todo"`,
 		"priority": `"none"`, "assignee": "null", "position": "0", "revision": "1", "waiting_count": "0", "has_cancelled_blocker": "false", "property_values": "{}", "creator": fmt.Sprintf(`{"type":"member","id":"%s"}`, owner)} {
 		issueField(t, first, key, want)
@@ -162,6 +162,28 @@ func TestTitleRules(t *testing.T) {
 	issueField(t, row, "description", `"onetwo"`)
 	resp, body := f.request(t, "POST", "", fmt.Sprintf(`{"title":"A","description":"%s"}`, strings.Repeat("界", 100001)))
 	assertStatusError(t, resp, body, 400, "validation", "description")
+}
+
+func TestIssueDoneChecksRoute(t *testing.T) {
+	f := newIssueFixture(t)
+	for _, input := range []string{
+		`{"title":"A","done_checks":[{"name":"unit","command":"make test","when":"always"}]}`,
+		`{"title":"A","done_checks":null}`,
+		`{"title":"A","done_checks":[{"name":"unit","command":""}]}`,
+		`{"title":"A","done_checks":[{"name":"a","command":"a"},{"name":"b","command":"b"},{"name":"c","command":"c"},{"name":"d","command":"d"}]}`,
+	} {
+		resp, body := f.request(t, "POST", "", input)
+		assertStatusError(t, resp, body, 400, "validation", "done_checks")
+	}
+	id, row := f.create(t, `{"title":"A","done_checks":[{"name":"unit","command":"make test","timeout_seconds":60}]}`)
+	var checks []map[string]json.RawMessage
+	if err := json.Unmarshal(row["done_checks"], &checks); err != nil || len(checks) != 1 {
+		t.Fatalf("done_checks = %s", row["done_checks"])
+	}
+	assertWorkflowKeys(t, checks[0], "name", "command", "timeout_seconds", "set_at", "passed_at_baseline")
+	issueField(t, checks[0], "timeout_seconds", "60")
+	updated := f.write(t, "PATCH", id, `{"done_checks":[]}`, 200)
+	issueField(t, updated, "done_checks", "[]")
 }
 
 func jsonString(value string) string {

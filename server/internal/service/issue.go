@@ -19,6 +19,7 @@ import (
 
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
+	"baton/server/pkg/protocol"
 )
 
 var (
@@ -70,6 +71,8 @@ type Issue struct {
 	Reactions             []IssueReactionSummary
 	Duplicates            []IssueDuplicateSummary
 	allDuplicates         []IssueDuplicateSummary
+	// DoneCheckStatuses is set on issue detail reads.
+	DoneCheckStatuses []IssueDoneCheckStatus
 }
 
 type IssueInput struct {
@@ -102,6 +105,8 @@ type IssueInput struct {
 	AddLabelIDs []uuid.UUID
 	// RemoveLabelIDs detaches these labels and leaves the others in place.
 	RemoveLabelIDs []uuid.UUID
+	// DoneChecks replaces the issue's done checks when non-nil. An empty list clears them.
+	DoneChecks *[]protocol.VerificationCheck
 }
 
 type ChatIssueSource struct {
@@ -266,6 +271,19 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 	}
 	if err := checkGuestText(ctx, actor, in.Description, in.AcceptanceCriteria); err != nil {
 		return Issue{}, err
+	}
+	var doneChecks []byte
+	if in.DoneChecks != nil {
+		if err := checkDoneChecksWriter(ctx, uuid.Nil); err != nil {
+			return Issue{}, err
+		}
+		checks, err := normalizeIssueDoneChecks(*in.DoneChecks, nil, s.now())
+		if err != nil {
+			return Issue{}, err
+		}
+		if doneChecks, err = encodeIssueDoneChecks(checks); err != nil {
+			return Issue{}, err
+		}
 	}
 	if in.Title == nil {
 		return Issue{}, ErrValidation{Field: "title", Message: "title is required"}
@@ -453,6 +471,12 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if err != nil {
 			return fmt.Errorf("create issue: %w", err)
 		}
+		if doneChecks != nil {
+			created, err = q.SetIssueDoneChecks(ctx, db.SetIssueDoneChecksParams{DoneChecks: doneChecks, UpdatedAt: created.UpdatedAt, WorkspaceID: wsID, ID: created.ID})
+			if err != nil {
+				return fmt.Errorf("set new issue done checks: %w", err)
+			}
+		}
 		var attachments []db.Attachment
 		if len(attachmentIDs) > 0 {
 			attachments, err = q.CopyChatAttachmentsToIssue(ctx, db.CopyChatAttachmentsToIssueParams{
@@ -507,6 +531,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			return err
 		}
 		issue = issueDetails(workspace.IssuePrefix, created, 0, 0)
+		issue.DoneCheckStatuses = IssueDoneCheckDefinitions(created)
 		issue.Attachments = attachments
 		issues := []Issue{issue}
 		if err := attachIssueLabels(ctx, q, wsID, issues); err != nil {
@@ -782,6 +807,11 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		if err != nil {
 			return err
 		}
+		if in.DoneChecks != nil {
+			if err := checkDoneChecksWriter(ctx, row.ID); err != nil {
+				return err
+			}
+		}
 		if chiefWrite {
 			if principal.WorkspaceID != wsID {
 				return ErrRunForbidden
@@ -929,7 +959,20 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 				return err
 			}
 		}
-		fieldsChanged = !reflect.DeepEqual(row, before) || attachmentsChanged || labelsChanged
+		var doneChecks []byte
+		doneChecksChanged := false
+		if in.DoneChecks != nil {
+			previous := decodeIssueDoneChecks(before.DoneChecks)
+			checks, err := normalizeIssueDoneChecks(*in.DoneChecks, previous, updatedAt)
+			if err != nil {
+				return err
+			}
+			doneChecksChanged = !reflect.DeepEqual(checks, previous)
+			if doneChecks, err = encodeIssueDoneChecks(checks); err != nil {
+				return err
+			}
+		}
+		fieldsChanged = !reflect.DeepEqual(row, before) || attachmentsChanged || labelsChanged || doneChecksChanged
 		if !fieldsChanged {
 			issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, row)
 			return err
@@ -944,6 +987,12 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		})
 		if err != nil {
 			return fmt.Errorf("update issue: %w", err)
+		}
+		if doneChecksChanged {
+			updated, err = q.SetIssueDoneChecks(ctx, db.SetIssueDoneChecksParams{DoneChecks: doneChecks, UpdatedAt: updatedAt, WorkspaceID: wsID, ID: row.ID})
+			if err != nil {
+				return fmt.Errorf("update issue done checks: %w", err)
+			}
 		}
 		if err := autoSubscribeIssueUpdate(ctx, q, before, updated, updatedAt); err != nil {
 			return err
@@ -1316,6 +1365,9 @@ func readIssueDetailWithAttachments(ctx context.Context, q *db.Queries, prefix s
 		issues[0].Reactions = []IssueReactionSummary{}
 	}
 	if err := attachIssueReverseDuplicates(ctx, q, row.WorkspaceID, prefix, issues); err != nil {
+		return Issue{}, err
+	}
+	if issues[0].DoneCheckStatuses, err = IssueDoneCheckStatuses(ctx, q, row); err != nil {
 		return Issue{}, err
 	}
 	return issues[0], nil

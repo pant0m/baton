@@ -823,3 +823,23 @@ GROUP BY u.run_id;
 SELECT id, number, title
 FROM issues
 WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[]);
+
+-- name: IssueHasOtherStartedRun :one
+SELECT EXISTS (
+    SELECT 1 FROM runs
+    WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND id <> @run_id AND started_at IS NOT NULL
+);
+
+-- name: ListIssueDoneCheckRuns :many
+SELECT id, claimed_at, verification_results FROM runs
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND claimed_at IS NOT NULL
+  AND verification_results @> '[{"source":"issue"}]'::jsonb
+ORDER BY claimed_at DESC, id DESC
+LIMIT 20;
+
+-- name: GetIssueDoneCheckBaselineRun :one
+SELECT id, claimed_at, verification_results FROM runs
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND claimed_at IS NOT NULL
+  AND verification_results @> '[{"baseline":true}]'::jsonb
+ORDER BY claimed_at, id
+LIMIT 1;
