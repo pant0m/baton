@@ -222,8 +222,9 @@ function MCPGroup({ receipt }: { receipt: ContextReceipt }) {
 export function RunVerificationResults({ results }: { results: readonly VerificationCheckResult[] }) {
   const headingId = useId();
   if (!results.length) return null;
-  const passedCount = results.filter(item => item.passed).length;
-  const allPassed = passedCount === results.length;
+  const counted = results.filter(item => !item.baseline);
+  const passedCount = counted.filter(item => item.passed).length;
+  const allPassed = passedCount === counted.length;
 
   return (
     <section
@@ -235,7 +236,7 @@ export function RunVerificationResults({ results }: { results: readonly Verifica
           {t("runVerificationHeading")}
         </h3>
         <Badge tone={allPassed ? "success" : "danger"}>
-          {t("runVerificationSummary", { passed: passedCount, total: results.length })}
+          {t("runVerificationSummary", { passed: passedCount, total: counted.length })}
         </Badge>
       </div>
       <DataTable density="compact">
@@ -252,6 +253,7 @@ export function RunVerificationResults({ results }: { results: readonly Verifica
             <TableRow key={`${check.name}:${check.attempt}:${index}`}>
               <TableHeaderCell scope="row" className="font-medium wrap-anywhere">
                 {check.name}
+                {check.fromIssue && <Badge tone="neutral" className="ms-1.5">{t("runVerificationFromIssue")}</Badge>}
               </TableHeaderCell>
               <TableCell className="whitespace-nowrap">
                 <Badge tone={check.passed ? "success" : "danger"}>
@@ -265,7 +267,7 @@ export function RunVerificationResults({ results }: { results: readonly Verifica
                 {formatCompactDuration(check.durationMs)}
               </TableCell>
               <TableCell numeric className="whitespace-nowrap">
-                {t("runVerificationAttemptValue", { count: check.attempt })}
+                {check.baseline ? t("runVerificationBaseline") : t("runVerificationAttemptValue", { count: check.attempt })}
               </TableCell>
               <TableCell className="min-w-44">
                 {check.outputSnippet ? (

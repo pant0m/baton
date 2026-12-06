@@ -28,6 +28,7 @@ const IssueRunList = lazy(() => import("./issue-run-list"));
 const IssueDateProperty = lazy(() => import("./issue-date-property").then(module => ({ default: module.IssueDateProperty })));
 const IssueTypeFields = lazy(() => import("./issue-type-property").then(module => ({ default: module.IssueTypeFields })));
 const IssueEnvironmentsSection = lazy(() => import("./issue-environments-section").then(module => ({ default: module.IssueEnvironmentsSection })));
+const IssueDoneChecksSection = lazy(() => import("./issue-done-checks-section"));
 
 const optionalProperties = ["priority", "type", "project", "labels", "dates"] as const;
 type OptionalProperty = typeof optionalProperties[number];
@@ -200,6 +201,9 @@ export function IssueSidebar({ issue, statuses, members, agents, squads: squadsP
         dismiss("project")?.(false);
       }}
       onConfirm={delivery => changeProject(selectedProject, delivery)} />}
+    {(!guest || issue.doneChecks.length > 0) && <Suspense fallback={null}>
+      <IssueDoneChecksSection issue={issue} save={save} editable={!guest} />
+    </Suspense>}
     {!guest && <IssueWakeupsSection issue={issue} agents={agents} members={members} squads={squads} statuses={statuses} />}
     {!guest && <Suspense fallback={<h3 className="border-t border-divider pt-3 text-control font-semibold text-muted">{t("runLogs")}</h3>}>
       <IssueRunList issueId={issue.id} issueIdentifier={issue.identifier} hasSubIssues={issue.subIssueCount > 0} agents={agents}>

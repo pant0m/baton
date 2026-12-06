@@ -170,4 +170,6 @@ export const runMessagesEn = {
   runVerificationAttemptValue: "Attempt {count}",
   runVerificationOutput: "Output summary",
   runVerificationShowOutput: "View redacted output",
+  runVerificationFromIssue: "Done check",
+  runVerificationBaseline: "Before work",
 } satisfies Record<keyof typeof runMessages, string>;

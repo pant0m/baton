@@ -169,4 +169,6 @@ export const runMessages = {
   runVerificationAttemptValue: "第 {count} 次",
   runVerificationOutput: "输出摘要",
   runVerificationShowOutput: "查看脱敏输出",
+  runVerificationFromIssue: "完成条件",
+  runVerificationBaseline: "开始前",
 } as const;
