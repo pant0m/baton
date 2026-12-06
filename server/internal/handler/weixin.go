@@ -14,6 +14,8 @@ func (h *Handler) messagingRoutes(scoped chi.Router) {
 	personal := scoped.With(middleware.RequireSession("messaging identities and drafts require a signed-in session"))
 	personal.Get("/api/me/messaging-bindings", h.listMessagingBindings)
 	personal.Post("/api/me/messaging-bindings", h.bindMessagingSender)
+	// Reading a one-use code stays out of URLs and request logs, so it is a POST.
+	personal.Post("/api/me/messaging-bindings/preview", h.previewMessagingBinding)
 	personal.Delete("/api/me/messaging-bindings/{id}", h.removeMessagingBinding)
 	personal.Get("/api/message-drafts/{id}", h.getMessageIssueDraft)
 	personal.Post("/api/message-drafts/{id}/confirm", h.confirmMessageIssueDraft)

@@ -39,9 +39,15 @@ test("a signed bot command becomes a personal draft and replies to the original 
       expect(await result.json()).toEqual({ ok: true });
       return replies.at(-1)!.text.split(/\s+/u).at(-1)!;
     };
-    await page.goto(await send(1, "hello"));
+    const bindLink = await send(1, "hello");
+    await page.goto(bindLink);
+    await expect(page.getByText(t("imProviderTelegram"))).toBeVisible();
+    await expect(page.getByText("Message helper")).toBeVisible();
+    await expect(page.getByText("42", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: t("imBindSubmit") }).click();
     await expect(page.getByText(t("imBindingDone"))).toBeVisible();
+    await page.goto(bindLink);
+    await expect(page.getByText(t("imBindAlreadyBound"))).toBeVisible();
 
     const draftLink = await send(2, "/任务 Fix mobile sign-in\nKeyboard covers the button.");
     await page.goto(`/${ws.slug}/inbox`);
@@ -61,17 +67,25 @@ test("a signed bot command becomes a personal draft and replies to the original 
     const issue = await response.json();
     expect(issue).toMatchObject({ title: "Keep sign-in visible", project_id: projectId });
     expect(replies.at(-1)).toEqual({ chat_id: "42", text: `${issue.identifier} Keep sign-in visible\n${new URL(draftLink).origin}/${ws.slug}/issues/${issue.identifier}` });
-    await page.getByRole("link", { name: t("messageDraftOpenIssue") }).click();
-    await expect(page.getByRole("heading", { name: "Keep sign-in visible", exact: true })).toBeVisible();
-    const second = await send(3, "/issue Discard this draft");
+    await expect(write(page, "PATCH", `/api/issues/${issue.id}`, ws.id, { title: "Keep sign-in reachable" })
+      .then(result => result.status())).resolves.toBe(200);
+    await page.goto(draftLink);
+    await page.getByRole("link", { name: `${issue.identifier} Keep sign-in reachable` }).click();
+    await expect(page.getByRole("heading", { name: "Keep sign-in reachable", exact: true })).toBeVisible();
+    await page.goto(`/${ws.slug}/inbox`);
+    await expect(page.getByRole("listitem").filter({ hasText: "Keep sign-in reachable" }).getByText(t("messageDraftInboxCreated"))).toBeVisible();
+    const second = await send(3, "/Issue@helper_bot Discard this draft");
     await page.goto(second);
     await page.getByRole("button", { name: t("messageDraftDiscard") }).click();
     await expect(page.getByText(t("messageDraftDiscarded"))).toBeVisible();
+    const fullWidth = await send(5, "／任务全角命令");
+    expect(new URL(fullWidth).pathname).toContain("/message-drafts/");
 
     await page.goto(paths.settingsProfile(ws.slug));
     const binding = page.getByRole("listitem").filter({ hasText: "Message helper" });
     await expect(binding.getByText("42")).toBeVisible();
     await binding.getByRole("button", { name: t("imUnbind") }).click();
+    await page.getByRole("dialog", { name: t("imUnbindConfirmTitle") }).getByRole("button", { name: t("imUnbind") }).click();
     await expect(page.getByText(t("imBindingsNone"))).toBeVisible();
     expect(new URL(await send(4, "/issue After unlink")).searchParams.get("code")).toBeTruthy();
   } finally {

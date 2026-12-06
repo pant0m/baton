@@ -466,11 +466,12 @@ type DocRevision struct {
 }
 
 type ImBindingCode struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	ChannelID   uuid.UUID `json:"channel_id"`
-	SenderID    string    `json:"sender_id"`
-	TokenHash   []byte    `json:"token_hash"`
-	ExpiresAt   time.Time `json:"expires_at"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	ChannelID   uuid.UUID          `json:"channel_id"`
+	SenderID    string             `json:"sender_id"`
+	TokenHash   []byte             `json:"token_hash"`
+	ExpiresAt   time.Time          `json:"expires_at"`
+	UsedAt      pgtype.Timestamptz `json:"used_at"`
 }
 
 type ImInboundDedup struct {

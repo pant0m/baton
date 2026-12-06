@@ -354,6 +354,7 @@ export const commonMessagesEn = {
   inboxKindProjectArchived: "Project archived",
   inboxKindProjectRestored: "Project restored",
   inboxKindDefault: "Activity",
+  inboxActorSystem: "System",
   inboxEmptyInboxTitle: "You're all caught up",
   inboxEmptyInboxDesc: "Assignments, mentions, reviews, and issues waiting for you will show up here.",
   inboxEmptySnoozedTitle: "No snoozed notifications",

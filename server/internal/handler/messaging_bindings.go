@@ -50,6 +50,26 @@ func (h *Handler) bindMessagingSender(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *Handler) previewMessagingBinding(w http.ResponseWriter, r *http.Request) {
+	fields, ok := h.readPersonalMessagingFields(w, r, "code")
+	if !ok {
+		return
+	}
+	var code string
+	if json.Unmarshal(fields["code"], &code) != nil || strings.TrimSpace(code) == "" {
+		writeValidationError(w, "code", "binding code is required")
+		return
+	}
+	ws, m, _ := middleware.WorkspaceFrom(r.Context())
+	preview, err := h.imChannels.PreviewBinding(r.Context(), ws.ID, m.UserID, code)
+	if err != nil {
+		h.writeIMChannelError(w, "preview messaging binding", err)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(w, http.StatusOK, preview)
+}
+
 func (h *Handler) listMessagingBindings(w http.ResponseWriter, r *http.Request) {
 	ws, m, _ := middleware.WorkspaceFrom(r.Context())
 	rows, err := h.imChannels.ListBindings(r.Context(), ws.ID, m.UserID)

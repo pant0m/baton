@@ -5,7 +5,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/google/uuid"
 
 	db "baton/server/pkg/db/generated"
 )
@@ -49,11 +52,59 @@ func TestMessageIssueCommand(t *testing.T) {
 		{"/issue  ", "", "", true},
 		{"/issues list", "", "", false},
 		{"hi /任务 title", "", "", false},
+		{"/任务标题", "标题", "", true},
+		{"／任务 全角", "全角", "", true},
+		{"/Issue Mixed case", "Mixed case", "", true},
+		{"/ISSUE\tTabbed", "Tabbed", "", true},
+		{"/issue@helper_bot Title", "Title", "", true},
+		{"/任务@helper_bot 标题", "标题", "", true},
+		{"  /issue Leading space", "Leading space", "", true},
+		{"/issuetracker", "", "", false},
+		{"/任务清单\n明细", "清单", "明细", true},
 	} {
 		title, description, ok := parseMessageIssueCommand(tc.input)
 		if title != tc.title || description != tc.description || ok != tc.command {
 			t.Errorf("%q = (%q, %q, %v)", tc.input, title, description, ok)
 		}
+	}
+}
+
+func TestSlackBotMentionWithoutAuthorizations(t *testing.T) {
+	var lookups atomic.Int32
+	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/auth.test" || r.Header.Get("Authorization") != "Bearer xoxb-fixture" {
+			http.NotFound(w, r)
+			return
+		}
+		lookups.Add(1)
+		_, _ = w.Write([]byte(`{"ok":true,"user_id":"UBOT"}`))
+	}))
+	defer platform.Close()
+	secret := []byte("test-key")
+	token, err := EncryptWeixinToken(secret, "xoxb-fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &IMChannelService{HTTPClient: platform.Client(), jwtSecret: secret}
+	row := db.AgentMessagingChannel{ID: uuid.New(), Provider: "slack", BaseUrl: platform.URL + "/api/chat.postMessage", BotTokenEnc: token}
+	for _, tc := range []struct{ text, want string }{
+		{"<@U234> 请和 <@UBOT> 一起看", "<@U234> 请和  一起看"},
+		{"<@UBOT> /issue Title <@U234>", "/issue Title <@U234>"},
+	} {
+		raw, _ := json.Marshal(map[string]any{"type": "event_callback", "event": map[string]string{"type": "app_mention", "user": "U1", "channel": "C1", "ts": "1.0", "text": tc.text}})
+		ev, err := s.parseChannelInbound(t.Context(), row, "", IMInboundRequest{Method: http.MethodPost, RawBody: raw})
+		if err != nil || ev.Text != tc.want {
+			t.Fatalf("%q parsed as %q: %v", tc.text, ev.Text, err)
+		}
+	}
+	if lookups.Load() != 1 {
+		t.Fatalf("bot identity lookups: %d", lookups.Load())
+	}
+	offline := &IMChannelService{}
+	raw := []byte(`{"type":"event_callback","event":{"type":"app_mention","user":"U1","channel":"C1","ts":"1.0","text":"<@UBOT> /issue Title <@U234>"}}`)
+	ev, err := offline.parseChannelInbound(t.Context(), db.AgentMessagingChannel{Provider: "slack"}, "", IMInboundRequest{Method: http.MethodPost, RawBody: raw})
+	if err != nil || ev.Text != "/issue Title <@U234>" {
+		t.Fatalf("leading mention without a bot identity: %q %v", ev.Text, err)
 	}
 }
 

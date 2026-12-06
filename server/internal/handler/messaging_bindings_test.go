@@ -1,11 +1,14 @@
 package handler_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -24,6 +27,8 @@ func TestMessagingBindingRoutesRejectUnknownFields(t *testing.T) {
 		{"POST", "/api/me/messaging-bindings", `{"code":"a","user_id":"other"}`, 400},
 		{"POST", "/api/me/messaging-bindings", `{"code":""}`, 400},
 		{"POST", "/api/me/messaging-bindings", `{"code":"unknown"}`, 404},
+		{"POST", "/api/me/messaging-bindings/preview", `{"code":"a","user_id":"other"}`, 400},
+		{"POST", "/api/me/messaging-bindings/preview", `{"code":"unknown"}`, 404},
 		{"DELETE", "/api/me/messaging-bindings/" + uuid.NewString(), "", 404},
 	} {
 		resp, body := collaborationRequest(t, f, tc.method, tc.path, tc.body)
@@ -38,6 +43,7 @@ func TestMessagingBindingsRequireMemberSessions(t *testing.T) {
 	for _, tc := range []struct{ method, path, body string }{
 		{"GET", "/api/me/messaging-bindings", ""},
 		{"POST", "/api/me/messaging-bindings", `{"code":"fixture"}`},
+		{"POST", "/api/me/messaging-bindings/preview", `{"code":"fixture"}`},
 		{"DELETE", "/api/me/messaging-bindings/" + uuid.NewString(), ""},
 	} {
 		for _, token := range []string{f.pat, f.bundle.RunToken} {
@@ -64,7 +70,8 @@ func TestIMWebhookExtractsSenderAndDropsUnaddressedGroups(t *testing.T) {
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
 			// A conversation-addressable adapter keeps outbound traffic inside the fixture.
-			out := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+			var replies atomic.Int32
+			out := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { replies.Add(1) }))
 			defer out.Close()
 			ch := collaborationFields(t, f, "PUT", "/api/agents/"+strings.Trim(string(ag["id"]), `"`)+"/messaging-channels/"+tc.provider, fmt.Sprintf(`{"base_url":%q}`, out.URL+"/send"), 200)
 			endpoint := f.server.URL + "/api/im/inbound/" + tc.provider + "/" + strings.Trim(string(ch["webhook_url"][strings.LastIndex(string(ch["webhook_url"]), "/")+1:]), `"`)
@@ -75,14 +82,71 @@ func TestIMWebhookExtractsSenderAndDropsUnaddressedGroups(t *testing.T) {
 				}
 				b, err := io.ReadAll(res.Body)
 				res.Body.Close()
-				if err != nil || res.StatusCode != 200 || payload == tc.group && !strings.Contains(string(b), `"ignored":true`) {
+				if err != nil || res.StatusCode != 200 || strings.TrimSpace(string(b)) != `{"ok":true}` {
 					t.Fatalf("webhook %d %s %v", res.StatusCode, b, err)
 				}
+			}
+			if n := replies.Load(); n != 1 {
+				t.Fatalf("an unaddressed group message was answered: %d replies", n)
 			}
 			var got string
 			if err := f.server.Pool.QueryRow(ctx, "SELECT sender_id FROM im_binding_codes WHERE workspace_id=$1 AND channel_id=$2", f.ws, strings.Trim(string(ch["id"]), `"`)).Scan(&got); err != nil || got != tc.sender {
 				t.Fatalf("sender %q: %v", got, err)
 			}
 		})
+	}
+}
+
+func TestIMWebhookResponseCarriesNoInternalIDs(t *testing.T) {
+	var mu sync.Mutex
+	var sent []string
+	out := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Text string `json:"text"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		sent = append(sent, body.Text)
+		mu.Unlock()
+	}))
+	defer out.Close()
+	s := testutil.NewServerWithDeps(t, handler.Deps{IMHTTPClient: http.DefaultClient})
+	client, csrf := loginClient(t, s)
+	f := projectFixture{s, client, csrf, createStatusWorkspace(t, s, client, csrf)}
+	ag := collaborationFields(t, f, "POST", "/api/agents", `{"name":"Bridge"}`, 201)
+	ch := collaborationFields(t, f, "PUT", "/api/agents/"+strings.Trim(string(ag["id"]), `"`)+"/messaging-channels/slack", fmt.Sprintf(`{"base_url":%q}`, out.URL+"/send"), 200)
+	endpoint := f.server.URL + "/api/im/inbound/slack/" + strings.Trim(string(ch["webhook_url"][strings.LastIndex(string(ch["webhook_url"]), "/")+1:]), `"`)
+	post := func(event, text string) string {
+		t.Helper()
+		res, err := http.Post(endpoint, "application/json", strings.NewReader(fmt.Sprintf(`{"type":"event_callback","event_id":%q,"event":{"type":"message","user":"U1","channel":"D1","text":%q}}`, event, text)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("webhook %d %s", res.StatusCode, b)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	if body := post("one", "hello"); body != `{"ok":true}` {
+		t.Fatalf("unbound response %s", body)
+	}
+	if body := post("one", "hello"); body != `{"ok":true}` {
+		t.Fatalf("duplicate response %s", body)
+	}
+	mu.Lock()
+	link := sent[len(sent)-1]
+	replies := len(sent)
+	mu.Unlock()
+	if replies != 1 {
+		t.Fatalf("duplicate event replied again: %d", replies)
+	}
+	code := link[strings.Index(link, "code=")+len("code="):]
+	if resp, body := collaborationRequest(t, f, "POST", "/api/me/messaging-bindings", fmt.Sprintf(`{"code":%q}`, code)); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("bind %d %s", resp.StatusCode, body)
+	}
+	if body := post("two", "hello agent"); body != `{"ok":true}` {
+		t.Fatalf("bound response %s", body)
 	}
 }

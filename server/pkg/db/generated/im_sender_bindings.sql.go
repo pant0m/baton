@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const clearExpiredIMBindingCodes = `-- name: ClearExpiredIMBindingCodes :exec
@@ -30,15 +31,15 @@ func (q *Queries) ClearExpiredIMBindingCodes(ctx context.Context, arg ClearExpir
 }
 
 const consumeIMBindingCode = `-- name: ConsumeIMBindingCode :one
-DELETE FROM im_binding_codes
-WHERE workspace_id = $1 AND token_hash = $2 AND expires_at > $3
+UPDATE im_binding_codes SET used_at = $1
+WHERE workspace_id = $2 AND token_hash = $3 AND expires_at > $1 AND used_at IS NULL
 RETURNING channel_id, sender_id
 `
 
 type ConsumeIMBindingCodeParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	TokenHash   []byte    `json:"token_hash"`
-	UsedAt      time.Time `json:"used_at"`
+	UsedAt      pgtype.Timestamptz `json:"used_at"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	TokenHash   []byte             `json:"token_hash"`
 }
 
 type ConsumeIMBindingCodeRow struct {
@@ -47,7 +48,7 @@ type ConsumeIMBindingCodeRow struct {
 }
 
 func (q *Queries) ConsumeIMBindingCode(ctx context.Context, arg ConsumeIMBindingCodeParams) (ConsumeIMBindingCodeRow, error) {
-	row := q.db.QueryRow(ctx, consumeIMBindingCode, arg.WorkspaceID, arg.TokenHash, arg.UsedAt)
+	row := q.db.QueryRow(ctx, consumeIMBindingCode, arg.UsedAt, arg.WorkspaceID, arg.TokenHash)
 	var i ConsumeIMBindingCodeRow
 	err := row.Scan(&i.ChannelID, &i.SenderID)
 	return i, err
@@ -150,6 +151,31 @@ func (q *Queries) DeleteOwnIMSenderBinding(ctx context.Context, arg DeleteOwnIMS
 	return result.RowsAffected(), nil
 }
 
+const getIMBindingCode = `-- name: GetIMBindingCode :one
+SELECT channel_id, sender_id, used_at FROM im_binding_codes
+WHERE workspace_id = $1 AND token_hash = $2 AND expires_at > $3
+`
+
+type GetIMBindingCodeParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	TokenHash   []byte    `json:"token_hash"`
+	Now         time.Time `json:"now"`
+}
+
+type GetIMBindingCodeRow struct {
+	ChannelID uuid.UUID          `json:"channel_id"`
+	SenderID  string             `json:"sender_id"`
+	UsedAt    pgtype.Timestamptz `json:"used_at"`
+}
+
+// Used codes stay until they expire so their link can report the binding.
+func (q *Queries) GetIMBindingCode(ctx context.Context, arg GetIMBindingCodeParams) (GetIMBindingCodeRow, error) {
+	row := q.db.QueryRow(ctx, getIMBindingCode, arg.WorkspaceID, arg.TokenHash, arg.Now)
+	var i GetIMBindingCodeRow
+	err := row.Scan(&i.ChannelID, &i.SenderID, &i.UsedAt)
+	return i, err
+}
+
 const getIMSenderBinding = `-- name: GetIMSenderBinding :one
 SELECT user_id FROM im_sender_bindings
 WHERE workspace_id = $1 AND channel_id = $2 AND sender_id = $3
@@ -169,8 +195,11 @@ func (q *Queries) GetIMSenderBinding(ctx context.Context, arg GetIMSenderBinding
 }
 
 const listIMSenderBindings = `-- name: ListIMSenderBindings :many
-SELECT b.id, b.sender_id, c.provider, c.agent_id, a.name AS agent_name
+SELECT b.id, b.sender_id, c.provider, c.agent_id, a.name AS agent_name, b.created_at,
+    (a.archived_at IS NULL AND m.role <> 'guest'
+        AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, b.user_id))::boolean AS agent_available
 FROM im_sender_bindings b
+JOIN members m ON m.workspace_id = b.workspace_id AND m.user_id = b.user_id
 JOIN agent_messaging_channels c ON c.workspace_id = b.workspace_id AND c.id = b.channel_id
 JOIN agents a ON a.workspace_id = c.workspace_id AND a.id = c.agent_id
 WHERE b.workspace_id = $1 AND b.user_id = $2
@@ -183,11 +212,13 @@ type ListIMSenderBindingsParams struct {
 }
 
 type ListIMSenderBindingsRow struct {
-	ID        uuid.UUID `json:"id"`
-	SenderID  string    `json:"sender_id"`
-	Provider  string    `json:"provider"`
-	AgentID   uuid.UUID `json:"agent_id"`
-	AgentName string    `json:"agent_name"`
+	ID             uuid.UUID `json:"id"`
+	SenderID       string    `json:"sender_id"`
+	Provider       string    `json:"provider"`
+	AgentID        uuid.UUID `json:"agent_id"`
+	AgentName      string    `json:"agent_name"`
+	CreatedAt      time.Time `json:"created_at"`
+	AgentAvailable bool      `json:"agent_available"`
 }
 
 func (q *Queries) ListIMSenderBindings(ctx context.Context, arg ListIMSenderBindingsParams) ([]ListIMSenderBindingsRow, error) {
@@ -205,6 +236,8 @@ func (q *Queries) ListIMSenderBindings(ctx context.Context, arg ListIMSenderBind
 			&i.Provider,
 			&i.AgentID,
 			&i.AgentName,
+			&i.CreatedAt,
+			&i.AgentAvailable,
 		); err != nil {
 			return nil, err
 		}
@@ -220,7 +253,7 @@ const putIMBindingCode = `-- name: PutIMBindingCode :exec
 INSERT INTO im_binding_codes (workspace_id, channel_id, sender_id, token_hash, expires_at)
 VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (workspace_id, channel_id, sender_id) DO UPDATE
-SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at
+SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at, used_at = NULL
 `
 
 type PutIMBindingCodeParams struct {

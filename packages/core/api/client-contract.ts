@@ -1,4 +1,4 @@
-import type { MessageDraft, MessagingBindings } from "../messaging-channels/message-drafts";
+import type { MessageDraft, MessagingBindingPreview, MessagingBindings } from "../messaging-channels/message-drafts";
 import type { PublishedPluginPages, IssueAggregateInput, IssueAggregate, PluginData } from "../plugins/pages";
 /** The API client contract. Type-only, so endpoint modules can type against it without importing the factory. */
 import type {
@@ -186,6 +186,7 @@ export interface ApiClient {
   confirmMessageDraft(id: string, input: CreateIssueInput, scope?: WriteScope): Promise<IssueDetail>;
   discardMessageDraft(id: string, scope?: WriteScope): Promise<void>;
   listMessagingBindings(scope?: RequestScope): Promise<MessagingBindings>;
+  previewMessagingBinding(code: string, scope?: RequestScope): Promise<MessagingBindingPreview>;
   bindMessagingSender(code: string, scope?: WriteScope): Promise<void>;
   removeMessagingBinding(id: string, scope?: WriteScope): Promise<void>;
   listMessagingChannels(agentId?: string, scope?: RequestScope): Promise<MessagingChannelList>;

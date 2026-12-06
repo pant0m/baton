@@ -25,12 +25,16 @@ export function MessageDraftPage({ id }: { id: string }) {
     {draft.error instanceof ApiError && draft.error.status === 404
       ? <p role="status">{t("messageDraftMissing")}</p>
       : data && !draft.isError ? <>
-        <h1 className="wrap-anywhere text-title font-semibold">{data.title}</h1>
+        {data.status === "created" && data.issueIdentifier
+          ? <h1 className="wrap-anywhere text-title font-semibold">
+            <NavigationLink variant="inline" href={paths.issue(ws.slug, data.issueIdentifier)}>
+              <span className="font-mono">{data.issueIdentifier}</span> {data.issueTitle}
+            </NavigationLink>
+          </h1>
+          : <h1 className="wrap-anywhere text-title font-semibold">{data.title}</h1>}
         <p role="status">{t(data.status === "created" ? "messageDraftCreated"
           : data.status === "discarded" ? "messageDraftDiscarded"
           : data.status === "expired" ? "messageDraftExpired" : "messageDraftUnknown")}</p>
-        {data.status === "created" && data.issueId &&
-          <NavigationLink variant="inline" href={paths.issue(ws.slug, data.issueId)}>{t("messageDraftOpenIssue")}</NavigationLink>}
       </> : <LoadFeedback queries={[draft]} />}
     <NavigationLink variant="inline" href={paths.inbox(ws.slug)}>{t("inboxTitle")}</NavigationLink>
   </section>;

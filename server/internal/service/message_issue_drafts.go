@@ -9,9 +9,11 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"baton/server/internal/locale"
 	db "baton/server/pkg/db/generated"
@@ -23,18 +25,45 @@ var (
 	ErrMessageDraftProcessed = errors.New("task draft already processed or expired")
 )
 
+// A command is the first word of the message: a half- or full-width slash,
+// then 任务 or issue in any case, optionally addressed as Telegram's /issue@bot.
 func parseMessageIssueCommand(text string) (title, description string, command bool) {
 	line, body, _ := strings.Cut(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	line = strings.TrimSpace(line)
-	word := line
-	if at := strings.IndexFunc(line, unicode.IsSpace); at >= 0 {
-		word = line[:at]
-		title = strings.TrimSpace(line[at:])
+	rest, ok := strings.CutPrefix(line, "/")
+	if !ok {
+		rest, ok = strings.CutPrefix(line, "／")
 	}
-	if word != "/任务" && word != "/issue" {
+	if !ok {
 		return "", "", false
 	}
-	return title, strings.TrimSpace(body), true
+	switch {
+	case strings.HasPrefix(rest, "任务"):
+		rest = rest[len("任务"):]
+	case len(rest) >= len("issue") && strings.EqualFold(rest[:len("issue")], "issue"):
+		rest = rest[len("issue"):]
+		// Latin command words need a boundary so /issues or /issuetracker stay chat.
+		if next, _ := utf8.DecodeRuneInString(rest); isASCIIWordRune(next) {
+			return "", "", false
+		}
+	default:
+		return "", "", false
+	}
+	if bot, ok := strings.CutPrefix(rest, "@"); ok {
+		end := strings.IndexFunc(bot, func(r rune) bool { return !isASCIIWordRune(r) })
+		if end < 0 {
+			end = len(bot)
+		}
+		if end == 0 {
+			return "", "", false
+		}
+		rest = bot[end:]
+	}
+	return strings.TrimSpace(rest), strings.TrimSpace(body), true
+}
+
+func isASCIIWordRune(r rune) bool {
+	return r < utf8.RuneSelf && (unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_')
 }
 
 func saveMessageDraft(
@@ -83,13 +112,30 @@ func saveMessageDraft(
 }
 
 type MessageDraftView struct {
-	ID          uuid.UUID  `json:"id"`
-	Provider    string     `json:"provider"`
-	Title       string     `json:"title"`
-	Description string     `json:"description"`
-	Status      string     `json:"status"`
-	IssueID     *uuid.UUID `json:"issue_id,omitempty"`
-	ExpiresAt   time.Time  `json:"expires_at"`
+	ID              uuid.UUID  `json:"id"`
+	Provider        string     `json:"provider"`
+	Title           string     `json:"title"`
+	Description     string     `json:"description"`
+	Status          string     `json:"status"`
+	IssueID         *uuid.UUID `json:"issue_id,omitempty"`
+	IssueIdentifier string     `json:"issue_identifier,omitempty"`
+	IssueTitle      string     `json:"issue_title,omitempty"`
+	ExpiresAt       time.Time  `json:"expires_at"`
+}
+
+// settleMessageDraft records the outcome on the draft and its inbox item together.
+func settleMessageDraft(ctx context.Context, q *db.Queries, ws, user, id uuid.UUID, status string, issue pgtype.UUID, now time.Time) (bool, error) {
+	n, err := q.FinishMessageIssueDraft(ctx, db.FinishMessageIssueDraftParams{WorkspaceID: ws, UserID: user, ID: id, Status: status, IssueID: issue})
+	if err != nil || n == 0 {
+		return false, err
+	}
+	err = q.SettleMessageDraftInbox(ctx, db.SettleMessageDraftInboxParams{
+		Now: pgconv.Timestamptz(now), IssueID: issue, Status: status, WorkspaceID: ws, UserID: user, DraftID: id,
+	})
+	if err != nil {
+		return false, fmt.Errorf("settle message draft inbox item: %w", err)
+	}
+	return true, nil
 }
 
 func (s *IMChannelService) GetDraft(ctx context.Context, ws, user, id uuid.UUID) (MessageDraftView, error) {
@@ -102,16 +148,32 @@ func (s *IMChannelService) GetDraft(ctx context.Context, ws, user, id uuid.UUID)
 		return MessageDraftView{}, err
 	}
 	if d.Status == "pending" && !d.ExpiresAt.After(s.now()) {
-		_, err := s.queries.FinishMessageIssueDraft(ctx, db.FinishMessageIssueDraftParams{WorkspaceID: ws, UserID: user, ID: id, Status: "expired"})
+		var expired bool
+		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			var err error
+			expired, err = settleMessageDraft(ctx, s.queries.WithTx(tx), ws, user, id, "expired", pgtype.UUID{}, s.now())
+			return err
+		})
 		if err != nil {
 			return MessageDraftView{}, err
 		}
+		if expired {
+			s.publishScoped(ws, Actor{Type: ActorMember, ID: user}, &user, EventInboxChanged, nil)
+		}
 		return s.GetDraft(ctx, ws, user, id)
 	}
-	return MessageDraftView{
+	view := MessageDraftView{
 		ID: d.ID, Provider: d.Provider, Title: d.Title, Description: d.Description,
 		Status: d.Status, IssueID: pgconv.PtrUUID(d.IssueID), ExpiresAt: d.ExpiresAt,
-	}, nil
+	}
+	if d.IssueID.Valid {
+		issue, err := s.queries.GetMessageDraftIssue(ctx, db.GetMessageDraftIssueParams{WorkspaceID: ws, IssueID: d.IssueID.Bytes, UserID: user})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return MessageDraftView{}, err
+		}
+		view.IssueIdentifier, view.IssueTitle = issue.Identifier, issue.Title
+	}
+	return view, nil
 }
 
 func lockPendingDraft(ctx context.Context, q *db.Queries, ws, user, id uuid.UUID, now func() time.Time) (db.MessageIssueDraft, error) {
@@ -129,14 +191,18 @@ func lockPendingDraft(ctx context.Context, q *db.Queries, ws, user, id uuid.UUID
 }
 
 func (s *IMChannelService) DiscardDraft(ctx context.Context, ws, user, id uuid.UUID) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		if _, err := lockPendingDraft(ctx, q, ws, user, id, s.now); err != nil {
 			return err
 		}
-		_, err := q.FinishMessageIssueDraft(ctx, db.FinishMessageIssueDraftParams{WorkspaceID: ws, UserID: user, ID: id, Status: "discarded"})
+		_, err := settleMessageDraft(ctx, q, ws, user, id, "discarded", pgtype.UUID{}, s.now())
 		return err
 	})
+	if err == nil {
+		s.publishScoped(ws, Actor{Type: ActorMember, ID: user}, &user, EventInboxChanged, nil)
+	}
+	return err
 }
 
 func (s *IMChannelService) ConfirmDraft(ctx context.Context, ws, user, id uuid.UUID, input IssueInput) (Issue, error) {
@@ -153,6 +219,7 @@ func (s *IMChannelService) ConfirmDraft(ctx context.Context, ws, user, id uuid.U
 	if err != nil {
 		return Issue{}, err
 	}
+	s.publishScoped(ws, Actor{Type: ActorMember, ID: user}, &user, EventInboxChanged, nil)
 	// Once committed, the receipt belongs to the issue even if its browser request disconnects.
 	receiptCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), imSendTimeout)
 	defer cancel()

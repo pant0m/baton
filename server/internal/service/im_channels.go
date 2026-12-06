@@ -61,14 +61,15 @@ func IsIMBotProvider(provider string) bool {
 	}
 }
 
-func imProviderDisplayName(provider string) string {
+// imProviderDisplayName matches the provider names of the web interface catalogs.
+func imProviderDisplayName(provider, language string) string {
 	switch provider {
 	case "feishu":
-		return "Feishu"
+		return locale.Text(language, "飞书 / Lark", "Feishu / Lark")
 	case "wecom":
-		return "WeCom"
+		return locale.Text(language, "企业微信 (WeCom)", "WeCom")
 	case "dingtalk":
-		return "DingTalk"
+		return locale.Text(language, "钉钉 (DingTalk)", "DingTalk")
 	case "telegram":
 		return "Telegram"
 	case "slack":
@@ -122,6 +123,8 @@ type IMChannelService struct {
 
 	RunPollInterval time.Duration
 	ReplyTimeout    time.Duration
+
+	slackBots sync.Map
 
 	rootCtx    context.Context
 	rootCancel context.CancelFunc
@@ -393,6 +396,8 @@ type parsedIMInboundEvent struct {
 	ExternalThreadKey string
 	Text              string
 	SessionWebhook    string
+	// The event addresses a Slack bot whose user ID neither the event nor the channel names.
+	unresolvedSlackBot bool
 }
 
 func (s *IMChannelService) HandleInbound(ctx context.Context, req IMInboundRequest) (IMInboundResponse, error) {
@@ -425,7 +430,7 @@ func (s *IMChannelService) HandleInbound(ctx context.Context, req IMInboundReque
 		signingSecret = decrypted
 	}
 
-	ev, err := s.verifyAndParseInbound(provider, signingSecret, row.ExternalBotID, req)
+	ev, err := s.parseChannelInbound(ctx, row, signingSecret, req)
 	if err != nil {
 		return IMInboundResponse{}, err
 	}
@@ -440,6 +445,86 @@ func (s *IMChannelService) HandleInbound(ctx context.Context, req IMInboundReque
 	}
 
 	return s.processIMMessage(ctx, row, ev)
+}
+
+func (s *IMChannelService) parseChannelInbound(ctx context.Context, row db.AgentMessagingChannel, signingSecret string, req IMInboundRequest) (parsedIMInboundEvent, error) {
+	ev, err := s.verifyAndParseInbound(row.Provider, signingSecret, row.ExternalBotID, req)
+	if err != nil || !ev.unresolvedSlackBot {
+		return ev, err
+	}
+	if bot := s.slackBotUserID(ctx, row); bot != "" {
+		ev.Text = strings.TrimSpace(stripSlackMention(ev.Text, bot))
+		return ev, nil
+	}
+	// App mentions conventionally start with the addressed bot.
+	if rest, ok := strings.CutPrefix(ev.Text, "<@"); ok {
+		if _, after, ok := strings.Cut(rest, ">"); ok {
+			ev.Text = strings.TrimSpace(after)
+		}
+	}
+	return ev, nil
+}
+
+func stripSlackMention(text, bot string) string {
+	text = strings.ReplaceAll(text, "<@"+bot+">", "")
+	for {
+		start := strings.Index(text, "<@"+bot+"|")
+		if start < 0 {
+			return text
+		}
+		end := strings.IndexByte(text[start:], '>')
+		if end < 0 {
+			return text
+		}
+		text = text[:start] + text[start+end+1:]
+	}
+}
+
+// slackBotUserID asks Slack which user the bot token belongs to; the answer is
+// cached per channel credential because it only changes with the token.
+func (s *IMChannelService) slackBotUserID(ctx context.Context, row db.AgentMessagingChannel) string {
+	if row.BotTokenEnc == "" {
+		return ""
+	}
+	key := row.ID.String() + ":" + row.BotTokenEnc
+	if cached, ok := s.slackBots.Load(key); ok {
+		return cached.(string)
+	}
+	token, err := DecryptWeixinToken(s.jwtSecret, row.BotTokenEnc)
+	if err != nil {
+		return ""
+	}
+	base := strings.TrimRight(strings.TrimSpace(row.BaseUrl), "/")
+	switch {
+	case base == "":
+		base = "https://slack.com/api"
+	case strings.HasSuffix(base, "/chat.postMessage"):
+		base = strings.TrimSuffix(base, "/chat.postMessage")
+	case hasNonRootPath(base):
+		return ""
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, imSendTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, base+"/auth.test", nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := s.outboundClient().Do(req)
+	if err != nil {
+		s.logger.Warn("resolve Slack bot identity failed", "channel_id", row.ID)
+		return ""
+	}
+	defer resp.Body.Close()
+	var body struct {
+		OK     bool   `json:"ok"`
+		UserID string `json:"user_id"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body) != nil || !body.OK || body.UserID == "" {
+		return ""
+	}
+	s.slackBots.Store(key, body.UserID)
+	return body.UserID
 }
 
 func (s *IMChannelService) verifyAndParseInbound(provider, signingSecret, bot string, req IMInboundRequest) (parsedIMInboundEvent, error) {
@@ -666,21 +751,25 @@ func (s *IMChannelService) parseSlackInbound(signingSecret, bot string, req IMIn
 			break
 		}
 	}
+	unresolved := false
 	if bot != "" {
-		text = strings.ReplaceAll(text, "<@"+bot+">", "")
+		text = stripSlackMention(text, bot)
 	} else if !dm && strings.Count(text, "<@") == 1 {
 		// An app_mention with a single user mention unambiguously addresses this bot.
 		before, target, _ := strings.Cut(text, "<@")
 		if _, after, ok := strings.Cut(target, ">"); ok {
 			text = before + after
 		}
+	} else if !dm {
+		unresolved = strings.Contains(text, "<@")
 	}
 	text = strings.TrimSpace(text)
 	return parsedIMInboundEvent{
 		SenderID: body.Event.User, Group: !dm,
-		EventKey:          eventKey,
-		ExternalThreadKey: threadKey,
-		Text:              text,
+		EventKey:           eventKey,
+		ExternalThreadKey:  threadKey,
+		Text:               text,
+		unresolvedSlackBot: unresolved,
 	}, nil
 }
 
@@ -1075,7 +1164,7 @@ func (s *IMChannelService) waitForRunReply(
 	if terminalRun.Status == "completed" {
 		return ""
 	}
-	preference, err := memberInterfaceLanguage(ctx, s.queries, wsID, ownerUserID)
+	preference, err := imReplyLanguage(ctx, s.queries, wsID, ownerUserID)
 	if err != nil {
 		s.logger.Warn("read messaging notification language", "workspace_id", wsID, "error", err)
 	}

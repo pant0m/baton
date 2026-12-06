@@ -30,6 +30,8 @@ function wireItem(overrides: Partial<{
   creation_agent_name: string;
   creation_requester_name: string;
   subscribed_by_agent: boolean;
+  actor_type: string;
+  details: Record<string, string>;
 }> = {}) {
   return {
     id: "inb-1",
@@ -356,4 +358,27 @@ test("a reviews deep link shows the counted review queue and disables notificati
   fireEvent.click(reviews);
   expect(await screen.findByRole("link", { name: "Approve release" })).toBeTruthy();
   expect(navigation.replace).toHaveBeenLastCalledWith(paths.inbox(workspace.slug) + "?source=menu&tab=reviews");
+});
+
+test("chat task draft items show their outcome and system senders are localized", async () => {
+  const draft = (id: string, status?: string, issue?: { id: string; identifier: string; title: string }) => wireItem({
+    id, kind: "message_issue_draft", title: `Draft ${id}`, body: "", actor_type: "system",
+    actor_name: "System", issue_id: issue?.id ?? null, issue_identifier: issue?.identifier ?? "", issue_title: issue?.title ?? "",
+    read_at: status ? now : null, details: { draft_id: id, ...(status ? { draft_status: status } : {}) },
+  });
+  const { navigation } = mountInbox({ inbox: [
+    draft("pending"),
+    draft("created", "created", { id: "issue-9", identifier: "BAT-9", title: "Renamed task" }),
+    draft("discarded", "discarded"),
+    draft("expired", "expired"),
+  ] });
+  expect(await screen.findByText(t("messageDraftInbox"))).toBeTruthy();
+  expect(screen.getByText(t("messageDraftInboxCreated"))).toBeTruthy();
+  expect(screen.getByText(t("messageDraftInboxDiscarded"))).toBeTruthy();
+  expect(screen.getByText(t("messageDraftInboxExpired"))).toBeTruthy();
+  expect(screen.getAllByText(t("inboxActorSystem"))).toHaveLength(4);
+  expect(screen.queryByText("System")).toBeNull();
+  const created = screen.getByText("Renamed task").closest("li")!;
+  fireEvent.click(within(created).getByRole("link"));
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(paths.issue(workspace.slug, "BAT-9")));
 });

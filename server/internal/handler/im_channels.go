@@ -6,7 +6,6 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
@@ -107,29 +106,10 @@ func (h *Handler) handleIMInbound(w http.ResponseWriter, r *http.Request) {
 		}{Challenge: *res.Challenge})
 		return
 	}
-	if res.Duplicate {
-		writeJSON(w, http.StatusOK, struct {
-			OK        bool `json:"ok"`
-			Duplicate bool `json:"duplicate"`
-		}{OK: true, Duplicate: true})
-		return
-	}
-	if res.Ignored {
-		writeJSON(w, http.StatusOK, struct {
-			OK      bool `json:"ok"`
-			Ignored bool `json:"ignored"`
-		}{OK: true, Ignored: true})
-		return
-	}
+	// Platforms only need an acknowledgment; processing details stay internal.
 	writeJSON(w, http.StatusOK, struct {
-		OK     bool       `json:"ok"`
-		ChatID *uuid.UUID `json:"chat_id,omitempty"`
-		RunID  *uuid.UUID `json:"run_id,omitempty"`
-	}{
-		OK:     true,
-		ChatID: res.ChatID,
-		RunID:  res.RunID,
-	})
+		OK bool `json:"ok"`
+	}{OK: true})
 }
 
 func (h *Handler) writeIMChannelError(w http.ResponseWriter, action string, err error) {
