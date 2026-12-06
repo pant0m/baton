@@ -498,3 +498,12 @@ test("WorkspaceSetupGuide shows built-in desktop daemon callout and hides downlo
   expect(await within(guide).findByText(t("runtimeDesktopBuiltInNotice"))).toBeTruthy();
   expect(within(guide).queryByRole("link", { name: t("runtimeDownloadDesktop") })).toBeNull();
 });
+
+test("the invitations heading shows the number of received invitations", async () => {
+  const invite = { id: "invite", workspaceId: "team", workspaceName: "Team", workspaceSlug: "team", email: me.user.email,
+    role: "member" as const, inviterName: "Alice", projectCount: 0, createdAt: "2026-11-28T00:00:00Z", expiresAt: "2099-12-31T00:00:00Z" };
+  setup(<AuthGuard><OnboardingPage /></AuthGuard>, { api: { listPersonalInvites: vi.fn().mockResolvedValue([invite]) } });
+  const region = within(await screen.findByRole("region", { name: t("personalInvitesTitle") }));
+  expect(region.getByRole("heading", { name: t("personalInvitesTitle") }).parentElement?.textContent).toContain("1");
+  expect(region.getByText("1")).toBeTruthy();
+});

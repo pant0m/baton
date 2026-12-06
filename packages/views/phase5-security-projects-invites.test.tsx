@@ -372,10 +372,10 @@ test("MembersSettingsPage and InviteAcceptPage support shareable maxUses links a
     createWorkspaceInvite,
   });
 
-  // Active 2/5 multi-use invite is shown; exhausted 5/5 invite is filtered out.
+  // Exhausted links stay in the collapsed history.
   expect(await screen.findByText("bati_multi01")).toBeTruthy();
   expect(screen.getByText("2 / 5")).toBeTruthy();
-  expect(screen.queryByText("bati_full001")).toBeNull();
+  expect(screen.getByText("bati_full001").closest("details")).toHaveProperty("open", false);
 
   // Open Invite dialog, switch to Shareable Invite Link mode, configure 25 uses & 14 days.
   fireEvent.click(screen.getByRole("button", { name: t("membersInviteAction") }));
@@ -418,10 +418,11 @@ test("MembersSettingsPage and InviteAcceptPage support shareable maxUses links a
     listMembers: vi.fn().mockResolvedValue({ members: [] }),
     listWorkspaceInvites: vi.fn().mockResolvedValue({ invites: [...invites, declined], truncated: false }),
   });
-  expect(await screen.findByRole("columnheader", { name: t("inviteUsesColumn") })).toBeTruthy();
+  const pending = (await screen.findByText("bati_multi01")).closest("table")!;
+  expect(within(pending).getByRole("columnheader", { name: t("inviteUsesColumn") })).toBeTruthy();
   expect(screen.getByText("2 / 5")).toBeTruthy();
-  expect(screen.getByText("0 / ∞")).toBeTruthy();
-  expect(screen.queryByText(declined.email)).toBeNull();
+  expect(within(pending).getByText("0 / ∞")).toBeTruthy();
+  expect(screen.getByText(declined.email).closest("details")).toHaveProperty("open", false);
   teamMount.unmount();
 
   // InviteAcceptPage displays subtle usage badge when maxUses > 1 or useCount > 0.
