@@ -52,14 +52,14 @@ const knownBlock = z.discriminatedUnion("type", [
   z.object({ type: z.literal("link"), title, href: z.string().min(1).max(2048).refine(validPluginLink) }),
 ]);
 
-const futureBlock = z.object({ type: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/) });
+const futureBlock = z.object({ type: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/), title: title.optional().catch(undefined) });
 export const PluginBlockSchema = z.unknown().transform(raw => {
   const parsed = knownBlock.safeParse(raw);
   if (parsed.success) return parsed.data;
   const future = futureBlock.safeParse(raw);
-  return future.success && !knownBlockTypes.has(future.data.type)
-    ? { type: "unknown" as const, name: future.data.type }
-    : { type: "unknown" as const };
+  if (!future.success || knownBlockTypes.has(future.data.type)) return { type: "unknown" as const };
+  // The title tells readers what a newer Baton would show here.
+  return { type: "unknown" as const, name: future.data.type, ...(future.data.title ? { title: future.data.title } : {}) };
 });
 export const PluginPageSchema = z.object({
   id: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/), title,

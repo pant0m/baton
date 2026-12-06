@@ -13,6 +13,14 @@ export function pluginsQueryOptions(api: ApiClient, wsId: string) {
   });
 }
 
+/** One plugin with its files, such as the baton-ui.json an administrator edits. */
+export function pluginQueryOptions(api: ApiClient, wsId: string, pluginId: string) {
+  return queryOptions({
+    queryKey: [...workKeys.plugins(wsId), "detail", pluginId] as const,
+    queryFn: ({ signal }) => api.getPlugin(pluginId, { workspaceId: wsId, signal }),
+  });
+}
+
 export function fetchPluginCatalog(client: ApiClient, scope?: RequestScope) {
   return client.listPluginCatalog(scope);
 }

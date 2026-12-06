@@ -14,6 +14,7 @@ export {
   type BusyRunConflictCode,
   type BusyRunConflictDetails,
   type DocRevisionConflictDetails,
+  type ValidationReason,
 } from "./errors";
 export * from "./schema";
 export type { Actor, ActorInput, Priority, StatusUsage } from "./work-fields";

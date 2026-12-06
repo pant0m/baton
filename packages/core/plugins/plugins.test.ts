@@ -7,6 +7,7 @@ import {
   createApiClient,
   GitPluginPreviewSchema,
   pluginCatalogQueryOptions,
+  pluginQueryOptions,
   PluginFileSchema,
   PluginSchema,
   PluginSummarySchema,
@@ -41,6 +42,7 @@ const wirePlugin = {
   hooks_json: "{\"PreComplete\":[]}",
   mcp_json: null,
   file_count: 3,
+  skill_count: 1,
   created_by: "user-1",
   created_at: now,
   updated_at: now,
@@ -105,6 +107,7 @@ test("plugin schemas map snake_case fields, JSON objects/strings, and defaults",
     hooksJson: { PreComplete: [] },
     mcpJson: {},
     fileCount: 3,
+    skillCount: 1,
     createdBy: "user-1",
     createdAt: now,
     updatedAt: now,
@@ -190,6 +193,13 @@ test("plugin queries and mutations send expected requests and invalidate plugin 
     if (url.endsWith("/api/plugins/catalog") && method === "GET") return Response.json({ templates: [wireTemplate] });
     if (url.endsWith("/api/plugins/install-template") && method === "POST") return Response.json({ plugin: wirePlugin });
     if (url.endsWith("/api/plugins") && method === "POST") return Response.json(wirePlugin);
+    if (url.endsWith("/api/plugins/plg%2F1") && method === "GET") {
+      return Response.json({ ...wirePlugin, files: [{ rel_path: "baton-ui.json", content: "{}", size_bytes: 2 }] });
+    }
+    if (url.endsWith("/api/plugins/preview-ui") && method === "POST") {
+      return Response.json({ error: { code: "validation", field: "baton-ui.json", message: "invalid JSON at line 3, column 13: x",
+        details: { reason: "invalid_json", line: 3, column: 13 } } }, { status: 400 });
+    }
     if (url.endsWith("/api/plugins/plg%2F1") && method === "PATCH") return Response.json({ plugin: { ...wirePlugin, enabled: false } });
     if (url.endsWith("/api/plugins/plg%2F1") && method === "DELETE") return new Response(null, { status: 204 });
     if (url.endsWith("/api/agents/agent-1/plugins") && method === "GET") return Response.json({ plugins: [wireAgentPlugin] });
@@ -203,6 +213,12 @@ test("plugin queries and mutations send expected requests and invalidate plugin 
   await expect(client.fetchQuery(pluginsQueryOptions(api, ws))).resolves.toMatchObject({ plugins: [{ id: "plg/1" }] });
   await expect(client.fetchQuery(pluginCatalogQueryOptions(api, ws))).resolves.toMatchObject({ templates: [{ key: "harness-core" }] });
   await expect(client.fetchQuery(agentPluginsQueryOptions(api, ws, "agent-1"))).resolves.toMatchObject({ plugins: [{ pluginId: "plg/1" }] });
+  const detail = pluginQueryOptions(api, ws, "plg/1");
+  expect(detail.queryKey.slice(0, workKeys.plugins(ws).length)).toEqual([...workKeys.plugins(ws)]);
+  await expect(client.fetchQuery(detail)).resolves.toMatchObject({ files: [{ relPath: "baton-ui.json", content: "{}" }] });
+  await expect(api.previewPluginUI({ content: "{" })).rejects.toMatchObject({
+    code: "validation", field: "baton-ui.json", details: { reason: "invalid_json", params: { line: 3, column: 13 } },
+  });
 
   const seed = () => {
     client.setQueryData(workKeys.plugins(ws), { plugins: [] });

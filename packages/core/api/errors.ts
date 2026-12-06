@@ -62,6 +62,15 @@ export type BusyRunConflict = {
 
 const envelopeDetailsSchema = z.object({ details: z.unknown() });
 
+// A validation error that names why the value is invalid; clients describe known reasons in the UI language.
+const validationReasonSchema = z.object({
+  details: z.object({ reason: z.string().min(1) }).catchall(z.unknown()),
+}).transform(({ details: { reason, ...rest } }) => ({
+  reason,
+  params: Object.fromEntries(Object.entries(rest).filter((entry): entry is [string, number] => typeof entry[1] === "number")),
+}));
+export type ValidationReason = z.infer<typeof validationReasonSchema>;
+
 export type DocRevisionConflictDetails = {
   currentDoc?: DocDetail;
   kind?: "doc_merge_conflict";
@@ -75,7 +84,8 @@ export type ApiErrorDetails =
   | DocRevisionConflictDetails
   | z.infer<typeof stepsInUseSchema>
   | z.infer<typeof skillNameConflictSchema>
-  | BusyRunConflictDetails;
+  | BusyRunConflictDetails
+  | ValidationReason;
 
 export function parseErrorDetails(code: string, body: unknown): ApiErrorDetails | undefined {
   if (code === "stale_revision") return staleRevisionSchema.safeParse(body).data ?? staleCommentRevisionSchema.safeParse(body).data;
@@ -84,6 +94,7 @@ export function parseErrorDetails(code: string, body: unknown): ApiErrorDetails 
   if (code === "status_in_use") return z.object({ details: statusInUseSchema }).safeParse(body).data?.details;
   if (code === "steps_in_use") return stepsInUseSchema.safeParse(body).data;
   if (code === "skill_name_conflict") return skillNameConflictSchema.safeParse(body).data;
+  if (code === "validation") return validationReasonSchema.safeParse(body).data;
   if (BusyRunConflictCodeSchema.safeParse(code).success) {
     const nested = envelopeDetailsSchema.safeParse(body);
     if (!nested.success) return undefined;
