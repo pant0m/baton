@@ -1,5 +1,5 @@
 import type { MessageDraft, MessagingBindings } from "../messaging-channels/message-drafts";
-import type { PublishedPluginPages, IssueAggregateInput, IssueAggregate, PluginData } from "../plugins/pages";
+import type { PublishedPluginPages, IssueAggregateInput, IssueAggregate, PluginData, PluginUIPreview } from "../plugins/pages";
 /** The API client contract. Type-only, so endpoint modules can type against it without importing the factory. */
 import type {
   CreateWorkspaceInviteInput, CreateWorkspaceInviteResponse, DepartureImpact, GuestProjects, Member, MemberList, MemberOverview, PersonalInvite, PublicInvite,
@@ -67,7 +67,7 @@ import type { SearchWorkspaceInput, SearchWorkspaceResponse } from "../search/sc
 import type { InboxCount, InboxList, InboxTab } from "../inbox/schema";
 import type {
   AgentPlugin, AgentPluginList, CreatePluginInput, GitPluginPreview, InstallGitPluginInput, InstallPluginTemplateInput,
-  Plugin, PluginCatalog, PluginList, PreviewGitPluginInput, SyncGitPluginOptions, UpdatePluginInput,
+  Plugin, PluginCatalog, PluginList, PreviewGitPluginInput, PreviewPluginUIInput, ReplacePluginUIInput, SyncGitPluginOptions, UpdatePluginInput,
 } from "../plugins/schema";
 import type {
   IssuePullRequest, IssuePullRequestList, LinkIssuePullRequestInput,
@@ -503,6 +503,8 @@ export interface ApiClient {
   createPlugin(input: CreatePluginInput, scope?: WriteScope): Promise<Plugin>;
   updatePlugin(id: string, input: UpdatePluginInput, scope?: WriteScope): Promise<Plugin>;
   deletePlugin(id: string, scope?: WriteScope): Promise<void>;
+  previewPluginUI(input: PreviewPluginUIInput, scope?: WriteScope): Promise<PluginUIPreview>;
+  replacePluginUI(id: string, input: ReplacePluginUIInput, scope?: WriteScope): Promise<Plugin>;
   listAgentPlugins(agentId: string, scope?: RequestScope): Promise<AgentPluginList>;
   setAgentPlugin(agentId: string, pluginId: string, enabled: boolean, scope?: WriteScope): Promise<AgentPlugin>;
   removeAgentPlugin(agentId: string, pluginId: string, scope?: WriteScope): Promise<void>;

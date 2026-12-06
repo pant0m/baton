@@ -1,4 +1,4 @@
-import { PluginUISchema } from "./pages";
+import { PluginPageWarningsSchema, PluginUISchema } from "./pages";
 import { z } from "zod";
 import { timestamp } from "../api/work-fields";
 
@@ -125,6 +125,7 @@ export const GitPluginPreviewSchema = z.object({
   mcp_count: z.number().int().nonnegative().optional().default(0),
   mcp_servers: z.array(GitPluginMCPServerPreviewSchema).nullish().transform((items) => items ?? []),
   pages_changed: z.boolean().optional(),
+  page_warnings: PluginPageWarningsSchema,
   requires_mcp_trust: z.boolean().optional().default(false),
   files: z.array(GitPluginFilePreviewSchema).nullish().transform((items) => items ?? []),
 }).transform(({
@@ -138,6 +139,7 @@ export const GitPluginPreviewSchema = z.object({
   mcp_servers,
   requires_mcp_trust,
   pages_changed,
+  page_warnings,
   files,
   ...preview
 }) => ({
@@ -152,6 +154,7 @@ export const GitPluginPreviewSchema = z.object({
   mcpServers: mcp_servers,
   requiresMcpTrust: requires_mcp_trust,
   ...(pages_changed !== undefined ? { pagesChanged: pages_changed } : {}),
+  pageWarnings: page_warnings,
   files,
 }));
 
@@ -169,6 +172,8 @@ export const PluginTemplateSchema = z.object({
   files: z.array(PluginFileSchema).nullish(),
   hooks_json: jsonObjectOrEmpty.optional(),
   mcp_json: jsonObjectOrEmpty.optional(),
+  localized: z.record(z.string(), z.object({ name: z.string(), description: z.string() })).nullish()
+    .transform(value => value ?? {}).catch({}),
 }).transform(({ key, template_key, skill_count, hook_count, mcp_count, files, hooks_json, mcp_json, ...template }) => {
   const derivedSkills = files ? files.filter((f) => f.relPath.endsWith("SKILL.md")).length : 0;
   const derivedHooks = hooks_json ? Object.keys(hooks_json).length : 0;
@@ -246,6 +251,7 @@ export interface PluginFileInput {
 
 export interface InstallPluginTemplateInput {
   templateKey: string;
+  confirmPages?: boolean;
   autoBind?: boolean;
   enabled?: boolean;
 }
@@ -289,6 +295,7 @@ export interface CreatePluginInput {
   hooksJson?: Record<string, unknown>;
   mcpJson?: Record<string, unknown>;
   files?: readonly PluginFileInput[];
+  confirmPages?: boolean;
 }
 
 export interface UpdatePluginInput {
@@ -301,6 +308,17 @@ export interface UpdatePluginInput {
   hooksJson?: Record<string, unknown>;
   mcpJson?: Record<string, unknown>;
   files?: readonly PluginFileInput[];
+  confirmPages?: boolean;
+}
+
+export interface PreviewPluginUIInput {
+  pluginId?: string;
+  content: string;
+}
+
+export interface ReplacePluginUIInput {
+  content: string;
+  confirmPages?: boolean;
 }
 
 export interface SetAgentPluginInput {
@@ -317,6 +335,7 @@ export interface RemoveAgentPluginInput {
 export function installPluginTemplateBody(input: InstallPluginTemplateInput) {
   return {
     template_key: input.templateKey,
+    ...(input.confirmPages !== undefined ? { confirm_pages: input.confirmPages } : {}),
     ...(input.autoBind !== undefined ? { auto_bind: input.autoBind } : {}),
     ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
   };
@@ -363,6 +382,7 @@ export function createPluginBody(input: CreatePluginInput) {
     ...(input.files !== undefined
       ? { files: input.files.map(({ relPath, content }) => ({ rel_path: relPath, content })) }
       : {}),
+    ...(input.confirmPages !== undefined ? { confirm_pages: input.confirmPages } : {}),
   };
 }
 
@@ -379,5 +399,6 @@ export function updatePluginBody(input: UpdatePluginInput) {
     ...(input.files !== undefined
       ? { files: input.files.map(({ relPath, content }) => ({ rel_path: relPath, content })) }
       : {}),
+    ...(input.confirmPages !== undefined ? { confirm_pages: input.confirmPages } : {}),
   };
 }

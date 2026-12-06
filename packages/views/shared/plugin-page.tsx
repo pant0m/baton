@@ -1,10 +1,11 @@
 "use client";
 
 import {
-  ApiError, dashboardSummaryQueryOptions, issueTypesQueryOptions, issuesQueryOptions, labelsQueryOptions,
+  dashboardSummaryQueryOptions, issueTypesQueryOptions, issuesQueryOptions, labelsQueryOptions,
   mapSavedIssueFilters, membersQueryOptions, statusesQueryOptions,
   PluginBarValuesSchema, PluginNumberSchema, PluginRowsSchema, PluginTrendValuesSchema,
-  publishedPluginPagesQueryOptions, validPluginLink, workKeys, type IssueAggregate, type PluginBlock, type PluginPage,
+  pluginText, publishedPluginPagesQueryOptions, validPluginLink, workKeys,
+  type IssueAggregate, type PluginBlock, type PluginPage,
 } from "@baton/core";
 import {
   BarChart, Button, Callout, DataTable, Input, SortableTableHeaderCell, TableBody, TableCell,
@@ -13,13 +14,14 @@ import {
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
-import { t, useLanguage } from "../i18n";
+import { t, useLanguage, type MessageKey } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useWorkspaceAgents, useWorkspaceSquads } from "./actor-options";
 import { LoadFeedback } from "./load-feedback";
-import { issuePriorityLabel } from "./issue-priority";
+import { issuePriorityLabel, issuePriorityRank } from "./issue-priority";
+import { RankedCell, cellText, pluginTableColumns, sortPluginRows, type PluginRow, type PluginTableColumn } from "./plugin-table";
 import { statusKeyLabel, statusLabel } from "./status-label";
 import { TrendChart } from "./trend-chart";
 
@@ -27,9 +29,12 @@ type DynamicBlock = Extract<PluginBlock, { source: unknown }>;
 type Source = DynamicBlock["source"];
 type BlockProps = { block: DynamicBlock; pluginId: string; projectId?: string };
 
-function BlockError() {
-  return <Callout tone="warning" role="alert">{t("pluginBlockLoadFailed")}</Callout>;
+function BlockError({ message = "pluginBlockLoadFailed" }: { message?: MessageKey }) {
+  return <Callout tone="warning" role="alert">{t(message)}</Callout>;
 }
+const shapeHints = {
+  number: "pluginBlockShapeNumber", table: "pluginBlockShapeRows", bar: "pluginBlockShapeBars", trend: "pluginBlockShapeTrend",
+} as const satisfies Record<DynamicBlock["type"], MessageKey>;
 function NoData() {
   return <p className="text-control text-muted">{t("pluginPageNoData")}</p>;
 }
@@ -39,8 +44,9 @@ function NumberValue({ value }: { value: number }) {
 }
 function Bars({ title, values }: { title: string; values: { label: string; value: number }[] }) {
   const language = useLanguage();
-  return <BarChart ariaLabel={title} emptyLabel={t("pluginPageNoData")} items={values.map(({ label, value }, index) =>
-    ({ key: String(index), label, value, formattedValue: value.toLocaleString(language) }))} />;
+  const format = (value: number) => value.toLocaleString(language, { maximumFractionDigits: 2 });
+  return <BarChart ariaLabel={title} emptyLabel={t("pluginPageNoData")} showValues formatTick={format}
+    items={values.map(({ label, value }, index) => ({ key: String(index), label, value, formattedValue: format(value) }))} />;
 }
 
 function IssueBars({ title, dimension, groups }: {
@@ -55,10 +61,18 @@ function IssueBars({ title, dimension, groups }: {
   const agents = useWorkspaceAgents(dimension === "assignee");
   const squads = useWorkspaceSquads(dimension === "assignee");
   const names = new Map<string, string>();
+  // Status and type bars follow their defined order; other dimensions keep the server's order.
+  const order = new Map<string, number>();
   if (dimension === "status") {
-    for (const item of statuses.data?.statuses ?? []) names.set(item.key, statusLabel(item));
+    for (const item of statuses.data?.statuses ?? []) {
+      names.set(item.key, statusLabel(item));
+      order.set(item.key, order.size);
+    }
   } else if (dimension === "type") {
-    for (const item of types.data?.issueTypes ?? []) names.set(item.key, item.name);
+    for (const item of types.data?.issueTypes ?? []) {
+      names.set(item.key, item.name);
+      order.set(item.key, order.size);
+    }
   } else if (dimension === "label") {
     for (const item of labels.data?.labels ?? []) names.set(item.id, item.name);
   } else if (dimension === "assignee") {
@@ -66,15 +80,46 @@ function IssueBars({ title, dimension, groups }: {
     for (const agent of agents.data?.agents ?? []) names.set(`agent:${agent.id}`, agent.name);
     for (const squad of squads.data?.squads ?? []) names.set(`squad:${squad.id}`, squad.name);
   }
-  return <Bars title={title} values={groups.map(({ key, count }) => ({
+  const ranked = order.size ? [...groups].sort((a, b) => (order.get(a.key) ?? order.size) - (order.get(b.key) ?? order.size)) : groups;
+  return <Bars title={title} values={ranked.map(({ key, count }) => ({
     label: key ? names.get(key) ?? (dimension === "status" ? statusKeyLabel(key) : key) : t("pluginPageNoValue"),
     value: count,
   }))} />;
 }
 
+type MarkdownNode = { type: string; value?: string; children?: MarkdownNode[] };
+const openingTag = /^<(script|style)\b[^>]*>$/iu;
+const closingTag = /^<\/(script|style)\s*>$/iu;
+
+// skipHtml removes tags but keeps the text between them; inline script and style bodies are not page content.
+function dropScriptAndStyleText() {
+  const visit = (node: MarkdownNode) => {
+    if (!node.children) return;
+    const kept: MarkdownNode[] = [];
+    let open: string | undefined;
+    for (const child of node.children) {
+      const html = child.type === "html" ? child.value?.trim() ?? "" : "";
+      if (open) {
+        if (closingTag.exec(html)?.[1]?.toLowerCase() === open) open = undefined;
+        continue;
+      }
+      const tag = openingTag.exec(html)?.[1]?.toLowerCase();
+      if (tag) {
+        open = tag;
+        continue;
+      }
+      visit(child);
+      kept.push(child);
+    }
+    node.children = kept;
+  };
+  return visit;
+}
+
 function StatsBlock({ block, projectId, source }: BlockProps & { source: Extract<Source, { kind: "issue_stats" }> }) {
   const api = useApi();
   const ws = useWorkspace();
+  const language = useLanguage();
   const input = { filters: source.filters, groupBy: source.group_by, projectId };
   const query = useQuery({
     queryKey: workKeys.issueAggregate(ws.id, input),
@@ -84,51 +129,47 @@ function StatsBlock({ block, projectId, source }: BlockProps & { source: Extract
   if (query.isError) return <BlockError />;
   if (!query.data) return <LoadFeedback queries={[]} pending />;
   if (block.type === "number") return <NumberValue value={query.data.total} />;
-  return <IssueBars title={block.title} dimension={source.group_by ?? ""} groups={query.data.groups} />;
+  return <IssueBars title={pluginText(block.title, language)} dimension={source.group_by ?? ""} groups={query.data.groups} />;
 }
 
 const metrics = { run_count: "runCount", total_tokens: "totalTokens", cost_usd: "costUsd", duration_ms: "durationMs" } as const;
 function UsageBlock({ block, projectId, source }: BlockProps & { source: Extract<Source, { kind: "usage" }> }) {
   const api = useApi();
   const ws = useWorkspace();
+  const language = useLanguage();
   const query = useQuery({ ...dashboardSummaryQueryOptions(api, ws.id, { range: source.range, projectId }), retry: false });
   if (query.isError) return <BlockError />;
   if (!query.data) return <LoadFeedback queries={[]} pending />;
   const metric = metrics[source.metric];
   if (block.type === "number") return <NumberValue value={query.data.totals[metric]} />;
   if (!query.data.daily.length) return <NoData />;
-  return <TrendChart label={block.title} points={query.data.daily.map(day => ({ date: day.date, value: day[metric] }))} />;
+  return <TrendChart label={pluginText(block.title, language)} points={query.data.daily.map(day => ({ date: day.date, value: day[metric] }))} />;
 }
 
-type Row = Record<string, unknown>;
-const cellText = (value: unknown) => value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
-
-function RowsTable({ title, rows, hasMore, onMore, loading }: {
-  title: string; rows: Row[]; hasMore?: boolean; onMore?: () => void; loading?: boolean;
+function RowsTable({ title, rows, columns, hasMore, onMore, loading }: {
+  title: string; rows: PluginRow[]; columns: PluginTableColumn[]; hasMore?: boolean; onMore?: () => void; loading?: boolean;
 }) {
   const [filter, setFilter] = useState("");
   const [limit, setLimit] = useState(50);
   const [sort, setSort] = useState<{ column: string; direction: TableSortDirection }>();
   const language = useLanguage();
-  const columns = [...new Set(rows.flatMap(Object.keys))].slice(0, 12);
   const term = filter.trim().toLocaleLowerCase(language);
-  const filtered = rows.filter(row => !term || columns.some(col => cellText(row[col]).toLocaleLowerCase(language).includes(term)));
-  if (sort) {
-    filtered.sort((a, b) => cellText(a[sort.column]).localeCompare(cellText(b[sort.column]), language, { numeric: true }) *
-      (sort.direction === "ascending" ? 1 : -1));
-  }
+  const matching = rows.filter(row => !term || columns.some(col => cellText(row[col.key]).toLocaleLowerCase(language).includes(term)));
+  const filtered = sort ? sortPluginRows(matching, sort.column, sort.direction, language) : matching;
   return <div className="grid min-w-0 gap-2">
     <Input type="search" aria-label={t("pluginPageFilter")} placeholder={t("pluginPageFilter")} value={filter}
       onChange={event => { setFilter(event.currentTarget.value); setLimit(50); }} />
-    {filtered.length > 0 ? <DataTable density="compact" aria-label={title}>
-      <TableHead>{columns.map(column => <SortableTableHeaderCell key={column}
-        direction={sort?.column === column ? sort.direction : undefined}
-        onSort={() => setSort({ column, direction: sort?.column === column && sort.direction === "ascending" ? "descending" : "ascending" })}>
-        {column}
-      </SortableTableHeaderCell>)}</TableHead>
-      <TableBody>{filtered.slice(0, limit).map((row, index) => <TableRow key={index}>{columns.map(col =>
-        <TableCell key={col} numeric={typeof row[col] === "number"}>{cellText(row[col])}</TableCell>)}</TableRow>)}</TableBody>
-    </DataTable> : <NoData />}
+    {filtered.length > 0 ? <div data-plugin-table-scroll="" className="min-w-0 max-w-full overflow-x-auto">
+      <DataTable density="compact" aria-label={title}>
+        <TableHead>{columns.map(({ key, label }) => <SortableTableHeaderCell key={key}
+          direction={sort?.column === key ? sort.direction : undefined}
+          onSort={() => setSort({ column: key, direction: sort?.column === key && sort.direction === "ascending" ? "descending" : "ascending" })}>
+          {label}
+        </SortableTableHeaderCell>)}</TableHead>
+        <TableBody>{filtered.slice(0, limit).map((row, index) => <TableRow key={index}>{columns.map(({ key }) =>
+          <TableCell key={key} numeric={typeof row[key] === "number"}>{cellText(row[key])}</TableCell>)}</TableRow>)}</TableBody>
+      </DataTable>
+    </div> : <NoData />}
     {(hasMore || filtered.length > limit) && <Button size="sm" variant="secondary" loading={loading} onClick={() => {
       if (filtered.length <= limit && hasMore) onMore?.();
       setLimit(current => current + 50);
@@ -139,6 +180,7 @@ function RowsTable({ title, rows, hasMore, onMore, loading }: {
 function IssuesTable({ title, source, projectId }: { title: string; source: Extract<Source, { kind: "issues" }>; projectId?: string }) {
   const api = useApi();
   const ws = useWorkspace();
+  const statuses = useQuery(statusesQueryOptions(api, ws.id));
   const saved = source.filters;
   const filters = saved ? mapSavedIssueFilters(saved) : {};
   const sort = saved?.sort_by ?? "updated";
@@ -151,45 +193,58 @@ function IssuesTable({ title, source, projectId }: { title: string; source: Extr
   });
   if (query.isError) return <BlockError />;
   if (!query.data) return <LoadFeedback queries={[]} pending />;
-  const rows = query.data.pages.flatMap(page => page.issues.map(issue => ({
-    [t("pluginColumnId")]: issue.identifier, [t("issueTitle")]: issue.title,
-    [t("pluginColumnStatus")]: statusKeyLabel(issue.statusKey), [t("pluginColumnPriority")]: issuePriorityLabel(issue.priority),
-  })));
-  return <RowsTable title={title} rows={rows} hasMore={query.hasNextPage} loading={query.isFetchingNextPage}
+  const statusList = statuses.data?.statuses ?? [];
+  const columns = [
+    { key: "id", label: t("pluginColumnId") }, { key: "title", label: t("issueTitle") },
+    { key: "status", label: t("pluginColumnStatus") }, { key: "priority", label: t("pluginColumnPriority") },
+  ];
+  const rows = query.data.pages.flatMap(page => page.issues.map(issue => {
+    const status = statusList.findIndex(item => item.key === issue.statusKey);
+    return {
+      id: issue.identifier, title: issue.title,
+      status: new RankedCell(status < 0 ? statusKeyLabel(issue.statusKey) : statusLabel(statusList[status]!), status < 0 ? statusList.length : status),
+      priority: new RankedCell(issuePriorityLabel(issue.priority), issuePriorityRank[issue.priority]),
+    };
+  }));
+  return <RowsTable title={title} rows={rows} columns={columns} hasMore={query.hasNextPage} loading={query.isFetchingNextPage}
     onMore={() => { void query.fetchNextPage(); }} />;
 }
 
 function StoredBlock({ block, pluginId, projectId, dataKey }: BlockProps & { dataKey: string }) {
   const api = useApi();
   const ws = useWorkspace();
+  const language = useLanguage();
   const query = useQuery({
     queryKey: workKeys.pluginData(ws.id, pluginId, dataKey, projectId),
     queryFn: ({ signal }) => api.getPluginData(pluginId, dataKey, projectId, { workspaceId: ws.id, signal }),
     retry: false, refetchInterval: 30_000,
   });
-  // A key the plugin has not written yet is empty, not broken.
-  if (query.error instanceof ApiError && query.error.status === 404) return <NoData />;
   if (query.isError) return <BlockError />;
   if (!query.data) return <LoadFeedback queries={[]} pending />;
   const value = query.data.value;
+  if (value === null) return <NoData />;
+  const title = pluginText(block.title, language);
+  const shapeError = <BlockError message={shapeHints[block.type]} />;
   switch (block.type) {
     case "number": {
       const result = PluginNumberSchema.safeParse(value);
-      return result.success ? <NumberValue value={result.data.value} /> : <BlockError />;
+      return result.success ? <NumberValue value={result.data.value} /> : shapeError;
     }
     case "table": {
       const result = PluginRowsSchema.safeParse(value);
-      return result.success ? <RowsTable title={block.title} rows={result.data} /> : <BlockError />;
+      return result.success
+        ? <RowsTable title={title} rows={result.data} columns={pluginTableColumns(result.data, block.columns, language)} />
+        : shapeError;
     }
     case "bar": {
       const result = PluginBarValuesSchema.safeParse(value);
-      return result.success ? <Bars title={block.title} values={result.data} /> : <BlockError />;
+      return result.success ? <Bars title={title} values={result.data} /> : shapeError;
     }
     case "trend": {
       const result = PluginTrendValuesSchema.safeParse(value);
-      if (!result.success) return <BlockError />;
+      if (!result.success) return shapeError;
       if (!result.data.length) return <NoData />;
-      return <TrendChart label={block.title} points={result.data.sort((a, b) => a.date.localeCompare(b.date))} />;
+      return <TrendChart label={title} points={result.data.sort((a, b) => a.date.localeCompare(b.date))} />;
     }
   }
 }
@@ -203,18 +258,20 @@ function PageLink({ href, slug, children }: { href: string; slug: string; childr
 
 function BlockContent({ block, pluginId, projectId }: { block: PluginBlock; pluginId: string; projectId?: string }) {
   const { slug } = useWorkspace();
+  const language = useLanguage();
   if (block.type === "unknown") return <p className="text-control text-muted">{t("pluginBlockUnsupported")}</p>;
-  if (block.type === "link") return <PageLink href={block.href} slug={slug}>{block.title}</PageLink>;
-  if (block.type === "text") return <div className="prose-baton text-body">
-    <ReactMarkdown skipHtml allowedElements={["p", "strong", "em", "a", "ul", "ol", "li", "code", "pre", "blockquote", "h1", "h2", "h3", "h4", "br", "hr"]}
+  if (block.type === "link") return <PageLink href={block.href} slug={slug}>{pluginText(block.title, language)}</PageLink>;
+  if (block.type === "text") return <div className="prose-baton min-w-0 text-body wrap-anywhere">
+    <ReactMarkdown skipHtml remarkPlugins={[dropScriptAndStyleText]}
+      allowedElements={["p", "strong", "em", "a", "ul", "ol", "li", "code", "pre", "blockquote", "h1", "h2", "h3", "h4", "br", "hr"]}
       components={{ a: ({ href, children }) => <PageLink href={href ?? ""} slug={slug}>{children}</PageLink> }}>
-      {block.markdown}
+      {pluginText(block.markdown, language)}
     </ReactMarkdown>
   </div>;
   const props = { block, pluginId, projectId };
   switch (block.source.kind) {
     case "issue_stats": return <StatsBlock {...props} source={block.source} />;
-    case "issues": return <IssuesTable title={block.title} source={block.source} projectId={projectId} />;
+    case "issues": return <IssuesTable title={pluginText(block.title, language)} source={block.source} projectId={projectId} />;
     case "usage": return <UsageBlock {...props} source={block.source} />;
     case "plugin_data": return <StoredBlock {...props} dataKey={block.source.key} />;
   }
@@ -222,11 +279,11 @@ function BlockContent({ block, pluginId, projectId }: { block: PluginBlock; plug
 
 const rowColumns = ["", "", "md:grid-cols-2", "md:grid-cols-3"];
 export function PluginPageContent({ page, pluginId, projectId }: { page: PluginPage; pluginId: string; projectId?: string }) {
-  useLanguage();
+  const language = useLanguage();
   return <div className="grid min-w-0 gap-6">
     {page.rows.map((blocks, row) => <div key={row} className={`grid min-w-0 gap-5 ${rowColumns[blocks.length]}`}>
       {blocks.map((block, col) => <section key={col} className="grid min-w-0 content-start gap-2">
-        {"title" in block && block.type !== "link" && block.title && <h2 className="text-heading font-medium">{block.title}</h2>}
+        {"title" in block && block.type !== "link" && block.title && <h2 className="text-heading font-medium">{pluginText(block.title, language)}</h2>}
         <BlockContent block={block} pluginId={pluginId} projectId={projectId} />
       </section>)}
     </div>)}
@@ -234,18 +291,22 @@ export function PluginPageContent({ page, pluginId, projectId }: { page: PluginP
 }
 
 export function PluginPageRoute({ pluginId, pageId, projectId }: { pluginId: string; pageId: string; projectId?: string }) {
-  useLanguage();
+  const language = useLanguage();
   const api = useApi();
   const ws = useWorkspace();
   const guest = ws.role === "guest";
   const query = useQuery({ ...publishedPluginPagesQueryOptions(api, ws.id), enabled: !guest, retry: false });
-  if (!guest && query.isPending) return <LoadFeedback queries={[]} pending />;
-  if (!guest && query.isError) return <LoadFeedback queries={[query]} />;
   const page = query.data?.plugins.find(plugin => plugin.id === pluginId)?.ui.pages.find(p =>
     p.id === pageId && p.mount === (projectId ? "project" : "workspace"));
-  if (guest || !page) return <Callout tone="info">{t("pluginPageUnavailable")}</Callout>;
+  const title = page ? pluginText(page.title, language) : undefined;
+  // Project tabs keep the project's document title.
+  const documentTitle = !projectId && <title>{`${title ?? t("pluginExtensions")} | ${t("appName")}`}</title>;
+  if (!guest && query.isPending) return <>{documentTitle}<LoadFeedback queries={[]} pending /></>;
+  if (!guest && query.isError) return <>{documentTitle}<LoadFeedback queries={[query]} /></>;
+  if (guest || !page) return <>{documentTitle}<Callout tone="info">{t("pluginPageUnavailable")}</Callout></>;
   return <section className="grid min-w-0 gap-5">
-    {!projectId && <h1 className="text-title font-semibold">{page.title}</h1>}
+    {documentTitle}
+    {!projectId && <h1 className="text-title font-semibold">{title}</h1>}
     <PluginPageContent key={`${pluginId}/${pageId}/${projectId ?? ""}`} page={page} pluginId={pluginId} projectId={projectId} />
   </section>;
 }

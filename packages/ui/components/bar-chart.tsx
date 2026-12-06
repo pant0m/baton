@@ -75,13 +75,15 @@ function TooltipContent({ item }: { item: BarChartItem }) {
   );
 }
 
-export function BarChart({ items, ariaLabel, emptyLabel, height = 176, formatTick }: {
+export function BarChart({ items, ariaLabel, emptyLabel, height = 176, formatTick, showValues = false }: {
   items: readonly BarChartItem[];
   ariaLabel: string;
   emptyLabel: string;
   height?: number;
   /** Optional formatter for Y-axis scale ticks (max, 50%, 0). */
   formatTick?: (value: number) => string;
+  /** Prints each bar's formatted value above it; ignored for dense charts. */
+  showValues?: boolean;
 }) {
   const max = items.reduce((largest, item) => Math.max(largest, item.value), 0);
   if (!items.length || max <= 0) {
@@ -98,7 +100,7 @@ export function BarChart({ items, ariaLabel, emptyLabel, height = 176, formatTic
     <div role="group" aria-label={ariaLabel} className="flex min-w-0 gap-2.5">
       {formatTick && (
         <div aria-hidden="true"
-          className="flex shrink-0 flex-col justify-between text-right text-dense leading-none text-muted tabular-nums select-none"
+          className={`flex shrink-0 flex-col justify-between text-right text-dense leading-none text-muted tabular-nums select-none ${showValues && !dense ? "mt-4" : ""}`}
           style={{ height }}>
           <span>{formatTick(max)}</span>
           <span>{formatTick(max / 2)}</span>
@@ -106,7 +108,7 @@ export function BarChart({ items, ariaLabel, emptyLabel, height = 176, formatTic
         </div>
       )}
       <div className="grid min-w-0 flex-1 gap-2">
-        <div className="relative" style={{ height }}>
+        <div className={`relative ${showValues && !dense ? "mt-4" : ""}`} style={{ height }}>
           <div aria-hidden="true" className="pointer-events-none absolute inset-0">
             {gridlines.map(line => (
               <div key={line} className={`absolute inset-x-0 border-t ${line === 0 ? "border-divider" : "border-dashed border-divider/70"}`}
@@ -122,6 +124,13 @@ export function BarChart({ items, ariaLabel, emptyLabel, height = 176, formatTic
                 <li key={item.key}
                   className="group relative flex h-full min-w-0 flex-1 items-end justify-center rounded-t-[0.3125rem] transition-colors hover:bg-surface-subtle/60">
                   <span className="sr-only">{detail}</span>
+                  {showValues && !dense && (
+                    <span aria-hidden="true" data-bar-value=""
+                      className="pointer-events-none absolute inset-x-0 truncate text-center text-dense leading-none text-muted tabular-nums"
+                      style={{ bottom: `calc(${share * 100}% + 0.25rem)` }}>
+                      {item.formattedValue}
+                    </span>
+                  )}
                   <span aria-hidden="true"
                     className="block w-full max-w-10 rounded-t-[0.3125rem] bg-chart/85 transition-all group-hover:bg-chart"
                     style={{ height: `${share * 100}%`, minHeight: item.value > 0 ? 3 : 0 }} />

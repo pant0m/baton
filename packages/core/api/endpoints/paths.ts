@@ -70,6 +70,8 @@ export const pluginInstallTemplatePath = `${pluginsPath}/install-template`;
 export const pluginPreviewGitPath = `${pluginsPath}/preview-git`;
 export const pluginInstallGitPath = `${pluginsPath}/install-git`;
 export const pluginSyncGitPath = (id: string) => `${pluginPath(id)}/sync-git`;
+export const pluginPreviewUIPath = `${pluginsPath}/preview-ui`;
+export const pluginUIPath = (id: string) => `${pluginPath(id)}/ui`;
 export const reviewDiffPath = (issueId: string, reviewId: string) =>
   `${issuePath(issueId)}/reviews/${encodeURIComponent(reviewId)}/diff`;
 export const reviewLineCommentsPath = (issueId: string, reviewId: string) =>

@@ -14,3 +14,8 @@ export const priorities = Object.keys(labels) as (keyof typeof labels)[];
 export function issuePriorityLabel(priority: Issue["priority"]) {
   return t(priority === "unknown" ? "issueUnknownPriority" : labels[priority]);
 }
+
+// Sort position of each priority, most urgent first.
+export const issuePriorityRank: Record<Issue["priority"], number> = {
+  urgent: 0, high: 1, medium: 2, low: 3, none: 4, unknown: 5,
+};

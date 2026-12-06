@@ -2,7 +2,7 @@
 
 import {
   ApiError, membersQueryOptions, paths, pinsQueryOptions, projectFoldersQueryOptions, projectQueryOptions,
-  publishedPluginPagesQueryOptions, projectSubscriptionQueryOptions, useArchiveProjectMutation, useCreatePinMutation, useDeletePinMutation,
+  pluginText, publishedPluginPagesQueryOptions, projectSubscriptionQueryOptions, useArchiveProjectMutation, useCreatePinMutation, useDeletePinMutation,
   useDeleteProjectMutation, useProjectMembers, useRestoreProjectMutation, useSubscribeProjectMutation,
   useUnsubscribeProjectMutation, useUpdateProjectMutation, workflowsQueryOptions,
   type Project, type ProjectContents,
@@ -140,9 +140,10 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
   const canAdminister = workspace.role === "owner" || workspace.role === "admin";
   // Project resources point at members' machines and repositories.
   const guest = useIsGuest();
+  const language = useLanguage();
   const published = useQuery({ ...publishedPluginPagesQueryOptions(api, workspace.id), enabled: !guest && !deleting });
   const extensionTabs = guest ? [] : (published.data?.plugins.flatMap(plugin => plugin.ui.pages.filter(page => page.mount === "project")
-    .map(page => [extensionTab(plugin.id, page.id), page.title] as const)) ?? []);
+    .map(page => [extensionTab(plugin.id, page.id), pluginText(page.title, language)] as const)) ?? []);
   const [, pluginId, pageId] = activeTab.split("/");
   const canEdit = canEditProject(workspace.role);
   const canSwitch = canAdminister || (canEdit && project.lead?.type === "member" && project.lead.id === me.user.id);

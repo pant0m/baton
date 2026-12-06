@@ -28,7 +28,7 @@ import { priorityTones } from "./issue-card";
 import { useIssueMenuTrigger } from "./issue-context-menu-trigger";
 import { useIssueBatchSelection } from "./issue-list";
 import { useOptionalIssuePeek } from "./issue-peek-context";
-import { issuePriorityLabel } from "../shared/issue-priority";
+import { issuePriorityLabel, issuePriorityRank } from "../shared/issue-priority";
 import { issuePropertyDisplay } from "./issue-property-values";
 
 type TableColumnKey = "identifier" | "title" | "status" | "priority" | "assignee" | "project" | "dueDate" | "updatedAt";
@@ -44,10 +44,6 @@ const ALL_COLUMNS: readonly { key: TableColumnKey; label: MessageKey; sortable?:
   { key: "dueDate", label: "issueTableColDueDate", sortable: "dueDate" },
   { key: "updatedAt", label: "issueTableColUpdatedAt", sortable: "updatedAt" },
 ];
-
-const PRIORITY_RANK: Record<Issue["priority"], number> = {
-  urgent: 0, high: 1, medium: 2, low: 3, none: 4, unknown: 5,
-};
 
 function TableColumnSubscriber({ statusKey, filters }: { statusKey: string; filters: BoardColumnFilters }) {
   const api = useApi();
@@ -351,7 +347,7 @@ export function IssueTableView({
         case "number": return (a.number - b.number) * dir;
         case "title": return a.title.localeCompare(b.title) * dir;
         case "status": return ((statusOrder.get(a.statusKey) ?? 999) - (statusOrder.get(b.statusKey) ?? 999)) * dir;
-        case "priority": return (PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]) * dir;
+        case "priority": return (issuePriorityRank[a.priority] - issuePriorityRank[b.priority]) * dir;
         case "dueDate": return (a.dueDate ?? "9999-99-99").localeCompare(b.dueDate ?? "9999-99-99") * dir;
         case "updatedAt": return (Date.parse(a.updatedAt) - Date.parse(b.updatedAt)) * dir;
       }
