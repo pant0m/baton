@@ -148,7 +148,15 @@ test("the team account connects from the Apps page and a declined consent return
     await card.getByRole("button", { name: t("appConnectTeam") }).click();
     await page.getByRole("dialog").getByRole("button", { name: t("appConnectTeam") }).click();
     await expect(page).toHaveURL(`/${ws.slug}/apps?app=${appId}&oauth=connected`);
+    await expect(page.getByText(t("appOAuthConnected"))).toBeVisible();
     await expect(card).toContainText(t("appTeamConnected"));
+
+    // A consent that returns after its flow is gone still ends on a readable page.
+    await page.goto("/api/mcp/oauth/callback?error=access_denied&state=" + randomUUID());
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.locator("body")).not.toContainText("oauth_denied");
+    await page.getByRole("link").click();
+    await expect(page).not.toHaveURL(/\/api\//);
   } finally {
     await provider.close();
   }
