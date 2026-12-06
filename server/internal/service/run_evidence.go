@@ -77,6 +77,10 @@ func isCheckFailureMessage(message string) bool {
 func passedCheckCount(results []protocol.VerificationCheckResult) int {
 	latest := make(map[string]protocol.VerificationCheckResult, len(results))
 	for _, r := range results {
+		// A baseline ran before the agent started, so it says nothing about the work of this run.
+		if r.Baseline {
+			continue
+		}
 		if prev, ok := latest[r.Name]; !ok || r.Attempt >= prev.Attempt {
 			latest[r.Name] = r
 		}
@@ -174,11 +178,13 @@ func loadPreviousRunFailure(ctx context.Context, q *db.Queries, run db.Run) (*pr
 func lastFailingChecks(results []protocol.VerificationCheckResult) []protocol.VerificationCheckResult {
 	last := 0
 	for _, r := range results {
-		last = max(last, r.Attempt)
+		if !r.Baseline {
+			last = max(last, r.Attempt)
+		}
 	}
 	var failing []protocol.VerificationCheckResult
 	for _, r := range results {
-		if r.Attempt == last && !r.Passed && len(failing) < maxCarriedFailedChecks {
+		if !r.Baseline && r.Attempt == last && !r.Passed && len(failing) < maxCarriedFailedChecks {
 			failing = append(failing, r)
 		}
 	}

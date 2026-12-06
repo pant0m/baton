@@ -59,6 +59,10 @@ func (d *daemon) enforceRequiredEvidence(ctx context.Context, work *workspace, o
 func hasPassedCommandCheck(results []protocol.VerificationCheckResult) bool {
 	latest := make(map[string]protocol.VerificationCheckResult, len(results))
 	for _, r := range results {
+		// A baseline ran before the agent started, so it says nothing about the work of this run.
+		if r.Baseline {
+			continue
+		}
 		if prev, ok := latest[r.Name]; !ok || r.Attempt >= prev.Attempt {
 			latest[r.Name] = r
 		}
