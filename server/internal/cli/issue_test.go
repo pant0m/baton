@@ -811,7 +811,7 @@ func TestIssueCIReportCommand(t *testing.T) {
 			method:   "POST",
 			path:     "/api/issues/ALP-12/ci-status",
 			body:     `{"status":"passed"}`,
-			response: `{"comment_id":"` + testReplyID + `","triggered_run_id":null,"ci_fix_attempt":0,"limit_reached":false}`,
+			response: `{"comment_id":"` + testReplyID + `","triggered_run_id":null,"ci_fix_attempt":1,"limit_reached":false,"same_failure":true}`,
 		},
 	)
 
@@ -823,7 +823,8 @@ func TestIssueCIReportCommand(t *testing.T) {
 	}
 
 	stdout, stderr, err = runIssueCLI(t, "", "issue", "ci-report", "ALP-12", "--status", "passed")
-	if err != nil || stderr != "" || !strings.Contains(stdout, "COMMENT ID") || !strings.Contains(stdout, "none") {
+	if err != nil || stderr != "" || !strings.Contains(stdout, "COMMENT ID") || !strings.Contains(stdout, "none") ||
+		!strings.Contains(stdout, "SAME FAILURE") || !strings.Contains(stdout, "true") {
 		t.Fatalf("ci-report table = %q, %q, %v", stdout, stderr, err)
 	}
 

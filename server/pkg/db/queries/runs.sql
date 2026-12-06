@@ -465,6 +465,15 @@ RETURNING *;
 SELECT count(*) FROM runs
 WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND trigger_kind = 'ci_fix';
 
+-- name: GetLatestIssueCIFixRun :one
+-- The latest CI fix run of an issue with the CI report that started it.
+SELECT sqlc.embed(r), ri.body AS ci_report
+FROM runs r
+JOIN run_inputs ri ON ri.workspace_id = r.workspace_id AND ri.run_id = r.id AND ri.kind = 'initial_comment'
+WHERE r.workspace_id = @workspace_id AND r.issue_id = sqlc.arg(issue_id)::uuid AND r.trigger_kind = 'ci_fix'
+ORDER BY r.created_at DESC, r.id DESC
+LIMIT 1;
+
 -- name: CountUnfinishedSquadParallelRuns :one
 WITH RECURSIVE parallel_tree(id, status) AS (
     SELECT r.id, r.status

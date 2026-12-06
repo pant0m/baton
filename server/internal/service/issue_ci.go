@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
+	"baton/server/pkg/protocol"
 )
 
 const (
@@ -35,6 +37,8 @@ type ReportIssueCIResult struct {
 	TriggeredRunID *uuid.UUID `json:"triggered_run_id"`
 	CIFixAttempt   int        `json:"ci_fix_attempt"`
 	LimitReached   bool       `json:"limit_reached"`
+	// SameFailure reports that the last CI fix run ended with the same failure.
+	SameFailure bool `json:"same_failure"`
 }
 
 func validRunPRURL(raw string) bool {
@@ -104,6 +108,8 @@ func (s *IssueService) ReportCIStatus(ctx context.Context, wsID uuid.UUID, ref s
 	var prUpdatedRun db.Run
 	var triggeredRun db.Run
 	var triggeredInput db.RunInput
+	var repeatedFix db.Run
+	var issueID uuid.UUID
 
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
@@ -223,6 +229,15 @@ func (s *IssueService) ReportCIStatus(ctx context.Context, wsID uuid.UUID, ref s
 		if unfinished {
 			return nil
 		}
+		latestFix, err := q.GetLatestIssueCIFixRun(ctx, db.GetLatestIssueCIFixRunParams{WorkspaceID: wsID, IssueID: issue.ID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("read latest CI fix run: %w", err)
+		}
+		if err == nil && sameCIFailure(latestFix.CiReport, commentBody) {
+			out.SameFailure = true
+			repeatedFix, issueID = latestFix.Run, issue.ID
+			return nil
+		}
 		if existingFixes >= MaxIssueCIFixAttempts {
 			out.LimitReached = true
 			return nil
@@ -302,5 +317,17 @@ func (s *IssueService) ReportCIStatus(ctx context.Context, wsID uuid.UUID, ref s
 		s.Runs.publishQueued(actor, triggeredRun)
 		s.Runs.publishRunInput(actor, triggeredRun, triggeredInput, nil)
 	}
+	if repeatedFix.ID != uuid.Nil && s.Runs.Inbox != nil {
+		detail := RepeatedFailureDetail{Check: cmp.Or(checkName, "CI"), Output: outputTail(summary)}
+		s.Runs.notifyRunFailure(ctx, wsID, issueID, actor, repeatedFix, uuid.Nil, runVerificationRepeated, &detail)
+	}
 	return out, nil
+}
+
+// sameCIFailure compares two CI failure reports by their failure fingerprint.
+func sameCIFailure(previous, current string) bool {
+	fingerprint := func(report string) string {
+		return protocol.FailureFingerprint([]protocol.VerificationCheckResult{{Name: "ci", OutputSnippet: report}}, "")
+	}
+	return fingerprint(previous) == fingerprint(current)
 }

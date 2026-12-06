@@ -183,3 +183,30 @@ func TestNextRunCarriesThePreviousCheckFailure(t *testing.T) {
 		}
 	})
 }
+
+func TestRepeatedCheckFailureNotifiesWithExpectedAndActual(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	f.runs.Inbox = service.NewInboxService(f.pool, f.q, statusClock)
+	runID := f.startEvidenceRun(t, "repo_worktree")
+	f.finishEvidenceRun(t, runID, protocol.FinishRunRequest{
+		Outcome: "failed", FailureKind: "permanent", FailureCode: "verification_repeated",
+		Verification: []protocol.VerificationCheckResult{
+			{Name: "unit", ExitCode: 1, Attempt: 1, OutputSnippet: "want 3, got 2"},
+			{Name: "unit", ExitCode: 1, Attempt: 2, OutputSnippet: "want 3, got 2"},
+		},
+	})
+	inbox, err := f.runs.Inbox.List(ctx, f.ws, f.owner, "inbox", 20)
+	if err != nil || len(inbox.Items) != 1 || inbox.Items[0].Kind != "run_failed" {
+		t.Fatalf("inbox = %+v, %v", inbox, err)
+	}
+	item := inbox.Items[0]
+	for _, want := range []string{"同样的检查失败连续出现了两次", "unit", "期望", "退出码 0", "实际", "退出码 1", "want 3, got 2"} {
+		if !strings.Contains(item.Body, want) {
+			t.Fatalf("body %q lacks %q", item.Body, want)
+		}
+	}
+	if !strings.Contains(string(item.Details), `"repeated_failure"`) {
+		t.Fatalf("details = %s", item.Details)
+	}
+}

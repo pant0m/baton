@@ -967,6 +967,91 @@ func (q *Queries) GetIssueColumnTopPosition(ctx context.Context, arg GetIssueCol
 	return position, err
 }
 
+const getLatestIssueCIFixRun = `-- name: GetLatestIssueCIFixRun :one
+SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref, r.context_receipt, r.first_delivery_at, r.delivery_tracking_enabled, r.directory_wait_blocker_id, r.pr_url, r.verification_results, r.route_index, r.routed_from_run_id, r.route_reason, r.effective_model, r.effective_thinking_level, r.context_seq, r.continuation_summary, r.continuation_fresh_session, r.continuation_hop, r.wakeup_id, r.silent_checkin_at, r.silent_checkin_note, r.transcript_purged_at, r.transcript_purged_by, r.app_user_id, r.evidence, r.evidence_checks, r.failed_changed_files, ri.body AS ci_report
+FROM runs r
+JOIN run_inputs ri ON ri.workspace_id = r.workspace_id AND ri.run_id = r.id AND ri.kind = 'initial_comment'
+WHERE r.workspace_id = $1 AND r.issue_id = $2::uuid AND r.trigger_kind = 'ci_fix'
+ORDER BY r.created_at DESC, r.id DESC
+LIMIT 1
+`
+
+type GetLatestIssueCIFixRunParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+}
+
+type GetLatestIssueCIFixRunRow struct {
+	Run      Run    `json:"run"`
+	CiReport string `json:"ci_report"`
+}
+
+// The latest CI fix run of an issue with the CI report that started it.
+func (q *Queries) GetLatestIssueCIFixRun(ctx context.Context, arg GetLatestIssueCIFixRunParams) (GetLatestIssueCIFixRunRow, error) {
+	row := q.db.QueryRow(ctx, getLatestIssueCIFixRun, arg.WorkspaceID, arg.IssueID)
+	var i GetLatestIssueCIFixRunRow
+	err := row.Scan(
+		&i.Run.ID,
+		&i.Run.WorkspaceID,
+		&i.Run.IssueID,
+		&i.Run.AgentID,
+		&i.Run.RuntimeID,
+		&i.Run.TriggerKind,
+		&i.Run.TriggeredByType,
+		&i.Run.TriggeredByID,
+		&i.Run.Status,
+		&i.Run.Attempt,
+		&i.Run.RetryOfRunID,
+		&i.Run.Generation,
+		&i.Run.FailureKind,
+		&i.Run.FailureMessage,
+		&i.Run.SessionID,
+		&i.Run.ClaimedAt,
+		&i.Run.StartedAt,
+		&i.Run.FinishedAt,
+		&i.Run.LastHeartbeatAt,
+		&i.Run.CreatedAt,
+		&i.Run.UpdatedAt,
+		&i.Run.AckedSeq,
+		&i.Run.ChatID,
+		&i.Run.ChatTurnSeq,
+		&i.Run.SquadID,
+		&i.Run.IsGuest,
+		&i.Run.WorkflowStep,
+		&i.Run.TriggerContext,
+		&i.Run.RunMode,
+		&i.Run.Steerable,
+		&i.Run.BranchName,
+		&i.Run.LeftoverRef,
+		&i.Run.ContextReceipt,
+		&i.Run.FirstDeliveryAt,
+		&i.Run.DeliveryTrackingEnabled,
+		&i.Run.DirectoryWaitBlockerID,
+		&i.Run.PrUrl,
+		&i.Run.VerificationResults,
+		&i.Run.RouteIndex,
+		&i.Run.RoutedFromRunID,
+		&i.Run.RouteReason,
+		&i.Run.EffectiveModel,
+		&i.Run.EffectiveThinkingLevel,
+		&i.Run.ContextSeq,
+		&i.Run.ContinuationSummary,
+		&i.Run.ContinuationFreshSession,
+		&i.Run.ContinuationHop,
+		&i.Run.WakeupID,
+		&i.Run.SilentCheckinAt,
+		&i.Run.SilentCheckinNote,
+		&i.Run.TranscriptPurgedAt,
+		&i.Run.TranscriptPurgedBy,
+		&i.Run.AppUserID,
+		&i.Run.Evidence,
+		&i.Run.EvidenceChecks,
+		&i.Run.FailedChangedFiles,
+		&i.CiReport,
+	)
+	return i, err
+}
+
 const getPreviousIssueRun = `-- name: GetPreviousIssueRun :one
 SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note, transcript_purged_at, transcript_purged_by, app_user_id, evidence, evidence_checks, failed_changed_files FROM runs
 WHERE workspace_id = $1 AND issue_id = $2::uuid AND id <> $3::uuid

@@ -1289,6 +1289,16 @@ func matchFallbackRoute(routes []FallbackRoute, currentRouteIndex int32, failure
 // A failed run reaches the inbox only when Baton will not try the work again (no retry or failover).
 // A squad leader may also be told, but a stopped run usually needs a person: a credential, quota or decision.
 func (s *RunService) notifyRunFailedInbox(ctx context.Context, wsID, issueID uuid.UUID, actor Actor, run db.Run, rootCreator uuid.UUID) {
+	var repeated *RepeatedFailureDetail
+	if detail, ok := repeatedRunFailureDetail(run); ok {
+		repeated = &detail
+	}
+	s.notifyRunFailure(ctx, wsID, issueID, actor, run, rootCreator, PublicRunFailureMessage(run.Status, run.FailureKind, run.FailureMessage), repeated)
+}
+
+// notifyRunFailure tells the people responsible for the issue that a run stopped,
+// naming the check that failed twice when the stop was for a repeated failure.
+func (s *RunService) notifyRunFailure(ctx context.Context, wsID, issueID uuid.UUID, actor Actor, run db.Run, rootCreator uuid.UUID, body string, repeated *RepeatedFailureDetail) {
 	ws, err := s.queries.GetWorkspaceByID(ctx, wsID)
 	if err != nil {
 		return
@@ -1314,10 +1324,17 @@ func (s *RunService) notifyRunFailedInbox(ctx context.Context, wsID, issueID uui
 		return
 	}
 	identifier := FormatIssueIdentifier(ws.IssuePrefix, issue.Number)
-	body := PublicRunFailureMessage(run.Status, run.FailureKind, run.FailureMessage)
 	iid := issueID
 	aid := actor.ID
 	for userID := range recipients {
+		details := map[string]any{
+			"run_id":          run.ID,
+			"status":          run.Status,
+			"failure_message": body,
+		}
+		if repeated != nil {
+			details["repeated_failure"] = *repeated
+		}
 		s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
 			WorkspaceID:     wsID,
 			UserID:          userID,
@@ -1328,11 +1345,7 @@ func (s *RunService) notifyRunFailedInbox(ctx context.Context, wsID, issueID uui
 			Body:            body,
 			ActorType:       actor.Type,
 			ActorID:         &aid,
-			Details: map[string]any{
-				"run_id":          run.ID,
-				"status":          run.Status,
-				"failure_message": body,
-			},
+			Details:         details,
 		})
 	}
 }

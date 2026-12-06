@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
+	"baton/server/internal/locale"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/protocol"
 )
@@ -180,4 +183,66 @@ func lastFailingChecks(results []protocol.VerificationCheckResult) []protocol.Ve
 		}
 	}
 	return failing
+}
+
+const maxRepeatedFailureOutputBytes = 240
+
+// RepeatedFailureDetail names the check that failed the same way twice, with
+// what it should have done and what it did.
+type RepeatedFailureDetail struct {
+	Check    string `json:"check"`
+	ExitCode *int   `json:"exit_code,omitempty"`
+	Output   string `json:"output,omitempty"`
+}
+
+func repeatedRunFailureDetail(run db.Run) (RepeatedFailureDetail, bool) {
+	if run.FailureMessage != runVerificationRepeated {
+		return RepeatedFailureDetail{}, false
+	}
+	var results []protocol.VerificationCheckResult
+	if err := json.Unmarshal(run.VerificationResults, &results); err != nil {
+		return RepeatedFailureDetail{}, false
+	}
+	failing := lastFailingChecks(results)
+	if len(failing) == 0 {
+		return RepeatedFailureDetail{}, false
+	}
+	code := failing[0].ExitCode
+	return RepeatedFailureDetail{Check: failing[0].Name, ExitCode: &code, Output: outputTail(failing[0].OutputSnippet)}, true
+}
+
+func outputTail(output string) string {
+	output = strings.TrimSpace(output)
+	if len(output) <= maxRepeatedFailureOutputBytes {
+		return output
+	}
+	tail := output[len(output)-maxRepeatedFailureOutputBytes:]
+	for len(tail) > 0 && !utf8.ValidString(tail) {
+		tail = tail[1:]
+	}
+	return "…" + tail
+}
+
+func (d RepeatedFailureDetail) describe(preference string) string {
+	var b strings.Builder
+	if preference == locale.English {
+		fmt.Fprintf(&b, "Check %s. Expected: pass", d.Check)
+		if d.ExitCode != nil {
+			fmt.Fprintf(&b, " (exit code 0). Actual: exit code %d.", *d.ExitCode)
+		} else {
+			b.WriteString(". Actual: failed.")
+		}
+	} else {
+		fmt.Fprintf(&b, "检查 %s。期望：通过", d.Check)
+		if d.ExitCode != nil {
+			fmt.Fprintf(&b, "（退出码 0）。实际：退出码 %d。", *d.ExitCode)
+		} else {
+			b.WriteString("。实际：失败。")
+		}
+	}
+	if d.Output != "" {
+		b.WriteString("\n")
+		b.WriteString(d.Output)
+	}
+	return b.String()
 }
