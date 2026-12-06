@@ -1829,6 +1829,13 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		discardWorktree()
 		return failed(err, agent.FailurePermanent, ""), release
 	}
+	// Baseline events come first, so the session's events continue this sequence.
+	var eventSeq atomic.Int64
+	doneCheckBaseline := d.runDoneCheckBaseline(parent, ctx, runID, work, bundle, options, runRedactor, &eventSeq)
+	if ctx.Err() != nil {
+		discardWorktree()
+		return runExecutionOutcome{Result: agent.Result{Outcome: "cancelled"}}, release
+	}
 	session, err := d.adapter.Start(ctx, options)
 	if err != nil {
 		discardWorktree()
@@ -1921,7 +1928,6 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	}
 	updated := make(chan sessionUpdate, 1)
 	rawEvents := session.Events()
-	var eventSeq atomic.Int64
 	go func() {
 		err := d.sendEventsWithGuardrailsAndSeq(delivery, ctx, runID, rawEvents, runRedactor, guardrails, &eventSeq)
 		if err != nil {
@@ -2069,13 +2075,14 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 					checkWorktreeDelivery()
 				}
 			}
-			if effectivePolicy := mergeVerificationPolicy(bundle.Verification, pluginHooks); effectivePolicy != nil && len(effectivePolicy.Checks) > 0 {
+			if effectivePolicy := withIssueDoneChecks(mergeVerificationPolicy(bundle.Verification, pluginHooks), bundle.DoneChecks); effectivePolicy != nil && len(effectivePolicy.Checks) > 0 {
 				if repaired := d.runPreCompleteVerification(parent, ctx, runID, work, bundle, effectivePolicy, options, &outcome, runRedactor, &eventSeq); repaired {
 					checkWorktreeDelivery()
 				}
 			}
 		}
 	}
+	outcome.Verification = withBaselineResults(doneCheckBaseline, outcome.Verification)
 	finalizeWorktree(&outcome)
 	if work.localWorktree != nil {
 		for _, s := range work.localWorktree.sources {
