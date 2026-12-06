@@ -49,6 +49,7 @@ type PreviewGitPluginInput struct {
 type PreviewGitPluginResult struct {
 	PagesChanged     bool                        `json:"pages_changed"`
 	UI               json.RawMessage             `json:"ui"`
+	PageWarnings     []PluginPageWarning         `json:"page_warnings"`
 	Name             string                      `json:"name"`
 	Version          string                      `json:"version"`
 	Description      string                      `json:"description"`
@@ -86,6 +87,7 @@ type parsedGitPluginBundle struct {
 	HooksJSON    []byte
 	MCPJSON      []byte
 	Files        []PluginFileInput
+	Pages        pluginUIManifest
 }
 
 type gitPluginLocation struct {
@@ -960,15 +962,9 @@ func parseFetchedGitPlugin(loc gitPluginLocation, ref, commitSHA string, files [
 	if err != nil {
 		return parsedGitPluginBundle{}, err
 	}
-	var pageManifest struct {
-		Pages []json.RawMessage `json:"pages"`
-	}
-	if err := json.Unmarshal(ui, &pageManifest); err != nil {
-		return parsedGitPluginBundle{}, fmt.Errorf("read validated plugin pages: %w", err)
-	}
 	preview := PreviewGitPluginResult{
-		UI:               ui,
-		PagesChanged:     len(pageManifest.Pages) != 0,
+		UI:               ui.UI,
+		PagesChanged:     ui.Pages != 0,
 		Name:             name,
 		Version:          version,
 		Description:      description,
@@ -989,6 +985,7 @@ func parseFetchedGitPlugin(loc gitPluginLocation, ref, commitSHA string, files [
 		HooksJSON:    hooksBytes,
 		MCPJSON:      mcpBytes,
 		Files:        files,
+		Pages:        ui,
 	}, nil
 }
 
@@ -1003,6 +1000,10 @@ func (s *PluginService) PreviewFromGit(ctx context.Context, wsID uuid.UUID, in P
 			return PreviewGitPluginResult{}, pluginWriteError("compare pages for sync preview", err)
 		}
 		bundle.Preview.PagesChanged = changed
+	}
+	bundle.Preview.PageWarnings, err = s.pageWarnings(ctx, s.q, wsID, bundle.Pages)
+	if err != nil {
+		return PreviewGitPluginResult{}, err
 	}
 	return bundle.Preview, nil
 }

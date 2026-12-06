@@ -40,3 +40,34 @@ func TestPluginDataCommandAndMCP(t *testing.T) {
 		t.Fatalf("MCP write: %+v, calls=%d", result, calls)
 	}
 }
+
+func TestPluginDataDeleteCommandAndMCP(t *testing.T) {
+	id := uuid.NewString()
+	project := uuid.NewString()
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "DELETE" || r.URL.Path != "/api/plugins/"+id+"/data/report" || r.URL.Query().Get("project_id") != project {
+			t.Errorf("unexpected delete: %s %s", r.Method, r.URL)
+		}
+		calls++
+		w.WriteHeader(204)
+	}))
+	defer srv.Close()
+	t.Setenv("BATON_API_URL", srv.URL)
+	t.Setenv("BATON_RUN_TOKEN", "bat_run_0123456789abcdef0123456789abcdef01234567")
+	t.Setenv("BATON_WORKSPACE_ID", uuid.NewString())
+	var out bytes.Buffer
+	cmd := NewRootCmd(Deps{Out: &out, Err: &out})
+	cmd.SetArgs([]string{"plugin", "data", "delete", id, "report", "--project", project})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	s := mcpStdioServer{deps: Deps{Out: &out, Err: &out}}
+	raw, _ := json.Marshal(map[string]any{"plugin_id": id, "key": "report", "project_id": project})
+	if result := s.callPluginDataDelete(t.Context(), raw); result.IsError || calls != 2 {
+		t.Fatalf("MCP delete: %+v, calls=%d", result, calls)
+	}
+	if !isReadOnlyMCPTool("baton_plugin_data_delete") {
+		t.Fatal("plugin data deletion is missing from run-scoped tools")
+	}
+}

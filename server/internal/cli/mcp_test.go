@@ -415,7 +415,7 @@ func TestMCPServeNewlineFramingAllTools(t *testing.T) {
 		}
 	}
 	wantTools := []string{
-		"baton_plugin_data_put", "baton_issue_aggregate",
+		"baton_plugin_data_put", "baton_plugin_data_delete", "baton_issue_aggregate",
 		"baton_list_workspaces",
 		"baton_list_issues",
 		"baton_get_issue",
@@ -1442,7 +1442,7 @@ func TestMCPServeChatScopeEnforcement(t *testing.T) {
 		names = append(names, item.(map[string]any)["name"].(string))
 	}
 	wantReadOnly := []string{
-		"baton_plugin_data_put", "baton_issue_aggregate",
+		"baton_plugin_data_put", "baton_plugin_data_delete", "baton_issue_aggregate",
 		"baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_download_attachment", "baton_issue_dependencies", "baton_list_roster",
 		"baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
 		"baton_doc_get", "baton_doc_update",

@@ -486,6 +486,7 @@ func (h *Handler) Routes() http.Handler {
 	actor.Get("/api/issue-types", h.listIssueTypes)
 	actor.Get("/api/issues/{issue}/summons", h.listIssueSummons)
 	actor.With(requirePluginDataWriter).Put("/api/plugins/{id}/data/{key}", h.putPluginData)
+	actor.With(requirePluginDataWriter).Delete("/api/plugins/{id}/data/{key}", h.deletePluginData)
 	actor.Get("/api/issues", h.listIssues)
 	actor.Get("/api/issues/aggregate", h.aggregateIssues)
 	actor.With(allowUnknownJSONFields).Post("/api/issues", h.createIssue)

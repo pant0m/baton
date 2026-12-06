@@ -706,7 +706,7 @@ func TestV080GitPluginPreviewInstallSyncAndSecurityGates(t *testing.T) {
 		t.Fatalf("changed numeric filter: %v", err)
 	}
 	pageFile = pageDescription
-	pageFile = strings.Replace(pageFile, `"type":"text"`, `"type":"unsupported"`, 1)
+	pageFile = strings.Replace(pageFile, `"type":"text"`, `"type":"Not A Type"`, 1)
 	if _, err := plugins.SyncFromGit(ctx, f.ws, installed.ID, service.SyncGitPluginInput{TrustMCP: true, ConfirmPages: true, ExpectedCommitSHA: commitSHA}); !errors.As(err, &vErr) || !strings.HasSuffix(vErr.Field, ".type") {
 		t.Fatalf("invalid sync manifest: %v", err)
 	}

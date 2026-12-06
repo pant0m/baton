@@ -31,6 +31,20 @@ func putPluginData(ctx context.Context, client *Client, plugin, key string, inpu
 	return client.Do(ctx, http.MethodPut, "/api/plugins/"+url.PathEscape(plugin)+"/data/"+url.PathEscape(key), input, nil)
 }
 
+func deletePluginData(ctx context.Context, client *Client, plugin, key, project string) error {
+	if id, err := uuid.Parse(plugin); err != nil || id == uuid.Nil {
+		return usageError("expected a plugin UUID")
+	}
+	if !pluginDataKeyPattern.MatchString(key) {
+		return usageError("expected a valid plugin data key")
+	}
+	path := "/api/plugins/" + url.PathEscape(plugin) + "/data/" + url.PathEscape(key)
+	if project != "" {
+		path += "?" + url.Values{"project_id": {project}}.Encode()
+	}
+	return client.Do(ctx, http.MethodDelete, path, nil, nil)
+}
+
 func pluginCommand(deps Deps) *cobra.Command {
 	root := &cobra.Command{Use: "plugin", Short: "Work with installed plugins"}
 	data := &cobra.Command{Use: "data", Short: "Manage plugin data"}
@@ -45,7 +59,17 @@ func pluginCommand(deps Deps) *cobra.Command {
 		}}
 	put.Flags().StringVar(&project, "project", "", "Project UUID for a project-scoped key")
 	put.Flags().StringVar(&value, "value", "", "JSON object or array of rows")
-	data.AddCommand(put)
+	var deleteProject string
+	remove := &cobra.Command{Use: "delete <plugin-id> <key>", Short: "Delete one key of an installed plugin's data", Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			return deletePluginData(cmd.Context(), client, args[0], args[1], deleteProject)
+		}}
+	remove.Flags().StringVar(&deleteProject, "project", "", "Project UUID of a project-scoped key")
+	data.AddCommand(put, remove)
 	root.AddCommand(data)
 	return root
 }
@@ -103,6 +127,26 @@ func (s *mcpStdioServer) callPluginDataPut(ctx context.Context, raw json.RawMess
 		return toolErrorResult(err)
 	}
 	if err := putPluginData(ctx, client, args.Plugin, args.Key, args.pluginDataWrite); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(map[string]bool{"ok": true})
+}
+
+func (s *mcpStdioServer) callPluginDataDelete(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Plugin    string `json:"plugin_id"`
+		Key       string `json:"key"`
+		Project   string `json:"project_id"`
+		Workspace string `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	if err := deletePluginData(ctx, client, args.Plugin, args.Key, args.Project); err != nil {
 		return toolErrorResult(err)
 	}
 	return toolSuccessResult(map[string]bool{"ok": true})
