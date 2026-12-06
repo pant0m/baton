@@ -627,3 +627,71 @@ func TestTerminalTextStripsEscapes(t *testing.T) {
 		}
 	}
 }
+
+func TestStatelessWorkspaceOverrides(t *testing.T) {
+	path := testHome(t)
+	t.Setenv("BATON_TOKEN", testToken)
+	for _, ws := range []string{workspaceID, "alpha", "missing", ""} {
+		t.Run(ws, func(t *testing.T) {
+			var meCalls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/me":
+					meCalls.Add(1)
+					fmt.Fprint(w, singleWorkspaceProfile)
+				case "/api/statuses":
+					if r.Header.Get("X-Workspace-ID") != workspaceID {
+						t.Errorf("workspace = %s", r.Header.Get("X-Workspace-ID"))
+					}
+					fmt.Fprint(w, `{"statuses":[]}`)
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+				}
+			}))
+			defer srv.Close()
+			_, err := runCLI(t.Context(), Deps{}, "", "--server", srv.URL, "--workspace", ws, "status", "list")
+			switch ws {
+			case workspaceID, "alpha":
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "missing":
+				if ExitCode(err) != ExitNotFound {
+					t.Fatalf("unknown slug = %v", err)
+				}
+			case "":
+				if ExitCode(err) != ExitUsage {
+					t.Fatalf("empty workspace = %v", err)
+				}
+			}
+			want := int32(0)
+			if ws == "alpha" || ws == "missing" {
+				want = 1
+			}
+			if meCalls.Load() != want {
+				t.Fatalf("profile requests = %d, want %d", meCalls.Load(), want)
+			}
+		})
+	}
+	if _, err := runCLI(t.Context(), Deps{}, "", "--server", "invalid-address", "--workspace", workspaceID, "status", "list"); ExitCode(err) != ExitUsage {
+		t.Fatalf("invalid server override: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("stateless config: %v", err)
+	}
+}
+
+func TestServerOverrideDoesNotRenewOrReplaceSavedLogin(t *testing.T) {
+	path := testHome(t)
+	saved := profileServer(t, testToken, multipleWorkspaceProfile, nil)
+	override := profileServer(t, testToken, singleWorkspaceProfile, nil)
+	expiry := testNow.Add(time.Hour)
+	writeTestConfig(t, path, Config{ServerURL: saved, Token: testToken, TokenExpiresAt: &expiry, WorkspaceID: otherWorkspaceID})
+	if _, err := runCLI(t.Context(), Deps{Now: func() time.Time { return testNow }}, "", "--server", override, "--workspace", workspaceID, "whoami"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := readTestConfig(t, path)
+	if cfg.ServerURL != saved || cfg.WorkspaceID != otherWorkspaceID || !cfg.TokenExpiresAt.Equal(expiry) {
+		t.Fatal("overrides changed the saved login")
+	}
+}

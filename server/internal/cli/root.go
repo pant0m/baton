@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
 	"baton/server/internal/buildinfo"
@@ -123,9 +124,9 @@ func authenticatedProfile(cmd *cobra.Command, deps Deps) (profile, Config, error
 }
 
 func loggedInClient(cmd *cobra.Command, deps Deps, requireWorkspace bool) (*Client, Config, error) {
+	srvFlag, srvChanged := changedStringFlag(cmd, "server", "server-url")
+	wsFlag, wsChanged := changedStringFlag(cmd, "workspace", "workspace-id")
 	if re := loadRunEnv(); re.active {
-		srvFlag, srvChanged := changedStringFlag(cmd, "server", "server-url")
-		wsFlag, wsChanged := changedStringFlag(cmd, "workspace", "workspace-id")
 		return buildRunTokenClient(re, srvFlag, srvChanged, wsFlag, wsChanged)
 	}
 	cfg, err := loadConfig()
@@ -143,19 +144,51 @@ func loggedInClient(cmd *cobra.Command, deps Deps, requireWorkspace bool) (*Clie
 	if !validToken(clientConfig.Token) {
 		return nil, Config{}, authError("invalid token format. Run baton login")
 	}
-	if requireWorkspace && cfg.WorkspaceID == "" {
-		return nil, Config{}, usageError("no workspace selected. Run baton workspace use")
+	if srvChanged {
+		if _, err := parseBaseURL(srvFlag); err != nil {
+			return nil, Config{}, usageErrorf("invalid server URL: %v", err)
+		}
+		clientConfig.ServerURL = srvFlag
 	}
-
+	if wsChanged {
+		clientConfig.WorkspaceID = ""
+	}
 	client := NewClient(clientConfig)
 	if env == "" {
-		if cfg.TokenExpiresAt != nil && cfg.TokenExpiresAt.Sub(deps.Now()) < 7*24*time.Hour {
+		if !srvChanged && cfg.TokenExpiresAt != nil && cfg.TokenExpiresAt.Sub(deps.Now()) < 7*24*time.Hour {
 			renewToken(cmd, client, cfg)
 		}
 		client.unauthorized = authError("saved login is no longer valid. Run baton login")
 	} else {
 		client.unauthorized = authError("the BATON_TOKEN value was rejected by the server")
 	}
+	if wsChanged && wsFlag != "" {
+		if parsed, err := uuid.Parse(wsFlag); err == nil {
+			if parsed == uuid.Nil {
+				return nil, Config{}, usageError("workspace UUID must be non-zero")
+			}
+			clientConfig.WorkspaceID = parsed.String()
+		} else {
+			me, err := client.me(cmd.Context())
+			if err != nil {
+				return nil, Config{}, err
+			}
+			for _, ws := range me.Workspaces {
+				if ws.Slug == wsFlag {
+					clientConfig.WorkspaceID = ws.ID
+					break
+				}
+			}
+			if clientConfig.WorkspaceID == "" {
+				return nil, Config{}, notFoundErrorf("unknown workspace %q", wsFlag)
+			}
+		}
+	}
+	if requireWorkspace && clientConfig.WorkspaceID == "" {
+		return nil, Config{}, usageError("no workspace selected. Run baton workspace use")
+	}
+	client.cfg.WorkspaceID = clientConfig.WorkspaceID
+	cfg.WorkspaceID, cfg.ServerURL = clientConfig.WorkspaceID, clientConfig.ServerURL
 	return client, cfg, nil
 }
 
