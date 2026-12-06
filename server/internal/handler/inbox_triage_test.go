@@ -23,6 +23,15 @@ func seedInboxItem(t *testing.T, f projectFixture, ws, userID uuid.UUID, snoozed
 	return id
 }
 
+func inboxArchivedAt(t *testing.T, f projectFixture, id uuid.UUID) *time.Time {
+	t.Helper()
+	var at *time.Time
+	if err := f.server.Pool.QueryRow(t.Context(), `SELECT archived_at FROM inbox_items WHERE id = $1`, id).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
 func TestInboxSnoozeAcceptsAPickedTimeWithinAYear(t *testing.T) {
 	f := newProjectFixture(t)
 	item := seedInboxItem(t, f, f.ws, f.userID(t), nil, false)
@@ -41,5 +50,53 @@ func TestInboxSnoozeAcceptsAPickedTimeWithinAYear(t *testing.T) {
 	var got time.Time
 	if err := json.Unmarshal(fields["snoozed_until"], &got); err != nil || !got.Equal(picked) {
 		t.Fatalf("snoozed_until = %s, want %s", fields["snoozed_until"], picked)
+	}
+}
+
+func TestInboxArchiveAllTouchesOnlyTheCallersItemsInTheRequestedTab(t *testing.T) {
+	f := newProjectFixture(t)
+	owner := f.userID(t)
+	_, member := f.member(t, f.ws, "inbox-archive-all@example.test", "member")
+	later := f.server.Clock.Now().Add(time.Hour)
+	active := seedInboxItem(t, f, f.ws, owner, nil, false)
+	secondActive := seedInboxItem(t, f, f.ws, owner, nil, false)
+	snoozed := seedInboxItem(t, f, f.ws, owner, &later, false)
+	notListed := seedInboxItem(t, f, f.ws, owner, nil, false)
+	othersItem := seedInboxItem(t, f, f.ws, member, nil, false)
+	otherWorkspace := seedInboxItem(t, f, f.otherWorkspace(t), owner, nil, false)
+
+	archiveAll := func(payload string) (*http.Response, string) {
+		return workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/inbox/archive-all", payload)
+	}
+	resp, body := archiveAll(`{"tab":"archived","ids":[]}`)
+	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "tab")
+	resp, body = archiveAll(`{"tab":"inbox","ids":["not-a-uuid"]}`)
+	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "ids")
+	resp, body = archiveAll(`{"tab":"inbox","ids":[],"everything":true}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unknown field = %d %s", resp.StatusCode, body)
+	}
+
+	ids := `["` + active.String() + `","` + secondActive.String() + `","` + snoozed.String() + `","` + othersItem.String() + `","` + otherWorkspace.String() + `"]`
+	resp, body = archiveAll(`{"tab":"inbox","ids":` + ids + `}`)
+	fields := projectFields(t, resp, body, http.StatusOK)
+	if string(fields["archived"]) != "2" {
+		t.Fatalf("archive all inbox = %s", body)
+	}
+	for _, id := range []uuid.UUID{active, secondActive} {
+		if inboxArchivedAt(t, f, id) == nil {
+			t.Fatalf("listed active item %s was not archived", id)
+		}
+	}
+	for _, id := range []uuid.UUID{snoozed, notListed, othersItem, otherWorkspace} {
+		if inboxArchivedAt(t, f, id) != nil {
+			t.Fatalf("item %s outside the request was archived", id)
+		}
+	}
+
+	resp, body = archiveAll(`{"tab":"snoozed","ids":["` + snoozed.String() + `","` + notListed.String() + `"]}`)
+	fields = projectFields(t, resp, body, http.StatusOK)
+	if string(fields["archived"]) != "1" || inboxArchivedAt(t, f, snoozed) == nil || inboxArchivedAt(t, f, notListed) != nil {
+		t.Fatalf("archive all snoozed = %s", body)
 	}
 }

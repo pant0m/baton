@@ -97,10 +97,20 @@ export const InboxListSchema = z.object({
   unreadCount: unread_count,
 }));
 
+export const InboxArchiveAllResultSchema = z.object({
+  archived: z.number().int().nonnegative().optional().default(0),
+});
+export type InboxArchiveAllResult = z.infer<typeof InboxArchiveAllResultSchema>;
+
 export type InboxItem = z.infer<typeof InboxItemSchema>;
 export type InboxList = z.infer<typeof InboxListSchema>;
 
 export interface SnoozeInboxItemInput {
   id: string;
   snoozedUntil: string;
+}
+
+export interface ArchiveAllInboxInput {
+  tab: Exclude<InboxTab, "archived">;
+  ids: string[];
 }

@@ -4,6 +4,7 @@ import {
   inboxQueryOptions,
   myReviewsQuery,
   paths,
+  useArchiveAllInboxMutation,
   useArchiveInboxItemMutation,
   useMarkAllInboxReadMutation,
   useMarkInboxReadMutation,
@@ -32,6 +33,7 @@ import { stripMarkdownPreview } from "../shared/markdown-preview";
 
 const InboxTriagePanel = lazy(() => import("./inbox-triage-panel"));
 const InboxSnoozeDialog = lazy(() => import("./inbox-snooze-dialog"));
+const InboxArchiveAllDialog = lazy(() => import("./inbox-archive-all-dialog"));
 
 const MyReviewsPage = lazy(() =>
   import("../issues/my-reviews-page").then(({ MyReviewsPage }) => ({ default: MyReviewsPage })),
@@ -140,6 +142,7 @@ export function InboxPage() {
   const [selection, setSelection] = useState<{ id: string; index: number; tab: InboxTab }>();
   const [snoozeRequest, setSnoozeRequest] = useState(0);
   const [snoozePicker, setSnoozePicker] = useState<string>();
+  const [archiveAllRequest, setArchiveAllRequest] = useState<{ tab: Exclude<InboxTab, "archived">; ids: string[] }>();
   const contextMenuSeq = useRef(0);
   const [contextMenu, setContextMenu] = useState<{ seq: number; itemId: string; anchor: MenuAnchor; tab: InboxTab } | null>(null);
   const root = useRef<HTMLElement>(null);
@@ -152,6 +155,9 @@ export function InboxPage() {
   if (contextMenu && (showingReviews || contextMenu.tab !== tab)) {
     setContextMenu(null);
   }
+  if (archiveAllRequest && (showingReviews || archiveAllRequest.tab !== tab)) {
+    setArchiveAllRequest(undefined);
+  }
 
   const reviews = useQuery({ ...myReviewsQuery(api, workspace.id, me.user.id), enabled: !guest });
   const reviewsCount = reviews.data?.reviews.length ?? 0;
@@ -160,6 +166,7 @@ export function InboxPage() {
   const markUnread = useMarkInboxUnreadMutation(api, workspace.id);
   const markAllRead = useMarkAllInboxReadMutation(api, workspace.id);
   const archive = useArchiveInboxItemMutation(api, workspace.id);
+  const archiveAll = useArchiveAllInboxMutation(api, workspace.id);
   const unarchive = useUnarchiveInboxItemMutation(api, workspace.id);
   const snooze = useSnoozeInboxItemMutation(api, workspace.id);
   const unsnooze = useUnsnoozeInboxItemMutation(api, workspace.id);
@@ -175,6 +182,7 @@ export function InboxPage() {
     markUnread.error ??
     markAllRead.error ??
     archive.error ??
+    archiveAll.error ??
     unarchive.error ??
     snooze.error ??
     unsnooze.error;
@@ -184,6 +192,7 @@ export function InboxPage() {
     markUnread.reset();
     markAllRead.reset();
     archive.reset();
+    archiveAll.reset();
     unarchive.reset();
     snooze.reset();
     unsnooze.reset();
@@ -302,19 +311,34 @@ export function InboxPage() {
             <Badge tone="info">{t("inboxUnreadBadge", { count: unreadCount })}</Badge>
           )}
         </div>
-        {!showingReviews && unreadCount > 0 && (
-          <Button
-            variant="secondary"
-            size="sm"
-            loading={markAllRead.isPending}
-            onClick={() => {
-              resetErrors();
-              markAllRead.mutate();
-            }}
-          >
-            {t("inboxMarkAllRead")}
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {!showingReviews && unreadCount > 0 && (
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={markAllRead.isPending}
+              onClick={() => {
+                resetErrors();
+                markAllRead.mutate();
+              }}
+            >
+              {t("inboxMarkAllRead")}
+            </Button>
+          )}
+          {!showingReviews && tab !== "archived" && Boolean(items?.length) && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={archiveAll.isPending}
+              onClick={() => {
+                resetErrors();
+                setArchiveAllRequest({ tab, ids: items?.map(item => item.id) ?? [] });
+              }}
+            >
+              {t("inboxArchiveAll")}
+            </Button>
+          )}
+        </div>
       </header>
 
       <SegmentedControl
@@ -459,6 +483,23 @@ export function InboxPage() {
             onSnooze={snoozedUntil => {
               resetErrors();
               snooze.mutateAsync({ id: snoozePicker, snoozedUntil }).then(() => setSnoozePicker(undefined), () => {});
+            }}
+          />
+        </Suspense>}
+        {archiveAllRequest && <Suspense fallback={null}>
+          <InboxArchiveAllDialog
+            count={archiveAllRequest.ids.length}
+            pending={archiveAll.isPending}
+            error={archiveAll.error ? errorMessage(archiveAll.error) : undefined}
+            onClose={() => {
+              archiveAll.reset();
+              setArchiveAllRequest(undefined);
+            }}
+            onConfirm={() => {
+              archiveAll.mutateAsync(archiveAllRequest).then(() => {
+                setArchiveAllRequest(undefined);
+                setSelection(undefined);
+              }, () => {});
             }}
           />
         </Suspense>}

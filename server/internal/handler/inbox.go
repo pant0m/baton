@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
@@ -15,6 +16,7 @@ func (h *Handler) inboxRoutes(scoped chi.Router) {
 	scoped.Get("/api/inbox", h.listInbox)
 	scoped.Get("/api/inbox/count", h.getInboxCount)
 	scoped.Post("/api/inbox/read-all", h.markAllInboxRead)
+	scoped.Post("/api/inbox/archive-all", h.archiveAllInbox)
 	scoped.Post("/api/inbox/{id}/read", h.markInboxRead)
 	scoped.Post("/api/inbox/{id}/unread", h.markInboxUnread)
 	scoped.Post("/api/inbox/{id}/archive", h.archiveInboxItem)
@@ -211,4 +213,37 @@ func (h *Handler) markAllInboxRead(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
 		Marked int64 `json:"marked"`
 	}{Marked: marked})
+}
+
+func (h *Handler) archiveAllInbox(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Tab string   `json:"tab"`
+		IDs []string `json:"ids"`
+	}
+	if !h.readCollaborationJSON(w, r, &in, 64<<10) {
+		return
+	}
+	ids := make([]uuid.UUID, 0, len(in.IDs))
+	for _, raw := range in.IDs {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			writeValidationError(w, "ids", "ids must be inbox item ids")
+			return
+		}
+		ids = append(ids, id)
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	userID, ok := originatorUserID(r.Context(), member)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
+		return
+	}
+	archived, err := h.inbox.ArchiveAll(r.Context(), ws.ID, userID, in.Tab, ids)
+	if err != nil {
+		h.writeInboxError(w, "archive all inbox", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Archived int64 `json:"archived"`
+	}{Archived: archived})
 }

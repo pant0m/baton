@@ -39,6 +39,37 @@ func (q *Queries) ArchiveInboxItem(ctx context.Context, arg ArchiveInboxItemPara
 	return result.RowsAffected(), nil
 }
 
+const archiveInboxItems = `-- name: ArchiveInboxItems :execrows
+UPDATE inbox_items
+SET archived_at = $1, read_at = COALESCE(read_at, $1)
+WHERE workspace_id = $2 AND user_id = $3 AND id = ANY($4::uuid[])
+    AND archived_at IS NULL
+    AND (CASE WHEN $5::boolean THEN snoozed_until > $1
+              ELSE snoozed_until IS NULL OR snoozed_until <= $1 END)
+`
+
+type ArchiveInboxItemsParams struct {
+	Now         pgtype.Timestamptz `json:"now"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	UserID      uuid.UUID          `json:"user_id"`
+	Ids         []uuid.UUID        `json:"ids"`
+	Snoozed     bool               `json:"snoozed"`
+}
+
+func (q *Queries) ArchiveInboxItems(ctx context.Context, arg ArchiveInboxItemsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, archiveInboxItems,
+		arg.Now,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.Ids,
+		arg.Snoozed,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createInboxItem = `-- name: CreateInboxItem :one
 INSERT INTO inbox_items (
     workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details, created_at

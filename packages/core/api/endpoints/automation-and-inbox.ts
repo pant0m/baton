@@ -8,7 +8,7 @@ import {
   parseAutopilotRunResponse,
   updateAutopilotBody,
 } from "../../autopilots/schema";
-import { InboxCountSchema, InboxListSchema } from "../../inbox/schema";
+import { InboxArchiveAllResultSchema, InboxCountSchema, InboxListSchema } from "../../inbox/schema";
 import {
   AgentPluginListSchema,
   createPluginBody,
@@ -79,6 +79,10 @@ export function automationAndInboxEndpoints({ request }: RequestContext) {
     },
     markAllInboxRead(scope = {}) {
       return request(`${inboxPath}/read-all`, { ...scope, method: "POST" });
+    },
+    archiveAllInbox(input, scope = {}) {
+      return request(`${inboxPath}/archive-all`, { ...scope, method: "POST", body: { tab: input.tab, ids: input.ids } },
+        data => InboxArchiveAllResultSchema.parse(data));
     },
     archiveInboxItem(id, scope = {}) {
       return request(() => `${inboxItemPath(id)}/archive`, { ...scope, method: "POST" });

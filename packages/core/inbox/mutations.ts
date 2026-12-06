@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient, WriteScope } from "../api/client";
 import { refreshInbox } from "../workspace/invalidation";
-import type { SnoozeInboxItemInput } from "./schema";
+import type { ArchiveAllInboxInput, SnoozeInboxItemInput } from "./schema";
 
 export function markInboxRead(client: ApiClient, id: string, scope?: WriteScope) {
   return client.markInboxRead(id, scope);
@@ -19,6 +19,10 @@ export function archiveInboxItem(client: ApiClient, id: string, scope?: WriteSco
   return client.archiveInboxItem(id, scope);
 }
 
+export function archiveAllInbox(client: ApiClient, input: ArchiveAllInboxInput, scope?: WriteScope) {
+  return client.archiveAllInbox(input, scope);
+}
+
 export function unarchiveInboxItem(client: ApiClient, id: string, scope?: WriteScope) {
   return client.unarchiveInboxItem(id, scope);
 }
@@ -31,7 +35,7 @@ export function unsnoozeInboxItem(client: ApiClient, id: string, scope?: WriteSc
   return client.unsnoozeInboxItem(id, scope);
 }
 
-function useInboxMutation<TInput>(wsId: string, mutationFn: (input: TInput) => Promise<void>) {
+function useInboxMutation<TInput, TResult = void>(wsId: string, mutationFn: (input: TInput) => Promise<TResult>) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn,
@@ -53,6 +57,11 @@ export function useMarkAllInboxReadMutation(api: ApiClient, wsId: string) {
 
 export function useArchiveInboxItemMutation(api: ApiClient, wsId: string) {
   return useInboxMutation(wsId, (id: string) => archiveInboxItem(api, id, { workspaceId: wsId }));
+}
+
+/** Archives the listed items that are still in the given tab; the server ignores the rest. */
+export function useArchiveAllInboxMutation(api: ApiClient, wsId: string) {
+  return useInboxMutation(wsId, (input: ArchiveAllInboxInput) => archiveAllInbox(api, input, { workspaceId: wsId }));
 }
 
 export function useUnarchiveInboxItemMutation(api: ApiClient, wsId: string) {

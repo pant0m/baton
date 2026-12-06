@@ -261,6 +261,14 @@ WHERE id IN (
     AND archived_at IS NULL
     AND (snoozed_until IS NULL OR snoozed_until <= @now);
 
+-- name: ArchiveInboxItems :execrows
+UPDATE inbox_items
+SET archived_at = @now, read_at = COALESCE(read_at, @now)
+WHERE workspace_id = @workspace_id AND user_id = @user_id AND id = ANY(@ids::uuid[])
+    AND archived_at IS NULL
+    AND (CASE WHEN @snoozed::boolean THEN snoozed_until > @now
+              ELSE snoozed_until IS NULL OR snoozed_until <= @now END);
+
 -- name: DeleteInboxItemsByIssue :exec
 DELETE FROM inbox_items WHERE workspace_id = $1 AND issue_id = $2;
 

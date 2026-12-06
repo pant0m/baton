@@ -3,12 +3,14 @@ import { MutationObserver, QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   createApiClient,
+  InboxArchiveAllResultSchema,
   InboxCountSchema,
   inboxCountQueryOptions,
   InboxItemSchema,
   InboxListSchema,
   inboxQueryOptions,
   refreshInbox,
+  useArchiveAllInboxMutation,
   useArchiveInboxItemMutation,
   useMarkAllInboxReadMutation,
   useMarkInboxReadMutation,
@@ -102,6 +104,8 @@ test("inbox schemas map snake_case fields and safe nullable defaults", () => {
   });
 
   expect(InboxListSchema.parse({ items: null })).toEqual({ items: [], unreadCount: 0 });
+  expect(InboxArchiveAllResultSchema.parse({})).toEqual({ archived: 0 });
+  expect(InboxArchiveAllResultSchema.safeParse({ archived: -1 }).success).toBe(false);
   expect(InboxCountSchema.parse({ unread_count: 2 })).toEqual({ unreadCount: 2, nextSnoozeWakeAt: null });
   expect(InboxCountSchema.safeParse({ unread_count: 2, next_snooze_wake_at: "later" }).success).toBe(false);
   expect(InboxListSchema.parse({ items: [wireItem], unread_count: 3 })).toMatchObject({
@@ -120,6 +124,7 @@ test("inbox API client, query options, mutations, and refreshInbox wire routes a
     calls.push({ url, method, headers, body });
 
     if (url.endsWith("/api/inbox/count")) return Response.json({ unread_count: 1, next_snooze_wake_at: snoozeAt });
+    if (url.endsWith("/api/inbox/archive-all")) return Response.json({ archived: 2 });
     if (url.includes("/api/inbox") && method === "GET") {
       return Response.json({ items: [wireItem], unread_count: 1 });
     }
@@ -193,6 +198,15 @@ test("inbox API client, query options, mutations, and refreshInbox wire routes a
   seed();
   await useUnsnoozeInboxItemMutation(api, ws).mutateAsync("inb/1");
   expect(calls.at(-1)).toMatchObject({ url: "https://baton.test/api/inbox/inb%2F1/unsnooze", method: "POST" });
+  assertInvalidated();
+
+  seed();
+  await expect(useArchiveAllInboxMutation(api, ws).mutateAsync({ tab: "snoozed", ids: ["inb/1", "inb-2"] })).resolves.toEqual({ archived: 2 });
+  expect(calls.at(-1)).toMatchObject({
+    url: "https://baton.test/api/inbox/archive-all",
+    method: "POST",
+    body: { tab: "snoozed", ids: ["inb/1", "inb-2"] },
+  });
   assertInvalidated();
 
   seed();

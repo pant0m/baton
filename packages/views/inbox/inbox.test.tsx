@@ -410,3 +410,33 @@ test("snoozing until a picked time posts that time", async () => {
   await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/pick/snooze", method: "POST", body: { until: picked.toISOString() } }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
+
+test("archive all confirms the count of the current tab and archives exactly those items", async () => {
+  const { requests } = mountInbox({
+    inbox: [wireItem({ id: "a", read_at: now }), wireItem({ id: "b", read_at: now, issue_title: "Second" })],
+    snoozed: [wireItem({ id: "s", snoozed_until: "2026-12-05T09:00:00Z" })],
+    respond: (path, method) => path === "/api/inbox/archive-all" && method === "POST" ? Response.json({ archived: 2 }) : undefined,
+  });
+  await screen.findByText("Second");
+  fireEvent.click(screen.getByRole("button", { name: t("inboxArchiveAll") }));
+  const dialog = within(await screen.findByRole("dialog", { name: t("inboxArchiveAllTitle", { count: 2 }) }));
+  fireEvent.click(dialog.getByRole("button", { name: t("cancel") }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(requests.some(request => request.path === "/api/inbox/archive-all")).toBe(false);
+
+  fireEvent.click(screen.getByRole("button", { name: t("inboxArchiveAll") }));
+  const confirm = within(await screen.findByRole("dialog", { name: t("inboxArchiveAllTitle", { count: 2 }) }));
+  fireEvent.click(confirm.getByRole("button", { name: t("inboxArchive") }));
+  await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/archive-all", method: "POST", body: { tab: "inbox", ids: ["a", "b"] } }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  const tabs = screen.getByRole("group", { name: t("inboxTabsLabel") });
+  fireEvent.click(within(tabs).getByRole("button", { name: t("inboxTabArchived") }));
+  await screen.findByText(t("inboxEmptyArchivedTitle"));
+  expect(screen.queryByRole("button", { name: t("inboxArchiveAll") })).toBeNull();
+  fireEvent.click(within(tabs).getByRole("button", { name: t("inboxTabSnoozed") }));
+  fireEvent.click(await screen.findByRole("button", { name: t("inboxArchiveAll") }));
+  const snoozedConfirm = within(await screen.findByRole("dialog", { name: t("inboxArchiveAllTitle", { count: 1 }) }));
+  fireEvent.click(snoozedConfirm.getByRole("button", { name: t("inboxArchive") }));
+  await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/archive-all", method: "POST", body: { tab: "snoozed", ids: ["s"] } }));
+});

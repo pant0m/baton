@@ -23,6 +23,9 @@ var ErrInboxItemNotFound = errors.New("inbox item not found")
 // MaxInboxSnooze bounds a picked snooze time; a notification hidden longer is better archived.
 const MaxInboxSnooze = 365 * 24 * time.Hour
 
+// MaxInboxArchiveAll matches the largest inbox page a client can list.
+const MaxInboxArchiveAll = 200
+
 type InboxItemView struct {
 	ID                    uuid.UUID       `json:"id"`
 	WorkspaceID           uuid.UUID       `json:"workspace_id"`
@@ -425,3 +428,30 @@ func (s *InboxService) MarkAllRead(ctx context.Context, wsID, userID uuid.UUID) 
 	return marked, nil
 }
 
+// ArchiveAll archives the listed items that are still the caller's and still in the given tab,
+// so the count a member confirmed is an upper bound on what changes.
+func (s *InboxService) ArchiveAll(ctx context.Context, wsID, userID uuid.UUID, tab string, ids []uuid.UUID) (int64, error) {
+	if tab != "inbox" && tab != "snoozed" {
+		return 0, ErrValidation{Field: "tab", Message: "tab must be inbox or snoozed"}
+	}
+	if len(ids) > MaxInboxArchiveAll {
+		return 0, ErrValidation{Field: "ids", Message: fmt.Sprintf("ids must contain at most %d items", MaxInboxArchiveAll)}
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	archived, err := s.q.ArchiveInboxItems(ctx, db.ArchiveInboxItemsParams{
+		Now:         pgconv.Timestamptz(s.now()),
+		WorkspaceID: wsID,
+		UserID:      userID,
+		Ids:         ids,
+		Snoozed:     tab == "snoozed",
+	})
+	if err != nil {
+		return 0, fmt.Errorf("archive inbox items: %w", err)
+	}
+	if archived > 0 {
+		s.publishInboxChanged(wsID, userID, Actor{Type: ActorMember, ID: userID})
+	}
+	return archived, nil
+}
