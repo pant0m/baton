@@ -35,8 +35,20 @@ test("large rich document opens, accepts typing and refreshes a clean body", asy
       response.request().method() === "PATCH" &&
       new URL(response.url()).pathname === "/api/docs/" + doc.id,
   );
-  await body.getByText("First paragraph", { exact: true }).click();
-  await page.keyboard.press("Home");
+  const first = body.getByText("First paragraph", { exact: true });
+  await first.click();
+  // On a loaded machine the editor can restore its own selection after Home, so wait until the caret is at the start.
+  await expect(async () => {
+    await page.keyboard.press("Home");
+    expect(await first.evaluate(paragraph => {
+      const selection = getSelection();
+      if (!selection?.isCollapsed || !selection.anchorNode || !paragraph.contains(selection.anchorNode)) return false;
+      const before = document.createRange();
+      before.setStart(paragraph, 0);
+      before.setEnd(selection.anchorNode, selection.anchorOffset);
+      return before.toString() === "";
+    })).toBe(true);
+  }).toPass();
   const start = performance.now();
   await page.keyboard.insertText("Typed ");
   await expect(
