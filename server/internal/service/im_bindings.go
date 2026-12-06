@@ -332,6 +332,8 @@ func (s *IMChannelService) processIMMessage(ctx context.Context, row db.AgentMes
 			if err := markIMEvent(ctx, q, ws, row.ID, ev.EventKey, s.now()); err != nil {
 				return err
 			}
+			title = strings.TrimSpace(ev.readableMentions(row.Provider, title))
+			desc = strings.TrimSpace(ev.readableMentions(row.Provider, desc))
 			reply, createdDraft, err = saveMessageDraft(ctx, q, row, user, ev, title, desc, language, s.appOrigin, s.jwtSecret, s.now())
 			return err
 		}

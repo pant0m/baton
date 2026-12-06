@@ -396,6 +396,8 @@ type parsedIMInboundEvent struct {
 	ExternalThreadKey string
 	Text              string
 	SessionWebhook    string
+	// mentionNames maps Feishu mention keys such as @_user_2 to display names.
+	mentionNames map[string]string
 	// The event addresses a Slack bot whose user ID neither the event nor the channel names.
 	unresolvedSlackBot bool
 }
@@ -583,8 +585,9 @@ func (s *IMChannelService) parseFeishuInbound(signingSecret, bot string, req IMI
 			Message struct {
 				ChatType string `json:"chat_type"`
 				Mentions []struct {
-					Key string `json:"key"`
-					ID  struct {
+					Key  string `json:"key"`
+					Name string `json:"name"`
+					ID   struct {
 						OpenID string `json:"open_id"`
 					} `json:"id"`
 				} `json:"mentions"`
@@ -628,9 +631,13 @@ func (s *IMChannelService) parseFeishuInbound(signingSecret, bot string, req IMI
 	}
 	group := body.Event.Message.ChatType != "p2p"
 	botKeys := make(map[string]bool)
+	names := make(map[string]string)
 	for _, mention := range body.Event.Message.Mentions {
 		if bot != "" && mention.ID.OpenID == bot && mention.Key != "" {
 			botKeys[mention.Key] = true
+		}
+		if mention.Key != "" && mention.Name != "" {
+			names[mention.Key] = mention.Name
 		}
 	}
 	if group && len(botKeys) == 0 {
@@ -665,6 +672,7 @@ func (s *IMChannelService) parseFeishuInbound(signingSecret, bot string, req IMI
 		EventKey:          eventKey,
 		ExternalThreadKey: threadKey,
 		Text:              text,
+		mentionNames:      names,
 	}, nil
 }
 

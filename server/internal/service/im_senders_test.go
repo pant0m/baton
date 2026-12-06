@@ -77,6 +77,31 @@ func TestMessageIssueCommand(t *testing.T) {
 	}
 }
 
+func TestMessageDraftMentionsAreReadable(t *testing.T) {
+	s := &IMChannelService{}
+	feishu, err := s.verifyAndParseInbound("feishu", "", "ou_bot", IMInboundRequest{Method: http.MethodPost, RawBody: []byte(`{"event":{"sender":{"sender_type":"user","sender_id":{"open_id":"ou_member"}},"message":{"chat_type":"group","message_type":"text","content":"{\"text\":\"@_user_1 /任务 请 @_user_2 跟进 @_user_3\"}","mentions":[{"key":"@_user_1","name":"Helper","id":{"open_id":"ou_bot"}},{"key":"@_user_2","name":"Alice","id":{"open_id":"ou_alice"}},{"key":"@_user_3","id":{"open_id":"ou_nameless"}}]}}}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		provider, text, want string
+		ev                   parsedIMInboundEvent
+	}{
+		{"slack", "请 <@U_CCC> 跟进…", "请 跟进…", parsedIMInboundEvent{}},
+		{"slack", "<@U_CCC> 跟进", "跟进", parsedIMInboundEvent{}},
+		{"slack", "请<@U_CCC>跟进", "请跟进", parsedIMInboundEvent{}},
+		{"slack", "请 <@U234|alice> 跟进", "请 @alice 跟进", parsedIMInboundEvent{}},
+		{"slack", "第一行 <@U1>\n第二行 <@U2|bob>", "第一行\n第二行 @bob", parsedIMInboundEvent{}},
+		{"feishu", feishu.Text, "/任务 请 @Alice 跟进", feishu},
+		{"telegram", "请 @alice 跟进", "请 @alice 跟进", parsedIMInboundEvent{}},
+		{"wecom", "请 <@U_CCC> 跟进", "请 <@U_CCC> 跟进", parsedIMInboundEvent{}},
+	} {
+		if got := tc.ev.readableMentions(tc.provider, tc.text); got != tc.want {
+			t.Errorf("%s %q = %q, want %q", tc.provider, tc.text, got, tc.want)
+		}
+	}
+}
+
 func TestSlackBotMentionWithoutAuthorizations(t *testing.T) {
 	var lookups atomic.Int32
 	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
