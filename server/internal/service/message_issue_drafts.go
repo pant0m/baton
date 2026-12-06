@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -23,18 +24,45 @@ var (
 	ErrMessageDraftProcessed = errors.New("task draft already processed or expired")
 )
 
+// A command is the first word of the message: a half- or full-width slash,
+// then 任务 or issue in any case, optionally addressed as Telegram's /issue@bot.
 func parseMessageIssueCommand(text string) (title, description string, command bool) {
 	line, body, _ := strings.Cut(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	line = strings.TrimSpace(line)
-	word := line
-	if at := strings.IndexFunc(line, unicode.IsSpace); at >= 0 {
-		word = line[:at]
-		title = strings.TrimSpace(line[at:])
+	rest, ok := strings.CutPrefix(line, "/")
+	if !ok {
+		rest, ok = strings.CutPrefix(line, "／")
 	}
-	if word != "/任务" && word != "/issue" {
+	if !ok {
 		return "", "", false
 	}
-	return title, strings.TrimSpace(body), true
+	switch {
+	case strings.HasPrefix(rest, "任务"):
+		rest = rest[len("任务"):]
+	case len(rest) >= len("issue") && strings.EqualFold(rest[:len("issue")], "issue"):
+		rest = rest[len("issue"):]
+		// Latin command words need a boundary so /issues or /issuetracker stay chat.
+		if next, _ := utf8.DecodeRuneInString(rest); isASCIIWordRune(next) {
+			return "", "", false
+		}
+	default:
+		return "", "", false
+	}
+	if bot, ok := strings.CutPrefix(rest, "@"); ok {
+		end := strings.IndexFunc(bot, func(r rune) bool { return !isASCIIWordRune(r) })
+		if end < 0 {
+			end = len(bot)
+		}
+		if end == 0 {
+			return "", "", false
+		}
+		rest = bot[end:]
+	}
+	return strings.TrimSpace(rest), strings.TrimSpace(body), true
+}
+
+func isASCIIWordRune(r rune) bool {
+	return r < utf8.RuneSelf && (unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_')
 }
 
 func saveMessageDraft(

@@ -49,6 +49,15 @@ func TestMessageIssueCommand(t *testing.T) {
 		{"/issue  ", "", "", true},
 		{"/issues list", "", "", false},
 		{"hi /任务 title", "", "", false},
+		{"/任务标题", "标题", "", true},
+		{"／任务 全角", "全角", "", true},
+		{"/Issue Mixed case", "Mixed case", "", true},
+		{"/ISSUE\tTabbed", "Tabbed", "", true},
+		{"/issue@helper_bot Title", "Title", "", true},
+		{"/任务@helper_bot 标题", "标题", "", true},
+		{"  /issue Leading space", "Leading space", "", true},
+		{"/issuetracker", "", "", false},
+		{"/任务清单\n明细", "清单", "明细", true},
 	} {
 		title, description, ok := parseMessageIssueCommand(tc.input)
 		if title != tc.title || description != tc.description || ok != tc.command {
