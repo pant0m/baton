@@ -345,7 +345,7 @@ test("workspace setup guide walks through runtime, agent creation, starter task 
 });
 
 test("workspace switcher menu and command palette actions navigate to workspaces, onboarding, and setup guide", async () => {
-  const otherWorkspace = { id: "two", name: "Beta Labs", slug: "beta-labs", issuePrefix: "BET", role: "member" as const };
+  const otherWorkspace = { id: "two", name: "Beta Labs", slug: "beta-labs", issuePrefix: "BET", role: "member" as const, agentIssueCompletion: "allowed" as const };
   const onboardingGuideStorage = createMemoryStorage();
   const guarded = mountIssues(<AppShell><IssuesPage /></AppShell>, {
     onboardingGuideStorage,

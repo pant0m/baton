@@ -18,7 +18,7 @@ import { ThemeProvider } from "./platform/theme-provider";
 afterEach(cleanup);
 
 export const workspace = {
-  id: "one", name: "Acme Inc", slug: "acme-inc", issuePrefix: "ACM", role: "owner",
+  id: "one", name: "Acme Inc", slug: "acme-inc", issuePrefix: "ACM", role: "owner", agentIssueCompletion: "allowed",
 } as const;
 export const me: Me = {
   user: { id: "alice", email: "alice@example.test", name: "Alice", aboutMe: "", avatar: "", interfaceLanguage: null, timezone: null },

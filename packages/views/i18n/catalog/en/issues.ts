@@ -937,4 +937,8 @@ export const issueMessagesEn = {
   issueDoneCheckFailed: "Failed (exit code {code})",
   issueDoneCheckNotRun: "Not run yet",
   issueDoneCheckPassedAtBaseline: "Passed before the work started, so it does not show this work",
+  issueSelfCompletedBadge: "Completed by agent",
+  issueFilterFacetSelfCompleted: "Completion",
+  issueSelfCompletedOnly: "Completed by agent",
+  issueNotSelfCompletedOnly: "Member completed or reviewed",
 } satisfies Record<keyof typeof issueMessages, string>;

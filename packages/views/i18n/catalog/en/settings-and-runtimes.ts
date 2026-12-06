@@ -1246,4 +1246,9 @@ export const settingsMessagesEn = {
   modelPricingModelPlaceholder: "For example: claude-sonnet-4-5",
   modelPricingValidationError: "Enter a provider and model. All prices must be zero or greater.",
   modelPricingSave: "Save pricing",
+  generalAgentCompletionTitle: "Agents completing issues on their own",
+  generalAgentCompletionHint: "Applies to top-level issues where no member review is configured; sub-issues stay with the parent's agent or squad.",
+  generalAgentCompletionAllowed: "Allowed (default)",
+  generalAgentCompletionChecked: "Needs a machine check",
+  generalAgentCompletionReviewed: "Needs a member's review",
 } satisfies Record<keyof typeof settingsMessages, string>;

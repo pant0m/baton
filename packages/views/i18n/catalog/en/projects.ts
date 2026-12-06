@@ -245,4 +245,5 @@ export const projectMessagesEn = {
   projectActionMoveToFolder: "Move to folder",
   projectFolderActionsNamed: "Actions for folder {name}",
   projectInlineFolderAria: "Change project folder",
+  projectSelfCompletedCount: "Completed by agent",
 } satisfies Record<keyof typeof projectMessages, string>;

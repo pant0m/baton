@@ -116,6 +116,10 @@ export function ProjectInsightsPanel({
 
   const recentActivities = (activitiesQuery.data?.activities ?? []).slice(0, 5);
   const { done, total, cancelled, percent } = project.progress;
+  const selfCompletedCount = useMemo(
+    () => issues.filter(issue => issue.selfCompleted).length,
+    [issues],
+  );
 
   return (
     <>
@@ -135,6 +139,24 @@ export function ProjectInsightsPanel({
               <dd className="font-medium">{value}</dd>
             </div>
           ))}
+          {selfCompletedCount > 0 && (
+            <div>
+              <dt className="text-caption text-muted">{t("projectSelfCompletedCount")}</dt>
+              <dd className="font-medium">
+                <button
+                  type="button"
+                  aria-label={`${t("projectSelfCompletedCount")} ${selfCompletedCount}`}
+                  onClick={() => {
+                    issueView?.setFilters(project.id, { selfCompleted: true });
+                    onFilterTasks();
+                  }}
+                  className="-mx-1 cursor-pointer rounded-control px-1 text-action underline-offset-2 hover:underline"
+                >
+                  {selfCompletedCount}
+                </button>
+              </dd>
+            </div>
+          )}
         </dl>
         {!deleting && total > 0 && (
           <div className="border-t border-divider/70 pt-3">

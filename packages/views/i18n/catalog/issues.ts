@@ -913,4 +913,8 @@ export const issueMessages = {
   issueDoneCheckFailed: "未通过（退出码 {code}）",
   issueDoneCheckNotRun: "尚未运行",
   issueDoneCheckPassedAtBaseline: "开始前就已通过，不能说明这次工作",
+  issueSelfCompletedBadge: "智能体自行完成",
+  issueFilterFacetSelfCompleted: "完成方式",
+  issueSelfCompletedOnly: "智能体自行完成",
+  issueNotSelfCompletedOnly: "经成员完成或验收",
 } as const;
