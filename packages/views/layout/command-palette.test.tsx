@@ -181,6 +181,22 @@ test.each(["ACM-1", "ACM-2"])("comment search from %s opens the matched comment 
   if (identifier === "ACM-2") expect(onHash).toHaveBeenCalled();
 });
 
+test("project search localizes statuses and keeps cancelled projects last", async () => {
+  const statuses = ["cancelled", "planned", "in_progress", "paused", "completed", "canceled", "Project"];
+  mountShell({ respond: url => url.pathname === "/api/search" ? Response.json({ results: statuses.map((subtitle, i) => ({
+    kind: "project", id: String(i), title: `Roadmap ${i}`, subtitle,
+  })) }) : undefined });
+  const dialog = await openWithShortcut();
+  search("Roadmap");
+  const group = await within(dialog).findByRole("group", { name: t("commandGroupProjects") });
+  expect(optionNames(group)).toEqual([
+    `Roadmap 1${t("projectPlanned")}`, `Roadmap 2${t("projectInProgress")}`,
+    `Roadmap 3${t("projectPaused")}`, `Roadmap 4${t("projectCompleted")}`,
+    `Roadmap 6${t("commandSearchCategoryProjects")}`,
+    `Roadmap 0${t("projectCancelled")}`, `Roadmap 5${t("projectCancelled")}`,
+  ]);
+});
+
 test("workspace entities match by name and skip archived agents", async () => {
   const { navigation } = mountShell();
   const dialog = await openWithShortcut();

@@ -38,7 +38,7 @@ import {
   partitionCancelled, scoreRow, scoreText, type SearchScope,
 } from "./command-palette-matching";
 import {
-  SubpageCheckmark, subpageTitle, useSubpageOptions, type CommandPaletteSubpage,
+  PROJECT_STATUSES, SubpageCheckmark, subpageTitle, useSubpageOptions, type CommandPaletteSubpage,
 } from "./command-palette-subpages";
 
 export type { CommandPaletteSubpage } from "./command-palette-subpages";
@@ -726,6 +726,10 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
       if (localizedDetail === "Document") localizedDetail = t("commandSearchCategoryDocs");
       else if (localizedDetail === "Chat") localizedDetail = t("commandSearchCategoryChats");
       else if (localizedDetail === "Project") localizedDetail = t("commandSearchCategoryProjects");
+      else if (item.kind === "project") {
+        const status = localizedDetail === "canceled" ? "cancelled" : localizedDetail;
+        localizedDetail = PROJECT_STATUSES.find(entry => entry.value === status)?.label() ?? localizedDetail;
+      }
       else if (item.kind === "issue" && localizedDetail?.includes(" · ")) {
         const [prefix, rawStatus] = localizedDetail.split(" · ");
         if (rawStatus) {
