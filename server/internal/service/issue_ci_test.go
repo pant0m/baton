@@ -307,7 +307,7 @@ func TestIssueCIFixStopsOnTheSameFailureTwice(t *testing.T) {
 		return res
 	}
 
-	first := report("2026-12-06T10:00:01Z /home/ci/work/repo/auth_test.go:12: want 200, got 500 (1.20s)")
+	first := report("2026-12-06T10:00:01Z /home/alice/work/repo/auth_test.go:12: want 200, got 500 (1.20s)")
 	if first.TriggeredRunID == nil {
 		t.Fatalf("first failure = %+v, want a fix run", first)
 	}
