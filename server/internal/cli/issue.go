@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -677,8 +678,39 @@ func issueListCommand(deps Deps) *cobra.Command {
 	return cmd
 }
 
+// issueDoneCheck is one done check as the issue routes accept it.
+type issueDoneCheck struct {
+	Name           string `json:"name"`
+	Command        string `json:"command"`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
+}
+
+var doneCheckTimeoutSuffix = regexp.MustCompile(`^(.*):([0-9]+)$`)
+
+// parseDoneCheckFlags reads NAME=COMMAND or NAME:SECONDS=COMMAND values. The
+// first = ends the name, so the command may contain more.
+func parseDoneCheckFlags(values []string) ([]issueDoneCheck, error) {
+	checks := make([]issueDoneCheck, 0, len(values))
+	for _, value := range values {
+		name, command, ok := strings.Cut(value, "=")
+		check := issueDoneCheck{Name: name, Command: command}
+		if match := doneCheckTimeoutSuffix.FindStringSubmatch(name); match != nil {
+			seconds, err := strconv.Atoi(match[2])
+			if err != nil {
+				return nil, usageError("--done-check must be NAME=COMMAND or NAME:SECONDS=COMMAND")
+			}
+			check.Name, check.TimeoutSeconds = match[1], seconds
+		}
+		if !ok || strings.TrimSpace(check.Name) == "" || strings.TrimSpace(command) == "" {
+			return nil, usageError("--done-check must be NAME=COMMAND or NAME:SECONDS=COMMAND")
+		}
+		checks = append(checks, check)
+	}
+	return checks, nil
+}
+
 func issueCreateCommand(deps Deps) *cobra.Command {
-	var dependsOn, attachmentValues []string
+	var dependsOn, attachmentValues, doneChecks []string
 	cmd := &cobra.Command{
 		Use:   "create --title <title> [--description <text>|--description-file <path>|--body-file <path>|-] [--attachment <path|uuid>]...",
 		Short: "Create an issue",
@@ -711,6 +743,13 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 			}
 
 			input := map[string]any{"title": cmd.Flag("title").Value.String()}
+			if len(doneChecks) > 0 {
+				checks, err := parseDoneCheckFlags(doneChecks)
+				if err != nil {
+					return err
+				}
+				input["done_checks"] = checks
+			}
 			if len(dependsOn) > 0 {
 				input["depends_on"] = dependsOn
 			}
@@ -776,8 +815,11 @@ func issueCreateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().String("assignee", "", "Set the assignee (me, none, member:<uuid>, agent:<uuid>, or squad:<uuid>)")
 	cmd.Flags().String("assignee-squad", "", "Assign the issue to a squad UUID")
 	cmd.Flags().String("squad", "", "Assign the issue to a squad UUID (alias for --assignee-squad)")
+	cmd.Flags().StringArrayVar(&doneChecks, "done-check", nil, doneCheckFlagUsage)
 	return cmd
 }
+
+const doneCheckFlagUsage = "Done check as NAME=COMMAND or NAME:SECONDS=COMMAND; Baton runs it before a run completes (repeatable, at most 3)"
 
 func readIssueDescriptionSource(cmd *cobra.Command, args []string) (*string, error) {
 	if !cmd.Flags().Changed("body-file") {
@@ -793,11 +835,13 @@ type issueTextUpdate struct {
 	Description *string `json:"description,omitempty"`
 	Revision    *int32  `json:"revision,omitempty"`
 	Title       *string `json:"title,omitempty"`
+	// DoneChecks replaces the issue's done checks; an empty list clears them.
+	DoneChecks *[]issueDoneCheck `json:"done_checks,omitempty"`
 }
 
 func (in issueTextUpdate) validate() error {
-	if in.Title == nil && in.Description == nil {
-		return usageError("provide a title or description to update")
+	if in.Title == nil && in.Description == nil && in.DoneChecks == nil {
+		return usageError("provide a title, description or done checks to update")
 	}
 	return in.validateRevision()
 }
@@ -851,7 +895,8 @@ func (issue issueDescriptionState) addAttachments(ctx context.Context, client *C
 func issueUpdateCommand(deps Deps) *cobra.Command {
 	var title string
 	var revision int32
-	var attachmentValues []string
+	var attachmentValues, doneChecks []string
+	var clearDoneChecks bool
 	cmd := &cobra.Command{
 		Use:   "update <id|identifier> [--title <title>] [--description <text>|--description-file <path>|-] [--attachment <path|uuid>]...",
 		Short: "Update the title, description or description attachments of an issue",
@@ -868,6 +913,16 @@ func issueUpdateCommand(deps Deps) *cobra.Command {
 			input := issueTextUpdate{Description: description}
 			if cmd.Flags().Changed("title") {
 				input.Title = &title
+			}
+			if len(doneChecks) > 0 && clearDoneChecks {
+				return usageError("choose --done-check or --clear-done-checks")
+			}
+			if len(doneChecks) > 0 || clearDoneChecks {
+				checks, err := parseDoneCheckFlags(doneChecks)
+				if err != nil {
+					return err
+				}
+				input.DoneChecks = &checks
 			}
 			if cmd.Flags().Changed("revision") {
 				input.Revision = &revision
@@ -917,6 +972,8 @@ func issueUpdateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().String("description-file", "", "Read the description from a file")
 	cmd.Flags().Int32Var(&revision, "revision", 0, "Only change issue text at this revision")
 	cmd.Flags().StringArrayVar(&attachmentValues, "attachment", nil, "Add a local file or an uploaded attachment UUID to the description attachments; inline links naming the file point at the upload (repeatable)")
+	cmd.Flags().StringArrayVar(&doneChecks, "done-check", nil, doneCheckFlagUsage+"; replaces the current list")
+	cmd.Flags().BoolVar(&clearDoneChecks, "clear-done-checks", false, "Remove all done checks")
 	return cmd
 }
 

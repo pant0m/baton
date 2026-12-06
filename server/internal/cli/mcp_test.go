@@ -725,6 +725,14 @@ func TestMCPServeIssueDependencies(t *testing.T) {
 			}},
 		},
 		{
+			name: "baton_create_issue",
+			args: map[string]any{"title": "Write tests", "done_checks": []map[string]any{{"name": "unit", "command": "make test", "timeout_seconds": 60}}},
+			requests: []expectedRequest{{
+				method: "POST", path: "/api/issues", body: `{"done_checks":[{"name":"unit","command":"make test","timeout_seconds":60}],"title":"Write tests"}`,
+				response: testIssue, status: 201,
+			}},
+		},
+		{
 			name: "baton_get_issue",
 			args: map[string]any{"issue": "ALP-12"},
 			requests: []expectedRequest{

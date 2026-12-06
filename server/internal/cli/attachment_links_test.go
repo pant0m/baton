@@ -430,7 +430,7 @@ func TestIssueUpdateAttachments(t *testing.T) {
 			t.Fatalf("update %v = %q, %q, %v", args, stdout, stderr, err)
 		}
 	}
-	expectCLIError(t, "provide a title or description", "issue", "update", "ALP-12")
+	expectCLIError(t, "provide a title, description or done checks", "issue", "update", "ALP-12")
 }
 
 func TestAgentEditsKeepLinksTheTextAlreadyHad(t *testing.T) {
