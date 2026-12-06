@@ -27,11 +27,6 @@ SELECT id FROM workspaces WHERE id = @workspace_id AND deleted_at IS NULL FOR SH
 -- name: ListSweepWorkspaceIDs :many
 SELECT id FROM workspaces WHERE deleted_at IS NULL;
 
--- name: UpdateWorkspaceName :one
-UPDATE workspaces SET name = @name, updated_at = now()
-WHERE id = @id AND deleted_at IS NULL
-RETURNING *;
-
 -- name: UpdateWorkspace :one
 UPDATE workspaces
 SET name = COALESCE(sqlc.narg(name)::text, name),

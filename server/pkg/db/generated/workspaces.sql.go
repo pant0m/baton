@@ -301,32 +301,3 @@ func (q *Queries) UpdateWorkspaceCodeSettings(ctx context.Context, arg UpdateWor
 	)
 	return i, err
 }
-
-const updateWorkspaceName = `-- name: UpdateWorkspaceName :one
-UPDATE workspaces SET name = $1, updated_at = now()
-WHERE id = $2 AND deleted_at IS NULL
-RETURNING id, name, slug, issue_prefix, created_at, issue_counter, code_settings, deleted_at, updated_at, agent_issue_completion
-`
-
-type UpdateWorkspaceNameParams struct {
-	Name string    `json:"name"`
-	ID   uuid.UUID `json:"id"`
-}
-
-func (q *Queries) UpdateWorkspaceName(ctx context.Context, arg UpdateWorkspaceNameParams) (Workspace, error) {
-	row := q.db.QueryRow(ctx, updateWorkspaceName, arg.Name, arg.ID)
-	var i Workspace
-	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.Slug,
-		&i.IssuePrefix,
-		&i.CreatedAt,
-		&i.IssueCounter,
-		&i.CodeSettings,
-		&i.DeletedAt,
-		&i.UpdatedAt,
-		&i.AgentIssueCompletion,
-	)
-	return i, err
-}
