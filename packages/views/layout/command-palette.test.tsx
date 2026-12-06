@@ -156,10 +156,11 @@ test("issue search is debounced, queries the server, and opens the chosen issue"
   expect(navigation.push).toHaveBeenCalledExactlyOnceWith(paths.issue(workspace.slug, "ACM-1"));
 });
 
-test.each(["ACM-1", "ACM-2"])("comment search from %s opens the matched comment on ACM-2", async identifier => {
+test.each([["ACM-1", false], ["ACM-2", true], ["id-2", true]] as const)("comment search from %s opens the matched comment on ACM-2", async (identifier, sameIssue) => {
   const original = window.location.href;
   const pathname = paths.issue(workspace.slug, identifier);
-  window.history.replaceState(null, "", pathname);
+  const currentSearch = "?panel=activity";
+  window.history.replaceState(null, "", pathname + currentSearch);
   const onHash = vi.fn();
   window.addEventListener("hashchange", onHash);
   onTestFinished(() => {
@@ -168,7 +169,8 @@ test.each(["ACM-1", "ACM-2"])("comment search from %s opens the matched comment 
   });
   const push = vi.fn((href: string) => queueMicrotask(() => window.history.pushState(null, "", href)));
   mountShell({
-    navigation: { pathname, push },
+    issues: [issue(2, "todo")],
+    navigation: { pathname, search: currentSearch, push },
     respond: url => url.pathname === "/api/search" ? Response.json({ results: [
       { kind: "comment", id: "reply/2", issue_identifier: "ACM-2", title: "Design discussion" },
     ] }) : undefined,
@@ -176,9 +178,10 @@ test.each(["ACM-1", "ACM-2"])("comment search from %s opens the matched comment 
   const dialog = await openWithShortcut();
   search("discussion");
   fireEvent.click(await within(dialog).findByRole("option", { name: /Design discussion/u }));
-  expect(push).toHaveBeenCalledExactlyOnceWith(`${paths.issue(workspace.slug, "ACM-2")}#comment-reply%2F2`);
+  const target = sameIssue ? pathname + currentSearch : paths.issue(workspace.slug, "ACM-2");
+  expect(push).toHaveBeenCalledExactlyOnceWith(`${target}#comment-reply%2F2`);
   await waitFor(() => expect(window.location.hash).toBe("#comment-reply%2F2"));
-  if (identifier === "ACM-2") expect(onHash).toHaveBeenCalled();
+  if (sameIssue) expect(onHash).toHaveBeenCalled();
 });
 
 test("project search localizes statuses and keeps cancelled projects last", async () => {

@@ -240,13 +240,13 @@ function useDebounced(value: string, delay: number): string {
   return debounced;
 }
 
-function searchItemHref(slug: string, item: SearchResultItem): string {
+function searchItemHref(slug: string, item: SearchResultItem, currentIssueHref?: string): string {
   switch (item.kind) {
     case "issue":
       return paths.issue(slug, item.issueIdentifier || item.id);
     case "comment":
       return item.issueIdentifier
-        ? `${paths.issue(slug, item.issueIdentifier)}#comment-${encodeURIComponent(item.id)}`
+        ? `${currentIssueHref ?? paths.issue(slug, item.issueIdentifier)}#comment-${encodeURIComponent(item.id)}`
         : paths.issue(slug, item.id);
     case "doc":
       return paths.doc(slug, item.docId ?? item.id);
@@ -311,7 +311,7 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
   const { me } = useAuth();
   const workspace = useWorkspace();
   const guest = useIsGuest();
-  const { pathname, push } = useNavigation();
+  const { pathname, search, push } = useNavigation();
   const { reopen } = useOnboardingGuide();
   const { theme, setTheme } = useTheme();
   const hasDesktop = useDesktopBridge() !== null;
@@ -348,6 +348,7 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
     retry: false,
   });
   const currentIssue: IssueDetail | undefined = currentRef?.type === "issue" ? currentIssueQuery.data : undefined;
+  const currentIssueIdentifier = currentRef?.type === "issue" ? currentIssue?.identifier ?? currentRef.id.toUpperCase() : undefined;
   const currentProject: Project | undefined = currentRef?.type === "project" ? currentProjectQuery.data : undefined;
 
   const { scope, text: searchText } = subpage ? { scope: "all" as SearchScope, text: query.trim() } : parseSearchScope(query);
@@ -746,7 +747,7 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
           localizedDetail = prefix ? `${prefix} · ${statusText}` : statusText;
         }
       }
-      const href = searchItemHref(workspace.slug, item);
+      const href = searchItemHref(workspace.slug, item, item.issueIdentifier === currentIssueIdentifier ? pathname + search : undefined);
       const label = item.title || item.issueIdentifier || item.id;
       commands.push({
         id: `search-${item.kind}-${item.id}`,
