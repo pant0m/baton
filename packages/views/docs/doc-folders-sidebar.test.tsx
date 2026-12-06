@@ -478,8 +478,9 @@ test("doc tree supports drag-and-drop moves, refuses invalid drops without bubbl
 
   const dtRefuseFolder = makeDT();
   fireEvent.dragStart(within(sidebar).getByText("Child"), { dataTransfer: dtRefuseFolder });
-  fireEvent.dragOver(grandchildFolder, { dataTransfer: dtRefuseFolder });
+  expect(fireEvent.dragOver(grandchildFolder, { dataTransfer: dtRefuseFolder })).toBe(false);
   fireEvent.drop(grandchildFolder, { dataTransfer: dtRefuseFolder });
+  expect(await screen.findByText(t("docsFolderCycleError"))).toBeTruthy();
   fireEvent.dragEnd(within(sidebar).getByText("Child"), { dataTransfer: dtRefuseFolder });
 
   await act(async () => {

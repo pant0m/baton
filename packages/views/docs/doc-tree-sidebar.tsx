@@ -225,19 +225,14 @@ export function folderAndDescendants(
   return descendants;
 }
 
-export function canDropDocTreeItem(
-  item: DocTreeDragItem,
-  destination: string | null,
-  folders: readonly Pick<DocFolder, "id" | "parentId">[],
-): boolean {
-  if (item.kind === "doc") {
-    return !(item.folderId === destination && item.parentId === null);
-  }
-  if (item.parentId === destination) return false;
-  return destination === null || !folderAndDescendants(folders, item.id).has(destination);
+function dropDisposition(item: DocTreeDragItem, destination: string | null, descendants: ReadonlySet<string>) {
+  if (item.kind === "doc") return item.folderId === destination && item.parentId === null ? "same" : "move";
+  if (item.id === destination || item.parentId === destination) return "same";
+  return destination !== null && descendants.has(destination) ? "cycle" : "move";
 }
 
 type DropProps = {
+  "data-drop-cycle"?: boolean;
   onDragOver: (event: DragEvent<HTMLElement>) => void;
   onDragLeave: (event: DragEvent<HTMLElement>) => void;
   onDrop: (event: DragEvent<HTMLElement>) => void;
@@ -423,7 +418,7 @@ function FolderBranch({
               onDragEnd={onDragEnd}
               onContextMenu={(event) => actions.onOpenContextMenu({ kind: "folder", folder: node.folder }, event)}
               className={`group flex min-w-0 items-center gap-0.5 rounded-control pr-0.5 text-ink/90 transition-colors hover:bg-surface-subtle ${
-                activeDrop ? "bg-info-surface/35 ring-1 ring-action" : ""
+                activeDrop ? "bg-info-surface/35 ring-1 ring-action data-[drop-cycle=true]:cursor-not-allowed data-[drop-cycle=true]:bg-danger-surface/35 data-[drop-cycle=true]:ring-danger-ink/50" : ""
               }`}
             >
               <button
@@ -717,12 +712,15 @@ export function DocTreeSidebar({
     setDropTarget(undefined);
   }
 
+  const descendants = useMemo(() => dragged?.kind === "folder" ? folderAndDescendants(folders, dragged.id) : new Set<string>(), [dragged, folders]);
   function dropProps(destination: string | null): DropProps {
+    const disposition = dragged && dropDisposition(dragged, destination, descendants);
     return {
+      "data-drop-cycle": dropTarget === destination && disposition === "cycle" || undefined,
       onDragOver: (event) => {
         if (!dragged) return;
         event.stopPropagation();
-        if (!canDropDocTreeItem(dragged, destination, folders)) {
+        if (disposition === "same") {
           setDropTarget(undefined);
           return;
         }
@@ -740,7 +738,8 @@ export function DocTreeSidebar({
         if (!dragged) return;
         event.preventDefault();
         event.stopPropagation();
-        if (!canDropDocTreeItem(dragged, destination, folders)) {
+        if (disposition !== "move") {
+          if (disposition === "cycle") setMoveError(t("docsFolderCycleError"));
           setDragged(null);
           setDropTarget(undefined);
           return;
@@ -962,7 +961,7 @@ export function DocTreeSidebar({
 
       {moveError !== undefined && (
         <Callout tone="warning" role="alert">
-          {errorMessage(moveError)}
+          {typeof moveError === "string" ? moveError : errorMessage(moveError)}
         </Callout>
       )}
 
