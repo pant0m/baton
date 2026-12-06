@@ -552,6 +552,7 @@ type Issue struct {
 	PropertyValues        []byte      `json:"property_values"`
 	DependencyStartUserID pgtype.UUID `json:"dependency_start_user_id"`
 	DoneChecks            []byte      `json:"done_checks"`
+	SelfCompleted         bool        `json:"self_completed"`
 }
 
 type IssueActivity struct {
@@ -1157,6 +1158,7 @@ type Run struct {
 	Evidence                 string             `json:"evidence"`
 	EvidenceChecks           int32              `json:"evidence_checks"`
 	FailedChangedFiles       []byte             `json:"failed_changed_files"`
+	ParentRunID              pgtype.UUID        `json:"parent_run_id"`
 }
 
 type RunDiff struct {
@@ -1521,15 +1523,16 @@ type WorkflowStep struct {
 }
 
 type Workspace struct {
-	ID           uuid.UUID          `json:"id"`
-	Name         string             `json:"name"`
-	Slug         string             `json:"slug"`
-	IssuePrefix  string             `json:"issue_prefix"`
-	CreatedAt    time.Time          `json:"created_at"`
-	IssueCounter int32              `json:"issue_counter"`
-	CodeSettings []byte             `json:"code_settings"`
-	DeletedAt    pgtype.Timestamptz `json:"deleted_at"`
-	UpdatedAt    time.Time          `json:"updated_at"`
+	ID                   uuid.UUID          `json:"id"`
+	Name                 string             `json:"name"`
+	Slug                 string             `json:"slug"`
+	IssuePrefix          string             `json:"issue_prefix"`
+	CreatedAt            time.Time          `json:"created_at"`
+	IssueCounter         int32              `json:"issue_counter"`
+	CodeSettings         []byte             `json:"code_settings"`
+	DeletedAt            pgtype.Timestamptz `json:"deleted_at"`
+	UpdatedAt            time.Time          `json:"updated_at"`
+	AgentIssueCompletion string             `json:"agent_issue_completion"`
 }
 
 type WorkspaceInvite struct {

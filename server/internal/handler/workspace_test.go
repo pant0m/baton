@@ -42,7 +42,7 @@ func TestCreateWorkspaceEndpoint(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &created); err != nil || resp.StatusCode != http.StatusCreated || created.ID == uuid.Nil {
 		t.Fatalf("POST /api/workspaces = %d %s, want 201 with a workspace ID", resp.StatusCode, body)
 	}
-	want := fmt.Sprintf(`{"id":%q,"name":"Acme Inc","slug":"acme-inc","issue_prefix":"ACM","role":"owner"}`, created.ID.String())
+	want := fmt.Sprintf(`{"id":%q,"name":"Acme Inc","slug":"acme-inc","issue_prefix":"ACM","role":"owner","agent_issue_completion":"allowed"}`, created.ID.String())
 	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusCreated, want)
 
 	resp, body = authRequest(t, client, server, http.MethodGet, "/api/me", "", "")
@@ -67,7 +67,7 @@ func TestCreateWorkspaceResponseUsesIssuePrefixField(t *testing.T) {
 		t.Fatalf("POST /api/workspaces = %d %s, want 201 with a workspace ID", resp.StatusCode, body)
 	}
 	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusCreated,
-		fmt.Sprintf(`{"id":%q,"name":"Acme","slug":"acme","issue_prefix":"XY","role":"owner"}`, created.ID.String()))
+		fmt.Sprintf(`{"id":%q,"name":"Acme","slug":"acme","issue_prefix":"XY","role":"owner","agent_issue_completion":"allowed"}`, created.ID.String()))
 }
 
 func TestGetWorkspaceUsesMembershipRole(t *testing.T) {
@@ -96,7 +96,7 @@ func TestGetWorkspaceUsesMembershipRole(t *testing.T) {
 	req.Header.Set("X-Workspace-ID", workspace.ID.String())
 	resp, body := performAuthRequest(t, client, req, "")
 	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusOK,
-		fmt.Sprintf(`{"id":%q,"name":"Acme Inc","slug":"acme-inc","issue_prefix":"XY","role":"member"}`, workspace.ID.String()))
+		fmt.Sprintf(`{"id":%q,"name":"Acme Inc","slug":"acme-inc","issue_prefix":"XY","role":"member","agent_issue_completion":"allowed"}`, workspace.ID.String()))
 }
 
 func TestCreateWorkspaceWithoutCSRFIs403(t *testing.T) {
@@ -156,7 +156,7 @@ func TestUpdateWorkspaceName(t *testing.T) {
 	f := newProjectFixture(t)
 	conn := openRealtime(t, f)
 	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPatch, "/api/workspace", `{"name":"  Renamed Inc  "}`)
-	want := fmt.Sprintf(`{"id":%q,"name":"Renamed Inc","slug":"acme-inc","issue_prefix":"ACM","role":"owner"}`, f.ws.String())
+	want := fmt.Sprintf(`{"id":%q,"name":"Renamed Inc","slug":"acme-inc","issue_prefix":"ACM","role":"owner","agent_issue_completion":"allowed"}`, f.ws.String())
 	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusOK, want)
 	expectPayload(t, conn, f.ws, "workspace:changed", fmt.Sprintf(`{"id":%q}`, f.ws))
 	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, "", http.MethodGet, "/api/workspace", "")
@@ -165,7 +165,7 @@ func TestUpdateWorkspaceName(t *testing.T) {
 	admin, _ := f.member(t, f.ws, "workspace-admin@x.com", "admin")
 	resp, body = workspaceResourceRequest(t, admin.client, f.server, f.ws, admin.csrf, http.MethodPatch, "/api/workspace", `{"name":"By Admin"}`)
 	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusOK,
-		fmt.Sprintf(`{"id":%q,"name":"By Admin","slug":"acme-inc","issue_prefix":"ACM","role":"admin"}`, f.ws.String()))
+		fmt.Sprintf(`{"id":%q,"name":"By Admin","slug":"acme-inc","issue_prefix":"ACM","role":"admin","agent_issue_completion":"allowed"}`, f.ws.String()))
 
 	member, _ := f.member(t, f.ws, "workspace-member@x.com", "member")
 	resp, body = workspaceResourceRequest(t, member.client, f.server, f.ws, member.csrf, http.MethodPatch, "/api/workspace", `{"name":"By Member"}`)
@@ -191,6 +191,48 @@ func TestUpdateWorkspaceName(t *testing.T) {
 	}
 	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, "", http.MethodPatch, "/api/workspace", `{"name":"No CSRF"}`)
 	assertStatusError(t, resp, body, http.StatusForbidden, "csrf", "")
+}
+
+func TestUpdateWorkspaceAgentIssueCompletion(t *testing.T) {
+	f := newRunAuthFixture(t)
+	conn := openRealtime(t, f.projectFixture)
+
+	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPatch, "/api/workspace", `{"agent_issue_completion":"checked"}`)
+	wantChecked := fmt.Sprintf(`{"id":%q,"name":"Acme Inc","slug":"acme-inc","issue_prefix":"ACM","role":"owner","agent_issue_completion":"checked"}`, f.ws.String())
+	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusOK, wantChecked)
+	expectPayload(t, conn, f.ws, "workspace:changed", fmt.Sprintf(`{"id":%q}`, f.ws))
+
+	resp, body = authRequest(t, f.client, f.server, http.MethodGet, "/api/me", "", "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"agent_issue_completion":"checked"`) {
+		t.Fatalf("GET /api/me = %d %s, want agent_issue_completion=checked", resp.StatusCode, body)
+	}
+
+	admin, _ := f.member(t, f.ws, "completion-admin@x.com", "admin")
+	resp, body = workspaceResourceRequest(t, admin.client, f.server, f.ws, admin.csrf, http.MethodPatch, "/api/workspace", `{"name":"Strict Inc","agent_issue_completion":"reviewed"}`)
+	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusOK,
+		fmt.Sprintf(`{"id":%q,"name":"Strict Inc","slug":"acme-inc","issue_prefix":"ACM","role":"admin","agent_issue_completion":"reviewed"}`, f.ws.String()))
+	expectPayload(t, conn, f.ws, "workspace:changed", fmt.Sprintf(`{"id":%q}`, f.ws))
+
+	member, _ := f.member(t, f.ws, "completion-member@x.com", "member")
+	resp, body = workspaceResourceRequest(t, member.client, f.server, f.ws, member.csrf, http.MethodPatch, "/api/workspace", `{"agent_issue_completion":"allowed"}`)
+	assertStatusError(t, resp, body, http.StatusForbidden, "forbidden", "")
+
+	guest, _ := f.member(t, f.ws, "completion-guest@x.com", "guest")
+	resp, body = workspaceResourceRequest(t, guest.client, f.server, f.ws, guest.csrf, http.MethodPatch, "/api/workspace", `{"agent_issue_completion":"allowed"}`)
+	assertStatusError(t, resp, body, http.StatusForbidden, "forbidden", "")
+
+	resp, body = f.bearer(t, f.bundle.RunToken, http.MethodPatch, "/api/workspace", `{"agent_issue_completion":"allowed"}`, f.ws.String())
+	assertStatusError(t, resp, body, http.StatusForbidden, "forbidden", "")
+
+	for _, input := range []string{
+		`{"agent_issue_completion":""}`,
+		`{"agent_issue_completion":"strict"}`,
+		`{"agent_issue_completion":null}`,
+		`{"agent_issue_completion":42}`,
+	} {
+		resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPatch, "/api/workspace", input)
+		assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "agent_issue_completion")
+	}
 }
 
 func TestDeleteWorkspaceEndpoint(t *testing.T) {

@@ -29,10 +29,43 @@ import (
 var ErrSlugTaken = errors.New("workspace slug is already taken")
 var ErrNotMember = errors.New("user is not a member of the workspace")
 
+const (
+	AgentIssueCompletionAllowed  = "allowed"
+	AgentIssueCompletionChecked  = "checked"
+	AgentIssueCompletionReviewed = "reviewed"
+)
+
+func NormalizeAgentIssueCompletion(raw string) string {
+	switch raw {
+	case AgentIssueCompletionChecked, AgentIssueCompletionReviewed:
+		return raw
+	default:
+		return AgentIssueCompletionAllowed
+	}
+}
+
+func validateAgentIssueCompletion(raw string) (string, error) {
+	switch strings.TrimSpace(raw) {
+	case AgentIssueCompletionAllowed:
+		return AgentIssueCompletionAllowed, nil
+	case AgentIssueCompletionChecked:
+		return AgentIssueCompletionChecked, nil
+	case AgentIssueCompletionReviewed:
+		return AgentIssueCompletionReviewed, nil
+	default:
+		return "", ErrValidation{Field: "agent_issue_completion", Message: "agent_issue_completion must be allowed, checked, or reviewed"}
+	}
+}
+
 type CreateWorkspaceInput struct {
 	Name        string
 	Slug        string
 	IssuePrefix string
+}
+
+type UpdateWorkspaceInput struct {
+	Name                 *string
+	AgentIssueCompletion *string
 }
 
 type WorkspaceCodeSettings struct {
@@ -273,16 +306,35 @@ func (s *WorkspaceService) GetForRun(ctx context.Context, principal RunPrincipal
 
 // UpdateName renames the workspace. The single-row update takes the workspace lock (1) itself.
 func (s *WorkspaceService) UpdateName(ctx context.Context, wsID uuid.UUID, actor Actor, name string) (db.Workspace, error) {
-	name, err := validateDisplayName(name)
-	if err != nil {
-		return db.Workspace{}, err
+	return s.Update(ctx, wsID, actor, UpdateWorkspaceInput{Name: &name})
+}
+
+func (s *WorkspaceService) Update(ctx context.Context, wsID uuid.UUID, actor Actor, in UpdateWorkspaceInput) (db.Workspace, error) {
+	if in.Name == nil && in.AgentIssueCompletion == nil {
+		return db.Workspace{}, ErrValidation{Field: "name", Message: "name or agent_issue_completion is required"}
 	}
-	workspace, err := s.queries.UpdateWorkspaceName(ctx, db.UpdateWorkspaceNameParams{ID: wsID, Name: name})
+	var params db.UpdateWorkspaceParams
+	params.ID = wsID
+	if in.Name != nil {
+		name, err := validateDisplayName(*in.Name)
+		if err != nil {
+			return db.Workspace{}, err
+		}
+		params.Name = pgconv.Text(name)
+	}
+	if in.AgentIssueCompletion != nil {
+		level, err := validateAgentIssueCompletion(*in.AgentIssueCompletion)
+		if err != nil {
+			return db.Workspace{}, err
+		}
+		params.AgentIssueCompletion = pgconv.Text(level)
+	}
+	workspace, err := s.queries.UpdateWorkspace(ctx, params)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return db.Workspace{}, ErrNotMember
 	}
 	if err != nil {
-		return db.Workspace{}, fmt.Errorf("update workspace name: %w", err)
+		return db.Workspace{}, fmt.Errorf("update workspace: %w", err)
 	}
 	s.publish(wsID, actor, EventWorkspaceChanged, wsID)
 	return workspace, nil
