@@ -109,6 +109,10 @@ test("live paragraphs, named cursors, attribution, local undo and titles converg
         p.locator('[data-author-avatar="' + member.id + '"]'),
       ).toBeVisible();
     }
+    // Yjs merges local edits made within 500 ms into one undo step, so on a fast run
+    // " alpha" and "-local" could be undone together. A fresh view starts an empty history.
+    await page.reload();
+    await expect(page.getByText(t("docLive"), { exact: true })).toBeVisible();
     await body(page).locator(":scope > p").first().click();
     await expect(body(peer).locator(".ProseMirror-yjs-cursor")).toContainText(
       me.name,
