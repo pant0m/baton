@@ -54,7 +54,7 @@ test("the empty composer offers a recipient and sends a plain note for one comme
 });
 
 test.each([
-  ["member", member.userId, "Ali", "Alice \\[QA\\]", "mentionMember"],
+  ["member", member.userId, "Alice ", "Alice \\[QA\\]", "mentionMember"],
   ["agent", agent.id, "Dispatch", agent.name, "mentionAgent"],
   ["squad", squad.id, "Crew", squad.name, "mentionSquad"],
 ] as const)("inserts a canonical %s mention at the caret from the keyboard", async (type, id, query, name, label) => {

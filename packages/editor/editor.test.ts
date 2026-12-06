@@ -1,3 +1,4 @@
+import { mentionTermAtCaret } from "./markdown-source";
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 const cases: {
@@ -339,4 +340,16 @@ it("round-trips highlight marks cleanly to and from <mark> Markdown", () => {
   for (const unpaired of ["keep <mark> open", "stray </mark> tag"]) {
     expect(encode(decode(unpaired))).toBe(unpaired);
   }
+});
+
+it.each([
+  "@ ", "meet @ ", "@ foo", "@foo  ", "@foo  bar",
+  "See @Alpha, next", "@Alpha;", "@版本。", "@版本，", "@Alpha\n", "@Alpha\nBeta",
+  "mail@example", "@" + "a".repeat(81),
+])("stops mention lookup in prose: %s", text => {
+  expect(mentionTermAtCaret(text)).toBeUndefined();
+});
+
+it.each(["", "Alice [QA]", "v1.2", "fix: auth", "a".repeat(80)])("preserves mention titles and identifiers: %s", term => {
+  expect(mentionTermAtCaret("See @" + term)).toBe(term);
 });
