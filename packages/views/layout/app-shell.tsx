@@ -12,7 +12,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import {
   lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState,
-  type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type MouseEventHandler, type ReactNode,
+  type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type MouseEventHandler, type ReactNode, type Ref,
 } from "react";
 import { errorMessage } from "../shared/error-message";
 import { personalInviteRole, usePersonalInvites } from "../shared/personal-invites";
@@ -33,6 +33,7 @@ import { monogramOf } from "../shared/monogram";
 import {
   GLOBAL_CHORD_TIMEOUT_MS, armGlobalChord, clearGlobalChord, isGlobalChordPending, isNewChatShortcut, shouldIgnorePageShortcut,
 } from "../shared/shortcut-guard";
+import { BottomBar } from "./bottom-bar";
 import { Pins } from "./pins";
 import { useInboxSnoozeWake } from "./use-inbox-snooze-wake";
 import { useSidebar } from "./sidebar-provider";
@@ -328,21 +329,23 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
   );
 }
 
-function QuickChatLauncher({ quickChat, restoreFocus, runningCount }: { quickChat: QuickChatValue; restoreFocus: boolean; runningCount: number }) {
-  const launcher = useRef<HTMLButtonElement>(null);
-  // Closing the drawer removes whatever was focused inside it; hand focus back unless it already moved on.
-  useLayoutEffect(() => {
-    if (restoreFocus && (!document.activeElement || document.activeElement === document.body)) {
-      launcher.current?.focus({ preventScroll: true });
-    }
-  }, [restoreFocus]);
+/** Narrow windows only; wide windows reach the drawer from the bottom bar. */
+function QuickChatLauncher({ quickChat, runningCount, ref, onTrigger }: {
+  quickChat: QuickChatValue;
+  runningCount: number;
+  ref: Ref<HTMLButtonElement>;
+  onTrigger: (element: HTMLElement) => void;
+}) {
   return (
-    <button ref={launcher} type="button" aria-haspopup="dialog" aria-keyshortcuts="Meta+J Control+J"
+    <button ref={ref} type="button" aria-haspopup="dialog" aria-keyshortcuts="Meta+J Control+J"
       aria-label={runningCount > 0 ? t("quickChatLauncherRunning", { count: runningCount }) : undefined}
-      onClick={() => quickChat.openDrawer()}
+      onClick={event => {
+        onTrigger(event.currentTarget);
+        quickChat.openDrawer();
+      }}
       className="fixed right-5 bottom-5 z-40 inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border border-divider bg-surface px-3.5
         text-control font-medium text-ink shadow-(--shadow-popover) transition-colors hover:border-border-strong hover:bg-surface-subtle
-        focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action max-sm:right-4 max-sm:bottom-4">
+        focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action max-sm:right-4 max-sm:bottom-4 md:hidden">
       <span className="text-info-ink"><SpeechIcon /></span>
       <span>{t("quickChatLauncher")}</span>
       {runningCount > 0 && <span aria-hidden="true" className="inline-flex items-center gap-1 rounded-full bg-info-surface px-1.5 py-0.5 text-dense text-info-ink tabular-nums">
@@ -509,11 +512,23 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const quickChat = useQuickChat();
   const quickChatOpen = quickChat?.open ?? false;
   const [lastQuickChatOpen, setLastQuickChatOpen] = useState(quickChatOpen);
-  const [restoreLauncherFocus, setRestoreLauncherFocus] = useState(false);
+  const [restoreQuickChatFocus, setRestoreQuickChatFocus] = useState(false);
   if (quickChatOpen !== lastQuickChatOpen) {
     setLastQuickChatOpen(quickChatOpen);
-    setRestoreLauncherFocus(!quickChatOpen);
+    setRestoreQuickChatFocus(!quickChatOpen);
   }
+  const quickChatTrigger = useRef<HTMLElement | null>(null);
+  const launcherRef = useRef<HTMLButtonElement>(null);
+  const barNewChatRef = useRef<HTMLButtonElement>(null);
+  const rememberQuickChatTrigger = (element: HTMLElement | null) => { quickChatTrigger.current = element; };
+  // Closing the drawer removes whatever was focused inside it; hand focus back unless it already moved on.
+  useLayoutEffect(() => {
+    if (!restoreQuickChatFocus || (document.activeElement && document.activeElement !== document.body)) return;
+    const shown = (element: HTMLElement | null | undefined): element is HTMLElement => Boolean(element?.isConnected)
+      && (typeof element?.checkVisibility === "function" ? element.checkVisibility() : true);
+    const target = [quickChatTrigger.current, launcherRef.current, barNewChatRef.current].find(shown);
+    target?.focus({ preventScroll: true });
+  }, [restoreQuickChatFocus]);
   const { collapsed, toggle } = useSidebar();
   const disconnected = useRealtimeDisconnected();
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -673,6 +688,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
       if (event.key.toLowerCase() !== "j") return;
       event.preventDefault();
       restoreMenuFocus.current = false;
+      quickChatTrigger.current = null;
       setDrawerOpen(false);
       setPaletteOpen(false);
       toggleQuickChat?.();
@@ -689,6 +705,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
       if (!isNewChatShortcut(event)) return;
       event.preventDefault();
       restoreMenuFocus.current = false;
+      quickChatTrigger.current = null;
       setDrawerOpen(false);
       setPaletteOpen(false);
       startNewQuickChat?.();
@@ -749,7 +766,9 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className={`${fullHeight ? "flex h-dvh flex-col" : "min-h-dvh"} md:grid ${collapsed ? "md:grid-cols-[3.5rem_minmax(0,1fr)]" : "md:grid-cols-[13.75rem_minmax(0,1fr)]"}`}>
+    // Bottom-anchored elements on the pages offset themselves by --shell-bottom-inset to stay clear of the bar.
+    <div className={`${fullHeight ? "flex h-dvh flex-col" : "min-h-dvh"} md:grid ${collapsed ? "md:grid-cols-[3.5rem_minmax(0,1fr)]" : "md:grid-cols-[13.75rem_minmax(0,1fr)]"}
+      ${quickChat ? "md:[--shell-bottom-inset:2rem]" : ""}`}>
       <aside className={`border-b border-divider bg-chrome md:sticky md:top-0 md:z-30 md:flex md:h-dvh md:flex-col
         md:gap-4 md:overflow-y-auto md:border-r md:border-b-0 ${collapsed ? "md:px-2 md:py-3" : "md:p-3"}`}>
         <div
@@ -853,9 +872,9 @@ function AppShellFrame({ children }: { children: ReactNode }) {
           </div>
         )}
       </aside>
-      {/* Scrolling pages keep extra bottom room so their last row can clear the floating quick-chat launcher. */}
+      {/* Scrolling pages keep extra bottom room so their last row can clear the floating quick-chat launcher or the bottom bar. */}
       <main ref={mainRef} className={`relative min-w-0 ${fullHeight
-        ? "flex min-h-0 flex-1 flex-col overflow-hidden md:h-dvh"
+        ? "flex min-h-0 flex-1 flex-col overflow-hidden md:h-[calc(100dvh-var(--shell-bottom-inset,0px))]"
         : "px-5 pt-5 pb-20 md:px-8 md:pt-6"}`}>
         <div aria-live="polite" className="pointer-events-none absolute inset-x-5 top-0 z-30 md:inset-x-8">
           {disconnected && <p className="rounded-control bg-warning-surface px-3 py-2 text-caption text-warning-ink">
@@ -880,9 +899,14 @@ function AppShellFrame({ children }: { children: ReactNode }) {
           onCopyLink={serverUrl ? copyWorkspaceUrl : undefined}
         />
       )}
+      {quickChat && (
+        <BottomBar quickChat={quickChat} showQuickChat={!onChatsRoute} collapsed={collapsed} chatSummary={chatSummary}
+          newChatRef={barNewChatRef} onTrigger={rememberQuickChatTrigger} />
+      )}
       {quickChat && !onChatsRoute && (quickChat.open
         ? <Suspense fallback={<OverlayLoading />}><QuickChatDrawer quickChat={quickChat} /></Suspense>
-        : <QuickChatLauncher quickChat={quickChat} restoreFocus={restoreLauncherFocus} runningCount={chatSummary?.runningCount ?? 0} />)}
+        : <QuickChatLauncher ref={launcherRef} quickChat={quickChat} runningCount={chatSummary?.runningCount ?? 0}
+          onTrigger={rememberQuickChatTrigger} />)}
       {paletteOpen && (
         <Suspense fallback={<OverlayLoading />}>
           <CommandPalette onClose={() => setPaletteOpen(false)} onCreateIssue={openCreate}

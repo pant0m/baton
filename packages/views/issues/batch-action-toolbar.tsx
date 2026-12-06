@@ -169,7 +169,7 @@ export function BatchActionToolbar({
         data-batch-toolbar=""
         className={placement === "inline"
           ? "grid w-full gap-2 rounded-control border border-divider bg-surface-subtle/60 px-3 py-2"
-          : "fixed inset-x-0 bottom-5 z-30 mx-auto grid w-fit max-w-[calc(100vw-2rem)] gap-2 rounded-panel border border-divider bg-surface px-3.5 py-2.5 shadow-(--shadow-popover)"}
+          : "fixed inset-x-0 bottom-[calc(1.25rem+var(--shell-bottom-inset,0px))] z-30 mx-auto grid w-fit max-w-[calc(100vw-2rem)] gap-2 rounded-panel border border-divider bg-surface px-3.5 py-2.5 shadow-(--shadow-popover)"}
       >
         {actionError && !confirmDelete && !dialog && (
           <Callout tone="warning" role="alert">

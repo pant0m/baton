@@ -217,6 +217,12 @@ export function InboxIcon() {
   </Icon>;
 }
 
+export function HistoryIcon() {
+  return <Icon><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.6" />
+    <path d="M4 4.5v4.1h4.1M12 8v4.5l3 1.8" />
+  </Icon>;
+}
+
 export function ChevronsUpDownIcon() {
   return <Icon className="size-3.5 shrink-0"><path d="m8 9 4-4 4 4m-8 6 4 4 4-4" /></Icon>;
 }

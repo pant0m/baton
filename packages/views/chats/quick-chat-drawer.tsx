@@ -2,7 +2,7 @@
 
 import { paths, useChat, useChatPinnedAgents, useCreateChat, useInfiniteChats, type Chat } from "@baton/core";
 import { Avatar, Badge, Button, Callout, CloseIcon, IconButton, Input, Menu, PlusIcon, Select, SpeechIcon, StatusDot } from "@baton/ui";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { agentName } from "../shared/actor-options";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -105,8 +105,10 @@ export function QuickChatDrawer({ quickChat }: { quickChat: QuickChatValue }) {
       aria-labelledby={titleId}
       tabIndex={-1}
       onKeyDown={onKeyDown}
-      className="fixed right-5 bottom-5 z-40 flex h-[min(38rem,calc(100dvh-5rem))] w-[min(27rem,calc(100vw-2rem))] flex-col
-        overflow-hidden rounded-panel border border-divider bg-surface text-ink shadow-(--shadow-popover) outline-none max-sm:right-4 max-sm:bottom-4"
+      style={quickChat.anchorRight === undefined ? undefined : { "--quick-chat-right": `${quickChat.anchorRight}px` } as CSSProperties}
+      className="fixed right-5 bottom-[max(1.25rem,calc(var(--shell-bottom-inset,0px)+0.375rem))] z-40 flex h-[min(38rem,calc(100dvh-5rem))]
+        w-[min(27rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-panel border border-divider bg-surface text-ink shadow-(--shadow-popover)
+        outline-none max-sm:right-4 max-sm:bottom-4 md:right-[var(--quick-chat-right,1.25rem)]"
     >
       <header className="grid shrink-0 gap-2 border-b border-divider bg-surface px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-1.5">
