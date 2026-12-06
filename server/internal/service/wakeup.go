@@ -970,6 +970,7 @@ func (s *WakeupService) processWakeupCandidate(ctx context.Context, candidate db
 
 func (s *WakeupService) dispatchDueWakeupTx(ctx context.Context, q *db.Queries, w db.Wakeup, dest wakeupDestination, agent db.Agent, d wakeupDispatch, now time.Time) (wakeupFireEffect, error) {
 	actor := Actor{Type: w.CreatedByType, ID: w.CreatedByID}
+	ctx = withAppActor(ctx, actor)
 	trigger := actor
 	if w.CreatorUserID.Valid {
 		trigger = Actor{Type: ActorMember, ID: w.CreatorUserID.Bytes}

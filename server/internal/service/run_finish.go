@@ -540,7 +540,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				}
 			}
 			if willRetry {
-				retry, err = enqueueRunRetry(ctx, q, row, agent, Actor{Type: row.TriggeredByType, ID: row.TriggeredByID}, now)
+				retry, err = enqueueRunRetry(context.WithValue(ctx, appTriggerMemberKey{}, uuid.UUID(row.AppUserID.Bytes)), q, row, agent, Actor{Type: row.TriggeredByType, ID: row.TriggeredByID}, now)
 				if err != nil {
 					return err
 				}
@@ -670,7 +670,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				routes := decodeFallbackRoutes(agent.FallbackRoutes)
 				primaryOffline := runtime.ID == uuid.Nil || !IsRuntimeOnline(now, runtime.LastHeartbeatAt)
 				if nextIdx, hop, reason, matched := matchFallbackRoute(routes, row.RouteIndex, req.FailureCode, req.FailureKind, owner == uuid.Nil, primaryOffline, lockedRuntimes, now); matched {
-					retry, err = q.EnqueueFailoverRun(ctx, db.EnqueueFailoverRunParams{
+					retry, err = q.EnqueueFailoverRun(ctx, db.EnqueueFailoverRunParams{AppUserID: row.AppUserID,
 						WorkspaceID:            row.WorkspaceID,
 						IssueID:                row.IssueID,
 						ChatID:                 row.ChatID,
@@ -708,7 +708,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				}
 			}
 			if req.FailureKind == "transient" && row.Attempt < 2 && agent.ID != uuid.Nil {
-				retry, err = enqueueRunRetry(ctx, q, row, agent, Actor{Type: row.TriggeredByType, ID: row.TriggeredByID}, now)
+				retry, err = enqueueRunRetry(context.WithValue(ctx, appTriggerMemberKey{}, uuid.UUID(row.AppUserID.Bytes)), q, row, agent, Actor{Type: row.TriggeredByType, ID: row.TriggeredByID}, now)
 				if err != nil {
 					return err
 				}
@@ -1041,7 +1041,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 			if agent.ID != uuid.Nil && !agent.ArchivedAt.Valid && int(row.RouteIndex) < maxFallbackRoutes {
 				routes := decodeFallbackRoutes(agent.FallbackRoutes)
 				if nextIdx, hop, reason, matched := matchFallbackRoute(routes, row.RouteIndex, "runtime_offline", "permanent", false, true, lockedRuntimes, now, row.RouteReason); matched {
-					retry, err = q.EnqueueFailoverRun(ctx, db.EnqueueFailoverRunParams{
+					retry, err = q.EnqueueFailoverRun(ctx, db.EnqueueFailoverRunParams{AppUserID: row.AppUserID,
 						WorkspaceID:            row.WorkspaceID,
 						IssueID:                row.IssueID,
 						ChatID:                 row.ChatID,
@@ -1616,6 +1616,7 @@ func maybeEnqueueContinuationRun(ctx context.Context, q *db.Queries, wsID uuid.U
 		TriggeredByID:   row.AgentID,
 		ContinuationHop: nextHop,
 		WakeupID:        row.WakeupID,
+		AppUserID:       row.AppUserID,
 		CreatedAt:       now,
 	})
 	if err != nil {

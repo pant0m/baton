@@ -62,8 +62,8 @@ func TestMCPEndpointsRolesAndWriteOnlyFields(t *testing.T) {
 		sameRealtimeJSON(t, got[0].Payload, []byte(fmt.Sprintf(`{"id":%s}`, id)))
 	}
 
-	sharedFields := "assigned_agent_count created_at description env_keys header_keys id name oauth_auth_url oauth_client_id oauth_enabled oauth_expires_at oauth_last_error oauth_scopes oauth_status oauth_token_url transport updated_at"
-	assignmentFields := "description enabled env_keys header_keys mcp_server_id name transport updated_at"
+	sharedFields := "allowed_accounts assigned_agent_count created_at description env_keys header_keys id name oauth_auth_url oauth_client_id oauth_enabled oauth_expires_at oauth_last_error oauth_scopes oauth_status oauth_token_url transport updated_at"
+	assignmentFields := "account_scope description enabled env_keys header_keys mcp_server_id name transport updated_at"
 	privateFields := "agent_id created_at description enabled env_keys header_keys id name transport updated_at"
 	resp, body := request(admin, "POST", sharedPath, sharedBody)
 	shared := project(resp, body, 201, sharedFields)

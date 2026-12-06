@@ -35,6 +35,7 @@ type MCPOAuthConfigInput struct {
 }
 
 type MCPInput struct {
+	AllowedAccounts   *string              `json:"allowed_accounts"`
 	Name              *string              `json:"name"`
 	Transport         *string              `json:"transport"`
 	Description       *string              `json:"description"`

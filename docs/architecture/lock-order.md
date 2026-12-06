@@ -81,3 +81,5 @@
 - 停止文档讨论的运行沿用 `chats → attachments → runs → run_inputs` 顺序。锁定载体对话时校验当前文档可见性，锁定运行后确认请求者是发起成员。讨论运行修改文档时按 `docs → attachments → runs (FOR SHARE)` 加锁，在来源运行锁下校验令牌，再写入正文及历史。更新所属项目时沿用前置工作区锁。
 
 - MCP 凭据写入按 `workspaces → agents（智能体私有配置）→ mcp_servers 或 agent_private_mcp_servers` 加锁。工作区数据密钥轮换先锁工作区和智能体，再按 ID 升序锁工作区 MCP 服务、智能体私有 MCP 服务，在同一事务重加密。
+
+- 个人应用授权和回调按 `members → mcp_servers → mcp_oauth_states → mcp_personal_connections` 核对身份并写入。个人令牌刷新也先锁成员，再锁应用，成员离开时不会被正在进行的刷新重建连接。团队令牌刷新和移除先锁应用。轮换在 MCP 配置之后按 ID 锁个人连接。成员退出和账号注销在运行清理之后，对全部涉及工作区按连接 ID 升序删除个人凭据。

@@ -16,6 +16,7 @@ import (
 const countWorkspaceEncryptedSecrets = `-- name: CountWorkspaceEncryptedSecrets :one
 SELECT (
     (SELECT count(*) FROM agent_secrets WHERE agent_secrets.workspace_id = $1)
+    + (SELECT count(*) + count(nullif(refresh_token_enc, '')) FROM mcp_personal_connections WHERE mcp_personal_connections.workspace_id = $1)
     + (SELECT coalesce(sum(num_nonnulls(nullif(oauth_client_secret_enc, ''), nullif(oauth_access_token_enc, ''), nullif(oauth_refresh_token_enc, ''))), 0)
        FROM mcp_servers WHERE mcp_servers.workspace_id = $1)
     + (SELECT count(*) FROM (

@@ -269,6 +269,9 @@ func (s *AccountService) DeleteAccount(ctx context.Context, userID uuid.UUID, in
 				return fmt.Errorf("leave workspaces: %w", err)
 			}
 		}
+		if err := deleteDepartingAppAccounts(ctx, q, userID, held); err != nil {
+			return err
+		}
 		return tombstoneAccount(ctx, q, userID, now)
 	})
 	if err != nil {

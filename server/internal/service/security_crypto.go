@@ -454,6 +454,29 @@ func (s *SecurityService) RotateDEK(ctx context.Context, wsID uuid.UUID, role st
 			return err
 		}
 		reencrypted += mcpCount
+		connections, err := q.LockAppConnectionsForRotation(ctx, wsID)
+		if err != nil {
+			return fmt.Errorf("lock personal app connections: %w", err)
+		}
+		for _, c := range connections {
+			change := workspacekey.Reencrypt(deks[c.SecretKeyVersion], newDEK)
+			access, err := change(c.AccessTokenEnc)
+			if err != nil {
+				return err
+			}
+			refresh := ""
+			if c.RefreshTokenEnc != "" {
+				refresh, err = change(c.RefreshTokenEnc)
+				if err != nil {
+					return err
+				}
+				reencrypted++
+			}
+			if err := q.SavePersonalAppConnection(ctx, db.SavePersonalAppConnectionParams{WorkspaceID: wsID, McpServerID: c.McpServerID, UserID: c.UserID, AccessTokenEnc: access, RefreshTokenEnc: refresh, ExpiresAt: c.ExpiresAt, AllowSharedMachines: c.AllowSharedMachines, SecretKeyVersion: newVer}); err != nil {
+				return fmt.Errorf("rotate personal app credentials: %w", err)
+			}
+			reencrypted++
+		}
 		totalSecrets, err := q.CountWorkspaceEncryptedSecrets(ctx, wsID)
 		if err != nil {
 			return fmt.Errorf("count workspace encrypted secrets after rotation: %w", err)

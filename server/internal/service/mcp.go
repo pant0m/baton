@@ -26,6 +26,8 @@ var (
 type WorkspaceMCPServer struct {
 	MCPMetadata
 	ID                 uuid.UUID  `json:"id"`
+	AllowedAccounts    string     `json:"allowed_accounts"`
+	CatalogID          string     `json:"catalog_id,omitempty"`
 	AssignedAgentCount int64      `json:"assigned_agent_count"`
 	OAuthEnabled       bool       `json:"oauth_enabled"`
 	OAuthClientID      string     `json:"oauth_client_id"`
@@ -41,9 +43,10 @@ type WorkspaceMCPServer struct {
 
 type AgentMCPAssignment struct {
 	MCPMetadata
-	MCPServerID uuid.UUID `json:"mcp_server_id"`
-	Enabled     bool      `json:"enabled"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	MCPServerID  uuid.UUID `json:"mcp_server_id"`
+	AccountScope string    `json:"account_scope"`
+	Enabled      bool      `json:"enabled"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 type PrivateMCPServer struct {
@@ -113,7 +116,7 @@ func (s *MCPService) finishWrite(ctx context.Context, wsID, id uuid.UUID, err er
 	var violation *pgconn.PgError
 	if errors.As(err, &violation) && violation.Code == "23505" {
 		switch violation.ConstraintName {
-		case "mcp_servers_workspace_name_idx", "agent_private_mcp_servers_agent_name_idx":
+		case "mcp_servers_catalog_idx", "mcp_servers_workspace_name_idx", "agent_private_mcp_servers_agent_name_idx":
 			return ErrMCPNameConflict
 		}
 	}
@@ -128,17 +131,17 @@ func workspaceMCPView(row db.McpServer, config protocol.MCPServerConfig, count i
 	return WorkspaceMCPServer{
 		MCPMetadata:        mcpMetadata(config),
 		ID:                 row.ID,
-		AssignedAgentCount: count,
-		OAuthEnabled:       row.OauthEnabled,
-		OAuthClientID:      row.OauthClientID,
-		OAuthAuthURL:       row.OauthAuthUrl,
-		OAuthTokenURL:      row.OauthTokenUrl,
-		OAuthScopes:        row.OauthScopes,
-		OAuthStatus:        status,
-		OAuthExpiresAt:     pgconv.PtrTimestamptz(row.OauthExpiresAt),
-		OAuthLastError:     row.OauthLastError,
-		CreatedAt:          row.CreatedAt,
-		UpdatedAt:          row.UpdatedAt,
+		AssignedAgentCount: count, AllowedAccounts: row.AllowedAccounts, CatalogID: row.CatalogID,
+		OAuthEnabled:   row.OauthEnabled,
+		OAuthClientID:  row.OauthClientID,
+		OAuthAuthURL:   row.OauthAuthUrl,
+		OAuthTokenURL:  row.OauthTokenUrl,
+		OAuthScopes:    row.OauthScopes,
+		OAuthStatus:    status,
+		OAuthExpiresAt: pgconv.PtrTimestamptz(row.OauthExpiresAt),
+		OAuthLastError: row.OauthLastError,
+		CreatedAt:      row.CreatedAt,
+		UpdatedAt:      row.UpdatedAt,
 	}
 }
 
@@ -166,6 +169,9 @@ func (s *MCPService) List(ctx context.Context, wsID uuid.UUID) ([]WorkspaceMCPSe
 }
 
 func (s *MCPService) Create(ctx context.Context, wsID, actorID uuid.UUID, in MCPInput) (WorkspaceMCPServer, error) {
+	return s.create(ctx, wsID, actorID, in, "")
+}
+func (s *MCPService) create(ctx context.Context, wsID, actorID uuid.UUID, in MCPInput, catalog string) (WorkspaceMCPServer, error) {
 	var config protocol.MCPServerConfig
 	if err := applyMCPInput(&config, in); err != nil {
 		return WorkspaceMCPServer{}, err
@@ -184,11 +190,18 @@ func (s *MCPService) Create(ctx context.Context, wsID, actorID uuid.UUID, in MCP
 		if err != nil {
 			return err
 		}
+		allowed := "team"
+		if in.AllowedAccounts != nil {
+			allowed = *in.AllowedAccounts
+		}
+		if err := validateAppAccounts(allowed, oauthFields.Enabled); err != nil {
+			return err
+		}
 		args, env, headers, err := encodeMCPFields(config, key)
 		if err != nil {
 			return err
 		}
-		row, err = q.CreateMCPServer(ctx, db.CreateMCPServerParams{
+		row, err = q.CreateMCPServer(ctx, db.CreateMCPServerParams{AllowedAccounts: allowed, CatalogID: catalog,
 			SecretKeyVersion: version, WorkspaceID: wsID, Name: config.Name, NormalizedName: normalizedMCPName(config.Name),
 			Transport: config.Transport, Description: config.Description, Command: config.Command,
 			Args: args, Env: env, Cwd: config.Cwd, Url: config.URL, Headers: headers,
@@ -263,11 +276,33 @@ func (s *MCPService) Update(ctx context.Context, wsID, id uuid.UUID, in MCPInput
 		if err != nil {
 			return err
 		}
+		allowed := row.AllowedAccounts
+		if in.AllowedAccounts != nil {
+			allowed = *in.AllowedAccounts
+		} else if !nextOAuth.Enabled {
+			allowed = "team"
+		}
+		if err := validateAppAccounts(allowed, nextOAuth.Enabled); err != nil {
+			return err
+		}
+		if row.Url != config.URL || row.Transport != config.Transport || row.OauthEnabled != nextOAuth.Enabled || row.OauthClientID != nextOAuth.ClientID || row.OauthTokenUrl != nextOAuth.TokenURL || row.OauthAuthUrl != nextOAuth.AuthURL || row.OauthScopes != nextOAuth.Scopes {
+			if err := q.DeleteMCPOAuthStatesByServer(ctx, db.DeleteMCPOAuthStatesByServerParams{WorkspaceID: wsID, McpServerID: id}); err != nil {
+				return err
+			}
+			if err := q.DeleteAppConnections(ctx, db.DeleteAppConnectionsParams{WorkspaceID: wsID, McpServerID: id}); err != nil {
+				return err
+			}
+			nextOAuth.Status = "none"
+			nextOAuth.AccessTokenEnc = ""
+			nextOAuth.RefreshTokenEnc = ""
+			nextOAuth.ExpiresAt.Valid = false
+			nextOAuth.LastError = ""
+		}
 		args, env, headers, err := encodeMCPFields(config, key)
 		if err != nil {
 			return err
 		}
-		row, err = q.UpdateMCPServer(ctx, db.UpdateMCPServerParams{
+		row, err = q.UpdateMCPServer(ctx, db.UpdateMCPServerParams{AllowedAccounts: allowed,
 			SecretKeyVersion: version, WorkspaceID: wsID, ID: id, Name: config.Name, NormalizedName: normalizedMCPName(config.Name),
 			Transport: config.Transport, Description: config.Description, Command: config.Command,
 			Args: args, Env: env, Cwd: config.Cwd, Url: config.URL, Headers: headers,
@@ -297,6 +332,9 @@ func (s *MCPService) Delete(ctx context.Context, wsID, id uuid.UUID) error {
 		if err := q.DeleteMCPOAuthStatesByServer(ctx, db.DeleteMCPOAuthStatesByServerParams{WorkspaceID: wsID, McpServerID: id}); err != nil {
 			return err
 		}
+		if err := q.DeleteAppConnections(ctx, db.DeleteAppConnectionsParams{WorkspaceID: wsID, McpServerID: id}); err != nil {
+			return err
+		}
 		if err := q.DeleteMCPAssignments(ctx, db.DeleteMCPAssignmentsParams{WorkspaceID: wsID, McpServerID: id}); err != nil {
 			return err
 		}
@@ -320,8 +358,14 @@ func (s *MCPService) writeAgentConfig(ctx context.Context, wsID, agentID uuid.UU
 		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
 			return err
 		}
-		if _, err := q.LockAgentForMCP(ctx, db.LockAgentForMCPParams{WorkspaceID: wsID, ID: agentID}); err != nil {
+		agent, err := q.LockAgentForMCP(ctx, db.LockAgentForMCPParams{WorkspaceID: wsID, ID: agentID})
+		if err != nil {
 			return mcpAgentError(err)
+		}
+		if viewer, ok := ViewerFromContext(ctx); ok {
+			if err := requireAgentAccess(ctx, q, agent, viewer.UserID, ErrAgentNotFound); err != nil {
+				return err
+			}
 		}
 		return write(q)
 	})
@@ -342,31 +386,59 @@ func (s *MCPService) ListAssignments(ctx context.Context, wsID, agentID uuid.UUI
 			return nil, err
 		}
 		out = append(out, AgentMCPAssignment{
-			MCPMetadata: mcpMetadata(config), MCPServerID: row.McpServer.ID, Enabled: row.Enabled, UpdatedAt: row.UpdatedAt,
+			MCPMetadata: mcpMetadata(config), MCPServerID: row.McpServer.ID, Enabled: row.Enabled, AccountScope: row.AccountScope, UpdatedAt: row.UpdatedAt,
 		})
 	}
 	return out, nil
 }
 
 func (s *MCPService) Assign(ctx context.Context, wsID, agentID, id uuid.UUID, enabled bool) (AgentMCPAssignment, error) {
+	return s.assignScope(ctx, wsID, agentID, id, enabled, nil)
+}
+func (s *MCPService) AssignScope(ctx context.Context, wsID, agentID, id uuid.UUID, enabled bool, scope string) (AgentMCPAssignment, error) {
+	return s.assignScope(ctx, wsID, agentID, id, enabled, &scope)
+}
+func (s *MCPService) assignScope(ctx context.Context, wsID, agentID, id uuid.UUID, enabled bool, requested *string) (AgentMCPAssignment, error) {
 	var view AgentMCPAssignment
 	err := s.writeAgentConfig(ctx, wsID, agentID, func(q *db.Queries) error {
 		row, err := q.LockMCPServerForAssignment(ctx, db.LockMCPServerForAssignmentParams{WorkspaceID: wsID, ID: id})
 		if err != nil {
 			return err
 		}
+		scope := "team"
+		if requested != nil {
+			scope = *requested
+		} else {
+			prior, err := q.GetAgentAppScope(ctx, db.GetAgentAppScopeParams{WorkspaceID: wsID, AgentID: agentID, McpServerID: id})
+			if err == nil {
+				scope = prior
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
+		if run, ok := RunPrincipalFrom(ctx); ok {
+			if !run.IsChiefOfStaff || !CanAdministerWorkspace(run.TriggerUserRole) || row.Transport == "stdio" {
+				return ErrMCPOAuthForbidden
+			}
+			if err := fenceRunTokenWrite(ctx, q, wsID, s.clock); err != nil {
+				return err
+			}
+		}
+		if !allowsAppScope(row.AllowedAccounts, scope) {
+			return ErrValidation{Field: "account_scope", Message: "account scope is not allowed for this app"}
+		}
 		config, err := workspaceMCPConfig(row)
 		if err != nil {
 			return err
 		}
-		assignment, err := q.UpsertAgentMCPAssignment(ctx, db.UpsertAgentMCPAssignmentParams{
+		assignment, err := q.UpsertAgentMCPAssignment(ctx, db.UpsertAgentMCPAssignmentParams{AccountScope: scope,
 			WorkspaceID: wsID, AgentID: agentID, McpServerID: id, Enabled: enabled, CreatedAt: s.clock(),
 		})
 		if err != nil {
 			return err
 		}
 		view = AgentMCPAssignment{
-			MCPMetadata: mcpMetadata(config), MCPServerID: id, Enabled: assignment.Enabled, UpdatedAt: assignment.UpdatedAt,
+			MCPMetadata: mcpMetadata(config), MCPServerID: id, Enabled: assignment.Enabled, AccountScope: assignment.AccountScope, UpdatedAt: assignment.UpdatedAt,
 		}
 		return nil
 	})
@@ -406,6 +478,9 @@ func (s *MCPService) ListPrivate(ctx context.Context, wsID, agentID uuid.UUID) (
 }
 
 func (s *MCPService) CreatePrivate(ctx context.Context, wsID, agentID uuid.UUID, in PrivateMCPInput) (PrivateMCPServer, error) {
+	if in.AllowedAccounts != nil {
+		return PrivateMCPServer{}, ErrValidation{Field: "allowed_accounts", Message: "account policy is only supported for workspace apps"}
+	}
 	if in.OAuthEnabled != nil && *in.OAuthEnabled {
 		return PrivateMCPServer{}, ErrValidation{Field: "oauth_enabled", Message: "OAuth is only supported for workspace MCP servers"}
 	}
@@ -438,6 +513,9 @@ func (s *MCPService) CreatePrivate(ctx context.Context, wsID, agentID uuid.UUID,
 }
 
 func (s *MCPService) UpdatePrivate(ctx context.Context, wsID, agentID, id uuid.UUID, in PrivateMCPInput) (PrivateMCPServer, error) {
+	if in.AllowedAccounts != nil {
+		return PrivateMCPServer{}, ErrValidation{Field: "allowed_accounts", Message: "account policy is only supported for workspace apps"}
+	}
 	if in.OAuthEnabled != nil && *in.OAuthEnabled {
 		return PrivateMCPServer{}, ErrValidation{Field: "oauth_enabled", Message: "OAuth is only supported for workspace MCP servers"}
 	}
@@ -505,7 +583,10 @@ func (s *MCPService) LoadAgentMCPLayersForRun(ctx context.Context, wsID, agentID
 	opts := s.oauthOpts()
 	workspace = make([]protocol.MCPServerConfig, 0, len(shared))
 	for _, row := range shared {
-		config, err := workspaceMCPConfigForRun(ctx, s.pool, s.q, row, opts)
+		if row.AccountScope != "team" || !allowsAppScope(row.McpServer.AllowedAccounts, "team") {
+			continue
+		}
+		config, err := workspaceMCPConfigForRun(ctx, s.pool, s.q, row.McpServer, opts)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -536,7 +617,10 @@ func LoadAgentMCPLayers(ctx context.Context, q *db.Queries, wsID, agentID uuid.U
 	opts := defaultMCPOAuthRuntimeOpts()
 	workspace = make([]protocol.MCPServerConfig, 0, len(shared))
 	for _, row := range shared {
-		config, err := workspaceMCPConfigForRun(ctx, nil, q, row, opts)
+		if row.AccountScope != "team" || !allowsAppScope(row.McpServer.AllowedAccounts, "team") {
+			continue
+		}
+		config, err := workspaceMCPConfigForRun(ctx, nil, q, row.McpServer, opts)
 		if err != nil {
 			return nil, nil, err
 		}

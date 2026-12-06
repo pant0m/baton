@@ -82,12 +82,13 @@ type AgentIssueSession struct {
 }
 
 type AgentMcpServer struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	AgentID     uuid.UUID `json:"agent_id"`
-	McpServerID uuid.UUID `json:"mcp_server_id"`
-	Enabled     bool      `json:"enabled"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	AgentID      uuid.UUID `json:"agent_id"`
+	McpServerID  uuid.UUID `json:"mcp_server_id"`
+	Enabled      bool      `json:"enabled"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+	AccountScope string    `json:"account_scope"`
 }
 
 type AgentMessagingChannel struct {
@@ -797,13 +798,27 @@ type Label struct {
 }
 
 type McpOauthState struct {
-	State        string    `json:"state"`
-	WorkspaceID  uuid.UUID `json:"workspace_id"`
-	McpServerID  uuid.UUID `json:"mcp_server_id"`
-	UserID       uuid.UUID `json:"user_id"`
-	CodeVerifier string    `json:"code_verifier"`
-	ExpiresAt    time.Time `json:"expires_at"`
-	CreatedAt    time.Time `json:"created_at"`
+	State               string    `json:"state"`
+	WorkspaceID         uuid.UUID `json:"workspace_id"`
+	McpServerID         uuid.UUID `json:"mcp_server_id"`
+	UserID              uuid.UUID `json:"user_id"`
+	CodeVerifier        string    `json:"code_verifier"`
+	ExpiresAt           time.Time `json:"expires_at"`
+	CreatedAt           time.Time `json:"created_at"`
+	AccountScope        string    `json:"account_scope"`
+	AllowSharedMachines bool      `json:"allow_shared_machines"`
+}
+
+type McpPersonalConnection struct {
+	ID                  uuid.UUID          `json:"id"`
+	WorkspaceID         uuid.UUID          `json:"workspace_id"`
+	McpServerID         uuid.UUID          `json:"mcp_server_id"`
+	UserID              uuid.UUID          `json:"user_id"`
+	AccessTokenEnc      string             `json:"access_token_enc"`
+	RefreshTokenEnc     string             `json:"refresh_token_enc"`
+	ExpiresAt           pgtype.Timestamptz `json:"expires_at"`
+	SecretKeyVersion    int32              `json:"secret_key_version"`
+	AllowSharedMachines bool               `json:"allow_shared_machines"`
 }
 
 type McpServer struct {
@@ -834,6 +849,8 @@ type McpServer struct {
 	OauthExpiresAt       pgtype.Timestamptz `json:"oauth_expires_at"`
 	OauthLastError       string             `json:"oauth_last_error"`
 	SecretKeyVersion     int32              `json:"secret_key_version"`
+	AllowedAccounts      string             `json:"allowed_accounts"`
+	CatalogID            string             `json:"catalog_id"`
 }
 
 type Member struct {
@@ -1086,6 +1103,7 @@ type Run struct {
 	SilentCheckinNote        string             `json:"silent_checkin_note"`
 	TranscriptPurgedAt       pgtype.Timestamptz `json:"transcript_purged_at"`
 	TranscriptPurgedBy       pgtype.UUID        `json:"transcript_purged_by"`
+	AppUserID                pgtype.UUID        `json:"app_user_id"`
 }
 
 type RunDiff struct {

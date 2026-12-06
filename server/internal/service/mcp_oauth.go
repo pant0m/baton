@@ -46,6 +46,7 @@ type MCPOAuthCallbackResult struct {
 	Status        string    `json:"status"`
 	MCPServerID   uuid.UUID `json:"mcp_server_id"`
 	WorkspaceSlug string    `json:"-"`
+	AccountScope  string    `json:"account_scope"`
 }
 
 type mcpOAuthRuntimeOpts struct {
@@ -118,6 +119,12 @@ func (s *MCPService) StartOAuth(
 	wsID, serverID, userID uuid.UUID,
 	redirectURI string,
 ) (MCPOAuthStartResult, error) {
+	return s.startAppOAuth(ctx, wsID, serverID, userID, redirectURI, "team", false)
+}
+func (s *MCPService) StartPersonalOAuth(ctx context.Context, wsID, serverID, userID uuid.UUID, redirectURI string, shared bool) (MCPOAuthStartResult, error) {
+	return s.startAppOAuth(ctx, wsID, serverID, userID, redirectURI, "personal", shared)
+}
+func (s *MCPService) startAppOAuth(ctx context.Context, wsID, serverID, userID uuid.UUID, redirectURI, scope string, shared bool) (MCPOAuthStartResult, error) {
 	opts := s.oauthOpts()
 	now := s.clock()
 
@@ -138,6 +145,9 @@ func (s *MCPService) StartOAuth(
 	var authURLStr string
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
+		if err := lockAppMember(ctx, q, wsID, userID, scope); err != nil {
+			return err
+		}
 		row, err := q.LockMCPServerForWrite(ctx, db.LockMCPServerForWriteParams{
 			WorkspaceID: wsID,
 			ID:          serverID,
@@ -147,6 +157,9 @@ func (s *MCPService) StartOAuth(
 		}
 		if err != nil {
 			return err
+		}
+		if !allowsAppScope(row.AllowedAccounts, scope) {
+			return ErrMCPOAuthForbidden
 		}
 		if !row.OauthEnabled || (row.Transport != "http" && row.Transport != "sse") {
 			return ErrValidation{Field: "oauth_enabled", Message: "OAuth is not enabled on this MCP server"}
@@ -162,11 +175,14 @@ func (s *MCPService) StartOAuth(
 			return ErrValidation{Field: "oauth_client_id", Message: "oauth_client_id is required"}
 		}
 
-		if err := q.DeleteExpiredMCPOAuthStates(ctx, now); err != nil {
+		if err := q.DeleteExpiredMCPOAuthStates(ctx, db.DeleteExpiredMCPOAuthStatesParams{WorkspaceID: wsID, ExpiresAt: now}); err != nil {
+			return err
+		}
+		if err := q.DeleteAppOAuthStates(ctx, db.DeleteAppOAuthStatesParams{WorkspaceID: wsID, McpServerID: serverID, UserID: userID, AccountScope: scope}); err != nil {
 			return err
 		}
 		if _, err := q.InsertMCPOAuthState(ctx, db.InsertMCPOAuthStateParams{
-			State:        state,
+			State: state, AccountScope: scope, AllowSharedMachines: shared,
 			WorkspaceID:  wsID,
 			McpServerID:  serverID,
 			UserID:       userID,
@@ -176,17 +192,19 @@ func (s *MCPService) StartOAuth(
 		}); err != nil {
 			return fmt.Errorf("insert MCP OAuth state: %w", err)
 		}
-		if _, err := q.UpdateMCPOAuthTokens(ctx, db.UpdateMCPOAuthTokensParams{
-			WorkspaceID:          wsID,
-			ID:                   serverID,
-			OauthStatus:          "pending",
-			OauthAccessTokenEnc:  row.OauthAccessTokenEnc,
-			OauthRefreshTokenEnc: row.OauthRefreshTokenEnc,
-			OauthExpiresAt:       row.OauthExpiresAt,
-			OauthLastError:       "",
-			UpdatedAt:            now,
-		}); err != nil {
-			return fmt.Errorf("set MCP OAuth pending status: %w", err)
+		if scope == "team" {
+			if _, err := q.UpdateMCPOAuthTokens(ctx, db.UpdateMCPOAuthTokensParams{
+				WorkspaceID:          wsID,
+				ID:                   serverID,
+				OauthStatus:          "pending",
+				OauthAccessTokenEnc:  row.OauthAccessTokenEnc,
+				OauthRefreshTokenEnc: row.OauthRefreshTokenEnc,
+				OauthExpiresAt:       row.OauthExpiresAt,
+				OauthLastError:       "",
+				UpdatedAt:            now,
+			}); err != nil {
+				return fmt.Errorf("set MCP OAuth pending status: %w", err)
+			}
 		}
 
 		parsedAuth, err := url.Parse(cleanAuthURL)
@@ -195,6 +213,7 @@ func (s *MCPService) StartOAuth(
 		}
 		qParams := parsedAuth.Query()
 		qParams.Set("response_type", "code")
+		qParams.Set("resource", row.Url)
 		qParams.Set("client_id", row.OauthClientID)
 		qParams.Set("redirect_uri", redirectURI)
 		qParams.Set("state", state)
@@ -211,7 +230,7 @@ func (s *MCPService) StartOAuth(
 		return MCPOAuthStartResult{}, err
 	}
 
-	s.publish(wsID, Actor{Type: ActorMember, ID: userID}, EventMCPChanged, serverID)
+	s.publishAppAccount(wsID, serverID, userID, scope)
 	return MCPOAuthStartResult{
 		AuthorizeURL: authURLStr,
 		State:        state,
@@ -241,165 +260,132 @@ func (s *MCPService) CompleteOAuthCallback(
 		return MCPOAuthCallbackResult{}, ErrValidation{Field: "code", Message: "authorization code is required"}
 	}
 
-	now := s.clock()
-	opts := s.oauthOpts()
-
-	var consumed db.McpOauthState
-	var serverRow db.McpServer
-	var wsSlug string
-	var stateExpired bool
-
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	stateInfo, err := s.q.GetMCPOAuthState(ctx, state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MCPOAuthCallbackResult{}, ErrMCPOAuthStateInvalid
+	}
+	if err != nil {
+		return MCPOAuthCallbackResult{}, fmt.Errorf("look up OAuth state: %w", err)
+	}
+	if userID != stateInfo.UserID {
+		return MCPOAuthCallbackResult{}, ErrMCPOAuthForbidden
+	}
+	var result MCPOAuthCallbackResult
+	var flowErr error
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		lockedState, err := q.LockMCPOAuthState(ctx, state)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrMCPOAuthStateInvalid
+		ws, app, scope := stateInfo.WorkspaceID, stateInfo.McpServerID, stateInfo.AccountScope
+		if err := lockAppMember(ctx, q, ws, userID, scope); err != nil {
+			return err
 		}
-		if err != nil {
-			return fmt.Errorf("lock MCP OAuth state: %w", err)
-		}
-		if !now.Before(lockedState.ExpiresAt) {
-			_, _ = q.ConsumeMCPOAuthState(ctx, state)
-			stateExpired = true
-			return nil
-		}
-		if lockedState.UserID != userID {
-			return ErrMCPOAuthForbidden
-		}
-		member, err := q.GetMember(ctx, db.GetMemberParams{
-			WorkspaceID: lockedState.WorkspaceID,
-			UserID:      userID,
-		})
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !CanAdministerWorkspace(member.Role)) {
-			return ErrMCPOAuthForbidden
-		}
-		if err != nil {
-			return fmt.Errorf("check MCP OAuth workspace member: %w", err)
-		}
-		consumed, err = q.ConsumeMCPOAuthState(ctx, state)
-		if err != nil {
-			return fmt.Errorf("consume MCP OAuth state: %w", err)
-		}
-		serverRow, err = q.LockMCPServerForAssignment(ctx, db.LockMCPServerForAssignmentParams{
-			WorkspaceID: consumed.WorkspaceID,
-			ID:          consumed.McpServerID,
-		})
+		row, err := q.LockMCPServerForWrite(ctx, db.LockMCPServerForWriteParams{WorkspaceID: ws, ID: app})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrMCPNotFound
 		}
 		if err != nil {
 			return err
 		}
-		ws, err := q.GetWorkspaceByID(ctx, consumed.WorkspaceID)
+		if !row.OauthEnabled || !allowsAppScope(row.AllowedAccounts, scope) {
+			return ErrMCPOAuthForbidden
+		}
+		consumed, err := q.ConsumeMCPOAuthState(ctx, db.ConsumeMCPOAuthStateParams{WorkspaceID: ws, State: state})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrMCPOAuthStateInvalid
+		}
 		if err != nil {
 			return err
 		}
-		wsSlug = ws.Slug
-		return nil
-	})
-	if err != nil {
-		return MCPOAuthCallbackResult{}, err
-	}
-	if stateExpired {
-		return MCPOAuthCallbackResult{}, ErrMCPOAuthStateInvalid
-	}
-
-	tokenURL, err := validateMCPOAuthURL("oauth_token_url", serverRow.OauthTokenUrl, opts.allowLoopbackHTTP(), opts.allowPrivateURLs)
-	if err != nil {
-		return MCPOAuthCallbackResult{}, err
-	}
-
-	key, err := storedMCPKey(ctx, s.q, serverRow.WorkspaceID, serverRow.SecretKeyVersion, opts.jwtSecret)
-	if err != nil {
-		return MCPOAuthCallbackResult{}, err
-	}
-	clientSecret := ""
-	if serverRow.OauthClientSecretEnc != "" {
-		dec, decErr := key.Decrypt(serverRow.OauthClientSecretEnc)
-		if decErr != nil {
-			return MCPOAuthCallbackResult{}, fmt.Errorf("decrypt MCP OAuth client secret: %w", decErr)
+		if !s.clock().Before(consumed.ExpiresAt) {
+			flowErr = ErrMCPOAuthStateInvalid
+			return nil
 		}
-		clientSecret = dec
-	}
-
-	form := url.Values{}
-	form.Set("grant_type", "authorization_code")
-	form.Set("code", code)
-	form.Set("redirect_uri", redirectURI)
-	form.Set("client_id", serverRow.OauthClientID)
-	form.Set("code_verifier", consumed.CodeVerifier)
-	if clientSecret != "" {
-		form.Set("client_secret", clientSecret)
-	}
-
-	tokResp, exchErr := exchangeMCPOAuthToken(ctx, opts.client(), tokenURL, form)
-	if exchErr != nil {
-		errText := truncateInboxText(exchErr.Error(), 300)
-		_, _ = s.q.UpdateMCPOAuthTokens(ctx, db.UpdateMCPOAuthTokensParams{
-			WorkspaceID:          consumed.WorkspaceID,
-			ID:                   consumed.McpServerID,
-			OauthStatus:          "error",
-			OauthAccessTokenEnc:  "",
-			OauthRefreshTokenEnc: "",
-			OauthExpiresAt:       pgtype.Timestamptz{},
-			OauthLastError:       errText,
-			UpdatedAt:            s.clock(),
-		})
-		s.publish(consumed.WorkspaceID, Actor{Type: ActorMember, ID: userID}, EventMCPChanged, consumed.McpServerID)
-		return MCPOAuthCallbackResult{}, fmt.Errorf("%w: %v", ErrMCPOAuthExchangeFailed, exchErr)
-	}
-
-	err = s.writeWorkspaceServer(ctx, consumed.WorkspaceID, consumed.McpServerID, func(q *db.Queries, current db.McpServer) error {
-		key, err := storedMCPKey(ctx, q, current.WorkspaceID, current.SecretKeyVersion, opts.jwtSecret)
+		workspace, err := q.GetWorkspaceByID(ctx, ws)
 		if err != nil {
 			return err
 		}
-		accessEnc, err := key.Encrypt(tokResp.AccessToken)
+		form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {redirectURI}, "code_verifier": {consumed.CodeVerifier}}
+		token, err := requestAppToken(ctx, q, row, s.oauthOpts(), form)
 		if err != nil {
-			return err
-		}
-		refreshEnc := ""
-		if strings.TrimSpace(tokResp.RefreshToken) != "" {
-			refreshEnc, err = key.Encrypt(strings.TrimSpace(tokResp.RefreshToken))
-			if err != nil {
+			flowErr = ErrMCPOAuthExchangeFailed
+			if scope == "team" {
+				_, err = q.UpdateMCPOAuthTokens(ctx, db.UpdateMCPOAuthTokensParams{WorkspaceID: ws, ID: app, OauthStatus: "error", OauthLastError: flowErr.Error(), UpdatedAt: s.clock()})
 				return err
 			}
+			return nil
 		}
-		var expiresAt pgtype.Timestamptz
-		if tokResp.ExpiresIn > 0 {
-			expiresAt = pgconv.Timestamptz(s.clock().Add(time.Duration(tokResp.ExpiresIn) * time.Second))
+		err = saveAppTokens(ctx, q, row, s.oauthOpts(), token, scope, userID, consumed.AllowSharedMachines, "")
+		if err != nil {
+			return err
 		}
-
-		if _, err := q.UpdateMCPOAuthTokens(ctx, db.UpdateMCPOAuthTokensParams{
-			WorkspaceID:          consumed.WorkspaceID,
-			ID:                   consumed.McpServerID,
-			OauthStatus:          "connected",
-			OauthAccessTokenEnc:  accessEnc,
-			OauthRefreshTokenEnc: refreshEnc,
-			OauthExpiresAt:       expiresAt,
-			OauthLastError:       "",
-			UpdatedAt:            s.clock(),
-		}); err != nil {
-			return fmt.Errorf("persist MCP OAuth tokens: %w", err)
-		}
-
+		result = MCPOAuthCallbackResult{Status: "connected", MCPServerID: app, WorkspaceSlug: workspace.Slug, AccountScope: scope}
 		return nil
 	})
 	if err != nil {
 		return MCPOAuthCallbackResult{}, err
 	}
-	s.publish(consumed.WorkspaceID, Actor{Type: ActorMember, ID: userID}, EventMCPChanged, consumed.McpServerID)
-	return MCPOAuthCallbackResult{
-		Status:        "connected",
-		MCPServerID:   consumed.McpServerID,
-		WorkspaceSlug: wsSlug,
-	}, nil
+	s.publishAppAccount(stateInfo.WorkspaceID, stateInfo.McpServerID, userID, stateInfo.AccountScope)
+	return result, flowErr
+}
+func (s *MCPService) publishAppAccount(ws, app, user uuid.UUID, scope string) {
+	var recipient *uuid.UUID
+	if scope == "personal" {
+		recipient = &user
+	}
+	s.publishScoped(ws, Actor{ActorMember, user}, recipient, EventMCPChanged, app)
+}
+
+func requestAppToken(ctx context.Context, q *db.Queries, row db.McpServer, opts mcpOAuthRuntimeOpts, form url.Values) (mcpTokenEndpointResponse, error) {
+	endpoint, err := validateMCPOAuthURL("oauth_token_url", row.OauthTokenUrl, opts.allowLoopbackHTTP(), opts.allowPrivateURLs)
+	if err != nil {
+		return mcpTokenEndpointResponse{}, err
+	}
+	form.Set("client_id", row.OauthClientID)
+	form.Set("resource", row.Url)
+	if row.OauthClientSecretEnc != "" {
+		key, err := storedMCPKey(ctx, q, row.WorkspaceID, row.SecretKeyVersion, opts.jwtSecret)
+		if err != nil {
+			return mcpTokenEndpointResponse{}, err
+		}
+		plain, err := key.Decrypt(row.OauthClientSecretEnc)
+		if err != nil {
+			return mcpTokenEndpointResponse{}, err
+		}
+		form.Set("client_secret", plain)
+	}
+	return exchangeMCPOAuthToken(ctx, opts.client(), endpoint, form)
+}
+
+func saveAppTokens(ctx context.Context, q *db.Queries, row db.McpServer, opts mcpOAuthRuntimeOpts, token mcpTokenEndpointResponse, scope string, user uuid.UUID, shared bool, refreshEnc string) error {
+	key, err := storedMCPKey(ctx, q, row.WorkspaceID, row.SecretKeyVersion, opts.jwtSecret)
+	if err != nil {
+		return err
+	}
+	access, err := key.Encrypt(token.AccessToken)
+	if err != nil {
+		return err
+	}
+	if token.RefreshToken != "" {
+		refreshEnc, err = key.Encrypt(token.RefreshToken)
+		if err != nil {
+			return err
+		}
+	}
+	now := opts.now()
+	var expires pgtype.Timestamptz
+	if token.ExpiresIn > 0 {
+		expires = pgconv.Timestamptz(now.Add(time.Duration(token.ExpiresIn) * time.Second))
+	}
+	if scope == "personal" {
+		return q.SavePersonalAppConnection(ctx, db.SavePersonalAppConnectionParams{WorkspaceID: row.WorkspaceID, McpServerID: row.ID, UserID: user, AllowSharedMachines: shared, SecretKeyVersion: row.SecretKeyVersion, AccessTokenEnc: access, RefreshTokenEnc: refreshEnc, ExpiresAt: expires})
+	}
+	_, err = q.UpdateMCPOAuthTokens(ctx, db.UpdateMCPOAuthTokensParams{WorkspaceID: row.WorkspaceID, ID: row.ID, OauthStatus: "connected", OauthAccessTokenEnc: access, OauthRefreshTokenEnc: refreshEnc, OauthExpiresAt: expires, UpdatedAt: now})
+	return err
 }
 
 func (s *MCPService) DisconnectOAuth(ctx context.Context, wsID, serverID uuid.UUID) (WorkspaceMCPServer, error) {
 	var view WorkspaceMCPServer
 	err := s.writeWorkspaceServer(ctx, wsID, serverID, func(q *db.Queries, row db.McpServer) error {
-		if err := q.DeleteMCPOAuthStatesByServer(ctx, db.DeleteMCPOAuthStatesByServerParams{
+		if err := q.DeleteAppOAuthStates(ctx, db.DeleteAppOAuthStatesParams{AccountScope: "team",
 			WorkspaceID: wsID,
 			McpServerID: serverID,
 		}); err != nil {
@@ -465,108 +451,73 @@ func exchangeMCPOAuthToken(ctx context.Context, client *http.Client, tokenURL st
 	return parsed, nil
 }
 
-func refreshMCPOAuthTokenUnderLock(
-	ctx context.Context,
-	pool *pgxpool.Pool,
-	baseQ *db.Queries,
-	wsID, serverID uuid.UUID,
-	opts mcpOAuthRuntimeOpts,
-) (string, error) {
-	var freshToken string
+func refreshMCPOAuthTokenUnderLock(ctx context.Context, pool *pgxpool.Pool, q *db.Queries, ws, app uuid.UUID, opts mcpOAuthRuntimeOpts) (string, error) {
+	return refreshAppToken(ctx, pool, q, ws, app, "team", uuid.Nil, uuid.Nil, opts)
+}
+
+// Lock the app before reading the current token. Providers can rotate refresh tokens on each exchange.
+func refreshAppToken(ctx context.Context, pool *pgxpool.Pool, base *db.Queries, ws, app uuid.UUID, scope string, user, owner uuid.UUID, opts mcpOAuthRuntimeOpts) (string, error) {
+	var fresh string
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		q := baseQ.WithTx(tx)
-		locked, err := q.LockMCPServerForWrite(ctx, db.LockMCPServerForWriteParams{
-			WorkspaceID: wsID,
-			ID:          serverID,
-		})
-		if err != nil {
-			return err
-		}
-		now := opts.now()
-		key, err := storedMCPKey(ctx, q, wsID, locked.SecretKeyVersion, opts.jwtSecret)
-		if err != nil {
-			return err
-		}
-		if !locked.OauthEnabled || locked.OauthAccessTokenEnc == "" {
-			return nil
-		}
-		// Another concurrent run may have already refreshed the token while we waited on the row lock.
-		if !locked.OauthExpiresAt.Valid || now.Add(mcpOAuthRefreshGrace).Before(locked.OauthExpiresAt.Time) {
-			dec, decErr := key.Decrypt(locked.OauthAccessTokenEnc)
-			if decErr != nil {
-				return decErr
-			}
-			freshToken = dec
-			return nil
-		}
-		if locked.OauthRefreshTokenEnc == "" {
-			return errors.New("MCP OAuth access token expired and no refresh_token is available")
-		}
-		refreshToken, err := key.Decrypt(locked.OauthRefreshTokenEnc)
-		if err != nil {
-			return err
-		}
-		clientSecret := ""
-		if locked.OauthClientSecretEnc != "" {
-			clientSecret, err = key.Decrypt(locked.OauthClientSecretEnc)
-			if err != nil {
+		q := base.WithTx(tx)
+		if scope == "personal" {
+			if err := lockAppMember(ctx, q, ws, user, scope); err != nil {
+				if errors.Is(err, ErrMCPOAuthForbidden) {
+					return nil
+				}
 				return err
 			}
 		}
-		tokenURL, err := validateMCPOAuthURL("oauth_token_url", locked.OauthTokenUrl, opts.allowLoopbackHTTP(), opts.allowPrivateURLs)
+		row, err := q.LockMCPServerForWrite(ctx, db.LockMCPServerForWriteParams{WorkspaceID: ws, ID: app})
 		if err != nil {
 			return err
 		}
-		form := url.Values{}
-		form.Set("grant_type", "refresh_token")
-		form.Set("refresh_token", refreshToken)
-		form.Set("client_id", locked.OauthClientID)
-		if clientSecret != "" {
-			form.Set("client_secret", clientSecret)
+		if !row.OauthEnabled || !allowsAppScope(row.AllowedAccounts, scope) {
+			return nil
 		}
-		tokResp, err := exchangeMCPOAuthToken(ctx, opts.client(), tokenURL, form)
-		if err != nil {
-			_, _ = q.UpdateMCPOAuthTokens(ctx, db.UpdateMCPOAuthTokensParams{
-				WorkspaceID:          wsID,
-				ID:                   serverID,
-				OauthStatus:          "expired",
-				OauthAccessTokenEnc:  locked.OauthAccessTokenEnc,
-				OauthRefreshTokenEnc: locked.OauthRefreshTokenEnc,
-				OauthExpiresAt:       locked.OauthExpiresAt,
-				OauthLastError:       truncateInboxText(err.Error(), 300),
-				UpdatedAt:            now,
-			})
-			return err
-		}
-		newAccessEnc, err := key.Encrypt(tokResp.AccessToken)
-		if err != nil {
-			return err
-		}
-		newRefreshEnc := locked.OauthRefreshTokenEnc
-		if strings.TrimSpace(tokResp.RefreshToken) != "" {
-			newRefreshEnc, err = key.Encrypt(strings.TrimSpace(tokResp.RefreshToken))
+		access, refresh, expires, version := row.OauthAccessTokenEnc, row.OauthRefreshTokenEnc, row.OauthExpiresAt, row.SecretKeyVersion
+		shared := false
+		if scope == "personal" {
+			conn, err := q.GetPersonalAppConnection(ctx, db.GetPersonalAppConnectionParams{WorkspaceID: ws, McpServerID: app, UserID: user})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
 			if err != nil {
 				return err
 			}
+			shared = conn.AllowSharedMachines
+			if !shared && user != owner {
+				return nil
+			}
+			access, refresh, expires, version = conn.AccessTokenEnc, conn.RefreshTokenEnc, conn.ExpiresAt, conn.SecretKeyVersion
 		}
-		var expiresAt pgtype.Timestamptz
-		if tokResp.ExpiresIn > 0 {
-			expiresAt = pgconv.Timestamptz(now.Add(time.Duration(tokResp.ExpiresIn) * time.Second))
+		if access == "" {
+			return nil
 		}
-		if _, err := q.UpdateMCPOAuthTokens(ctx, db.UpdateMCPOAuthTokensParams{
-			WorkspaceID:          wsID,
-			ID:                   serverID,
-			OauthStatus:          "connected",
-			OauthAccessTokenEnc:  newAccessEnc,
-			OauthRefreshTokenEnc: newRefreshEnc,
-			OauthExpiresAt:       expiresAt,
-			OauthLastError:       "",
-			UpdatedAt:            now,
-		}); err != nil {
+		key, err := storedMCPKey(ctx, q, ws, version, opts.jwtSecret)
+		if err != nil {
 			return err
 		}
-		freshToken = tokResp.AccessToken
+		if !expires.Valid || opts.now().Add(mcpOAuthRefreshGrace).Before(expires.Time) {
+			fresh, err = key.Decrypt(access)
+			return err
+		}
+		if refresh == "" {
+			return nil
+		}
+		plain, err := key.Decrypt(refresh)
+		if err != nil {
+			return err
+		}
+		resp, err := requestAppToken(ctx, q, row, opts, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {plain}})
+		if err != nil {
+			return ErrMCPOAuthExchangeFailed
+		}
+		if err := saveAppTokens(ctx, q, row, opts, resp, scope, user, shared, refresh); err != nil {
+			return err
+		}
+		fresh = resp.AccessToken
 		return nil
 	})
-	return freshToken, err
+	return fresh, err
 }

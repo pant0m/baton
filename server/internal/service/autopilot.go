@@ -1137,7 +1137,7 @@ func (s *AutopilotService) OnIssueStatusChanged(
 			continue
 		}
 		sourceIssueID := issue.ID
-		if _, execErr := s.executeAutopilotWithProvenance(ctx, ap, "status_change", payload, &sourceIssueID, nil); execErr != nil {
+		if _, execErr := s.executeAutopilotWithProvenance(WithMemberActor(ctx, actor.ID), ap, "status_change", payload, &sourceIssueID, nil); execErr != nil {
 			s.logger.WarnContext(ctx, "execute status_change autopilot", "autopilot_id", ap.ID, "error", execErr)
 		}
 	}
@@ -1204,7 +1204,7 @@ func (s *AutopilotService) OnCommentCreated(
 		}
 		sourceIssueID := issue.ID
 		sourceCommentID := comment.ID
-		if _, execErr := s.executeAutopilotWithProvenance(ctx, ap, "comment_phrase", payload, &sourceIssueID, &sourceCommentID); execErr != nil {
+		if _, execErr := s.executeAutopilotWithProvenance(WithMemberActor(ctx, actor.ID), ap, "comment_phrase", payload, &sourceIssueID, &sourceCommentID); execErr != nil {
 			s.logger.WarnContext(ctx, "execute comment_phrase autopilot", "autopilot_id", ap.ID, "error", execErr)
 		}
 	}
@@ -1517,6 +1517,16 @@ func (s *AutopilotService) executeAutopilotWithProvenance(
 	sourceIssueID *uuid.UUID,
 	sourceCommentID *uuid.UUID,
 ) (AutopilotRunView, error) {
+	var appMember uuid.UUID
+	switch triggerSource {
+	case "schedule":
+		appMember = ap.CreatedBy
+	case "manual", "status_change", "comment_phrase":
+		if actor, err := ActorFromContext(ctx); err == nil && actor.Type == ActorMember {
+			appMember = actor.ID
+		}
+	}
+	ctx = context.WithValue(ctx, appTriggerMemberKey{}, appMember)
 	if ap.ExecutionMode == AutopilotExecutionModeRunOnly {
 		return s.executeRunOnlyAutopilot(ctx, ap, triggerSource, payload, sourceIssueID, sourceCommentID)
 	}

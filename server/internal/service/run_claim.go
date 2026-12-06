@@ -520,6 +520,7 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owner uuid.UUID, capabilities []string) (*protocol.RunExecutionBundle, error) {
 	wsID, runtimeID := claim.WorkspaceID, uuid.UUID(claim.RuntimeID.Bytes)
 	var agentName string
+	var notices []appNotice
 	var workspaceSkills []protocol.SkillBundle
 	out := &protocol.RunExecutionBundle{Run: protocol.RunDescriptor{
 		ID: claim.ID, WorkspaceID: wsID, IssueID: claim.IssueID.Bytes, AgentID: claim.AgentID, RuntimeID: runtimeID,
@@ -532,7 +533,7 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		out.BranchModel = protocol.BranchModelTask
 	}
 	if s.MCP != nil {
-		if _, _, refreshErr := s.MCP.LoadAgentMCPLayersForRun(ctx, wsID, claim.AgentID); refreshErr != nil {
+		if refreshErr := s.MCP.refreshRunApps(ctx, claim, owner); refreshErr != nil {
 			return nil, refreshErr
 		}
 	}
@@ -692,37 +693,14 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		if err != nil {
 			return err
 		}
+		opts := defaultMCPOAuthRuntimeOpts()
+		opts.jwtSecret = s.masterKey
 		if s.MCP != nil {
-			sharedRows, err := q.ListEnabledWorkspaceMCPServers(ctx, db.ListEnabledWorkspaceMCPServersParams{WorkspaceID: wsID, AgentID: agent.ID})
-			if err != nil {
-				return fmt.Errorf("load enabled workspace MCP servers: %w", err)
-			}
-			privateRows, err := q.ListEnabledPrivateMCPServers(ctx, db.ListEnabledPrivateMCPServersParams{WorkspaceID: wsID, AgentID: agent.ID})
-			if err != nil {
-				return fmt.Errorf("load enabled private MCP servers: %w", err)
-			}
-			opts := s.MCP.oauthOpts()
-			out.WorkspaceMCPServers = make([]protocol.MCPServerConfig, 0, len(sharedRows))
-			for _, mcpRow := range sharedRows {
-				cfg, err := workspaceMCPConfigForRun(ctx, nil, q, mcpRow, opts)
-				if err != nil {
-					return err
-				}
-				out.WorkspaceMCPServers = append(out.WorkspaceMCPServers, cfg)
-			}
-			out.AgentPrivateMCPServers = make([]protocol.MCPServerConfig, 0, len(privateRows))
-			for _, privRow := range privateRows {
-				cfg, err := privateMCPConfigForRun(ctx, q, privRow, opts.jwtSecret)
-				if err != nil {
-					return err
-				}
-				out.AgentPrivateMCPServers = append(out.AgentPrivateMCPServers, cfg)
-			}
-		} else {
-			out.WorkspaceMCPServers, out.AgentPrivateMCPServers, err = LoadAgentMCPLayers(ctx, q, wsID, agent.ID)
-			if err != nil {
-				return err
-			}
+			opts = s.MCP.oauthOpts()
+		}
+		notices, err = loadRunApps(ctx, q, row, owner, opts, out)
+		if err != nil {
+			return err
 		}
 		if row.ChatID.Valid {
 			if err := loadChatExecution(ctx, q, row, out); err != nil {
@@ -803,6 +781,9 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		return nil
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := s.addAppNotices(ctx, claim, notices, out); err != nil {
 		return nil, err
 	}
 	applyExecutionSkillsAndPlatformInstructions(out, agentName, workspaceSkills, capabilities)

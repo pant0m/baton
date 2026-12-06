@@ -1056,6 +1056,10 @@ func TestV110HeartbeatTokenSlidingRenewalAndCheckpointContinuations(t *testing.T
 	if b1.Issue.ContinuationHop != 1 || b1.Issue.ContinuationSummary != "Completed Phase A (AST parser); next: Phase B (typechecker)" {
 		t.Fatalf("hop 1 continuation fields = hop=%d summary=%q", b1.Issue.ContinuationHop, b1.Issue.ContinuationSummary)
 	}
+	var appUser uuid.UUID
+	if err := f.pool.QueryRow(ctx, `SELECT app_user_id FROM runs WHERE workspace_id=$1 AND id=$2`, f.ws, b1.Run.ID).Scan(&appUser); err != nil || appUser != f.owner {
+		t.Fatalf("continuation lost the personal app member: %v %v", appUser, err)
+	}
 	if _, err := runs.StartRun(ctx, f.ws, f.owner, b1.Run.ID, protocol.StartRunRequest{RuntimeID: rt1.ID, Generation: rt1.Generation}); err != nil {
 		t.Fatal(err)
 	}
