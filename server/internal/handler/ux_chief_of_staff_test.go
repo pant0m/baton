@@ -263,17 +263,23 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 	r, b = f.bearer(t, worker.RunToken, http.MethodPost, "/api/issues/"+memberIssueID+"/move", `{"status_key":"in_review"}`)
 	projectFields(t, r, b, 200)
 	finishRun(worker.Run.ID)
-	r, b = v070Request(t, member, http.MethodGet, "/api/inbox?tab=inbox", "")
-	var inbox service.InboxListResult
-	if r.StatusCode != 200 || json.Unmarshal([]byte(b), &inbox) != nil {
-		t.Fatalf("read member inbox: %d %s", r.StatusCode, b)
+	// Inbox rows group notifications by issue, so the worker's notifications are read one by one.
+	rows, err := f.server.Pool.Query(t.Context(), `
+		SELECT kind, body FROM inbox_items
+		WHERE workspace_id = $1 AND user_id = $2 AND issue_id = $3 AND actor_id = $4 AND archived_at IS NULL`,
+		f.ws, memberID, memberIssueID, worker.Run.AgentID)
+	if err != nil {
+		t.Fatal(err)
 	}
 	var workerItems []service.InboxItemView
-	for _, item := range inbox.Items {
-		if item.IssueID != nil && item.IssueID.String() == memberIssueID && item.ActorID != nil && *item.ActorID == worker.Run.AgentID {
-			workerItems = append(workerItems, item)
+	for rows.Next() {
+		var item service.InboxItemView
+		if err := rows.Scan(&item.Kind, &item.Body); err != nil {
+			t.Fatal(err)
 		}
+		workerItems = append(workerItems, item)
 	}
+	rows.Close()
 	if len(workerItems) != 1 || workerItems[0].Kind != "review_requested" || workerItems[0].Body != "" {
 		t.Fatalf("worker delivery inbox items = %+v, want single review_requested without copying the delivery body", workerItems)
 	}

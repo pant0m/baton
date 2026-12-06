@@ -10,7 +10,7 @@ import (
 // Keep task disclosure checks inside the SQL statement, before ordering and limiting.
 func TestTaskDisclosureUsesMemberVisibleIssues(t *testing.T) {
 	for file, names := range map[string][]string{
-		"inbox.sql":            {"CreateInboxItem", "ListInboxItems", "ListArchivedInboxItems", "ListSnoozedInboxItems", "GetInboxCount", "GetInboxItemEnriched"},
+		"inbox.sql":            {"CreateInboxItem", "ListInboxRows", "GetInboxCount", "GetInboxItemEnriched"},
 		"issue_reviews.sql":    {"ListMyPendingReviews"},
 		"member_departure.sql": {"SettleDepartingIssueOwnersAndReviewers"},
 	} {

@@ -341,14 +341,14 @@ func TestProjectSubscriptionsInboxFanoutDedupAndCleanup(t *testing.T) {
 	issueID := fieldID(t, projectFields(t, resp, body, http.StatusCreated)["id"])
 
 	aliceInbox := listInbox(alice)
-	if len(aliceInbox) != 1 || aliceInbox[0].Kind != service.ProjectInboxIssueAdded {
+	if inboxNotificationCount(aliceInbox) != 1 || aliceInbox[0].Kind != service.ProjectInboxIssueAdded {
 		t.Fatalf("alice inbox after create = %+v", aliceInbox)
 	}
 	bobInbox := listInbox(bob)
-	if len(bobInbox) != 1 || bobInbox[0].Kind != "issue_assigned" {
+	if inboxNotificationCount(bobInbox) != 1 || bobInbox[0].Kind != "issue_assigned" {
 		t.Fatalf("bob inbox after create (must not duplicate) = %+v", bobInbox)
 	}
-	if ownerInbox := listInbox(f.projectFixture); len(ownerInbox) != 0 {
+	if ownerInbox := listInbox(f.projectFixture); inboxNotificationCount(ownerInbox) != 0 {
 		t.Fatalf("actor inbox should be empty, got %+v", ownerInbox)
 	}
 
@@ -359,11 +359,11 @@ func TestProjectSubscriptionsInboxFanoutDedupAndCleanup(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status update = %d %s", resp.StatusCode, body)
 	}
-	if len(listInbox(alice)) != 1 {
+	if inboxNotificationCount(listInbox(alice)) != 1 {
 		t.Fatalf("alice got notified for own status change: %+v", listInbox(alice))
 	}
 	bobInbox = listInbox(bob)
-	if len(bobInbox) != 2 || bobInbox[0].Kind != service.ProjectInboxIssueStatusChanged {
+	if inboxNotificationCount(bobInbox) != 2 || bobInbox[0].Kind != service.ProjectInboxIssueStatusChanged {
 		t.Fatalf("bob inbox after status change = %+v", bobInbox)
 	}
 
@@ -375,11 +375,11 @@ func TestProjectSubscriptionsInboxFanoutDedupAndCleanup(t *testing.T) {
 		t.Fatalf("assignee update = %d %s", resp.StatusCode, body)
 	}
 	aliceInbox = listInbox(alice)
-	if len(aliceInbox) != 2 || aliceInbox[0].Kind != "issue_assigned" {
+	if inboxNotificationCount(aliceInbox) != 2 || aliceInbox[0].Kind != "issue_assigned" {
 		t.Fatalf("alice inbox after assign (must not duplicate) = %+v", aliceInbox)
 	}
 	bobInbox = listInbox(bob)
-	if len(bobInbox) != 3 || bobInbox[0].Kind != service.ProjectInboxIssueAssigneeChanged {
+	if inboxNotificationCount(bobInbox) != 3 || bobInbox[0].Kind != service.ProjectInboxIssueAssigneeChanged {
 		t.Fatalf("bob inbox after assignee change = %+v", bobInbox)
 	}
 
@@ -400,8 +400,8 @@ func TestProjectSubscriptionsInboxFanoutDedupAndCleanup(t *testing.T) {
 		t.Fatalf("project restore = %d %s", resp.StatusCode, body)
 	}
 	aliceInbox = listInbox(alice)
-	if len(aliceInbox) != 5 {
-		t.Fatalf("alice inbox count = %d, want 5: %+v", len(aliceInbox), aliceInbox)
+	if inboxNotificationCount(aliceInbox) != 5 {
+		t.Fatalf("alice inbox count = %d, want 5: %+v", inboxNotificationCount(aliceInbox), aliceInbox)
 	}
 	gotKinds := []string{aliceInbox[0].Kind, aliceInbox[1].Kind, aliceInbox[2].Kind}
 	wantKinds := []string{service.ProjectInboxRestored, service.ProjectInboxArchived, service.ProjectInboxStatusChanged}
@@ -425,7 +425,7 @@ func TestProjectSubscriptionsInboxFanoutDedupAndCleanup(t *testing.T) {
 	if got := getSub(f.projectFixture, projPath); got.SubscriberCount != 0 {
 		t.Fatalf("visible subscriber_count after making private = %d, want 0", got.SubscriberCount)
 	}
-	if bobAfterPrivate := listInbox(bob); len(bobAfterPrivate) != 0 {
+	if bobAfterPrivate := listInbox(bob); inboxNotificationCount(bobAfterPrivate) != 0 {
 		t.Fatalf("bob should not see private project inbox items, got %+v", bobAfterPrivate)
 	}
 	// Switch back to workspace visibility -> both visible again.
@@ -473,4 +473,13 @@ func TestProjectSubscriptionsInboxFanoutDedupAndCleanup(t *testing.T) {
 func (f projectFixture) createProject(t *testing.T, input string) (string, map[string]json.RawMessage) {
 	t.Helper()
 	return f.create(t, input)
+}
+
+// inboxNotificationCount counts the notifications behind inbox rows, which group by issue.
+func inboxNotificationCount(rows []service.InboxItemView) int {
+	total := 0
+	for _, row := range rows {
+		total += int(max(row.ItemsCount, 1))
+	}
+	return total
 }

@@ -273,7 +273,29 @@ func (s *RunService) checkChangedIssueDependencies(ctx context.Context, ws uuid.
 		return
 	}
 	s.publishDependencyIssues(ctx, s.pool, s.queries, ws, actor, dependents)
+	s.wakeInboxForReadyIssues(ctx, ws, actor, dependents)
 	s.checkHeldIssues(ctx, ws, actor, append(dependents, ids...))
+}
+
+// wakeInboxForReadyIssues brings snoozed issues back to their members once every blocker is done.
+func (s *RunService) wakeInboxForReadyIssues(ctx context.Context, ws uuid.UUID, actor Actor, ids []uuid.UUID) {
+	if len(ids) == 0 {
+		return
+	}
+	users, err := s.queries.WakeInboxIssuesWithBlockersDone(ctx, db.WakeInboxIssuesWithBlockersDoneParams{
+		WorkspaceID: ws, IssueIds: ids, Now: pgconv.Timestamptz(s.now()),
+	})
+	if err != nil {
+		s.logDependencyReleaseError(ctx, ws, err)
+		return
+	}
+	seen := make(map[uuid.UUID]bool, len(users))
+	for _, userID := range users {
+		if !seen[userID] {
+			seen[userID] = true
+			s.Inbox.publishInboxChanged(ws, userID, actor)
+		}
+	}
 }
 
 func (s *RunService) checkHeldIssues(ctx context.Context, ws uuid.UUID, actor Actor, ids []uuid.UUID) {
@@ -298,6 +320,7 @@ func (s *RunService) logDependencyReleaseError(ctx context.Context, ws uuid.UUID
 }
 
 func (s *RunService) releaseHeldIssue(ctx context.Context, ws, id uuid.UUID, actor Actor) error {
+	ctx = context.WithValue(ctx, heldStartReleaseKey{}, true)
 	var queued []db.Run
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)

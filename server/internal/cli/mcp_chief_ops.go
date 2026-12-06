@@ -753,7 +753,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_inbox_list",
-			Description: "List inbox items strictly scoped to the originating member.",
+			Description: "List inbox rows strictly scoped to the originating member. Each row stands for the member's notifications on one issue; items_count says how many.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -776,7 +776,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_inbox_read",
-			Description: "Mark one of the originating member's inbox items as read.",
+			Description: "Mark an inbox row of the originating member as read, covering its issue's notifications in the same tab.",
 			InputSchema: map[string]any{
 				"type":                 "object",
 				"required":             []string{"item_id"},
@@ -786,7 +786,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_inbox_unread",
-			Description: "Mark one of the originating member's inbox items as unread.",
+			Description: "Mark the latest notification of an inbox row of the originating member as unread.",
 			InputSchema: map[string]any{
 				"type":                 "object",
 				"required":             []string{"item_id"},
@@ -796,7 +796,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_inbox_archive",
-			Description: "Archive one of the originating member's inbox items.",
+			Description: "Archive an inbox row of the originating member, covering its issue's notifications in the same tab.",
 			InputSchema: map[string]any{
 				"type":                 "object",
 				"required":             []string{"item_id"},
@@ -806,7 +806,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_inbox_unarchive",
-			Description: "Unarchive one of the originating member's inbox items.",
+			Description: "Unarchive an archived inbox row of the originating member, covering its issue's archived notifications.",
 			InputSchema: map[string]any{
 				"type":                 "object",
 				"required":             []string{"item_id"},
@@ -816,7 +816,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_inbox_snooze",
-			Description: "Snooze one of the originating member's inbox items until an RFC3339 timestamp or relative duration (e.g. 30m, 3h, 1d, 1w).",
+			Description: "Snooze an inbox row of the originating member, covering its issue's notifications in the same tab, until an RFC3339 timestamp or relative duration (e.g. 30m, 3h, 1d, 1w).",
 			InputSchema: map[string]any{
 				"type":                 "object",
 				"required":             []string{"item_id", "until"},
@@ -826,7 +826,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_inbox_unsnooze",
-			Description: "Unsnooze one of the originating member's inbox items.",
+			Description: "Unsnooze a snoozed inbox row of the originating member, covering its issue's snoozed notifications.",
 			InputSchema: map[string]any{
 				"type":                 "object",
 				"required":             []string{"item_id"},

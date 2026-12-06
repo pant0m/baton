@@ -50,6 +50,19 @@ type InboxItemView struct {
 	SnoozedUntil          *time.Time      `json:"snoozed_until"`
 	ReturnedAt            *time.Time      `json:"returned_at"`
 	CreatedAt             time.Time       `json:"created_at"`
+	// A listed row stands for the member's notifications on one issue in one tab. Its other fields
+	// describe the latest of them, so a client that shows one row per notification still works.
+	ItemsCount     int64  `json:"items_count,omitempty"`
+	Unread         bool   `json:"unread"`
+	SnoozeArrivals int64  `json:"snooze_arrivals,omitempty"`
+	IssueStatusKey string `json:"issue_status_key,omitempty"`
+	AssignedToMe   bool   `json:"assigned_to_me,omitempty"`
+}
+
+// InboxActionResult is the notification an action named and how many notifications it changed.
+type InboxActionResult struct {
+	InboxItemView
+	Changed int64 `json:"changed"`
 }
 
 type InboxListResult struct {
@@ -146,7 +159,30 @@ func toInboxItemView(row enrichedInboxFields) InboxItemView {
 		SnoozedUntil:          pgconv.PtrTimestamptz(row.SnoozedUntil),
 		ReturnedAt:            pgconv.PtrTimestamptz(row.ReturnedAt),
 		CreatedAt:             row.CreatedAt,
+		Unread:                !row.ReadAt.Valid,
 	}
+}
+
+func toInboxRowView(row db.ListInboxRowsRow) InboxItemView {
+	view := toInboxItemView(enrichedInboxFields{
+		ID: row.ID, WorkspaceID: row.WorkspaceID, UserID: row.UserID, IssueID: row.IssueID, Kind: row.Kind,
+		Title: row.Title, Body: row.Body, ActorType: row.ActorType, ActorID: row.ActorID, Details: row.Details,
+		ReadAt: row.ReadAt, ArchivedAt: row.ArchivedAt, SnoozedUntil: row.SnoozedUntil, ReturnedAt: row.ReturnedAt,
+		CreatedAt: row.CreatedAt, IssueIdentifier: row.IssueIdentifier, IssueTitle: row.IssueTitle,
+		OnBehalfOfUserID: row.OnBehalfOfUserID, CreationAgentName: row.CreationAgentName,
+		CreationRequesterName: row.CreationRequesterName, SubscribedByAgent: row.SubscribedByAgent,
+		Subscribed: row.Subscribed, ActorName: row.ActorName,
+	})
+	view.ItemsCount = row.ItemsCount
+	view.Unread = row.Unread
+	view.SnoozeArrivals = row.SnoozeArrivals
+	view.IssueStatusKey = row.IssueStatusKey
+	view.AssignedToMe = row.AssignedToMe
+	// Older clients read the row's unread state from read_at.
+	if row.Unread {
+		view.ReadAt = nil
+	}
+	return view
 }
 
 func truncateInboxText(s string, maxRunes int) string {
@@ -176,29 +212,34 @@ func (s *InboxService) CreateInboxItem(ctx context.Context, in CreateInboxItemIn
 	}
 	kind := params.Kind
 	var row db.InboxItem
-	if in.IssueID != nil && (in.DeliveryCommentID != nil || in.DeliveryRunID != nil) && s.pool != nil {
+	if in.IssueID != nil && s.pool != nil {
 		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 			q := s.q.WithTx(tx)
-			if _, err := q.LockPinMember(ctx, db.LockPinMemberParams{WorkspaceID: in.WorkspaceID, UserID: in.UserID}); err != nil {
-				return err
-			}
-			match := db.HasMatchingReviewRequestParams{
-				WorkspaceID: in.WorkspaceID, UserID: in.UserID, IssueID: pgconv.UUID(*in.IssueID),
-				CommentID: pgconv.UUIDPtr(in.DeliveryCommentID), SourceRunID: pgconv.UUIDPtr(in.DeliveryRunID),
-			}
-			if kind == "review_requested" {
-				if err := q.DeletePassiveDeliveryNotices(ctx, db.DeletePassiveDeliveryNoticesParams(match)); err != nil {
+			if in.DeliveryCommentID != nil || in.DeliveryRunID != nil {
+				if _, err := q.LockPinMember(ctx, db.LockPinMemberParams{WorkspaceID: in.WorkspaceID, UserID: in.UserID}); err != nil {
 					return err
 				}
-			} else {
-				exists, err := q.HasMatchingReviewRequest(ctx, match)
-				if err != nil || exists {
-					return err
+				match := db.HasMatchingReviewRequestParams{
+					WorkspaceID: in.WorkspaceID, UserID: in.UserID, IssueID: pgconv.UUID(*in.IssueID),
+					CommentID: pgconv.UUIDPtr(in.DeliveryCommentID), SourceRunID: pgconv.UUIDPtr(in.DeliveryRunID),
+				}
+				if kind == "review_requested" {
+					if err := q.DeletePassiveDeliveryNotices(ctx, db.DeletePassiveDeliveryNoticesParams(match)); err != nil {
+						return err
+					}
+				} else {
+					exists, err := q.HasMatchingReviewRequest(ctx, match)
+					if err != nil || exists {
+						return err
+					}
 				}
 			}
 			var createErr error
 			row, createErr = q.CreateInboxItem(ctx, params)
-			return createErr
+			if createErr != nil {
+				return createErr
+			}
+			return applyInboxSnooze(ctx, q, row, params.CreatedAt)
 		})
 	} else {
 		row, err = s.q.CreateInboxItem(ctx, params)
@@ -215,6 +256,86 @@ func (s *InboxService) CreateInboxItem(ctx context.Context, in CreateInboxItemIn
 	}
 	s.publishInboxChanged(in.WorkspaceID, in.UserID, actor)
 	return row, nil
+}
+
+type issueHandling int
+
+const (
+	handledByFinishing issueHandling = iota
+	handledByStartingAgent
+)
+
+// archiveHandledIssueInboxTx archives the notifications a member has about an issue they handled, when their
+// auto-archive setting covers that way of handling it, and everyone's failed-run notices when failedRuns is set.
+func archiveHandledIssueInboxTx(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID, member *uuid.UUID, how issueHandling, failedRuns bool, now time.Time) error {
+	if member != nil {
+		user, err := q.GetUserByID(ctx, *member)
+		if err != nil {
+			return fmt.Errorf("read auto-archive setting: %w", err)
+		}
+		level := decodeNotificationPreferences(user.NotificationPreferences).AutoArchive
+		if level == AutoArchiveNever || (level == AutoArchiveDone && how != handledByFinishing) {
+			member = nil
+		}
+	}
+	if member == nil && !failedRuns {
+		return nil
+	}
+	users, err := q.ArchiveHandledIssueInboxItems(ctx, db.ArchiveHandledIssueInboxItemsParams{
+		WorkspaceID: wsID, IssueID: pgconv.UUID(issueID), Now: pgconv.Timestamptz(now),
+		ActingUserID: pgconv.UUIDPtr(member), FailedRuns: failedRuns,
+	})
+	if err != nil {
+		return fmt.Errorf("archive handled issue inbox items: %w", err)
+	}
+	for _, userID := range users {
+		noteInboxHint(ctx, wsID, userID)
+	}
+	return nil
+}
+
+// memberStartedRunKinds are the runs a member starts directly on an issue: a comment or quick action that
+// addresses an agent, an assignment to an agent or squad, and a rerun.
+var memberStartedRunKinds = map[string]bool{
+	"assign": true, "mention": true, "reply": true, "squad_dispatch": true, "retry": true, "restart": true,
+}
+
+// inboxWakeKinds end a member's snooze on the issue: each asks the member to act now.
+var inboxWakeKinds = map[string]bool{"issue_assigned": true, "review_requested": true, "run_failed": true}
+
+func inboxWakesSnoozedIssue(kind string, details []byte) bool {
+	if inboxWakeKinds[kind] {
+		return true
+	}
+	if kind != "comment_mention" {
+		return false
+	}
+	var flags struct {
+		Mentioned bool `json:"mentioned"`
+	}
+	return json.Unmarshal(details, &flags) == nil && flags.Mentioned
+}
+
+// applyInboxSnooze keeps a new notification with its snoozed issue, or brings the issue back early.
+func applyInboxSnooze(ctx context.Context, q *db.Queries, row db.InboxItem, now time.Time) error {
+	if row.ID == uuid.Nil || !row.IssueID.Valid {
+		return nil
+	}
+	if inboxWakesSnoozedIssue(row.Kind, row.Details) {
+		if _, err := q.WakeInboxIssue(ctx, db.WakeInboxIssueParams{
+			WorkspaceID: row.WorkspaceID, UserID: row.UserID, IssueID: row.IssueID, Now: pgconv.Timestamptz(now),
+		}); err != nil {
+			return fmt.Errorf("wake snoozed inbox issue: %w", err)
+		}
+		return nil
+	}
+	_, err := q.FollowInboxIssueSnooze(ctx, db.FollowInboxIssueSnoozeParams{
+		WorkspaceID: row.WorkspaceID, UserID: row.UserID, IssueID: row.IssueID, ID: row.ID, Now: pgconv.Timestamptz(now),
+	})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("keep notification with snoozed issue: %w", err)
+	}
+	return nil
 }
 
 // inboxItemParams localizes and bounds an inbox item for its recipient.
@@ -294,43 +415,20 @@ func (s *InboxService) List(ctx context.Context, wsID, userID uuid.UUID, tab str
 		limit = 200
 	}
 	var out InboxListResult
-	now := s.now()
-	nowTS := pgconv.Timestamptz(now)
+	nowTS := pgconv.Timestamptz(s.now())
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		var items []InboxItemView
-		switch tab {
-		case "inbox":
-			rows, err := q.ListInboxItems(ctx, db.ListInboxItemsParams{WorkspaceID: wsID, UserID: userID, Now: nowTS, PageSize: limit})
-			if err != nil {
-				return fmt.Errorf("list inbox items: %w", err)
-			}
-			items = make([]InboxItemView, 0, len(rows))
-			for _, r := range rows {
-				items = append(items, toInboxItemView(enrichedInboxFields(r)))
-			}
-		case "snoozed":
-			rows, err := q.ListSnoozedInboxItems(ctx, db.ListSnoozedInboxItemsParams{WorkspaceID: wsID, UserID: userID, Now: nowTS, PageSize: limit})
-			if err != nil {
-				return fmt.Errorf("list inbox items: %w", err)
-			}
-			items = make([]InboxItemView, 0, len(rows))
-			for _, r := range rows {
-				items = append(items, toInboxItemView(enrichedInboxFields(r)))
-			}
-		case "archived":
-			rows, err := q.ListArchivedInboxItems(ctx, db.ListArchivedInboxItemsParams{WorkspaceID: wsID, UserID: userID, PageSize: limit})
-			if err != nil {
-				return fmt.Errorf("list inbox items: %w", err)
-			}
-			items = make([]InboxItemView, 0, len(rows))
-			for _, r := range rows {
-				items = append(items, toInboxItemView(enrichedInboxFields(r)))
-			}
+		rows, err := q.ListInboxRows(ctx, db.ListInboxRowsParams{WorkspaceID: wsID, UserID: userID, Tab: tab, Now: nowTS, PageSize: limit})
+		if err != nil {
+			return fmt.Errorf("list inbox rows: %w", err)
+		}
+		items := make([]InboxItemView, 0, len(rows))
+		for _, r := range rows {
+			items = append(items, toInboxRowView(r))
 		}
 		count, err := q.GetInboxCount(ctx, db.GetInboxCountParams{WorkspaceID: wsID, UserID: userID, Now: nowTS})
 		if err != nil {
-			return fmt.Errorf("count unread inbox items: %w", err)
+			return fmt.Errorf("count unread inbox rows: %w", err)
 		}
 		out = InboxListResult{Items: items, UnreadCount: count.UnreadCount}
 		return nil
@@ -338,16 +436,14 @@ func (s *InboxService) List(ctx context.Context, wsID, userID uuid.UUID, tab str
 	return out, err
 }
 
-func (s *InboxService) mutateItem(ctx context.Context, wsID, userID, id uuid.UUID, mutate func(*db.Queries, time.Time) (int64, error)) (InboxItemView, error) {
-	var item InboxItemView
+// mutateItem applies an action to the member's notifications on the named notification's issue in its tab.
+func (s *InboxService) mutateItem(ctx context.Context, wsID, userID, id uuid.UUID, mutate func(*db.Queries, pgtype.Timestamptz) (int64, error)) (InboxActionResult, error) {
+	var out InboxActionResult
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		affected, err := mutate(q, s.now())
+		changed, err := mutate(q, pgconv.Timestamptz(s.now()))
 		if err != nil {
 			return err
-		}
-		if affected == 0 {
-			return ErrInboxItemNotFound
 		}
 		row, err := q.GetInboxItemEnriched(ctx, db.GetInboxItemEnrichedParams{WorkspaceID: wsID, UserID: userID, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -356,13 +452,13 @@ func (s *InboxService) mutateItem(ctx context.Context, wsID, userID, id uuid.UUI
 		if err != nil {
 			return fmt.Errorf("read inbox item: %w", err)
 		}
-		item = toInboxItemView(enrichedInboxFields(row))
+		out = InboxActionResult{InboxItemView: toInboxItemView(enrichedInboxFields(row)), Changed: changed}
 		return nil
 	})
-	if err == nil {
+	if err == nil && out.Changed > 0 {
 		s.publishInboxChanged(wsID, userID, Actor{Type: ActorMember, ID: userID})
 	}
-	return item, err
+	return out, err
 }
 
 func (s *InboxService) Count(ctx context.Context, wsID, userID uuid.UUID) (InboxCount, error) {
@@ -373,46 +469,46 @@ func (s *InboxService) Count(ctx context.Context, wsID, userID uuid.UUID) (Inbox
 	return InboxCount{UnreadCount: row.UnreadCount, NextSnoozeWakeAt: pgconv.PtrTimestamptz(row.NextSnoozeWakeAt)}, nil
 }
 
-func (s *InboxService) MarkRead(ctx context.Context, wsID, userID, id uuid.UUID) (InboxItemView, error) {
-	return s.mutateItem(ctx, wsID, userID, id, func(q *db.Queries, now time.Time) (int64, error) {
-		return q.MarkInboxItemRead(ctx, db.MarkInboxItemReadParams{Now: pgconv.Timestamptz(now), WorkspaceID: wsID, UserID: userID, ID: id})
+func (s *InboxService) MarkRead(ctx context.Context, wsID, userID, id uuid.UUID) (InboxActionResult, error) {
+	return s.mutateItem(ctx, wsID, userID, id, func(q *db.Queries, now pgtype.Timestamptz) (int64, error) {
+		return q.MarkInboxGroupRead(ctx, db.MarkInboxGroupReadParams{Now: now, WorkspaceID: wsID, UserID: userID, ID: id})
 	})
 }
 
-func (s *InboxService) MarkUnread(ctx context.Context, wsID, userID, id uuid.UUID) (InboxItemView, error) {
-	return s.mutateItem(ctx, wsID, userID, id, func(q *db.Queries, _ time.Time) (int64, error) {
-		return q.MarkInboxItemUnread(ctx, db.MarkInboxItemUnreadParams{WorkspaceID: wsID, UserID: userID, ID: id})
+func (s *InboxService) MarkUnread(ctx context.Context, wsID, userID, id uuid.UUID) (InboxActionResult, error) {
+	return s.mutateItem(ctx, wsID, userID, id, func(q *db.Queries, now pgtype.Timestamptz) (int64, error) {
+		return q.MarkInboxGroupUnread(ctx, db.MarkInboxGroupUnreadParams{Now: now, WorkspaceID: wsID, UserID: userID, ID: id})
 	})
 }
 
-func (s *InboxService) Archive(ctx context.Context, wsID, userID, id uuid.UUID) (InboxItemView, error) {
-	return s.mutateItem(ctx, wsID, userID, id, func(q *db.Queries, now time.Time) (int64, error) {
-		return q.ArchiveInboxItem(ctx, db.ArchiveInboxItemParams{Now: pgconv.Timestamptz(now), WorkspaceID: wsID, UserID: userID, ID: id})
+func (s *InboxService) Archive(ctx context.Context, wsID, userID, id uuid.UUID) (InboxActionResult, error) {
+	return s.mutateItem(ctx, wsID, userID, id, func(q *db.Queries, now pgtype.Timestamptz) (int64, error) {
+		return q.ArchiveInboxGroup(ctx, db.ArchiveInboxGroupParams{Now: now, WorkspaceID: wsID, UserID: userID, ID: id})
 	})
 }
 
-func (s *InboxService) Unarchive(ctx context.Context, wsID, userID, id uuid.UUID) (InboxItemView, error) {
-	return s.mutateItem(ctx, wsID, userID, id, func(q *db.Queries, _ time.Time) (int64, error) {
-		return q.UnarchiveInboxItem(ctx, db.UnarchiveInboxItemParams{WorkspaceID: wsID, UserID: userID, ID: id})
+func (s *InboxService) Unarchive(ctx context.Context, wsID, userID, id uuid.UUID) (InboxActionResult, error) {
+	return s.mutateItem(ctx, wsID, userID, id, func(q *db.Queries, now pgtype.Timestamptz) (int64, error) {
+		return q.UnarchiveInboxGroup(ctx, db.UnarchiveInboxGroupParams{Now: now, WorkspaceID: wsID, UserID: userID, ID: id})
 	})
 }
 
-func (s *InboxService) Snooze(ctx context.Context, wsID, userID, id uuid.UUID, until time.Time) (InboxItemView, error) {
+func (s *InboxService) Snooze(ctx context.Context, wsID, userID, id uuid.UUID, until time.Time) (InboxActionResult, error) {
 	now := s.now()
 	if !until.After(now) {
-		return InboxItemView{}, ErrValidation{Field: "until", Message: "until must be a future timestamp"}
+		return InboxActionResult{}, ErrValidation{Field: "until", Message: "until must be a future timestamp"}
 	}
 	if until.Sub(now) > MaxInboxSnooze {
-		return InboxItemView{}, ErrValidation{Field: "until", Message: "until must be within one year"}
+		return InboxActionResult{}, ErrValidation{Field: "until", Message: "until must be within one year"}
 	}
-	return s.mutateItem(ctx, wsID, userID, id, func(q *db.Queries, _ time.Time) (int64, error) {
-		return q.SnoozeInboxItem(ctx, db.SnoozeInboxItemParams{Until: pgconv.Timestamptz(until.UTC()), WorkspaceID: wsID, UserID: userID, ID: id})
+	return s.mutateItem(ctx, wsID, userID, id, func(q *db.Queries, now pgtype.Timestamptz) (int64, error) {
+		return q.SnoozeInboxGroup(ctx, db.SnoozeInboxGroupParams{Until: pgconv.Timestamptz(until.UTC()), Now: now, WorkspaceID: wsID, UserID: userID, ID: id})
 	})
 }
 
-func (s *InboxService) Unsnooze(ctx context.Context, wsID, userID, id uuid.UUID) (InboxItemView, error) {
-	return s.mutateItem(ctx, wsID, userID, id, func(q *db.Queries, now time.Time) (int64, error) {
-		return q.UnsnoozeInboxItem(ctx, db.UnsnoozeInboxItemParams{Now: pgconv.Timestamptz(now), WorkspaceID: wsID, UserID: userID, ID: id})
+func (s *InboxService) Unsnooze(ctx context.Context, wsID, userID, id uuid.UUID) (InboxActionResult, error) {
+	return s.mutateItem(ctx, wsID, userID, id, func(q *db.Queries, now pgtype.Timestamptz) (int64, error) {
+		return q.UnsnoozeInboxGroup(ctx, db.UnsnoozeInboxGroupParams{Now: now, WorkspaceID: wsID, UserID: userID, ID: id})
 	})
 }
 
@@ -431,8 +527,8 @@ func (s *InboxService) MarkAllRead(ctx context.Context, wsID, userID uuid.UUID) 
 	return marked, nil
 }
 
-// ArchiveAll archives the listed items that are still the caller's and still in the given tab,
-// so the count a member confirmed is an upper bound on what changes.
+// ArchiveAll archives the listed rows that are still the caller's and still in the given tab, with the
+// other notifications of their issues in that tab. The returned row count is at most the number listed.
 func (s *InboxService) ArchiveAll(ctx context.Context, wsID, userID uuid.UUID, tab string, ids []uuid.UUID) (int64, error) {
 	if tab != "inbox" && tab != "snoozed" {
 		return 0, ErrValidation{Field: "tab", Message: "tab must be inbox or snoozed"}
@@ -443,7 +539,7 @@ func (s *InboxService) ArchiveAll(ctx context.Context, wsID, userID uuid.UUID, t
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	archived, err := s.q.ArchiveInboxItems(ctx, db.ArchiveInboxItemsParams{
+	archived, err := s.q.ArchiveInboxRows(ctx, db.ArchiveInboxRowsParams{
 		Now:         pgconv.Timestamptz(s.now()),
 		WorkspaceID: wsID,
 		UserID:      userID,

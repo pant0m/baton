@@ -138,8 +138,8 @@ func RecordIssueActivities(ctx context.Context, q *db.Queries, actor Actor, befo
 }
 
 // archiveFinishedIssueInboxTx archives the acting member's own notifications about an issue they move to a done
-// or closed status, and everyone's failed-run notices for it. It runs before the project subscribers hear about
-// the move, so that news stays in their inbox.
+// or closed status, and everyone's failed-run notices once the issue reaches review, done or closed. It runs
+// before the project subscribers hear about the move, so that news stays in their inbox.
 func archiveFinishedIssueInboxTx(ctx context.Context, q *db.Queries, actor Actor, before *db.Issue, after db.Issue) error {
 	if before == nil || before.StatusKey == after.StatusKey {
 		return nil
@@ -148,24 +148,15 @@ func archiveFinishedIssueInboxTx(ctx context.Context, q *db.Queries, actor Actor
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("read issue status category: %w", err)
 	}
-	if category != "done" && category != "closed" {
+	finished := category == "done" || category == "closed"
+	if !finished && after.StatusKey != "in_review" {
 		return nil
 	}
 	var member *uuid.UUID
-	if actor.Type == ActorMember {
+	if finished && actor.Type == ActorMember {
 		member = &actor.ID
 	}
-	users, err := q.ArchiveFinishedIssueInboxItems(ctx, db.ArchiveFinishedIssueInboxItemsParams{
-		WorkspaceID: after.WorkspaceID, IssueID: pgconv.UUID(after.ID), Now: pgconv.Timestamptz(after.UpdatedAt),
-		ActingUserID: pgconv.UUIDPtr(member),
-	})
-	if err != nil {
-		return fmt.Errorf("archive finished issue inbox items: %w", err)
-	}
-	for _, userID := range users {
-		noteInboxHint(ctx, after.WorkspaceID, userID)
-	}
-	return nil
+	return archiveHandledIssueInboxTx(ctx, q, after.WorkspaceID, after.ID, member, handledByFinishing, true, after.UpdatedAt)
 }
 
 // Bulk detaches share the same before and after values for the detached field.

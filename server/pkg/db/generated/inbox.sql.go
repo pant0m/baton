@@ -13,12 +13,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const archiveFinishedIssueInboxItems = `-- name: ArchiveFinishedIssueInboxItems :many
+const archiveHandledIssueInboxItems = `-- name: ArchiveHandledIssueInboxItems :many
 WITH target AS (
     SELECT t.id FROM inbox_items t
     WHERE t.workspace_id = $2 AND t.issue_id = $3 AND t.archived_at IS NULL
-        AND (t.kind = 'run_failed'
-            OR (t.user_id = $4::uuid AND t.kind <> 'review_requested'))
+        AND (($4::boolean AND t.kind = 'run_failed')
+            OR (t.user_id = $5::uuid AND t.kind <> 'review_requested'))
     ORDER BY t.id
     FOR UPDATE
 )
@@ -29,20 +29,22 @@ WHERE i.workspace_id = $2 AND i.id = target.id
 RETURNING i.user_id
 `
 
-type ArchiveFinishedIssueInboxItemsParams struct {
+type ArchiveHandledIssueInboxItemsParams struct {
 	Now          pgtype.Timestamptz `json:"now"`
 	WorkspaceID  uuid.UUID          `json:"workspace_id"`
 	IssueID      pgtype.UUID        `json:"issue_id"`
+	FailedRuns   bool               `json:"failed_runs"`
 	ActingUserID pgtype.UUID        `json:"acting_user_id"`
 }
 
-// The member who finished the issue has handled it; other members still learn of it from their inbox.
-// A failed run is settled for everyone. A review request leaves when the review is decided.
-func (q *Queries) ArchiveFinishedIssueInboxItems(ctx context.Context, arg ArchiveFinishedIssueInboxItemsParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, archiveFinishedIssueInboxItems,
+// Archives the notifications the acting member has about an issue they just handled, and everyone's failed-run
+// notices once the issue moved on. A review request leaves when the review is decided.
+func (q *Queries) ArchiveHandledIssueInboxItems(ctx context.Context, arg ArchiveHandledIssueInboxItemsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, archiveHandledIssueInboxItems,
 		arg.Now,
 		arg.WorkspaceID,
 		arg.IssueID,
+		arg.FailedRuns,
 		arg.ActingUserID,
 	)
 	if err != nil {
@@ -63,21 +65,36 @@ func (q *Queries) ArchiveFinishedIssueInboxItems(ctx context.Context, arg Archiv
 	return items, nil
 }
 
-const archiveInboxItem = `-- name: ArchiveInboxItem :execrows
-UPDATE inbox_items
-SET archived_at = COALESCE(archived_at, $1), read_at = COALESCE(read_at, $1)
-WHERE workspace_id = $2 AND user_id = $3 AND id = $4
+const archiveInboxGroup = `-- name: ArchiveInboxGroup :execrows
+WITH anchor AS (
+    SELECT a.issue_id, CASE WHEN a.archived_at IS NOT NULL THEN 'archived'
+        WHEN a.snoozed_until > $1 THEN 'snoozed' ELSE 'inbox' END AS tab
+    FROM inbox_items a
+    WHERE a.workspace_id = $2 AND a.user_id = $3 AND a.id = $4
+), target AS (
+    SELECT t.id FROM inbox_items t, anchor
+    WHERE t.workspace_id = $2 AND t.user_id = $3
+        AND (t.id = $4 OR (anchor.issue_id IS NOT NULL AND t.issue_id = anchor.issue_id
+            AND CASE WHEN t.archived_at IS NOT NULL THEN 'archived'
+                WHEN t.snoozed_until > $1 THEN 'snoozed' ELSE 'inbox' END = anchor.tab))
+    ORDER BY t.id
+    FOR UPDATE OF t
+)
+UPDATE inbox_items i
+SET archived_at = $1, read_at = COALESCE(i.read_at, $1), details = i.details - 'snooze_arrival'
+FROM target
+WHERE i.workspace_id = $2 AND i.id = target.id AND i.archived_at IS NULL
 `
 
-type ArchiveInboxItemParams struct {
+type ArchiveInboxGroupParams struct {
 	Now         pgtype.Timestamptz `json:"now"`
 	WorkspaceID uuid.UUID          `json:"workspace_id"`
 	UserID      uuid.UUID          `json:"user_id"`
 	ID          uuid.UUID          `json:"id"`
 }
 
-func (q *Queries) ArchiveInboxItem(ctx context.Context, arg ArchiveInboxItemParams) (int64, error) {
-	result, err := q.db.Exec(ctx, archiveInboxItem,
+func (q *Queries) ArchiveInboxGroup(ctx context.Context, arg ArchiveInboxGroupParams) (int64, error) {
+	result, err := q.db.Exec(ctx, archiveInboxGroup,
 		arg.Now,
 		arg.WorkspaceID,
 		arg.UserID,
@@ -89,42 +106,50 @@ func (q *Queries) ArchiveInboxItem(ctx context.Context, arg ArchiveInboxItemPara
 	return result.RowsAffected(), nil
 }
 
-const archiveInboxItems = `-- name: ArchiveInboxItems :execrows
-WITH target AS (
+const archiveInboxRows = `-- name: ArchiveInboxRows :one
+WITH listed AS (
+    SELECT l.id, l.issue_id FROM inbox_items l
+    WHERE l.workspace_id = $1 AND l.user_id = $2 AND l.id = ANY($3::uuid[])
+), target AS (
     SELECT t.id FROM inbox_items t
-    WHERE t.workspace_id = $2 AND t.user_id = $3 AND t.id = ANY($4::uuid[])
+    WHERE t.workspace_id = $1 AND t.user_id = $2
+        AND (t.id IN (SELECT listed.id FROM listed)
+            OR t.issue_id IN (SELECT listed.issue_id FROM listed WHERE listed.issue_id IS NOT NULL))
         AND t.archived_at IS NULL
-        AND (CASE WHEN $5::boolean THEN t.snoozed_until > $1
-                  ELSE t.snoozed_until IS NULL OR t.snoozed_until <= $1 END)
+        AND (CASE WHEN $4::boolean THEN t.snoozed_until > $5
+                  ELSE t.snoozed_until IS NULL OR t.snoozed_until <= $5 END)
     ORDER BY t.id
     FOR UPDATE
+), archived AS (
+    UPDATE inbox_items i
+    SET archived_at = $5, read_at = COALESCE(i.read_at, $5), details = i.details - 'snooze_arrival'
+    FROM target
+    WHERE i.workspace_id = $1 AND i.id = target.id
+    RETURNING COALESCE(i.issue_id, i.id) AS group_key
 )
-UPDATE inbox_items i
-SET archived_at = $1, read_at = COALESCE(i.read_at, $1)
-FROM target
-WHERE i.workspace_id = $2 AND i.id = target.id
+SELECT count(DISTINCT group_key)::bigint FROM archived
 `
 
-type ArchiveInboxItemsParams struct {
-	Now         pgtype.Timestamptz `json:"now"`
+type ArchiveInboxRowsParams struct {
 	WorkspaceID uuid.UUID          `json:"workspace_id"`
 	UserID      uuid.UUID          `json:"user_id"`
 	Ids         []uuid.UUID        `json:"ids"`
 	Snoozed     bool               `json:"snoozed"`
+	Now         pgtype.Timestamptz `json:"now"`
 }
 
-func (q *Queries) ArchiveInboxItems(ctx context.Context, arg ArchiveInboxItemsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, archiveInboxItems,
-		arg.Now,
+// Archives the listed rows with every notification of their issue in the same tab and returns the number of rows.
+func (q *Queries) ArchiveInboxRows(ctx context.Context, arg ArchiveInboxRowsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, archiveInboxRows,
 		arg.WorkspaceID,
 		arg.UserID,
 		arg.Ids,
 		arg.Snoozed,
+		arg.Now,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const createInboxItem = `-- name: CreateInboxItem :one
@@ -208,7 +233,9 @@ func (q *Queries) DeleteInboxItemsByIssue(ctx context.Context, arg DeleteInboxIt
 const deletePassiveDeliveryNotices = `-- name: DeletePassiveDeliveryNotices :exec
 DELETE FROM inbox_items i
 WHERE i.workspace_id = $1 AND i.user_id = $2 AND i.issue_id = $3
-    AND i.read_at IS NULL AND i.archived_at IS NULL AND i.snoozed_until IS NULL AND i.returned_at IS NULL
+    AND i.read_at IS NULL AND i.archived_at IS NULL
+    -- A notice that only waited with its snoozed issue was never seen.
+    AND ((i.snoozed_until IS NULL AND i.returned_at IS NULL) OR i.details->>'snooze_arrival' = 'true')
     AND NOT (i.details ? 'marked_unread')
     AND ((i.kind = 'comment_mention' AND i.details->>'passive' = 'true'
           AND i.details->>'comment_id' = $4::uuid::text)
@@ -234,9 +261,43 @@ func (q *Queries) DeletePassiveDeliveryNotices(ctx context.Context, arg DeletePa
 	return err
 }
 
+const followInboxIssueSnooze = `-- name: FollowInboxIssueSnooze :one
+UPDATE inbox_items i
+SET snoozed_until = s.until, returned_at = s.until, details = i.details || '{"snooze_arrival": true}'::jsonb
+FROM (
+    SELECT max(t.snoozed_until) AS until FROM inbox_items t
+    WHERE t.workspace_id = $1 AND t.user_id = $3 AND t.issue_id = $4
+        AND t.id <> $2 AND t.archived_at IS NULL AND t.snoozed_until > $5
+) s
+WHERE i.workspace_id = $1 AND i.id = $2 AND s.until IS NOT NULL
+RETURNING i.snoozed_until
+`
+
+type FollowInboxIssueSnoozeParams struct {
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	ID          uuid.UUID          `json:"id"`
+	UserID      uuid.UUID          `json:"user_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	Now         pgtype.Timestamptz `json:"now"`
+}
+
+// A new notification about an issue the member snoozed waits with it.
+func (q *Queries) FollowInboxIssueSnooze(ctx context.Context, arg FollowInboxIssueSnoozeParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, followInboxIssueSnooze,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.UserID,
+		arg.IssueID,
+		arg.Now,
+	)
+	var snoozed_until pgtype.Timestamptz
+	err := row.Scan(&snoozed_until)
+	return snoozed_until, err
+}
+
 const getInboxCount = `-- name: GetInboxCount :one
 WITH visible AS (
-    SELECT i.read_at, i.snoozed_until
+    SELECT COALESCE(i.issue_id, i.id) AS group_key, i.read_at, i.snoozed_until
     FROM visible_inbox_items i
     WHERE i.workspace_id = $2 AND i.user_id = $3 AND i.archived_at IS NULL
         AND (i.read_at IS NULL OR i.snoozed_until > $1)
@@ -245,7 +306,7 @@ WITH visible AS (
             WHERE dr.workspace_id = i.workspace_id AND dr.user_id = i.user_id AND dr.doc_id::text = i.details->>'doc_id'
         ))
 )
-SELECT (SELECT count(*) FROM visible WHERE read_at IS NULL AND (snoozed_until IS NULL OR snoozed_until <= $1))::bigint AS unread_count,
+SELECT (SELECT count(DISTINCT group_key) FROM visible WHERE read_at IS NULL AND (snoozed_until IS NULL OR snoozed_until <= $1))::bigint AS unread_count,
     (SELECT snoozed_until FROM visible WHERE snoozed_until > $1 ORDER BY snoozed_until LIMIT 1) AS next_snooze_wake_at
 `
 
@@ -439,7 +500,35 @@ func (q *Queries) HasMatchingReviewRequest(ctx context.Context, arg HasMatchingR
 	return exists, err
 }
 
-const listArchivedInboxItems = `-- name: ListArchivedInboxItems :many
+const listInboxRows = `-- name: ListInboxRows :many
+WITH candidate AS (
+    SELECT c.id, COALESCE(c.issue_id, c.id) AS group_key, c.read_at, c.details, c.created_at,
+        CASE $2::text
+            WHEN 'snoozed' THEN c.snoozed_until
+            WHEN 'archived' THEN c.archived_at
+            ELSE GREATEST(c.created_at, COALESCE(c.returned_at, c.created_at)) END AS row_at
+    FROM visible_inbox_items c
+    WHERE c.workspace_id = $1 AND c.user_id = $3
+        AND (c.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
+            WHERE dr.workspace_id=c.workspace_id AND dr.user_id=c.user_id AND dr.doc_id::text=c.details->>'doc_id'))
+        AND CASE $2::text
+            WHEN 'snoozed' THEN c.archived_at IS NULL AND c.snoozed_until > $4
+            WHEN 'archived' THEN c.archived_at IS NOT NULL
+            ELSE c.archived_at IS NULL AND (c.snoozed_until IS NULL OR c.snoozed_until <= $4) END
+), grouped AS (
+    SELECT group_key, count(*) AS items_count, bool_or(read_at IS NULL) AS unread,
+        count(*) FILTER (WHERE details->>'snooze_arrival' = 'true') AS snooze_arrivals,
+        CASE WHEN $2::text = 'snoozed' THEN min(row_at) ELSE max(row_at) END AS row_at
+    FROM candidate GROUP BY group_key
+), latest AS (
+    SELECT DISTINCT ON (group_key) group_key, id FROM candidate ORDER BY group_key, created_at DESC, id DESC
+), page AS (
+    SELECT l.id, g.items_count, g.unread, g.snooze_arrivals, g.row_at
+    FROM latest l JOIN grouped g ON g.group_key = l.group_key
+    ORDER BY CASE WHEN $2::text = 'snoozed' THEN g.row_at END ASC,
+        CASE WHEN $2::text <> 'snoozed' THEN g.row_at END DESC, l.id DESC
+    LIMIT $5
+)
 SELECT
     i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title,
     CASE WHEN length(i.body) = 500 AND i.kind IN ('doc_comment','doc_mentioned','comment_mention')
@@ -465,8 +554,14 @@ SELECT
             ELSE 'System'
         END,
         ''
-    )::text AS actor_name
-FROM visible_inbox_items i
+    )::text AS actor_name,
+    p.items_count::bigint AS items_count,
+    p.unread::boolean AS unread,
+    p.snooze_arrivals::bigint AS snooze_arrivals,
+    COALESCE(iss.status_key, '')::text AS issue_status_key,
+    COALESCE(iss.assignee_type = 'member' AND iss.assignee_id = i.user_id, false)::boolean AS assigned_to_me
+FROM page p
+JOIN visible_inbox_items i ON i.workspace_id = $1 AND i.id = p.id
 JOIN workspaces ws ON ws.id = i.workspace_id AND ws.deleted_at IS NULL
 LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
 LEFT JOIN agents creator ON creator.workspace_id = iss.workspace_id AND creator.id = iss.creator_id
@@ -478,148 +573,19 @@ LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
 LEFT JOIN agents a ON i.actor_type = 'agent' AND a.workspace_id = i.workspace_id AND a.id = i.actor_id
     AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, i.user_id)
 LEFT JOIN squads s ON i.actor_type = 'squad' AND s.workspace_id = i.workspace_id AND s.id = i.actor_id
-WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
- WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
- AND i.workspace_id = $1
-    AND i.user_id = $2
-    AND i.archived_at IS NOT NULL
-ORDER BY i.archived_at DESC, i.id DESC
-LIMIT $3
+ORDER BY CASE WHEN $2::text = 'snoozed' THEN p.row_at END ASC,
+    CASE WHEN $2::text <> 'snoozed' THEN p.row_at END DESC, p.id DESC
 `
 
-type ListArchivedInboxItemsParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	UserID      uuid.UUID `json:"user_id"`
-	PageSize    int32     `json:"page_size"`
-}
-
-type ListArchivedInboxItemsRow struct {
-	ID                    uuid.UUID          `json:"id"`
-	WorkspaceID           uuid.UUID          `json:"workspace_id"`
-	UserID                uuid.UUID          `json:"user_id"`
-	IssueID               pgtype.UUID        `json:"issue_id"`
-	Kind                  string             `json:"kind"`
-	Title                 string             `json:"title"`
-	Body                  string             `json:"body"`
-	ActorType             string             `json:"actor_type"`
-	ActorID               pgtype.UUID        `json:"actor_id"`
-	Details               []byte             `json:"details"`
-	ReadAt                pgtype.Timestamptz `json:"read_at"`
-	ArchivedAt            pgtype.Timestamptz `json:"archived_at"`
-	SnoozedUntil          pgtype.Timestamptz `json:"snoozed_until"`
-	ReturnedAt            pgtype.Timestamptz `json:"returned_at"`
-	CreatedAt             time.Time          `json:"created_at"`
-	IssueIdentifier       string             `json:"issue_identifier"`
-	IssueTitle            string             `json:"issue_title"`
-	OnBehalfOfUserID      pgtype.UUID        `json:"on_behalf_of_user_id"`
-	CreationAgentName     string             `json:"creation_agent_name"`
-	CreationRequesterName string             `json:"creation_requester_name"`
-	SubscribedByAgent     bool               `json:"subscribed_by_agent"`
-	Subscribed            bool               `json:"subscribed"`
-	ActorName             string             `json:"actor_name"`
-}
-
-func (q *Queries) ListArchivedInboxItems(ctx context.Context, arg ListArchivedInboxItemsParams) ([]ListArchivedInboxItemsRow, error) {
-	rows, err := q.db.Query(ctx, listArchivedInboxItems, arg.WorkspaceID, arg.UserID, arg.PageSize)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListArchivedInboxItemsRow{}
-	for rows.Next() {
-		var i ListArchivedInboxItemsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.UserID,
-			&i.IssueID,
-			&i.Kind,
-			&i.Title,
-			&i.Body,
-			&i.ActorType,
-			&i.ActorID,
-			&i.Details,
-			&i.ReadAt,
-			&i.ArchivedAt,
-			&i.SnoozedUntil,
-			&i.ReturnedAt,
-			&i.CreatedAt,
-			&i.IssueIdentifier,
-			&i.IssueTitle,
-			&i.OnBehalfOfUserID,
-			&i.CreationAgentName,
-			&i.CreationRequesterName,
-			&i.SubscribedByAgent,
-			&i.Subscribed,
-			&i.ActorName,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listInboxItems = `-- name: ListInboxItems :many
-SELECT
-    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title,
-    CASE WHEN length(i.body) = 500 AND i.kind IN ('doc_comment','doc_mentioned','comment_mention')
-        THEN coalesce((SELECT c.body FROM doc_comments c WHERE i.kind IN ('doc_comment','doc_mentioned')
-            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'),
-            (SELECT c.body FROM comments c WHERE i.kind='comment_mention' AND c.deleted_at IS NULL
-            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'), '')
-        ELSE i.body END::text AS body,
-    i.actor_type, i.actor_id, i.details, i.read_at, i.archived_at,
-    i.snoozed_until, i.returned_at, i.created_at,
-    CASE WHEN iss.id IS NOT NULL THEN ws.issue_prefix || '-' || iss.number::text ELSE '' END AS issue_identifier,
-    COALESCE(iss.title, '') AS issue_title,
-    iss.on_behalf_of_user_id,
-    COALESCE(creator.name, '')::text AS creation_agent_name,
-    COALESCE(requester.name, '')::text AS creation_requester_name,
-    (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
-    (subscriber.user_id IS NOT NULL)::boolean AS subscribed,
-    COALESCE(
-        CASE i.actor_type
-            WHEN 'member' THEN u.name
-            WHEN 'agent' THEN a.name
-            WHEN 'squad' THEN s.name
-            ELSE 'System'
-        END,
-        ''
-    )::text AS actor_name
-FROM visible_inbox_items i
-JOIN workspaces ws ON ws.id = i.workspace_id AND ws.deleted_at IS NULL
-LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
-LEFT JOIN agents creator ON creator.workspace_id = iss.workspace_id AND creator.id = iss.creator_id
-    AND iss.on_behalf_of_user_id IS NOT NULL AND agent_visible_to(creator.workspace_id, creator.id, creator.visibility, creator.created_by, i.user_id)
-LEFT JOIN users requester ON requester.id = iss.on_behalf_of_user_id
-LEFT JOIN issue_subscribers subscriber ON subscriber.workspace_id = i.workspace_id
-    AND subscriber.issue_id = i.issue_id AND subscriber.user_id = i.user_id
-LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
-LEFT JOIN agents a ON i.actor_type = 'agent' AND a.workspace_id = i.workspace_id AND a.id = i.actor_id
-    AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, i.user_id)
-LEFT JOIN squads s ON i.actor_type = 'squad' AND s.workspace_id = i.workspace_id AND s.id = i.actor_id
-WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
- WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
- AND i.workspace_id = $1
-    AND i.user_id = $2
-    AND i.archived_at IS NULL
-    AND (i.snoozed_until IS NULL OR i.snoozed_until <= $3)
-ORDER BY GREATEST(i.created_at, COALESCE(i.returned_at, i.created_at)) DESC, i.id DESC
-LIMIT $4
-`
-
-type ListInboxItemsParams struct {
+type ListInboxRowsParams struct {
 	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	Tab         string             `json:"tab"`
 	UserID      uuid.UUID          `json:"user_id"`
 	Now         pgtype.Timestamptz `json:"now"`
 	PageSize    int32              `json:"page_size"`
 }
 
-type ListInboxItemsRow struct {
+type ListInboxRowsRow struct {
 	ID                    uuid.UUID          `json:"id"`
 	WorkspaceID           uuid.UUID          `json:"workspace_id"`
 	UserID                uuid.UUID          `json:"user_id"`
@@ -643,11 +609,18 @@ type ListInboxItemsRow struct {
 	SubscribedByAgent     bool               `json:"subscribed_by_agent"`
 	Subscribed            bool               `json:"subscribed"`
 	ActorName             string             `json:"actor_name"`
+	ItemsCount            int64              `json:"items_count"`
+	Unread                bool               `json:"unread"`
+	SnoozeArrivals        int64              `json:"snooze_arrivals"`
+	IssueStatusKey        string             `json:"issue_status_key"`
+	AssignedToMe          bool               `json:"assigned_to_me"`
 }
 
-func (q *Queries) ListInboxItems(ctx context.Context, arg ListInboxItemsParams) ([]ListInboxItemsRow, error) {
-	rows, err := q.db.Query(ctx, listInboxItems,
+// One row per issue and tab: the latest notification stands for the issue's notifications in the tab.
+func (q *Queries) ListInboxRows(ctx context.Context, arg ListInboxRowsParams) ([]ListInboxRowsRow, error) {
+	rows, err := q.db.Query(ctx, listInboxRows,
 		arg.WorkspaceID,
+		arg.Tab,
 		arg.UserID,
 		arg.Now,
 		arg.PageSize,
@@ -656,9 +629,9 @@ func (q *Queries) ListInboxItems(ctx context.Context, arg ListInboxItemsParams) 
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListInboxItemsRow{}
+	items := []ListInboxRowsRow{}
 	for rows.Next() {
-		var i ListInboxItemsRow
+		var i ListInboxRowsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.WorkspaceID,
@@ -683,137 +656,11 @@ func (q *Queries) ListInboxItems(ctx context.Context, arg ListInboxItemsParams) 
 			&i.SubscribedByAgent,
 			&i.Subscribed,
 			&i.ActorName,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSnoozedInboxItems = `-- name: ListSnoozedInboxItems :many
-SELECT
-    i.id, i.workspace_id, i.user_id, i.issue_id, i.kind, i.title,
-    CASE WHEN length(i.body) = 500 AND i.kind IN ('doc_comment','doc_mentioned','comment_mention')
-        THEN coalesce((SELECT c.body FROM doc_comments c WHERE i.kind IN ('doc_comment','doc_mentioned')
-            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'),
-            (SELECT c.body FROM comments c WHERE i.kind='comment_mention' AND c.deleted_at IS NULL
-            AND c.workspace_id=i.workspace_id AND c.id::text=i.details->>'comment_id'), '')
-        ELSE i.body END::text AS body,
-    i.actor_type, i.actor_id, i.details, i.read_at, i.archived_at,
-    i.snoozed_until, i.returned_at, i.created_at,
-    CASE WHEN iss.id IS NOT NULL THEN ws.issue_prefix || '-' || iss.number::text ELSE '' END AS issue_identifier,
-    COALESCE(iss.title, '') AS issue_title,
-    iss.on_behalf_of_user_id,
-    COALESCE(creator.name, '')::text AS creation_agent_name,
-    COALESCE(requester.name, '')::text AS creation_requester_name,
-    (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
-    (subscriber.user_id IS NOT NULL)::boolean AS subscribed,
-    COALESCE(
-        CASE i.actor_type
-            WHEN 'member' THEN u.name
-            WHEN 'agent' THEN a.name
-            WHEN 'squad' THEN s.name
-            ELSE 'System'
-        END,
-        ''
-    )::text AS actor_name
-FROM visible_inbox_items i
-JOIN workspaces ws ON ws.id = i.workspace_id AND ws.deleted_at IS NULL
-LEFT JOIN issues iss ON iss.workspace_id = i.workspace_id AND iss.id = i.issue_id
-LEFT JOIN agents creator ON creator.workspace_id = iss.workspace_id AND creator.id = iss.creator_id
-    AND iss.on_behalf_of_user_id IS NOT NULL AND agent_visible_to(creator.workspace_id, creator.id, creator.visibility, creator.created_by, i.user_id)
-LEFT JOIN users requester ON requester.id = iss.on_behalf_of_user_id
-LEFT JOIN issue_subscribers subscriber ON subscriber.workspace_id = i.workspace_id
-    AND subscriber.issue_id = i.issue_id AND subscriber.user_id = i.user_id
-LEFT JOIN users u ON i.actor_type = 'member' AND u.id = i.actor_id
-LEFT JOIN agents a ON i.actor_type = 'agent' AND a.workspace_id = i.workspace_id AND a.id = i.actor_id
-    AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, i.user_id)
-LEFT JOIN squads s ON i.actor_type = 'squad' AND s.workspace_id = i.workspace_id AND s.id = i.actor_id
-WHERE (i.kind NOT IN ('doc_comment','doc_mentioned','doc_agent_wakeup') OR EXISTS (SELECT 1 FROM doc_readers dr
- WHERE dr.workspace_id=i.workspace_id AND dr.user_id=i.user_id AND dr.doc_id::text=i.details->>'doc_id'))
- AND i.workspace_id = $1
-    AND i.user_id = $2
-    AND i.archived_at IS NULL
-    AND i.snoozed_until > $3
-ORDER BY i.snoozed_until ASC, i.id ASC
-LIMIT $4
-`
-
-type ListSnoozedInboxItemsParams struct {
-	WorkspaceID uuid.UUID          `json:"workspace_id"`
-	UserID      uuid.UUID          `json:"user_id"`
-	Now         pgtype.Timestamptz `json:"now"`
-	PageSize    int32              `json:"page_size"`
-}
-
-type ListSnoozedInboxItemsRow struct {
-	ID                    uuid.UUID          `json:"id"`
-	WorkspaceID           uuid.UUID          `json:"workspace_id"`
-	UserID                uuid.UUID          `json:"user_id"`
-	IssueID               pgtype.UUID        `json:"issue_id"`
-	Kind                  string             `json:"kind"`
-	Title                 string             `json:"title"`
-	Body                  string             `json:"body"`
-	ActorType             string             `json:"actor_type"`
-	ActorID               pgtype.UUID        `json:"actor_id"`
-	Details               []byte             `json:"details"`
-	ReadAt                pgtype.Timestamptz `json:"read_at"`
-	ArchivedAt            pgtype.Timestamptz `json:"archived_at"`
-	SnoozedUntil          pgtype.Timestamptz `json:"snoozed_until"`
-	ReturnedAt            pgtype.Timestamptz `json:"returned_at"`
-	CreatedAt             time.Time          `json:"created_at"`
-	IssueIdentifier       string             `json:"issue_identifier"`
-	IssueTitle            string             `json:"issue_title"`
-	OnBehalfOfUserID      pgtype.UUID        `json:"on_behalf_of_user_id"`
-	CreationAgentName     string             `json:"creation_agent_name"`
-	CreationRequesterName string             `json:"creation_requester_name"`
-	SubscribedByAgent     bool               `json:"subscribed_by_agent"`
-	Subscribed            bool               `json:"subscribed"`
-	ActorName             string             `json:"actor_name"`
-}
-
-func (q *Queries) ListSnoozedInboxItems(ctx context.Context, arg ListSnoozedInboxItemsParams) ([]ListSnoozedInboxItemsRow, error) {
-	rows, err := q.db.Query(ctx, listSnoozedInboxItems,
-		arg.WorkspaceID,
-		arg.UserID,
-		arg.Now,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListSnoozedInboxItemsRow{}
-	for rows.Next() {
-		var i ListSnoozedInboxItemsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.UserID,
-			&i.IssueID,
-			&i.Kind,
-			&i.Title,
-			&i.Body,
-			&i.ActorType,
-			&i.ActorID,
-			&i.Details,
-			&i.ReadAt,
-			&i.ArchivedAt,
-			&i.SnoozedUntil,
-			&i.ReturnedAt,
-			&i.CreatedAt,
-			&i.IssueIdentifier,
-			&i.IssueTitle,
-			&i.OnBehalfOfUserID,
-			&i.CreationAgentName,
-			&i.CreationRequesterName,
-			&i.SubscribedByAgent,
-			&i.Subscribed,
-			&i.ActorName,
+			&i.ItemsCount,
+			&i.Unread,
+			&i.SnoozeArrivals,
+			&i.IssueStatusKey,
+			&i.AssignedToMe,
 		); err != nil {
 			return nil, err
 		}
@@ -896,21 +743,39 @@ func (q *Queries) MarkAllInboxItemsRead(ctx context.Context, arg MarkAllInboxIte
 	return result.RowsAffected(), nil
 }
 
-const markInboxItemRead = `-- name: MarkInboxItemRead :execrows
-UPDATE inbox_items
-SET read_at = COALESCE(read_at, $1)
-WHERE workspace_id = $2 AND user_id = $3 AND id = $4
+const markInboxGroupRead = `-- name: MarkInboxGroupRead :execrows
+
+WITH anchor AS (
+    SELECT a.issue_id, CASE WHEN a.archived_at IS NOT NULL THEN 'archived'
+        WHEN a.snoozed_until > $1 THEN 'snoozed' ELSE 'inbox' END AS tab
+    FROM inbox_items a
+    WHERE a.workspace_id = $2 AND a.user_id = $3 AND a.id = $4
+), target AS (
+    SELECT t.id FROM inbox_items t, anchor
+    WHERE t.workspace_id = $2 AND t.user_id = $3
+        AND (t.id = $4 OR (anchor.issue_id IS NOT NULL AND t.issue_id = anchor.issue_id
+            AND CASE WHEN t.archived_at IS NOT NULL THEN 'archived'
+                WHEN t.snoozed_until > $1 THEN 'snoozed' ELSE 'inbox' END = anchor.tab))
+    ORDER BY t.id
+    FOR UPDATE OF t
+)
+UPDATE inbox_items i
+SET read_at = $1
+FROM target
+WHERE i.workspace_id = $2 AND i.id = target.id AND i.read_at IS NULL
 `
 
-type MarkInboxItemReadParams struct {
+type MarkInboxGroupReadParams struct {
 	Now         pgtype.Timestamptz `json:"now"`
 	WorkspaceID uuid.UUID          `json:"workspace_id"`
 	UserID      uuid.UUID          `json:"user_id"`
 	ID          uuid.UUID          `json:"id"`
 }
 
-func (q *Queries) MarkInboxItemRead(ctx context.Context, arg MarkInboxItemReadParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markInboxItemRead,
+// Each action covers the member's notifications on the same issue in the anchor's tab (inbox, snoozed or archived).
+// A notification without an issue stands alone.
+func (q *Queries) MarkInboxGroupRead(ctx context.Context, arg MarkInboxGroupReadParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markInboxGroupRead,
 		arg.Now,
 		arg.WorkspaceID,
 		arg.UserID,
@@ -922,45 +787,85 @@ func (q *Queries) MarkInboxItemRead(ctx context.Context, arg MarkInboxItemReadPa
 	return result.RowsAffected(), nil
 }
 
-const markInboxItemUnread = `-- name: MarkInboxItemUnread :execrows
-UPDATE inbox_items
+const markInboxGroupUnread = `-- name: MarkInboxGroupUnread :execrows
+WITH anchor AS (
+    SELECT a.issue_id, CASE WHEN a.archived_at IS NOT NULL THEN 'archived'
+        WHEN a.snoozed_until > $2 THEN 'snoozed' ELSE 'inbox' END AS tab
+    FROM inbox_items a
+    WHERE a.workspace_id = $1 AND a.user_id = $3 AND a.id = $4
+), target AS (
+    SELECT t.id FROM inbox_items t, anchor
+    WHERE t.workspace_id = $1 AND t.user_id = $3
+        AND (t.id = $4 OR (anchor.issue_id IS NOT NULL AND t.issue_id = anchor.issue_id
+            AND CASE WHEN t.archived_at IS NOT NULL THEN 'archived'
+                WHEN t.snoozed_until > $2 THEN 'snoozed' ELSE 'inbox' END = anchor.tab))
+    ORDER BY t.created_at DESC, t.id DESC
+    LIMIT 1
+    FOR UPDATE OF t
+)
+UPDATE inbox_items i
 SET read_at = NULL,
-    details = CASE WHEN kind = 'run_completed' OR details->>'passive' = 'true'
-                   THEN details || '{"marked_unread": true}'::jsonb ELSE details END
-WHERE workspace_id = $1 AND user_id = $2 AND id = $3
+    details = CASE WHEN i.kind = 'run_completed' OR i.details->>'passive' = 'true'
+                   THEN i.details || '{"marked_unread": true}'::jsonb ELSE i.details END
+FROM target
+WHERE i.workspace_id = $1 AND i.id = target.id
 `
 
-type MarkInboxItemUnreadParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	UserID      uuid.UUID `json:"user_id"`
-	ID          uuid.UUID `json:"id"`
+type MarkInboxGroupUnreadParams struct {
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	Now         pgtype.Timestamptz `json:"now"`
+	UserID      uuid.UUID          `json:"user_id"`
+	ID          uuid.UUID          `json:"id"`
 }
 
-func (q *Queries) MarkInboxItemUnread(ctx context.Context, arg MarkInboxItemUnreadParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markInboxItemUnread, arg.WorkspaceID, arg.UserID, arg.ID)
+// Only the latest notification turns unread; that is enough for the row to show as unread.
+func (q *Queries) MarkInboxGroupUnread(ctx context.Context, arg MarkInboxGroupUnreadParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markInboxGroupUnread,
+		arg.WorkspaceID,
+		arg.Now,
+		arg.UserID,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
 }
 
-const snoozeInboxItem = `-- name: SnoozeInboxItem :execrows
-UPDATE inbox_items
-SET snoozed_until = $1, returned_at = $1, archived_at = NULL, read_at = NULL
-WHERE workspace_id = $2 AND user_id = $3 AND id = $4
+const snoozeInboxGroup = `-- name: SnoozeInboxGroup :execrows
+WITH anchor AS (
+    SELECT a.issue_id, CASE WHEN a.archived_at IS NOT NULL THEN 'archived'
+        WHEN a.snoozed_until > $3 THEN 'snoozed' ELSE 'inbox' END AS tab
+    FROM inbox_items a
+    WHERE a.workspace_id = $2 AND a.user_id = $4 AND a.id = $5
+), target AS (
+    SELECT t.id FROM inbox_items t, anchor
+    WHERE t.workspace_id = $2 AND t.user_id = $4
+        AND (t.id = $5 OR (anchor.issue_id IS NOT NULL AND t.issue_id = anchor.issue_id
+            AND CASE WHEN t.archived_at IS NOT NULL THEN 'archived'
+                WHEN t.snoozed_until > $3 THEN 'snoozed' ELSE 'inbox' END = anchor.tab))
+    ORDER BY t.id
+    FOR UPDATE OF t
+)
+UPDATE inbox_items i
+SET snoozed_until = $1, returned_at = $1, archived_at = NULL, read_at = NULL, details = i.details - 'snooze_arrival'
+FROM target
+WHERE i.workspace_id = $2 AND i.id = target.id
 `
 
-type SnoozeInboxItemParams struct {
+type SnoozeInboxGroupParams struct {
 	Until       pgtype.Timestamptz `json:"until"`
 	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	Now         pgtype.Timestamptz `json:"now"`
 	UserID      uuid.UUID          `json:"user_id"`
 	ID          uuid.UUID          `json:"id"`
 }
 
-func (q *Queries) SnoozeInboxItem(ctx context.Context, arg SnoozeInboxItemParams) (int64, error) {
-	result, err := q.db.Exec(ctx, snoozeInboxItem,
+func (q *Queries) SnoozeInboxGroup(ctx context.Context, arg SnoozeInboxGroupParams) (int64, error) {
+	result, err := q.db.Exec(ctx, snoozeInboxGroup,
 		arg.Until,
 		arg.WorkspaceID,
+		arg.Now,
 		arg.UserID,
 		arg.ID,
 	)
@@ -970,41 +875,77 @@ func (q *Queries) SnoozeInboxItem(ctx context.Context, arg SnoozeInboxItemParams
 	return result.RowsAffected(), nil
 }
 
-const unarchiveInboxItem = `-- name: UnarchiveInboxItem :execrows
-UPDATE inbox_items
+const unarchiveInboxGroup = `-- name: UnarchiveInboxGroup :execrows
+WITH anchor AS (
+    SELECT a.issue_id, CASE WHEN a.archived_at IS NOT NULL THEN 'archived'
+        WHEN a.snoozed_until > $2 THEN 'snoozed' ELSE 'inbox' END AS tab
+    FROM inbox_items a
+    WHERE a.workspace_id = $1 AND a.user_id = $3 AND a.id = $4
+), target AS (
+    SELECT t.id FROM inbox_items t, anchor
+    WHERE t.workspace_id = $1 AND t.user_id = $3
+        AND (t.id = $4 OR (anchor.issue_id IS NOT NULL AND t.issue_id = anchor.issue_id
+            AND CASE WHEN t.archived_at IS NOT NULL THEN 'archived'
+                WHEN t.snoozed_until > $2 THEN 'snoozed' ELSE 'inbox' END = anchor.tab))
+    ORDER BY t.id
+    FOR UPDATE OF t
+)
+UPDATE inbox_items i
 SET archived_at = NULL
-WHERE workspace_id = $1 AND user_id = $2 AND id = $3
+FROM target
+WHERE i.workspace_id = $1 AND i.id = target.id AND i.archived_at IS NOT NULL
 `
 
-type UnarchiveInboxItemParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	UserID      uuid.UUID `json:"user_id"`
-	ID          uuid.UUID `json:"id"`
+type UnarchiveInboxGroupParams struct {
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	Now         pgtype.Timestamptz `json:"now"`
+	UserID      uuid.UUID          `json:"user_id"`
+	ID          uuid.UUID          `json:"id"`
 }
 
-func (q *Queries) UnarchiveInboxItem(ctx context.Context, arg UnarchiveInboxItemParams) (int64, error) {
-	result, err := q.db.Exec(ctx, unarchiveInboxItem, arg.WorkspaceID, arg.UserID, arg.ID)
+func (q *Queries) UnarchiveInboxGroup(ctx context.Context, arg UnarchiveInboxGroupParams) (int64, error) {
+	result, err := q.db.Exec(ctx, unarchiveInboxGroup,
+		arg.WorkspaceID,
+		arg.Now,
+		arg.UserID,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
 }
 
-const unsnoozeInboxItem = `-- name: UnsnoozeInboxItem :execrows
-UPDATE inbox_items
+const unsnoozeInboxGroup = `-- name: UnsnoozeInboxGroup :execrows
+WITH anchor AS (
+    SELECT a.issue_id, CASE WHEN a.archived_at IS NOT NULL THEN 'archived'
+        WHEN a.snoozed_until > $1 THEN 'snoozed' ELSE 'inbox' END AS tab
+    FROM inbox_items a
+    WHERE a.workspace_id = $2 AND a.user_id = $3 AND a.id = $4
+), target AS (
+    SELECT t.id FROM inbox_items t, anchor
+    WHERE t.workspace_id = $2 AND t.user_id = $3
+        AND (t.id = $4 OR (anchor.issue_id IS NOT NULL AND t.issue_id = anchor.issue_id
+            AND CASE WHEN t.archived_at IS NOT NULL THEN 'archived'
+                WHEN t.snoozed_until > $1 THEN 'snoozed' ELSE 'inbox' END = anchor.tab))
+    ORDER BY t.id
+    FOR UPDATE OF t
+)
+UPDATE inbox_items i
 SET snoozed_until = NULL, returned_at = $1
-WHERE workspace_id = $2 AND user_id = $3 AND id = $4
+FROM target
+WHERE i.workspace_id = $2 AND i.id = target.id AND i.snoozed_until > $1
 `
 
-type UnsnoozeInboxItemParams struct {
+type UnsnoozeInboxGroupParams struct {
 	Now         pgtype.Timestamptz `json:"now"`
 	WorkspaceID uuid.UUID          `json:"workspace_id"`
 	UserID      uuid.UUID          `json:"user_id"`
 	ID          uuid.UUID          `json:"id"`
 }
 
-func (q *Queries) UnsnoozeInboxItem(ctx context.Context, arg UnsnoozeInboxItemParams) (int64, error) {
-	result, err := q.db.Exec(ctx, unsnoozeInboxItem,
+func (q *Queries) UnsnoozeInboxGroup(ctx context.Context, arg UnsnoozeInboxGroupParams) (int64, error) {
+	result, err := q.db.Exec(ctx, unsnoozeInboxGroup,
 		arg.Now,
 		arg.WorkspaceID,
 		arg.UserID,
@@ -1014,4 +955,88 @@ func (q *Queries) UnsnoozeInboxItem(ctx context.Context, arg UnsnoozeInboxItemPa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const wakeInboxIssue = `-- name: WakeInboxIssue :execrows
+WITH target AS (
+    SELECT t.id FROM inbox_items t
+    WHERE t.workspace_id = $2 AND t.user_id = $3 AND t.issue_id = $4
+        AND t.archived_at IS NULL AND t.snoozed_until > $1
+    ORDER BY t.id
+    FOR UPDATE
+)
+UPDATE inbox_items i
+SET snoozed_until = NULL, returned_at = $1
+FROM target
+WHERE i.workspace_id = $2 AND i.id = target.id
+`
+
+type WakeInboxIssueParams struct {
+	Now         pgtype.Timestamptz `json:"now"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	UserID      uuid.UUID          `json:"user_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+}
+
+// Ends the member's snooze on an issue early.
+func (q *Queries) WakeInboxIssue(ctx context.Context, arg WakeInboxIssueParams) (int64, error) {
+	result, err := q.db.Exec(ctx, wakeInboxIssue,
+		arg.Now,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.IssueID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const wakeInboxIssuesWithBlockersDone = `-- name: WakeInboxIssuesWithBlockersDone :many
+WITH target AS (
+    SELECT t.id FROM inbox_items t
+    WHERE t.workspace_id = $2 AND t.issue_id = ANY($3::uuid[])
+        AND t.archived_at IS NULL AND t.snoozed_until > $1
+        AND EXISTS (SELECT 1 FROM issue_dependencies d WHERE d.workspace_id = t.workspace_id AND d.issue_id = t.issue_id)
+        AND NOT EXISTS (
+            SELECT 1 FROM issue_dependencies d
+            JOIN issues b ON b.workspace_id = d.workspace_id AND b.id = d.blocker_id
+            JOIN issue_statuses bs ON bs.workspace_id = b.workspace_id AND bs.key = b.status_key
+            WHERE d.workspace_id = t.workspace_id AND d.issue_id = t.issue_id AND bs.category <> 'done'
+        )
+    ORDER BY t.id
+    FOR UPDATE
+)
+UPDATE inbox_items i
+SET snoozed_until = NULL, returned_at = $1
+FROM target
+WHERE i.workspace_id = $2 AND i.id = target.id
+RETURNING i.user_id
+`
+
+type WakeInboxIssuesWithBlockersDoneParams struct {
+	Now         pgtype.Timestamptz `json:"now"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	IssueIds    []uuid.UUID        `json:"issue_ids"`
+}
+
+// Snoozed issues come back once every blocker is done.
+func (q *Queries) WakeInboxIssuesWithBlockersDone(ctx context.Context, arg WakeInboxIssuesWithBlockersDoneParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, wakeInboxIssuesWithBlockersDone, arg.Now, arg.WorkspaceID, arg.IssueIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

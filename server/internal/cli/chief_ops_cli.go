@@ -505,13 +505,15 @@ type inboxRow struct {
 	ID              string    `json:"id"`
 	Kind            string    `json:"kind"`
 	IssueIdentifier string    `json:"issue_identifier"`
+	ItemsCount      int       `json:"items_count"`
 	Title           string    `json:"title"`
 	ReadAt          *string   `json:"read_at"`
 	CreatedAt       time.Time `json:"created_at"`
 }
 
 func inboxCommand(deps Deps) *cobra.Command {
-	cmd := &cobra.Command{Use: "inbox", Short: "Inspect and triage the originator's inbox"}
+	cmd := &cobra.Command{Use: "inbox", Short: "Inspect and triage the originator's inbox",
+		Long: "Each inbox row stands for the member's notifications on one issue. Acting on a row's id covers the issue's notifications in the same tab; unread marks only the latest one."}
 	addOutputFlag(cmd)
 
 	var tab string
@@ -563,12 +565,12 @@ func inboxCommand(deps Deps) *cobra.Command {
 				return err
 			}
 			return printCollection(cmd, client, env.Items, func(rows []inboxRow) error {
-				return printTable(cmd, []string{"ID", "KIND", "ISSUE", "READ", "TITLE"}, rows, func(r inboxRow) []string {
+				return printTable(cmd, []string{"ID", "KIND", "ISSUE", "COUNT", "READ", "TITLE"}, rows, func(r inboxRow) []string {
 					read := "no"
 					if r.ReadAt != nil && *r.ReadAt != "" {
 						read = "yes"
 					}
-					return []string{r.ID, r.Kind, r.IssueIdentifier, read, r.Title}
+					return []string{r.ID, r.Kind, r.IssueIdentifier, strconv.Itoa(max(r.ItemsCount, 1)), read, r.Title}
 				})
 			})
 		},

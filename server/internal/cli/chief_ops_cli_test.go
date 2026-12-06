@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -241,7 +242,7 @@ func TestChiefExpandedCLIAndMCPCommands(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/autopilots":
 			_, _ = w.Write([]byte(`{"id":"ap-1","name":"Webhook","trigger_kind":"webhook","enabled":true}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/inbox":
-			_, _ = w.Write([]byte(`{"items":[{"id":"` + inboxA + `","kind":"assigned","issue_identifier":"ACM-1","title":"Unread","read_at":null},{"id":"` + inboxB + `","kind":"mention","issue_identifier":"ACM-2","title":"Already read","read_at":"2026-06-01T09:00:00Z"}]}`))
+			_, _ = w.Write([]byte(`{"items":[{"id":"` + inboxA + `","kind":"assigned","issue_identifier":"ACM-1","title":"Unread","read_at":null,"items_count":3},{"id":"` + inboxB + `","kind":"mention","issue_identifier":"ACM-2","title":"Already read","read_at":"2026-06-01T09:00:00Z"}]}`))
 		case r.Method == http.MethodPost && (r.URL.Path == "/api/inbox/"+inboxA+"/read" || r.URL.Path == "/api/inbox/"+inboxB+"/read" ||
 			r.URL.Path == "/api/inbox/"+inboxA+"/snooze" || r.URL.Path == "/api/inbox/"+inboxB+"/snooze"):
 			_, _ = w.Write([]byte(`{"id":"ok"}`))
@@ -319,6 +320,9 @@ func TestChiefExpandedCLIAndMCPCommands(t *testing.T) {
 	runCLI("autopilot", "create", "--name", "Webhook", "--trigger", "webhook", "--payload-filter-path", "action", "--payload-filter-value", "opened", "--output", "json")
 	if out := runCLI("inbox", "list", "--unread", "--output", "json"); !strings.Contains(out, inboxA) || strings.Contains(out, inboxB) {
 		t.Fatalf("inbox list --unread should exclude read items, got %s", out)
+	}
+	if out := runCLI("inbox", "list"); !strings.Contains(out, "COUNT") || !regexp.MustCompile(`ACM-1\s+3\s`).MatchString(out) {
+		t.Fatalf("inbox list table should show how many notifications each issue row holds, got %s", out)
 	}
 	if out := runCLI("inbox", "read", inboxA, inboxB, "--output", "json"); !strings.Contains(out, `"items"`) {
 		t.Fatalf("inbox multi-id read = %s", out)
