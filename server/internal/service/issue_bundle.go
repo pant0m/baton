@@ -608,7 +608,7 @@ func bundleIssueStep(ctx context.Context, q *db.Queries, row db.Issue) (Step, bo
 	}
 	step, ok := findIssueStep(steps, row.StatusKey)
 	if !ok {
-		return Step{}, false, ErrStatusNotInWorkflow
+		return Step{}, false, statusNotInWorkflowError(row.StatusKey, steps)
 	}
 	if step.RequiresReview {
 		return Step{}, false, ErrReviewRequired

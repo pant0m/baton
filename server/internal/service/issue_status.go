@@ -140,7 +140,7 @@ func (s *IssueService) issueUpdateStatus(ctx context.Context, tx pgx.Tx, q *db.Q
 		return target, step, movesProject, nil
 	}
 	if in.StatusKey != nil {
-		return "", Step{}, false, ErrStatusNotInWorkflow
+		return "", Step{}, false, statusNotInWorkflowError(target, steps)
 	}
 	category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: row.WorkspaceID, Key: row.StatusKey})
 	if err != nil {

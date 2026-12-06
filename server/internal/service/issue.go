@@ -29,6 +29,30 @@ var (
 	errIssuePlacementChanged = errors.New("issue placement changed while locking the issue")
 )
 
+type StatusNotInWorkflowError struct {
+	Requested string
+	Allowed   []string
+}
+
+func (e StatusNotInWorkflowError) Error() string {
+	if len(e.Allowed) == 0 {
+		return fmt.Sprintf("status_key %q is not in the applicable workflow", e.Requested)
+	}
+	return fmt.Sprintf("status_key %q is not in the applicable workflow; workflow status keys: %s", e.Requested, strings.Join(e.Allowed, ", "))
+}
+
+func (e StatusNotInWorkflowError) Unwrap() error {
+	return ErrStatusNotInWorkflow
+}
+
+func statusNotInWorkflowError(requested string, steps []Step) error {
+	keys := make([]string, 0, len(steps))
+	for _, s := range steps {
+		keys = append(keys, s.StatusKey)
+	}
+	return StatusNotInWorkflowError{Requested: requested, Allowed: keys}
+}
+
 type ErrStaleRevision struct {
 	Title               string
 	Description         string
@@ -450,7 +474,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		}
 		step, ok := findIssueStep(steps, row.StatusKey)
 		if !ok {
-			return ErrStatusNotInWorkflow
+			return statusNotInWorkflowError(row.StatusKey, steps)
 		}
 		if step.RequiresReview {
 			return ErrReviewRequired
