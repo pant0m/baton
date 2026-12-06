@@ -125,14 +125,14 @@ func ValidateIssueFilterRules(field string, rules *IssueFilterRules) error {
 		return nil
 	}
 	if rules.Op != "and" && rules.Op != "or" {
-		return ErrValidation{Field: field, Message: "filter_rules.op must be and or or"}
+		return InvalidNamedEnumError(field, "filter_rules.op", rules.Op, "and", "or")
 	}
 	if len(rules.Conditions) > maxIssueFilterRules {
 		return ErrValidation{Field: field, Message: fmt.Sprintf("filter_rules can have at most %d conditions", maxIssueFilterRules)}
 	}
 	for _, cond := range rules.Conditions {
 		if cond.Op != "is" && cond.Op != "is_not" {
-			return ErrValidation{Field: field, Message: "condition op must be is or is_not"}
+			return InvalidNamedEnumError(field, "filter_rules condition op", cond.Op, "is", "is_not")
 		}
 		if !utf8.ValidString(cond.Value) || strings.ContainsRune(cond.Value, 0) {
 			return ErrValidation{Field: field, Message: "condition value must be valid text"}
@@ -140,78 +140,78 @@ func ValidateIssueFilterRules(field string, rules *IssueFilterRules) error {
 		switch cond.Field {
 		case "status_key":
 			if cond.Value == "" || len(cond.Value) > maxStatusKeyLength || !issueViewStatusKeyPattern.MatchString(cond.Value) {
-				return ErrValidation{Field: field, Message: "invalid status_key in filter_rules"}
+				return ErrValidation{Field: field, Message: fmt.Sprintf("invalid status_key %q in filter_rules; expected a lowercase key (run \"baton status list\" to list workspace statuses)", sanitizeErrorValue(cond.Value))}
 			}
 		case "priority":
 			if !ValidPriority(cond.Value) {
-				return ErrValidation{Field: field, Message: "invalid priority in filter_rules"}
+				return InvalidNamedEnumError(field, "priority in filter_rules", cond.Value, AllowedIssuePriorities...)
 			}
 		case "type_key":
 			if !validIssueTypeKey(cond.Value) {
-				return ErrValidation{Field: field, Message: "invalid type_key in filter_rules"}
+				return ErrValidation{Field: field, Message: fmt.Sprintf("invalid type_key %q in filter_rules; expected a lowercase key such as task, bug, or research (run \"baton issue-type list\")", sanitizeErrorValue(cond.Value))}
 			}
 		case "project_id":
 			if cond.Value != "none" {
 				if _, ok := parseIssueViewID(cond.Value); !ok {
-					return ErrValidation{Field: field, Message: "invalid project_id in filter_rules"}
+					return ErrValidation{Field: field, Message: fmt.Sprintf("invalid project_id %q in filter_rules; expected a project UUID or \"none\"", sanitizeErrorValue(cond.Value))}
 				}
 			}
 		case "project_status":
 			if !ValidProjectStatus(cond.Value) {
-				return ErrValidation{Field: field, Message: "invalid project_status in filter_rules"}
+				return InvalidNamedEnumError(field, "project_status in filter_rules", cond.Value, AllowedProjectStatuses...)
 			}
 		case "assignee":
 			if cond.Value != "none" {
 				kind, ref, ok := strings.Cut(cond.Value, ":")
 				if !ok || !ValidAssigneeActorType(kind) {
-					return ErrValidation{Field: field, Message: "invalid assignee in filter_rules"}
+					return ErrValidation{Field: field, Message: fmt.Sprintf("invalid assignee %q in filter_rules; expected member:<uuid>, agent:<uuid>, squad:<uuid>, or \"none\"", sanitizeErrorValue(cond.Value))}
 				}
 				if _, valid := parseIssueViewID(ref); !valid {
-					return ErrValidation{Field: field, Message: "invalid assignee in filter_rules"}
+					return ErrValidation{Field: field, Message: fmt.Sprintf("invalid assignee %q in filter_rules; expected member:<uuid>, agent:<uuid>, squad:<uuid>, or \"none\"", sanitizeErrorValue(cond.Value))}
 				}
 			}
 		case "assignee_type":
 			if !ValidAssigneeTypeFilter(cond.Value) {
-				return ErrValidation{Field: field, Message: "invalid assignee_type in filter_rules"}
+				return InvalidNamedEnumError(field, "assignee_type in filter_rules", cond.Value, AllowedAssigneeTypeFilters...)
 			}
 		case "creator":
 			kind, ref, ok := strings.Cut(cond.Value, ":")
 			if !ok || !ValidActorType(kind) {
-				return ErrValidation{Field: field, Message: "invalid creator in filter_rules"}
+				return ErrValidation{Field: field, Message: fmt.Sprintf("invalid creator %q in filter_rules; expected member:<uuid> or agent:<uuid>", sanitizeErrorValue(cond.Value))}
 			}
 			if _, valid := parseIssueViewID(ref); !valid {
-				return ErrValidation{Field: field, Message: "invalid creator in filter_rules"}
+				return ErrValidation{Field: field, Message: fmt.Sprintf("invalid creator %q in filter_rules; expected member:<uuid> or agent:<uuid>", sanitizeErrorValue(cond.Value))}
 			}
 		case "label_id":
 			if _, ok := parseIssueViewID(cond.Value); !ok {
-				return ErrValidation{Field: field, Message: "invalid label_id in filter_rules"}
+				return ErrValidation{Field: field, Message: fmt.Sprintf("invalid label_id %q in filter_rules; expected a label UUID (run \"baton label list\")", sanitizeErrorValue(cond.Value))}
 			}
 		case "agent_status":
 			if !ValidAgentStatusFilter(cond.Value) {
-				return ErrValidation{Field: field, Message: "invalid agent_status in filter_rules"}
+				return InvalidNamedEnumError(field, "agent_status in filter_rules", cond.Value, AllowedAgentStatusFilters...)
 			}
 		case "read_state":
 			if !ValidReadStateFilter(cond.Value) {
-				return ErrValidation{Field: field, Message: "invalid read_state in filter_rules"}
+				return InvalidNamedEnumError(field, "read_state in filter_rules", cond.Value, AllowedReadStateFilters...)
 			}
 		case "subscribed":
 			if cond.Value != "true" && cond.Value != "false" {
-				return ErrValidation{Field: field, Message: "invalid subscribed in filter_rules"}
+				return InvalidNamedEnumError(field, "subscribed in filter_rules", cond.Value, "true", "false")
 			}
 		case "relation":
 			if !ValidRelationFilter(cond.Value) {
-				return ErrValidation{Field: field, Message: "invalid relation in filter_rules"}
+				return InvalidNamedEnumError(field, "relation in filter_rules", cond.Value, AllowedRelationFilters...)
 			}
 		case "due":
 			if !ValidDueFilter(cond.Value) {
-				return ErrValidation{Field: field, Message: "invalid due in filter_rules"}
+				return InvalidNamedEnumError(field, "due in filter_rules", cond.Value, AllowedDueFilters...)
 			}
 		case "q":
 			if utf8.RuneCountInString(cond.Value) > maxIssueViewQueryRunes {
 				return ErrValidation{Field: field, Message: "q condition is too long"}
 			}
 		default:
-			return ErrValidation{Field: field, Message: "unknown field in filter_rules"}
+			return InvalidNamedEnumError(field, "filter_rules condition field", cond.Field, AllowedFilterRuleFields...)
 		}
 	}
 	return nil
@@ -256,34 +256,34 @@ func buildIssueFilterParams(ctx context.Context, now time.Time, in IssueListInpu
 	}
 	for _, p := range priorities {
 		if !ValidPriority(p) {
-			return issueFilterParams{}, ErrValidation{Field: "priority", Message: "invalid issue priority"}
+			return issueFilterParams{}, InvalidEnumError("priority", p, AllowedIssuePriorities...)
 		}
 	}
 	if in.TypeKey != "" && !validIssueTypeKey(in.TypeKey) {
-		return issueFilterParams{}, ErrValidation{Field: "type_key", Message: "invalid issue type key"}
+		return issueFilterParams{}, ErrValidation{Field: "type_key", Message: fmt.Sprintf("invalid type_key %q; expected a lowercase key such as task, bug, or research (run \"baton issue-type list\")", sanitizeErrorValue(in.TypeKey))}
 	}
 	if in.AssigneeTypeFilter != "" && !ValidAssigneeTypeFilter(in.AssigneeTypeFilter) {
-		return issueFilterParams{}, ErrValidation{Field: "assignee_type", Message: "assignee_type must be member, agent, squad, or unassigned"}
+		return issueFilterParams{}, InvalidEnumError("assignee_type", in.AssigneeTypeFilter, AllowedAssigneeTypeFilters...)
 	}
 	if in.AgentStatus != "" && !ValidAgentStatusFilter(in.AgentStatus) {
-		return issueFilterParams{}, ErrValidation{Field: "agent_status", Message: "agent_status must be running, waiting, failed, or idle"}
+		return issueFilterParams{}, InvalidEnumError("agent_status", in.AgentStatus, AllowedAgentStatusFilters...)
 	}
 	if in.ReadState != "" && !ValidReadStateFilter(in.ReadState) {
-		return issueFilterParams{}, ErrValidation{Field: "read_state", Message: "read_state must be unread or read"}
+		return issueFilterParams{}, InvalidEnumError("read_state", in.ReadState, AllowedReadStateFilters...)
 	}
 	if in.Subscribed != "" && in.Subscribed != "true" && in.Subscribed != "false" {
-		return issueFilterParams{}, ErrValidation{Field: "subscribed", Message: "subscribed must be true or false"}
+		return issueFilterParams{}, InvalidEnumError("subscribed", in.Subscribed, "true", "false")
 	}
 	if in.Relation != "" && !ValidRelationFilter(in.Relation) {
-		return issueFilterParams{}, ErrValidation{Field: "relation", Message: "relation must be blocking, blocked, has_subtasks, or duplicate"}
+		return issueFilterParams{}, InvalidEnumError("relation", in.Relation, AllowedRelationFilters...)
 	}
 	for _, ps := range in.ProjectStatuses {
 		if !ValidProjectStatus(ps) {
-			return issueFilterParams{}, ErrValidation{Field: "project_status", Message: "invalid project status"}
+			return issueFilterParams{}, InvalidEnumError("project_status", ps, AllowedProjectStatuses...)
 		}
 	}
 	if in.Due != "" && !ValidDueFilter(in.Due) {
-		return issueFilterParams{}, ErrValidation{Field: "due", Message: "due must be overdue, today, week, or none"}
+		return issueFilterParams{}, InvalidEnumError("due", in.Due, AllowedDueFilters...)
 	}
 	if err := ValidateIssueFilterRules("filter_rules", in.FilterRules); err != nil {
 		return issueFilterParams{}, err
@@ -472,7 +472,11 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 			}
 			for _, key := range in.StatusKeys {
 				if !slices.ContainsFunc(statuses, func(status db.IssueStatus) bool { return status.Key == key }) {
-					return ErrValidation{Field: "status_key", Message: "status must be active in this workspace"}
+					validKeys := make([]string, 0, len(statuses))
+					for _, st := range statuses {
+						validKeys = append(validKeys, st.Key)
+					}
+					return InvalidWorkspaceEnumError("status_key", key, validKeys, workspaceEnumListCap, "baton status list")
 				}
 			}
 		}
@@ -642,7 +646,7 @@ func issueListOrder(sortKey, order string) (string, int32, error) {
 		}
 	case "number", "priority":
 	default:
-		return "", 0, ErrValidation{Field: "sort", Message: "invalid issue sort"}
+		return "", 0, InvalidEnumError("sort", sortKey, AllowedIssueSorts...)
 	}
 	if order == "desc" {
 		return sortKey, -1, nil

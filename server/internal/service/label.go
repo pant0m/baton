@@ -222,7 +222,7 @@ func normalizeIssueLabelIDs(ids []uuid.UUID) ([]uuid.UUID, error) {
 		return nil, ErrValidation{Field: "label_ids", Message: fmt.Sprintf("an issue can have at most %d labels", maxIssueLabels)}
 	}
 	if slices.Contains(out, uuid.Nil) {
-		return nil, ErrValidation{Field: "label_ids", Message: "all labels must belong to this workspace"}
+		return nil, ErrValidation{Field: "label_ids", Message: fmt.Sprintf("invalid label_ids entry %q; expected non-nil label UUIDs (run \"baton label list\")", uuid.Nil)}
 	}
 	if out == nil {
 		out = []uuid.UUID{}
@@ -241,7 +241,7 @@ func lockIssueLabels(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids []u
 		return fmt.Errorf("lock issue labels: %w", err)
 	}
 	if len(locked) != len(ids) {
-		return ErrValidation{Field: "label_ids", Message: "all labels must belong to this workspace"}
+		return invalidWorkspaceLabelError(ctx, q, wsID, "label_ids", ids, locked)
 	}
 	return nil
 }

@@ -128,7 +128,7 @@ func validateFallbackRoutes(routes []FallbackRoute) ([]FallbackRoute, error) {
 		switch thinking {
 		case "", "off", "minimal", "low", "medium", "high", "xhigh", "max":
 		default:
-			return nil, ErrValidation{Field: "fallback_routes", Message: "invalid fallback route thinking_level"}
+			return nil, InvalidNamedEnumError("fallback_routes", "fallback_routes.thinking_level", thinking, AllowedThinkingLevels...)
 		}
 		if len(r.OnErrors) == 0 {
 			return nil, ErrValidation{Field: "fallback_routes", Message: "each fallback route must specify at least one on_errors code"}
@@ -138,7 +138,7 @@ func validateFallbackRoutes(routes []FallbackRoute) ([]FallbackRoute, error) {
 		for _, code := range r.OnErrors {
 			c := strings.TrimSpace(code)
 			if !isValidFallbackErrorCode(c) {
-				return nil, ErrValidation{Field: "fallback_routes", Message: "invalid fallback route error code"}
+				return nil, InvalidNamedEnumError("fallback_routes", "fallback_routes.on_errors", c, AllowedFallbackErrorCodes...)
 			}
 			if _, ok := errSeen[c]; !ok {
 				errSeen[c] = struct{}{}
@@ -1042,7 +1042,7 @@ func validateAgentInput(in *AgentInput) error {
 		switch *in.ThinkingLevel {
 		case "", "off", "minimal", "low", "medium", "high", "xhigh", "max":
 		default:
-			return ErrValidation{Field: "thinking_level", Message: "invalid thinking level"}
+			return InvalidEnumError("thinking_level", *in.ThinkingLevel, AllowedThinkingLevels...)
 		}
 	}
 	if in.MaxConcurrency != nil && (*in.MaxConcurrency < 1 || *in.MaxConcurrency > 50) {

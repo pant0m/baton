@@ -113,7 +113,7 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 		priority = PriorityNone
 	}
 	if !ValidPriority(priority) {
-		return PublishIssueBundleResult{}, ErrValidation{Field: "priority", Message: "invalid issue priority"}
+		return PublishIssueBundleResult{}, InvalidEnumError("priority", priority, AllowedIssuePriorities...)
 	}
 	var assignee *Actor
 	assigneeType := strings.TrimSpace(in.AssigneeType)
@@ -572,7 +572,7 @@ func (s *IssueService) bundleCustomFields(ctx context.Context, q *db.Queries, ws
 	getFields := func(key string) ([]IssueTypeField, error) {
 		row, err := q.GetIssueTypeByKey(ctx, db.GetIssueTypeByKeyParams{WorkspaceID: wsID, Key: key})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrValidation{Field: "issue_type_key", Message: "issue type must exist in this workspace"}
+			return nil, invalidWorkspaceIssueTypeError(ctx, q, wsID, "issue_type_key", key)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("read bundle issue type: %w", err)

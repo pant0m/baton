@@ -183,7 +183,7 @@ func (s *RunService) List(ctx context.Context, wsID uuid.UUID, in RunListInput) 
 		return nil, nil, ErrValidation{Field: "limit", Message: "limit must be 1 to 200"}
 	}
 	if in.Status != "" && in.Status != "queued" && !activeRun(in.Status) && !terminalRun(in.Status) {
-		return nil, nil, ErrValidation{Field: "status", Message: "invalid run status"}
+		return nil, nil, InvalidEnumError("status", in.Status, AllowedRunStatuses...)
 	}
 	params := db.ListRunsParams{WorkspaceID: wsID, IssueID: in.IssueID, AgentID: in.AgentID, FilterStatus: in.Status, PageSize: in.Limit + 1}
 	if in.Cursor != "" {

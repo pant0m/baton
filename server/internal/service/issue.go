@@ -1498,7 +1498,7 @@ func validateIssueInput(in *IssueInput) error {
 		in.Description = &desc
 	}
 	if in.Priority != nil && !ValidPriority(*in.Priority) {
-		return ErrValidation{Field: "priority", Message: "invalid issue priority"}
+		return InvalidEnumError("priority", *in.Priority, AllowedIssuePriorities...)
 	}
 	if in.Position != nil && (math.IsNaN(*in.Position) || math.IsInf(*in.Position, 0)) {
 		return ErrValidation{Field: "position", Message: "position must be finite"}

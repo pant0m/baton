@@ -197,15 +197,16 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 
 	if in.StatusKey != nil {
 		key := strings.TrimSpace(*in.StatusKey)
-		if key == "" {
-			return IssueInput{}, nil, ErrValidation{Field: "status_key", Message: "status must be active in this workspace"}
-		}
 		statuses, err := s.queries.ListIssueStatuses(ctx, wsID)
 		if err != nil {
 			return IssueInput{}, nil, fmt.Errorf("list statuses for batch: %w", err)
 		}
-		if !slices.ContainsFunc(statuses, func(st db.IssueStatus) bool { return st.Key == key }) {
-			return IssueInput{}, nil, ErrValidation{Field: "status_key", Message: "status must be active in this workspace"}
+		if key == "" || !slices.ContainsFunc(statuses, func(st db.IssueStatus) bool { return st.Key == key }) {
+			validKeys := make([]string, 0, len(statuses))
+			for _, st := range statuses {
+				validKeys = append(validKeys, st.Key)
+			}
+			return IssueInput{}, nil, InvalidWorkspaceEnumError("status_key", key, validKeys, workspaceEnumListCap, "baton status list")
 		}
 		spec.StatusKey = &key
 		hasMutation = true
@@ -214,7 +215,7 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 	if in.Priority != nil {
 		p := strings.TrimSpace(*in.Priority)
 		if !ValidPriority(p) {
-			return IssueInput{}, nil, ErrValidation{Field: "priority", Message: "invalid issue priority"}
+			return IssueInput{}, nil, InvalidEnumError("priority", p, AllowedIssuePriorities...)
 		}
 		spec.Priority = &p
 		hasMutation = true
@@ -386,7 +387,7 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 				return fmt.Errorf("verify batch labels: %w", lockErr)
 			}
 			if len(locked) != len(ids) {
-				return ErrValidation{Field: "add_label_ids", Message: "all labels must belong to this workspace"}
+				return invalidWorkspaceLabelError(ctx, s.queries.WithTx(tx), wsID, "add_label_ids", ids, locked)
 			}
 			return nil
 		})

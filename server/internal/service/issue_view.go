@@ -191,12 +191,12 @@ func ParseIssueViewFilters(raw json.RawMessage, projectScoped bool) (IssueViewFi
 				}
 			case "priority":
 				if !ValidPriority(*text) {
-					return invalid("invalid issue priority")
+					return IssueViewFilters{}, InvalidEnumError("filters.priority", *text, AllowedIssuePriorities...)
 				}
 				out.Priority = *text
 			case "type_key":
 				if *text != "" && !validIssueTypeKey(*text) {
-					return invalid("invalid issue type key")
+					return invalid(fmt.Sprintf("invalid type_key %q; expected a lowercase key such as task, bug, or research (run \"baton issue-type list\")", sanitizeErrorValue(*text)))
 				}
 				out.TypeKey = *text
 			case "label_id":
@@ -274,7 +274,7 @@ func ParseIssueViewFilters(raw json.RawMessage, projectScoped bool) (IssueViewFi
 				out.Relation = *text
 			case "project_status":
 				if !ValidProjectStatus(*text) {
-					return invalid("invalid project status")
+					return IssueViewFilters{}, InvalidEnumError("filters.project_status", *text, AllowedProjectStatuses...)
 				}
 				out.ProjectStatus = *text
 			case "due":
@@ -340,8 +340,11 @@ func ParseIssueViewFilters(raw json.RawMessage, projectScoped bool) (IssueViewFi
 			allowed := []string{"priority", "description", "assignee", "startDate", "dueDate", "project", "labels", "subtasks", "pr"}
 			list := make([]string, 0, len(props))
 			for _, item := range props {
-				if item == nil || !slices.Contains(allowed, *item) {
-					return invalid("unknown card property")
+				if item == nil {
+					return invalid("card_properties must not contain null")
+				}
+				if !slices.Contains(allowed, *item) {
+					return IssueViewFilters{}, InvalidEnumError("filters.card_properties", *item, allowed...)
 				}
 				if !slices.Contains(list, *item) {
 					list = append(list, *item)
@@ -364,7 +367,7 @@ func ParseIssueViewFilters(raw json.RawMessage, projectScoped bool) (IssueViewFi
 				switch key {
 				case "priorities":
 					if !ValidPriority(*item) {
-						return invalid("invalid issue priority")
+						return IssueViewFilters{}, InvalidEnumError("filters.priorities", *item, AllowedIssuePriorities...)
 					}
 					list = append(list, *item)
 				case "label_ids":
