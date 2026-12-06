@@ -24,6 +24,8 @@ func TestMessagingBindingRoutesRejectUnknownFields(t *testing.T) {
 		{"POST", "/api/me/messaging-bindings", `{"code":"a","user_id":"other"}`, 400},
 		{"POST", "/api/me/messaging-bindings", `{"code":""}`, 400},
 		{"POST", "/api/me/messaging-bindings", `{"code":"unknown"}`, 404},
+		{"POST", "/api/me/messaging-bindings/preview", `{"code":"a","user_id":"other"}`, 400},
+		{"POST", "/api/me/messaging-bindings/preview", `{"code":"unknown"}`, 404},
 		{"DELETE", "/api/me/messaging-bindings/" + uuid.NewString(), "", 404},
 	} {
 		resp, body := collaborationRequest(t, f, tc.method, tc.path, tc.body)
@@ -38,6 +40,7 @@ func TestMessagingBindingsRequireMemberSessions(t *testing.T) {
 	for _, tc := range []struct{ method, path, body string }{
 		{"GET", "/api/me/messaging-bindings", ""},
 		{"POST", "/api/me/messaging-bindings", `{"code":"fixture"}`},
+		{"POST", "/api/me/messaging-bindings/preview", `{"code":"fixture"}`},
 		{"DELETE", "/api/me/messaging-bindings/" + uuid.NewString(), ""},
 	} {
 		for _, token := range []string{f.pat, f.bundle.RunToken} {

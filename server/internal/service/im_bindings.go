@@ -39,7 +39,7 @@ func (s *IMChannelService) BindSender(ctx context.Context, ws, user uuid.UUID, c
 			return err
 		}
 		now := s.now()
-		c, err := q.ConsumeIMBindingCode(ctx, db.ConsumeIMBindingCodeParams{WorkspaceID: ws, TokenHash: hash[:], UsedAt: now})
+		c, err := q.ConsumeIMBindingCode(ctx, db.ConsumeIMBindingCodeParams{WorkspaceID: ws, TokenHash: hash[:], UsedAt: pgconv.Timestamptz(now)})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrIMBindingNotFound
 		}
@@ -65,6 +65,69 @@ func (s *IMChannelService) BindSender(ctx context.Context, ws, user uuid.UUID, c
 		}
 		return nil
 	})
+}
+
+// IMBindingPreview describes what a binding link binds without consuming it.
+type IMBindingPreview struct {
+	Provider  string     `json:"provider"`
+	SenderID  string     `json:"sender_id"`
+	AgentID   *uuid.UUID `json:"agent_id,omitempty"`
+	AgentName string     `json:"agent_name,omitempty"`
+	// State is ready, bound (already bound to the visitor) or forbidden.
+	State string `json:"state"`
+}
+
+func (s *IMChannelService) PreviewBinding(ctx context.Context, ws, user uuid.UUID, code string) (IMBindingPreview, error) {
+	if len(code) != 43 {
+		return IMBindingPreview{}, ErrIMBindingNotFound
+	}
+	hash := sha256.Sum256([]byte(code))
+	c, err := s.queries.GetIMBindingCode(ctx, db.GetIMBindingCodeParams{WorkspaceID: ws, TokenHash: hash[:], Now: s.now()})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return IMBindingPreview{}, ErrIMBindingNotFound
+	}
+	if err != nil {
+		return IMBindingPreview{}, fmt.Errorf("read IM binding code: %w", err)
+	}
+	row, err := s.queries.GetAgentMessagingChannel(ctx, db.GetAgentMessagingChannelParams{WorkspaceID: ws, ID: c.ChannelID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return IMBindingPreview{}, ErrIMBindingNotFound
+	}
+	if err != nil {
+		return IMBindingPreview{}, err
+	}
+	out := IMBindingPreview{Provider: row.Provider, SenderID: c.SenderID, State: "ready"}
+	bound, err := s.queries.GetIMSenderBinding(ctx, db.GetIMSenderBindingParams{WorkspaceID: ws, ChannelID: row.ID, SenderID: c.SenderID})
+	switch {
+	case err == nil && bound == user:
+		out.State = "bound"
+	case err == nil || c.UsedAt.Valid:
+		return IMBindingPreview{}, ErrIMBindingNotFound
+	case !errors.Is(err, pgx.ErrNoRows):
+		return IMBindingPreview{}, err
+	}
+	agent, err := s.queries.GetAgent(ctx, db.GetAgentParams{WorkspaceID: ws, ID: row.AgentID})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return IMBindingPreview{}, err
+	}
+	member, err := s.queries.GetMember(ctx, db.GetMemberParams{WorkspaceID: ws, UserID: user})
+	if err != nil {
+		return IMBindingPreview{}, err
+	}
+	usable := agent.ID != uuid.Nil && !agent.ArchivedAt.Valid && member.Role != RoleGuest
+	if usable {
+		if usable, err = canAccessAgent(ctx, s.queries, agent, user); err != nil {
+			return IMBindingPreview{}, err
+		}
+	}
+	if !usable {
+		if out.State == "ready" {
+			out.State = "forbidden"
+		}
+		return out, nil
+	}
+	out.AgentID, out.AgentName = &agent.ID, agent.Name
+	return out, nil
 }
 
 func (s *IMChannelService) ListBindings(ctx context.Context, ws, user uuid.UUID) ([]db.ListIMSenderBindingsRow, error) {
