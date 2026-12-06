@@ -1905,3 +1905,27 @@ test("chat transcript shows an attachment-only message with an image and a downl
   click(t("chatIssueCreate"));
   expect(within(await screen.findByRole("dialog")).getByText(/capture\.png.*build\.txt/u)).toBeTruthy();
 });
+
+test("an ended steer keeps the draft and explains the new turn before retry", async () => {
+  let active: ReturnType<typeof wireRun> | null = wireRun({ id: "running", status: "running", steerable: true });
+  const { writes } = mountSettings(<ChatDetailPage id="chat-1" />, (path, method) => {
+    if (path === "/api/chats/chat-1/messages" && method === "POST") {
+      if (active) {
+        active = null;
+        return failure("busy_run_state_changed", 409, { details: { busy_recipients: [] } });
+      }
+      return Response.json({ message: wireMessage(), run: null, run_input: null }, { status: 201 });
+    }
+    return chatRouteResponder({ ...emptyDetail, active_run: active })(path, method);
+  });
+  const composer = await screen.findByLabelText(t("chatComposerLabel"));
+  await screen.findByRole("radiogroup", { name: t("chatBusyModeLabel") });
+  fireEvent.change(composer, { target: { value: "Please check again" } });
+  click(t("chatSend"));
+  expect(await screen.findByText(/已结束.*草稿.*新一轮/u)).toBeTruthy();
+  expect(composer).toHaveProperty("value", "Please check again");
+  click(t("chatSend"));
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[0]?.body).toMatchObject({ busy_action: "steer", target_run_id: "running" });
+  expect(writes[1]?.body).not.toHaveProperty("busy_action");
+});
