@@ -548,6 +548,58 @@ test("issue detail supports keyboard shortcuts S, Shift+P, Shift+D, R, and Cmd+/
   expect(screen.getByText(t("shortcutIssueToggleSidebar"))).toBeTruthy();
 });
 
+async function openQuickDates(options: Parameters<typeof mountDetail>[0]) {
+  const { writes, endpoint } = mountDetail(options);
+  await screen.findByRole("heading", { level: 1, name: "Align issue detail UX" });
+  fireEvent.keyDown(window, { key: "D", shiftKey: true });
+  const dialog = await screen.findByRole("dialog", { name: t("issueQuickDatesTitle", { identifier: "ACM-20" }) });
+  return {
+    dialog,
+    start: within(dialog).getByLabelText(t("issueStartDate")),
+    due: within(dialog).getByLabelText(t("issueDueDate")),
+    submit: () => fireEvent.click(within(dialog).getByRole("button", { name: t("save") })),
+    patches: () => writes.filter(write => write.method === "PATCH" && write.path === endpoint).map(write => write.body),
+  };
+}
+
+test.each([
+  ["2027-01-04", "2027-01-08", "2027-01-12", "2027-01-15"],
+  ["2027-01-12", "2027-01-15", "2027-01-04", "2027-01-08"],
+  ["2027-01-04", "2027-01-08", "", "2027-01-08"],
+])("Shift+D moves %s..%s to %s..%s in one request", async (currentStart, currentDue, nextStart, nextDue) => {
+  const dates = await openQuickDates({ record: { start_date: currentStart, due_date: currentDue } });
+  fireEvent.change(dates.start, { target: { value: nextStart } });
+  fireEvent.change(dates.due, { target: { value: nextDue } });
+  dates.submit();
+  await waitFor(() => expect(dates.dialog.isConnected).toBe(false));
+  expect(dates.patches()).toEqual([{ start_date: nextStart || null, due_date: nextDue }]);
+});
+
+test.each([
+  ["2027-01-04", "2027-01-08"], [null, null],
+])("Shift+D closes an unchanged range (%s, %s) without a request", async (start, due) => {
+  const dates = await openQuickDates({ record: { start_date: start, due_date: due } });
+  dates.submit();
+  await waitFor(() => expect(dates.dialog.isConnected).toBe(false));
+  expect(dates.patches()).toEqual([]);
+});
+
+test("Shift+D keeps the entire proposed range available for retry after a failed save", async () => {
+  const dates = await openQuickDates({
+    record: { start_date: "2027-01-12", due_date: "2027-01-15" },
+    respond: ({ method, body }) => {
+      if (method === "PATCH" && body && typeof body === "object" && "due_date" in body) return failure("unavailable", 503);
+    },
+  });
+  fireEvent.change(dates.start, { target: { value: "2027-01-04" } });
+  fireEvent.change(dates.due, { target: { value: "2027-01-08" } });
+  dates.submit();
+  await within(dates.dialog).findByRole("alert");
+  expect(dates.start).toHaveProperty("value", "2027-01-04");
+  expect(dates.due).toHaveProperty("value", "2027-01-08");
+  expect(dates.patches()).toEqual([{ start_date: "2027-01-04", due_date: "2027-01-08" }]);
+});
+
 test("quick status dialog on issue detail lists every workflow status, marks and focuses current, closes on no-op, and preserves restrictions and handoff confirmation", async () => {
   const { writes, unmount } = mountDetail({
     record: { status_key: "in_progress" },
