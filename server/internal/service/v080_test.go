@@ -693,6 +693,19 @@ func TestV080GitPluginPreviewInstallSyncAndSecurityGates(t *testing.T) {
 
 	pageFile = strings.Replace(pageFile, `"version":1,`, `"version": 1, `, 1)
 	checkPreview(false)
+	const numericPage = `{"version":1,"pages":[{"id":"report","title":"Report","mount":"workspace","rows":[[{"type":"number","title":"Matching issues","source":{"kind":"issue_stats","filters":{"property_values":{"00000000-0000-4000-8000-000000000001":9007199254740992}}}}]]}]}`
+	pageFile = numericPage
+	if _, err := plugins.SyncFromGit(ctx, f.ws, installed.ID, service.SyncGitPluginInput{TrustMCP: true, ConfirmPages: true, ExpectedCommitSHA: commitSHA}); err != nil {
+		t.Fatal(err)
+	}
+	pageFile = strings.Replace(numericPage, "9007199254740992", "9007199254740992.00", 1)
+	checkPreview(false)
+	pageFile = strings.Replace(numericPage, "9007199254740992", "9007199254740993", 1)
+	checkPreview(true)
+	if _, err := plugins.SyncFromGit(ctx, f.ws, installed.ID, service.SyncGitPluginInput{TrustMCP: true, ExpectedCommitSHA: commitSHA}); !errors.As(err, &vErr) || vErr.Field != "confirm_pages" {
+		t.Fatalf("changed numeric filter: %v", err)
+	}
+	pageFile = pageDescription
 	pageFile = strings.Replace(pageFile, `"type":"text"`, `"type":"unsupported"`, 1)
 	if _, err := plugins.SyncFromGit(ctx, f.ws, installed.ID, service.SyncGitPluginInput{TrustMCP: true, ConfirmPages: true, ExpectedCommitSHA: commitSHA}); !errors.As(err, &vErr) || !strings.HasSuffix(vErr.Field, ".type") {
 		t.Fatalf("invalid sync manifest: %v", err)

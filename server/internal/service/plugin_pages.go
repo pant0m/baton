@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -252,11 +251,6 @@ func pluginUIFromFiles(files []PluginFileInput) (json.RawMessage, error) {
 		return json.RawMessage(file.Content), nil
 	}
 	return json.RawMessage(emptyPluginUI), nil
-}
-
-func pluginPagesChanged(old, next json.RawMessage) bool {
-	var a, b any
-	return json.Unmarshal(old, &a) != nil || json.Unmarshal(next, &b) != nil || !reflect.DeepEqual(a, b)
 }
 
 type PublishedPluginPages struct {

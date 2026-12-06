@@ -519,6 +519,24 @@ func (q *Queries) LockPluginForWrite(ctx context.Context, arg LockPluginForWrite
 	return i, err
 }
 
+const pluginPagesChanged = `-- name: PluginPagesChanged :one
+SELECT (ui_json <> $1::jsonb)::boolean AS changed FROM plugins
+WHERE workspace_id = $2 AND id = $3
+`
+
+type PluginPagesChangedParams struct {
+	IncomingUi  []byte    `json:"incoming_ui"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) PluginPagesChanged(ctx context.Context, arg PluginPagesChangedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, pluginPagesChanged, arg.IncomingUi, arg.WorkspaceID, arg.ID)
+	var changed bool
+	err := row.Scan(&changed)
+	return changed, err
+}
+
 const updatePlugin = `-- name: UpdatePlugin :one
 UPDATE plugins
 SET name = $1, version = $2, description = $3,

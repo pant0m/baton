@@ -102,3 +102,7 @@ RETURNING *;
 SELECT id, name, ui_json FROM plugins
 WHERE workspace_id = @workspace_id AND enabled AND jsonb_array_length(ui_json->'pages') > 0
 ORDER BY lower(name), id;
+
+-- name: PluginPagesChanged :one
+SELECT (ui_json <> @incoming_ui::jsonb)::boolean AS changed FROM plugins
+WHERE workspace_id = @workspace_id AND id = @id;
