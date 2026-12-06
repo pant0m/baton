@@ -217,14 +217,14 @@ type chiefAgentDetail struct {
 	ConversationStarters []service.ConversationStarter `json:"conversation_starters"`
 }
 
-func displayChiefAgentDetail(agent service.AgentResponse, runtimeOnline bool) chiefAgentDetail {
+func displayChiefAgentDetail(agent service.AgentResponse) chiefAgentDetail {
 	starters := agent.ConversationStarters
 	if starters == nil {
 		starters = []service.ConversationStarter{}
 	}
 	return chiefAgentDetail{
 		SharedUserIDs:        agent.SharedUserIDs,
-		agentDisplay:         displayAgent(agent, true, runtimeOnline),
+		agentDisplay:         displayAgent(agent, true),
 		Instructions:         agent.Instructions,
 		BuiltinInstructions:  agent.BuiltinInstructions,
 		Model:                agent.Model,
@@ -235,18 +235,10 @@ func displayChiefAgentDetail(agent service.AgentResponse, runtimeOnline bool) ch
 	}
 }
 
-func displayAgent(agent service.AgentResponse, includeRuntime, runtimeOnline bool) agentDisplay {
+func displayAgent(agent service.AgentResponse, includeRuntime bool) agentDisplay {
 	d := agentDisplay{
 		ID: agent.ID, Name: agent.Name, Description: agent.Description, Avatar: agent.Avatar,
-		IsChiefOfStaff: agent.IsChiefOfStaff, ArchivedAt: agent.ArchivedAt,
-	}
-	switch {
-	case agent.RuntimeID == nil:
-		d.RuntimeStatus = "unbound"
-	case runtimeOnline:
-		d.RuntimeStatus = "online"
-	default:
-		d.RuntimeStatus = "offline"
+		IsChiefOfStaff: agent.IsChiefOfStaff, ArchivedAt: agent.ArchivedAt, RuntimeStatus: agent.RuntimeStatus,
 	}
 	if includeRuntime {
 		d.RuntimeID = agent.RuntimeID
@@ -268,15 +260,9 @@ func (h *Handler) listAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	if runPrincipal, run := middleware.RunPrincipalFrom(r.Context()); run {
-		online, err := h.runtimes.OnlineByID(r.Context(), ws.ID)
-		if err != nil {
-			h.internalError(w, "list agent runtime statuses", err)
-			return
-		}
 		display := make([]agentDisplay, 0, len(rows))
 		for _, agent := range rows {
-			runtimeOnline := agent.RuntimeID != nil && online[*agent.RuntimeID]
-			display = append(display, displayAgent(agent, runPrincipal.IsChiefOfStaff, runtimeOnline))
+			display = append(display, displayAgent(agent, runPrincipal.IsChiefOfStaff))
 		}
 		writeJSON(w, http.StatusOK, struct {
 			Agents []agentDisplay `json:"agents"`
@@ -301,16 +287,11 @@ func (h *Handler) getAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	if runPrincipal, run := middleware.RunPrincipalFrom(r.Context()); run {
-		online, err := h.runtimes.IsOnline(r.Context(), ws.ID, agent.RuntimeID)
-		if err != nil {
-			h.internalError(w, "get agent runtime status", err)
-			return
-		}
 		if runPrincipal.IsChiefOfStaff {
-			writeJSON(w, http.StatusOK, displayChiefAgentDetail(agent, online))
+			writeJSON(w, http.StatusOK, displayChiefAgentDetail(agent))
 			return
 		}
-		writeJSON(w, http.StatusOK, displayAgent(agent, false, online))
+		writeJSON(w, http.StatusOK, displayAgent(agent, false))
 		return
 	}
 	writeJSON(w, http.StatusOK, agent)

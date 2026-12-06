@@ -154,9 +154,7 @@ func TestRunTokenAgentRuntimeStatus(t *testing.T) {
 		t.Helper()
 		issueField(t, row, "id", jsonString(onlineAgent))
 		issueField(t, row, "runtime_id", jsonString(f.bundle.Run.RuntimeID.String()))
-		if _, ok := row["runtime_status"]; ok {
-			t.Error("user response contains runtime_status")
-		}
+		issueField(t, row, "runtime_status", jsonString("online"))
 	}
 	resp, body = agentRequest(t, f.projectFixture, http.MethodGet, "", "")
 	checkUserAgent(agentListByID(t, resp, body)[onlineAgent])

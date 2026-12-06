@@ -4,7 +4,6 @@ import {
   canAdministerWorkspace,
   ApiError,
   generateClientOpId,
-  membersQueryOptions,
   paths,
   projectsQueryOptions,
   useAckChatDraftRecovery,
@@ -32,14 +31,14 @@ import {
 import { ArrowDownIcon, Avatar, Badge, Button, Callout, CopyButton, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { agentName, useWorkspaceAgents } from "../shared/actor-options";
+import { agentName } from "../shared/actor-options";
 import { formatDateTimeShort, formatTimeShort, t } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
-import { useRuntimes } from "../shared/runtime-display";
-import { ChatComposer, chatErrorMessage, describeChatExecutor, type ChatComposerHandle, type ChatExecutorContext } from "./chat-composer";
+import { useChatExecutorData } from "./chat-executor-data";
+import { ChatComposer, chatErrorMessage, describeChatExecutor, type ChatComposerHandle } from "./chat-composer";
 import { useChatDraftScopeStore, useChatDraftStore } from "./chat-draft-store";
 import { ChatWakeupDivider, ChatWakeupPromise } from "./chat-wakeup-transcript";
 import { chatWakeupReported } from "./chat-wakeup-status";
@@ -304,30 +303,16 @@ export function useChatConversation(id: string, { enabled = true }: { enabled?: 
   }, []);
 
   const chatQuery = useChat(api, workspace.id, id, { enabled });
-  const agentsQuery = useWorkspaceAgents();
-  const runtimesQuery = useRuntimes();
-  const membersQuery = useQuery(membersQueryOptions(api, workspace.id));
+  const { agentsQuery, runtimesQuery, membersQuery, agents, runtimes, executorContext } = useChatExecutorData();
 
   const detail = chatQuery.data;
   const chat = detail?.chat;
   const pendingRecovery = detail?.pendingDraftRecovery ?? null;
   const notFound = chatQuery.error instanceof ApiError && chatQuery.error.status === 404;
 
-  const agents = agentsQuery.data?.agents;
-  const runtimes = runtimesQuery.data?.runtimes;
   const agent = findById(agents, chat?.agentId);
   const runtime = agent?.runtimeId ? findById(runtimes, agent.runtimeId) : undefined;
   const agentLabel = chat ? agentName(chat.agentId, agents) : "";
-  const executorContext: ChatExecutorContext = {
-    agentsPending: agentsQuery.isPending,
-    agentsError: agentsQuery.isError,
-    runtimesPending: runtimesQuery.isPending,
-    runtimesError: runtimesQuery.isError,
-    membersPending: membersQuery.isPending,
-    membersError: membersQuery.isError,
-    membersTruncated: membersQuery.data?.truncated ?? false,
-    currentUser: me.user,
-  };
   const executor = describeChatExecutor(agent, runtimes, membersQuery.data?.members, executorContext, chat?.visibility);
 
   const activeEarlier = useMemo<EarlierMessagesState>(
