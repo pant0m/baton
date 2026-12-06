@@ -38,7 +38,7 @@ import {
   partitionCancelled, scoreRow, scoreText, type SearchScope,
 } from "./command-palette-matching";
 import {
-  SubpageCheckmark, subpageTitle, useSubpageOptions, type CommandPaletteSubpage,
+  PROJECT_STATUSES, SubpageCheckmark, subpageTitle, useSubpageOptions, type CommandPaletteSubpage,
 } from "./command-palette-subpages";
 
 export type { CommandPaletteSubpage } from "./command-palette-subpages";
@@ -243,8 +243,11 @@ function useDebounced(value: string, delay: number): string {
 function searchItemHref(slug: string, item: SearchResultItem): string {
   switch (item.kind) {
     case "issue":
-    case "comment":
       return paths.issue(slug, item.issueIdentifier || item.id);
+    case "comment":
+      return item.issueIdentifier
+        ? `${paths.issue(slug, item.issueIdentifier)}#comment-${encodeURIComponent(item.id)}`
+        : paths.issue(slug, item.id);
     case "doc":
       return paths.doc(slug, item.docId ?? item.id);
     case "chat":
@@ -252,6 +255,14 @@ function searchItemHref(slug: string, item: SearchResultItem): string {
     case "project":
       return paths.project(slug, item.projectId ?? item.id);
   }
+}
+
+function searchSnippet(item: SearchResultItem, label: string): string | undefined {
+  const normalize = (text: string) => text.trim().replace(/\s+/gu, " ");
+  const snippet = normalize(item.snippet);
+  if (!snippet || snippet === normalize(label)) return undefined;
+  if (item.issueIdentifier && snippet === normalize(`${item.issueIdentifier} ${label}`)) return undefined;
+  return item.snippet;
 }
 
 function searchItemGroup(kind: SearchResultItem["kind"]): GroupKey {
@@ -420,6 +431,10 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
   const go = (href: string) => () => {
     onClose();
     push(href);
+    if (href.includes("#") && typeof window !== "undefined") {
+      // SPA pushes don't emit hashchange, and the web router may commit the URL after this handler.
+      window.dispatchEvent(new HashChangeEvent("hashchange", { newURL: new URL(href, window.location.href).href }));
+    }
   };
 
   const enterSubpage = (next: CommandPaletteSubpage) => () => {
@@ -719,6 +734,10 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
       if (localizedDetail === "Document") localizedDetail = t("commandSearchCategoryDocs");
       else if (localizedDetail === "Chat") localizedDetail = t("commandSearchCategoryChats");
       else if (localizedDetail === "Project") localizedDetail = t("commandSearchCategoryProjects");
+      else if (item.kind === "project") {
+        const status = localizedDetail === "canceled" ? "cancelled" : localizedDetail;
+        localizedDetail = PROJECT_STATUSES.find(entry => entry.value === status)?.label() ?? localizedDetail;
+      }
       else if (item.kind === "issue" && localizedDetail?.includes(" · ")) {
         const [prefix, rawStatus] = localizedDetail.split(" · ");
         if (rawStatus) {
@@ -728,13 +747,14 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
         }
       }
       const href = searchItemHref(workspace.slug, item);
+      const label = item.title || item.issueIdentifier || item.id;
       commands.push({
         id: `search-${item.kind}-${item.id}`,
         group: searchItemGroup(item.kind),
-        label: item.title || item.issueIdentifier || item.id,
+        label,
         code: item.issueIdentifier || undefined,
         detail: localizedDetail,
-        snippet: item.snippet || undefined,
+        snippet: searchSnippet(item, label),
         matchRanges: item.matchRanges,
         icon: searchItemIcon(item.kind),
         href,

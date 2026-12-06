@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import { t } from "../i18n";
 import { click, fill, me, workspace } from "../test-support";
 import { GeneralSettingsPage } from "./general-settings-page";
-import { ProfileSettingsPage } from "./profile-settings-page";
+import { ProfileSettingsPage, summarizeUserAgent } from "./profile-settings-page";
 import { failure, mountSettings } from "./settings-test-support";
 
 type Role = "owner" | "admin" | "member";
@@ -167,6 +167,21 @@ test("profile updates the display name and lists every joined workspace with its
   ]));
   await waitFor(() => expect(screen.getByLabelText(t("profileAboutMe"), { exact: true }))
     .toHaveProperty("value", "Prefer Go + TypeScript; never auto git push."));
+});
+
+test.each([
+  ["(Macintosh; Intel Mac OS X) HeadlessChrome/159.0 Safari/537.36", "Chrome · macOS"],
+  ["(X11; Linux x86_64) Chromium/159.0 Safari/537.36", "Chromium · Linux"],
+  ["(iPhone; CPU iPhone OS like Mac OS X) CriOS/159.0 Mobile Safari/604.1", "Chrome · iOS"],
+  ["(Windows NT 10.0) Chrome/159.0 Safari/537.36 Edg/159.0", "Edge · Windows"],
+  ["(Linux; Android) Chrome/159.0 Mobile Safari/537.36 EdgA/159.0", "Edge · Android"],
+  ["(iPad) Version/18.1 Mobile Safari/604.1 EdgiOS/159.0", "Edge · iOS"],
+  ["(Windows NT 10.0) Chrome/159.0 Safari/537.36 OPR/115.0", "Opera · Windows"],
+  ["(iPhone) OPiOS/3.0 Mobile Safari/604.1", "Opera · iOS"],
+  ["(iPhone) FxiOS/132.0 Mobile Safari/604.1", "Firefox · iOS"],
+  ["(Macintosh; Intel Mac OS X) Version/18.1 Safari/605.1.15", "Safari · macOS"],
+])("summarizes a session user agent %s as %s", (tokens, expected) => {
+  expect(summarizeUserAgent(`Mozilla/5.0 ${tokens}`)).toBe(expected);
 });
 
 test("profile displays active device sessions, revokes one device, and revokes all other devices", async () => {

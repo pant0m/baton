@@ -42,7 +42,7 @@ export type CommentContext = {
   membersReady: boolean;
   membersTruncated?: boolean;
   apiBase: string;
-  highlightedCommentId?: string | null;
+  highlightedComment?: { id: string } | null;
   /** Pinned comments on the issue; the pin action is offered only when it is known. */
   pinnedCount?: number;
   onCreateSubtaskFromComment?: (comment: Comment) => void;
@@ -226,7 +226,7 @@ function LiveComment({
   const author = actorLabel(comment.author, context.membersReady ? context.members : undefined, context.membersTruncated, context.agents);
   const authorAgent = comment.author.type === "agent" ? findById(context.agents, comment.author.id) : undefined;
   const authorMember = comment.author.type === "member" ? findMember(context.members, comment.author.id) : undefined;
-  const highlighted = context.highlightedCommentId === comment.id;
+  const highlighted = context.highlightedComment?.id === comment.id ? context.highlightedComment : null;
 
   useEffect(() => {
     if (!highlighted) return;
@@ -432,16 +432,14 @@ function CommentThreadBody({ root, replies, afterComment, footer, ...context }: 
   const api = useApi();
   const { id: wsId } = useWorkspace();
   const resolveMutation = useResolveCommentMutation(api, wsId);
-  const targetsThisThread = Boolean(
-    context.highlightedCommentId &&
-    (root?.id === context.highlightedCommentId || replies.some(reply => reply.id === context.highlightedCommentId)),
-  );
-  const [expanded, setExpanded] = useState(targetsThisThread);
+  const target = context.highlightedComment;
+  const threadTarget = target && (root?.id === target.id || replies.some(reply => reply.id === target.id)) ? target : null;
+  const [expanded, setExpanded] = useState(Boolean(threadTarget));
   const [threadReplying, setThreadReplying] = useState(false);
 
   useEffect(() => {
-    if (targetsThisThread) setExpanded(true);
-  }, [targetsThisThread]);
+    if (threadTarget) setExpanded(true);
+  }, [threadTarget]);
 
   const isResolved = Boolean(root && !root.deleted && root.resolvedAt);
   const rootAuthor = root

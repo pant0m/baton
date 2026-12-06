@@ -1,4 +1,5 @@
 import { useDeleteAttachmentMutation, type Attachment } from "@baton/core";
+import { markdownSource } from "@baton/editor/markdown-source";
 import { useEffect, useRef, type MutableRefObject, type ReactNode } from "react";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
@@ -7,6 +8,31 @@ import { DraftUploadList, DraftUploadPicker, useDraftUploads, type DraftFile } f
 
 const escapeMarkdownName = (name: string) => name.replace(/[\\[\]`]/g, "\\$&");
 const markdownLink = (file: Attachment) => `${isAttachmentImage(file) ? "!" : ""}[${escapeMarkdownName(file.filename)}](${attachmentPath(file.id)})`;
+
+export function formatAttachmentInsertion(before: string, after: string, link: string): string {
+  const belowRow = before.endsWith("\n");
+  const beforeLine = before.slice(before.lastIndexOf("\n") + 1);
+  const afterLine = after.split(/\r?\n/u, 1)[0] ?? "";
+  if (!belowRow && (afterLine.trim() || !/(?:^|[^\\])(?:\\\\)*\|[ \t]*$/u.test(beforeLine))) return link;
+
+  const source = belowRow ? before.replace(/\r?\n$/u, "") : before;
+  let table = markdownSource.parse(source).children.at(-1);
+  while (table?.type === "list" || table?.type === "listItem" || table?.type === "blockquote") {
+    table = table.children.at(-1);
+  }
+  if (table?.type !== "table" || table.position?.end.offset !== source.length) return link;
+  // GFM treats even a prose line without pipes as a row. Only contiguous pipe rows opt into block insertion.
+  const rows = source.slice(table.position.start.offset).split(/\r?\n/u).slice(2);
+  if (rows.some(row => !/(?:^|[^\\])(?:\\\\)*\|/u.test(row))) return link;
+  if (belowRow) return "\n" + link;
+
+  // The delimiter has no AST row. A table ending there still has its full-width header.
+  const header = table.children[0];
+  const lastRow = table.children.at(-1);
+  if (!header || !lastRow || lastRow.children.length < header.children.length) return link;
+  const needsBlankLine = after.trim() !== "" && !/^[ \t]*\r?\n[ \t]*\r?\n/u.test(after);
+  return "\n\n" + link + (needsBlankLine ? "\n" : "");
+}
 
 export function DraftUploads({
   issueId, files, onChange, insert, removeLink, onRemoveStoredAttachment, disabled, compact = false, actions, initialFiles, addFilesRef,

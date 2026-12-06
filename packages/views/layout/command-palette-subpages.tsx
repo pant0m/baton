@@ -42,7 +42,7 @@ export type SubpageOption = {
   run: () => void | Promise<void>;
 };
 
-const PROJECT_STATUSES: readonly { value: Exclude<Project["status"], "unknown">; label: () => string }[] = [
+export const PROJECT_STATUSES: readonly { value: Exclude<Project["status"], "unknown">; label: () => string }[] = [
   { value: "planned", label: () => t("projectPlanned") },
   { value: "in_progress", label: () => t("projectInProgress") },
   { value: "paused", label: () => t("projectPaused") },

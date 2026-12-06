@@ -1,6 +1,6 @@
 import { paths } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { t } from "../i18n";
 import { issue, mountIssues, project } from "../issues/issue-test-support";
 import { activeAgent, archivedAgent, click, fill, workspace } from "../test-support";
@@ -154,6 +154,63 @@ test("issue search is debounced, queries the server, and opens the chosen issue"
   expect(result.getAttribute("aria-selected")).toBe("true");
   fireEvent.keyDown(input, { key: "Enter" });
   expect(navigation.push).toHaveBeenCalledExactlyOnceWith(paths.issue(workspace.slug, "ACM-1"));
+});
+
+test.each(["ACM-1", "ACM-2"])("comment search from %s opens the matched comment on ACM-2", async identifier => {
+  const original = window.location.href;
+  const pathname = paths.issue(workspace.slug, identifier);
+  window.history.replaceState(null, "", pathname);
+  const onHash = vi.fn();
+  window.addEventListener("hashchange", onHash);
+  onTestFinished(() => {
+    window.removeEventListener("hashchange", onHash);
+    window.history.replaceState(null, "", original);
+  });
+  const push = vi.fn((href: string) => queueMicrotask(() => window.history.pushState(null, "", href)));
+  mountShell({
+    navigation: { pathname, push },
+    respond: url => url.pathname === "/api/search" ? Response.json({ results: [
+      { kind: "comment", id: "reply/2", issue_identifier: "ACM-2", title: "Design discussion" },
+    ] }) : undefined,
+  });
+  const dialog = await openWithShortcut();
+  search("discussion");
+  fireEvent.click(await within(dialog).findByRole("option", { name: /Design discussion/u }));
+  expect(push).toHaveBeenCalledExactlyOnceWith(`${paths.issue(workspace.slug, "ACM-2")}#comment-reply%2F2`);
+  await waitFor(() => expect(window.location.hash).toBe("#comment-reply%2F2"));
+  if (identifier === "ACM-2") expect(onHash).toHaveBeenCalled();
+});
+
+test("project search localizes statuses and keeps cancelled projects last", async () => {
+  const statuses = ["cancelled", "planned", "in_progress", "paused", "completed", "canceled", "Project"];
+  mountShell({ respond: url => url.pathname === "/api/search" ? Response.json({ results: statuses.map((subtitle, i) => ({
+    kind: "project", id: String(i), title: `Roadmap ${i}`, subtitle,
+  })) }) : undefined });
+  const dialog = await openWithShortcut();
+  search("Roadmap");
+  const group = await within(dialog).findByRole("group", { name: t("commandGroupProjects") });
+  expect(optionNames(group)).toEqual([
+    `Roadmap 1${t("projectPlanned")}`, `Roadmap 2${t("projectInProgress")}`,
+    `Roadmap 3${t("projectPaused")}`, `Roadmap 4${t("projectCompleted")}`,
+    `Roadmap 6${t("commandSearchCategoryProjects")}`,
+    `Roadmap 0${t("projectCancelled")}`, `Roadmap 5${t("projectCancelled")}`,
+  ]);
+});
+
+test("search omits title-only snippets and keeps highlights in distinct excerpts", async () => {
+  const snippets = ["  计划\n调整  ", " ACM-2\t计划   调整 ", "另一个计划需要调整"];
+  mountShell({ respond: url => url.pathname === "/api/search" ? Response.json({ results: snippets.map((snippet, i) => ({
+    kind: "issue", id: String(i), issue_identifier: `ACM-${i + 1}`, title: "计划 调整", snippet, match_ranges: [[3, 5]],
+  })) }) : undefined });
+  const dialog = await openWithShortcut();
+  search("计划");
+  for (const identifier of ["ACM-1", "ACM-2"]) {
+    const option = await within(dialog).findByRole("option", { name: new RegExp(identifier, "u") });
+    expect(within(option).queryByRole("paragraph")).toBeNull();
+  }
+  const excerpt = within(await within(dialog).findByRole("option", { name: /ACM-3/u })).getByRole("paragraph");
+  expect(excerpt.textContent).toBe(snippets[2]);
+  expect(within(excerpt).getByText("计划").tagName).toBe("MARK");
 });
 
 test("workspace entities match by name and skip archived agents", async () => {

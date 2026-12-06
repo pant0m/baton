@@ -136,6 +136,12 @@ export function IssueDetailQuickDialogs({
     if (busy) return;
     const nextStart = startDate || null;
     const nextDue = dueDate || null;
+    const currentStart = issue.startDate ?? null;
+    const currentDue = issue.dueDate ?? null;
+    if (nextStart === currentStart && nextDue === currentDue) {
+      onClose();
+      return;
+    }
     if (nextStart && nextDue && nextDue < nextStart) {
       setError(t("issueDateOrder"));
       return;
@@ -143,8 +149,7 @@ export function IssueDetailQuickDialogs({
     setBusy(true);
     setError(undefined);
     try {
-      if (nextStart !== issue.startDate) await save({ startDate: nextStart });
-      if (nextDue !== issue.dueDate) await save({ dueDate: nextDue });
+      await save({ startDate: nextStart, dueDate: nextDue });
       onClose();
     } catch (cause) {
       setError(errorMessage(cause));

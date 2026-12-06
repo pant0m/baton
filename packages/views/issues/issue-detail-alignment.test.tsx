@@ -1,7 +1,7 @@
 import { createApiClient, createMemoryStorage, ProjectListItemSchema } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { t } from "../i18n";
 import { KeyboardShortcutsDialog } from "../layout/keyboard-shortcuts-dialog";
 import { WorkspaceGuard } from "../platform/workspace-guard";
@@ -511,6 +511,31 @@ test("comments persist drafts across remount, expose overflow actions and deep-l
   secondMount.unmount();
 });
 
+test("history navigation and a repeated comment jump reveal the matching reply in a resolved thread", async () => {
+  const original = window.location.href;
+  onTestFinished(() => window.history.replaceState(null, "", original));
+  window.history.replaceState(null, "", "/acme/issues/ACM-20");
+  const root = {
+    id: "root", issue_id: "id-20", author: { type: "member", id: aliceId }, body: "Resolved root", deleted: false,
+    revision: 1, is_note: false, mentions: [], root_id: null, reply_to_id: null,
+    resolved_at: date, resolved_by: aliceId, created_at: date, updated_at: date,
+  };
+  const reply = { ...root, id: "reply", body: "Matched reply", root_id: root.id, reply_to_id: root.id, resolved_at: null, resolved_by: null };
+  mountDetail({ respond: ({ path }) => path.endsWith("/comments") ? Response.json({ comments: [root, reply] }) : undefined });
+  await screen.findByRole("button", { name: t("commentResolvedExpand") });
+  expect(screen.queryByText(reply.body)).toBeNull();
+
+  window.history.pushState(null, "", "#comment-reply");
+  fireEvent(window, new PopStateEvent("popstate"));
+  const article = () => screen.findByText(reply.body).then(body => body.closest("article"));
+  expect((await article())?.dataset.highlighted).toBe("true");
+
+  fireEvent.click(screen.getByRole("button", { name: t("commentResolvedCollapse") }));
+  expect(screen.queryByText(reply.body)).toBeNull();
+  fireEvent(window, new HashChangeEvent("hashchange", { newURL: window.location.href }));
+  expect((await article())?.dataset.highlighted).toBe("true");
+});
+
 test("issue detail supports keyboard shortcuts S, Shift+P, Shift+D, R, and Cmd+/ and documents them in KeyboardShortcutsDialog", async () => {
   const { writes, unmount } = mountDetail();
   await screen.findByRole("heading", { level: 1, name: "Align issue detail UX" });
@@ -546,6 +571,58 @@ test("issue detail supports keyboard shortcuts S, Shift+P, Shift+D, R, and Cmd+/
   setup(<KeyboardShortcutsDialog onClose={() => {}} />, { cachedMe: me });
   expect(await screen.findByRole("heading", { name: t("shortcutsGroupIssueDetail") })).toBeTruthy();
   expect(screen.getByText(t("shortcutIssueToggleSidebar"))).toBeTruthy();
+});
+
+async function openQuickDates(options: Parameters<typeof mountDetail>[0]) {
+  const { writes, endpoint } = mountDetail(options);
+  await screen.findByRole("heading", { level: 1, name: "Align issue detail UX" });
+  fireEvent.keyDown(window, { key: "D", shiftKey: true });
+  const dialog = await screen.findByRole("dialog", { name: t("issueQuickDatesTitle", { identifier: "ACM-20" }) });
+  return {
+    dialog,
+    start: within(dialog).getByLabelText(t("issueStartDate")),
+    due: within(dialog).getByLabelText(t("issueDueDate")),
+    submit: () => fireEvent.click(within(dialog).getByRole("button", { name: t("save") })),
+    patches: () => writes.filter(write => write.method === "PATCH" && write.path === endpoint).map(write => write.body),
+  };
+}
+
+test.each([
+  ["2027-01-04", "2027-01-08", "2027-01-12", "2027-01-15"],
+  ["2027-01-12", "2027-01-15", "2027-01-04", "2027-01-08"],
+  ["2027-01-04", "2027-01-08", "", "2027-01-08"],
+])("Shift+D moves %s..%s to %s..%s in one request", async (currentStart, currentDue, nextStart, nextDue) => {
+  const dates = await openQuickDates({ record: { start_date: currentStart, due_date: currentDue } });
+  fireEvent.change(dates.start, { target: { value: nextStart } });
+  fireEvent.change(dates.due, { target: { value: nextDue } });
+  dates.submit();
+  await waitFor(() => expect(dates.dialog.isConnected).toBe(false));
+  expect(dates.patches()).toEqual([{ start_date: nextStart || null, due_date: nextDue }]);
+});
+
+test.each([
+  ["2027-01-04", "2027-01-08"], [null, null],
+])("Shift+D closes an unchanged range (%s, %s) without a request", async (start, due) => {
+  const dates = await openQuickDates({ record: { start_date: start, due_date: due } });
+  dates.submit();
+  await waitFor(() => expect(dates.dialog.isConnected).toBe(false));
+  expect(dates.patches()).toEqual([]);
+});
+
+test("Shift+D keeps the entire proposed range available for retry after a failed save", async () => {
+  const dates = await openQuickDates({
+    record: { start_date: "2027-01-12", due_date: "2027-01-15" },
+    respond: ({ method, body }) => {
+      if (method === "PATCH" && body && typeof body === "object" && "due_date" in body) return failure("unavailable", 503);
+    },
+  });
+  fireEvent.change(dates.start, { target: { value: "2027-01-04" } });
+  fireEvent.change(dates.due, { target: { value: "2027-01-08" } });
+  dates.submit();
+  await within(dates.dialog).findByRole("alert");
+  expect(dates.start).toHaveProperty("value", "2027-01-04");
+  expect(dates.due).toHaveProperty("value", "2027-01-08");
+  expect(dates.patches()).toEqual([{ start_date: "2027-01-04", due_date: "2027-01-08" }]);
 });
 
 test("quick status dialog on issue detail lists every workflow status, marks and focuses current, closes on no-op, and preserves restrictions and handoff confirmation", async () => {

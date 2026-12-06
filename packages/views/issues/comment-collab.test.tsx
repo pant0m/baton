@@ -226,6 +226,23 @@ test("explains an engine that cannot take input during a run and offers the next
   } });
 });
 
+test("uploading an image after a table inserts a separate paragraph and its link can still be removed", async () => {
+  const attachment = AttachmentSchema.parse({ id: "image", filename: "chart.png", content_type: "image/png",
+    size: 3, url: "/api/attachments/image", created_at: agent.created_at });
+  setup(<AuthGuard><WorkspaceGuard slug={workspace.slug}>{editor}</WorkspaceGuard></AuthGuard>, {
+    cachedMe: me, api: { uploadAttachment: async () => attachment, deleteAttachment: async () => undefined },
+  });
+  const field = await screen.findByRole("textbox", { name: t("issueCommentBody") });
+  const table = "| A | B |\n| --- | --- |\n| 1 | 2 |";
+  fireEvent.change(field, { target: { value: table } });
+  fireEvent.change(screen.getByLabelText(t("issueAttachFiles")), {
+    target: { files: [new File(["png"], attachment.filename, { type: "image/png" })] },
+  });
+  await waitFor(() => expect(field).toHaveProperty("value", table + "\n\n![chart.png](/api/attachments/image)"));
+  click(t("issueRemoveNamedAttachment", { name: attachment.filename }));
+  expect(field).toHaveProperty("value", table + "\n\n");
+});
+
 test("an uploaded attachment disables steer even when the active run supports it", async () => {
   const attachment = AttachmentSchema.parse({ id: "file", filename: "notes.txt", content_type: "text/plain",
     size: 3, url: "/api/attachments/file", created_at: agent.created_at });

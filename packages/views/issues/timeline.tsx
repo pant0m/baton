@@ -32,10 +32,9 @@ const CreateIssueDialog = lazy(() => import("./create-issue-dialog").then(module
 
 const TRAILING_ACTIVITY_LIMIT = 8;
 
-function readCommentHash(): string | null {
-  if (typeof window === "undefined") return null;
-  const match = /^#comment-(.+)$/u.exec(window.location.hash);
-  return match?.[1] ? decodeURIComponent(match[1]) : null;
+function readCommentHash(hash: string) {
+  const match = /^#comment-(.+)$/u.exec(hash);
+  return match?.[1] ? { id: decodeURIComponent(match[1]) } : null;
 }
 
 type Names = { agents?: readonly Agent[]; squads?: readonly Squad[]; members: readonly Member[]; membersReady: boolean; membersTruncated?: boolean; statuses: readonly Status[]; projects: readonly ProjectListItem[]; openReviewRound?: ReviewActivity["openRound"] };
@@ -205,7 +204,7 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
   const guest = useIsGuest();
   const [subtaskComment, setSubtaskComment] = useState<Comment | null>(null);
   const [showAllTrailingActivities, setShowAllTrailingActivities] = useState(false);
-  const [highlightedCommentId, setHighlightedCommentId] = useState<string | null>(() => readCommentHash());
+  const [highlightedComment, setHighlightedComment] = useState<{ id: string } | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [newCommentsWhileAway, setNewCommentsWhileAway] = useState(0);
   const previousCommentCount = useRef<number | null>(null);
@@ -226,10 +225,19 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
   const pinned = pinnedComments(comments.data?.comments ?? []);
 
   useEffect(() => {
-    const syncHash = () => setHighlightedCommentId(readCommentHash());
-    window.addEventListener("hashchange", syncHash);
-    return () => window.removeEventListener("hashchange", syncHash);
-  }, []);
+    const syncHash = () => setHighlightedComment(readCommentHash(window.location.hash));
+    const onHashChange = (event: HashChangeEvent) => {
+      const target = new URL(event.newURL || window.location.href);
+      if (target.pathname === window.location.pathname) setHighlightedComment(readCommentHash(target.hash));
+    };
+    syncHash();
+    window.addEventListener("hashchange", onHashChange);
+    window.addEventListener("popstate", syncHash);
+    return () => {
+      window.removeEventListener("hashchange", onHashChange);
+      window.removeEventListener("popstate", syncHash);
+    };
+  }, [issueId]);
 
   useEffect(() => {
     const sentinel = bottomSentinelRef.current;
@@ -287,7 +295,7 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
     membersReady: names.membersReady,
     membersTruncated: names.membersTruncated,
     agents: names.agents,
-    highlightedCommentId,
+    highlightedComment,
     // Pinning comments is for members.
     pinnedCount: comments.data && !guest ? pinned.length : undefined,
     onCreateSubtaskFromComment: issueIdentifier ? (item: Comment) => setSubtaskComment(item) : undefined,
