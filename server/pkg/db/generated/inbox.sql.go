@@ -13,6 +13,54 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const archiveDecidedReviewRequests = `-- name: ArchiveDecidedReviewRequests :many
+WITH target AS (
+    SELECT t.id FROM inbox_items t
+    WHERE t.workspace_id = $2 AND t.issue_id = $3 AND t.kind = 'review_requested'
+        AND t.details->>'review_id' = $4::uuid::text AND t.archived_at IS NULL
+    ORDER BY t.id
+    FOR UPDATE
+)
+UPDATE inbox_items i
+SET archived_at = $1
+FROM target
+WHERE i.workspace_id = $2 AND i.id = target.id
+RETURNING i.user_id
+`
+
+type ArchiveDecidedReviewRequestsParams struct {
+	Now         pgtype.Timestamptz `json:"now"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	ReviewID    uuid.UUID          `json:"review_id"`
+}
+
+// A decided review no longer asks its reviewer to act.
+func (q *Queries) ArchiveDecidedReviewRequests(ctx context.Context, arg ArchiveDecidedReviewRequestsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, archiveDecidedReviewRequests,
+		arg.Now,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.ReviewID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const archiveHandledIssueInboxItems = `-- name: ArchiveHandledIssueInboxItems :many
 WITH target AS (
     SELECT t.id FROM inbox_items t

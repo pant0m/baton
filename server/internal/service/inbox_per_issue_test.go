@@ -236,4 +236,16 @@ func TestAReviewRequestWakesASnoozedIssueAndWaitsForTheDecision(t *testing.T) {
 	if len(open) != 1 || open[0].Kind != "review_requested" {
 		t.Fatalf("reviewer notifications before the decision = %+v, want only the review request", open)
 	}
+
+	// Once the review is decided it no longer asks the reviewer to act.
+	var round uuid.UUID
+	if err := f.pool.QueryRow(ctx, `SELECT id FROM issue_reviews WHERE workspace_id=$1 AND issue_id=$2 AND state='pending'`, f.ws, issue.ID).Scan(&round); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.issues.DecideReview(reviewerCtx, f.ws, issue.Identifier, service.ReviewDecision{ID: round, State: "returned", Reason: "Please add the missing test", BackStatusKey: "in_progress"}); err != nil {
+		t.Fatal(err)
+	}
+	if open := openInboxNotifications(t, f.pool, f.ws, reviewer); len(open) != 0 {
+		t.Fatalf("reviewer notifications after the decision = %+v, want none", open)
+	}
 }

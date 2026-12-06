@@ -403,6 +403,21 @@ WHERE i.workspace_id = @workspace_id AND i.user_id = @user_id AND i.issue_id = @
           AND i.details->>'comment_id' = sqlc.narg(comment_id)::uuid::text)
          OR (i.kind = 'run_completed' AND i.details->>'run_id' = sqlc.narg(source_run_id)::uuid::text));
 
+-- name: ArchiveDecidedReviewRequests :many
+-- A decided review no longer asks its reviewer to act.
+WITH target AS (
+    SELECT t.id FROM inbox_items t
+    WHERE t.workspace_id = @workspace_id AND t.issue_id = @issue_id AND t.kind = 'review_requested'
+        AND t.details->>'review_id' = sqlc.arg(review_id)::uuid::text AND t.archived_at IS NULL
+    ORDER BY t.id
+    FOR UPDATE
+)
+UPDATE inbox_items i
+SET archived_at = @now
+FROM target
+WHERE i.workspace_id = @workspace_id AND i.id = target.id
+RETURNING i.user_id;
+
 -- name: HasMatchingReviewRequest :one
 SELECT EXISTS (
     SELECT 1 FROM inbox_items i JOIN issue_reviews r

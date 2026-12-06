@@ -463,6 +463,15 @@ func signReview(ctx context.Context, q *db.Queries, actor Actor, issue db.Issue,
 	if err != nil {
 		return r, err
 	}
+	answered, err := q.ArchiveDecidedReviewRequests(ctx, db.ArchiveDecidedReviewRequestsParams{
+		WorkspaceID: r.WorkspaceID, IssueID: pgconv.UUID(r.IssueID), ReviewID: r.ID, Now: pgconv.Timestamptz(now),
+	})
+	if err != nil {
+		return r, fmt.Errorf("archive decided review requests: %w", err)
+	}
+	for _, userID := range answered {
+		noteInboxHint(ctx, r.WorkspaceID, userID)
+	}
 	if decision.merged {
 		actor = Actor{Type: "system"}
 	}
