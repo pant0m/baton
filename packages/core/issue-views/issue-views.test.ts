@@ -238,6 +238,17 @@ test("saved views round-trip created_window and updated_window, omit unset windo
   });
   expect(unknownWindow.filters).toEqual({ statusKey: [] });
 
+  const propertyValues = SavedIssueViewSchema.parse({
+    ...wire,
+    filters: { status_keys: [], hidden_columns: [], property_values: { "6f1c2b9e-0000-4000-8000-000000000001": ["high"] } },
+  });
+  expect(propertyValues.filters.propertyValues).toEqual({ "6f1c2b9e-0000-4000-8000-000000000001": ["high"] });
+  const malformedProperties = SavedIssueViewSchema.parse({
+    ...wire,
+    filters: { status_keys: [], hidden_columns: [], property_values: ["high"] },
+  });
+  expect(malformedProperties.filters).toEqual({ statusKey: [] });
+
   const withWindows: IssueViewSnapshot = {
     layout: "board",
     hiddenColumns: [],

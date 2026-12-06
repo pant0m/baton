@@ -56,7 +56,7 @@ export const SavedIssueViewFiltersSchema = z.object({
   relation: IssueRelationSchema.optional().catch(undefined),
   project_status: IssueProjectStatusSchema.optional().catch(undefined),
   due: IssueDueFilterSchema.optional().catch(undefined),
-  property_values: z.record(z.string(), z.unknown()).optional(),
+  property_values: z.record(z.string(), z.unknown()).optional().catch(undefined),
   filter_rules: IssueFilterRulesSchema.optional().catch(undefined),
   status_keys: z.array(z.string()).default([]),
   hidden_columns: z.array(z.string()).default([]),
