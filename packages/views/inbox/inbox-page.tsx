@@ -23,7 +23,7 @@ import {
 } from "@baton/core";
 import { Badge, Button, Callout, CheckIcon, EmptyState, InboxIcon, Menu, SegmentedControl, type BadgeTone, type MenuAnchor, type MenuItem } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { snoozeMenuItems, type InboxActionsProps } from "./inbox-actions";
 import type { InboxDeparture } from "./inbox-issue-pane";
 import { formatDateTime, formatDateTimeShort, formatRelativeTime, t, useLanguage, type MessageKey } from "../i18n";
@@ -419,6 +419,8 @@ export function InboxPage() {
   }, [showingReviews]);
 
   const issueOpen = Boolean(selected?.issueId);
+  const split = useRef<HTMLDivElement>(null);
+  useFillWindowBelow(split, issueOpen);
 
   return (
     <TasksShell activeSection="inbox">
@@ -512,9 +514,9 @@ export function InboxPage() {
         ))}
 
         {items && (items.length > 0 || departed) && (
-          <div className={`grid min-w-0 items-start gap-3 ${issueOpen ? "lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]"
+          <div ref={split} className={`grid min-w-0 items-start gap-3 ${issueOpen ? SPLIT_LAYOUT
             : selected ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]" : ""}`}>
-            {selected?.issueId && <div className="min-w-0 lg:order-last">
+            {selected?.issueId && <div className="min-w-0 lg:relative lg:order-last lg:h-full lg:overflow-y-auto lg:overscroll-contain">
               <Suspense fallback={<p role="status" className="p-4 text-control text-muted">{t("loading")}</p>}>
                 <InboxIssuePane item={selected} issueId={selected.issueId} controls={actions(selected)} departure={departure}
                   showBar={!barHidden} snoozeRequest={snoozeRequest} restoring={undoing}
@@ -530,7 +532,7 @@ export function InboxPage() {
               </Suspense>
             </div>}
             {items.length > 0 && <ul aria-label={t(copy.label)}
-              className={`divide-y divide-divider/80 rounded-panel border border-divider/80 bg-surface shadow-(--shadow-card) ${issueOpen ? "max-lg:hidden lg:sticky lg:top-4" : ""}`}>
+              className={`divide-y divide-divider/80 rounded-panel border border-divider/80 bg-surface shadow-(--shadow-card) ${issueOpen ? "max-lg:hidden lg:relative lg:max-h-full lg:overflow-y-auto lg:overscroll-contain" : ""}`}>
             {items.map((item, itemIndex) => (
               <InboxRow
                 key={item.id}
@@ -649,11 +651,46 @@ export function InboxPage() {
             }}
           />
         </Suspense>}
-        <p className="text-caption text-muted">{t("inboxShortcuts")}</p>
+        {/* Keyboard hints only where a keyboard is likely, and only when there are rows to act on. */}
+        {items && (items.length > 0 || departed) &&
+          <p className={`hidden text-caption text-muted md:block ${issueOpen ? "lg:hidden" : ""}`}>{t("inboxShortcuts")}</p>}
       </>}
     </section>
     </TasksShell>
   );
+}
+
+// With an issue open on a wide window the list and the issue each scroll within the window, below the tabs. Both
+// scrollers are positioned so absolutely placed content inside them (screen reader text) cannot lengthen the page.
+const SPLIT_LAYOUT = "lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] "
+  + "lg:h-[calc(100dvh-var(--inbox-split-top,0px)-var(--shell-bottom-inset,0px)-1rem)] lg:mb-[calc(-1*var(--inbox-split-tail,0px))]";
+
+/**
+ * Measures where the split view starts on the page, and the page padding below it, so it fills the rest of the window
+ * without the page scrolling as a whole.
+ */
+function useFillWindowBelow(ref: RefObject<HTMLElement | null>, enabled: boolean) {
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!enabled || !element) return;
+    const page = element.closest("main");
+    const update = () => {
+      element.style.setProperty("--inbox-split-top", `${element.getBoundingClientRect().top + window.scrollY}px`);
+      const tail = page ? Number.parseFloat(getComputedStyle(page).paddingBottom) || 0 : 0;
+      element.style.setProperty("--inbox-split-tail", `${tail}px`);
+    };
+    update();
+    // Notices and errors above the split view move it down.
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
+    if (element.parentElement) observer?.observe(element.parentElement);
+    window.addEventListener("resize", update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+      element.style.removeProperty("--inbox-split-top");
+      element.style.removeProperty("--inbox-split-tail");
+    };
+  }, [ref, enabled]);
 }
 
 /** Current names for mentions in row summaries; each directory loads only when a summary mentions that kind. */
@@ -731,8 +768,9 @@ function InboxRow({
           className={`mt-2 size-2 shrink-0 rounded-full ${unread ? "bg-action" : "bg-transparent"}`}
         />
         <div className="grid min-w-0 flex-1 gap-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <Badge tone={kind.tone}>{t(kind.label)}</Badge>
+          {/* Each part keeps to one line so rows are the same height at every list width. */}
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex shrink-0"><Badge tone={kind.tone}>{t(kind.label)}</Badge></span>
               <button
                 ref={register}
                 type="button"
@@ -758,7 +796,7 @@ function InboxRow({
           </div>
 
           {item.body && (
-            <p className="line-clamp-2 text-caption leading-5 text-muted wrap-anywhere">
+            <p className="truncate text-caption leading-5 text-muted">
               {item.details?.reply_notice === "failed"
                 ? t("docReplyFailed")
                 : item.details?.reply_notice === "empty"
@@ -770,7 +808,7 @@ function InboxRow({
           )}
 
           {(item.onBehalfOfUserId || item.subscribedByAgent) &&
-            <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-caption text-muted">
+            <div className="truncate text-caption text-muted [&>span+span]:ml-2">
               {item.onBehalfOfUserId && <span>{t("issueCreatedOnBehalf", {
                 agent: item.creationAgentName ?? t("issueAgentUnavailable"),
                 user: item.creationRequesterName ?? t("issueMemberUnavailable"),
@@ -778,27 +816,29 @@ function InboxRow({
               {item.subscribedByAgent && <span>{t("issueSubscribedByAgent")}</span>}
             </div>}
 
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-caption text-muted">
-            {actorName && item.kind !== "issue_created_on_behalf" && <span className="font-medium text-ink/80">{actorName}</span>}
-            {status && <span>{status}</span>}
-            {returned && <Badge tone="info">{t("inboxReturned")}</Badge>}
-            {returned && item.snoozeArrivals > 0 && <span>{t("inboxReturnedArrivals", { count: item.snoozeArrivals })}</span>}
-            <time dateTime={item.createdAt} title={formatDateTime(item.createdAt)} className="tabular-nums">
+          <div className="flex min-w-0 items-center gap-x-2.5 overflow-hidden whitespace-nowrap text-caption text-muted">
+            {actorName && item.kind !== "issue_created_on_behalf" && <span className="min-w-0 truncate font-medium text-ink/80">{actorName}</span>}
+            {status && <span className="shrink-0">{status}</span>}
+            {returned && <span className="flex shrink-0"><Badge tone="info">{t("inboxReturned")}</Badge></span>}
+            {returned && item.snoozeArrivals > 0 && <span className="shrink-0">{t("inboxReturnedArrivals", { count: item.snoozeArrivals })}</span>}
+            <time dateTime={item.createdAt} title={formatDateTime(item.createdAt)} className="shrink-0 tabular-nums">
               {formatRelativeTime(item.createdAt)}
             </time>
             {actions.tab === "snoozed" && item.snoozedUntil && (
-              <Badge tone="neutral">
+              <span className="flex shrink-0"><Badge tone="neutral">
                 {t("inboxSnoozedUntil", { time: formatDateTimeShort(item.snoozedUntil) })}
-              </Badge>
+              </Badge></span>
             )}
           </div>
         </div>
       </div>
 
-      {!selected && (
+      {/* Inline actions sit beside the text of a wide list. A narrow list leaves them to the open row, the context menu
+          and the shortcuts, so no row keeps an empty band for them. */}
+      {!selected && !split && (
         <div
           data-inbox-actions=""
-          className={`flex min-w-0 flex-wrap items-center gap-1 self-end opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 ${!split ? "sm:self-center" : ""}`}
+          className="hidden shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 sm:flex"
         >
           <InboxActions {...actions} />
           {target && <NavigationLink variant="inline" href={target} onClick={onOpen} className="px-2 py-1 text-caption">
@@ -841,7 +881,7 @@ function InboxActions({ tab, unread, busy, onToggleRead, onArchive, onSnooze, on
     if (snoozeRequest && trigger?.getAttribute("aria-expanded") === "false") trigger.click();
   }, [snoozeRequest]);
 
-  return <div className="flex flex-wrap items-center gap-1">
+  return <div className={`flex items-center gap-1 ${inPreview ? "flex-wrap" : ""}`}>
     {(inPreview || tab === "inbox") && <Button variant="ghost" size="sm" disabled={busy} onClick={onToggleRead}>
       {t(unread ? "inboxMarkRead" : "inboxMarkUnread")}
     </Button>}
