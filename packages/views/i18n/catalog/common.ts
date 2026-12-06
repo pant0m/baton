@@ -490,6 +490,7 @@ export const commonMessages = {
   wakeupSubmit: "确认预约",
   wakeupReschedule30m: "+30 分钟",
   wakeupRescheduleCustom: "改期",
+  wakeupChangeInterval: "改间隔",
   wakeupRescheduleMode: "改期方式",
   wakeupRescheduleSave: "保存改期",
   wakeupCancel: "取消预约",

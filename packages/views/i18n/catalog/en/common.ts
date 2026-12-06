@@ -491,6 +491,7 @@ export const commonMessagesEn = {
   wakeupSubmit: "Schedule",
   wakeupReschedule30m: "+30 minutes",
   wakeupRescheduleCustom: "Reschedule",
+  wakeupChangeInterval: "Change interval",
   wakeupRescheduleMode: "Rescheduling option",
   wakeupRescheduleSave: "Save new time",
   wakeupCancel: "Cancel wakeup",

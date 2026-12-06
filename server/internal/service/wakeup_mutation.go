@@ -145,7 +145,7 @@ func (s *WakeupService) Update(ctx context.Context, wsID, id uuid.UUID, actor Ac
 		return Wakeup{}, errMissingActor
 	}
 	hasTime := in.FireAt != nil && !in.FireAt.IsZero() || in.DelayMinutes != nil
-	hasUpdate := hasTime || in.Prompt != nil || in.Status != nil
+	hasUpdate := hasTime || in.Prompt != nil || in.Status != nil || in.IntervalMinutes != nil
 	if in.WakeNow {
 		if hasUpdate {
 			return Wakeup{}, ErrValidation{Field: "wake_now", Message: "wake_now must be used on its own"}
@@ -162,7 +162,10 @@ func (s *WakeupService) Update(ctx context.Context, wsID, id uuid.UUID, actor Ac
 		return eff.wakeup, nil
 	}
 	if !hasUpdate {
-		return Wakeup{}, ErrValidation{Field: "wakeup", Message: "provide fire_at, delay_minutes, prompt, status, or wake_now"}
+		return Wakeup{}, ErrValidation{Field: "wakeup", Message: "provide fire_at, delay_minutes, prompt, status, interval_minutes, or wake_now"}
+	}
+	if in.IntervalMinutes != nil && (*in.IntervalMinutes < 1 || *in.IntervalMinutes > maxWakeupIntervalMinutes) {
+		return Wakeup{}, ErrValidation{Field: "interval_minutes", Message: "interval_minutes must be between 1 and 10080"}
 	}
 	var prompt string
 	if in.Prompt != nil {
@@ -220,7 +223,8 @@ func (s *WakeupService) Update(ctx context.Context, wsID, id uuid.UUID, actor Ac
 			}
 		}
 		p := db.UpdateWakeupParams{
-			WorkspaceID: wsID, ID: id, FireAt: row.FireAt, Prompt: row.Prompt, Status: row.Status, NextFireAt: row.NextFireAt, UpdatedAt: now,
+			WorkspaceID: wsID, ID: id, FireAt: row.FireAt, Prompt: row.Prompt, Status: row.Status, NextFireAt: row.NextFireAt,
+			IntervalMinutes: row.IntervalMinutes, UpdatedAt: now,
 		}
 		if hasTime {
 			p.FireAt, err = resolveWakeupFireAt(now, in.FireAt, in.DelayMinutes, row.Kind == "condition")
@@ -228,7 +232,18 @@ func (s *WakeupService) Update(ctx context.Context, wsID, id uuid.UUID, actor Ac
 				return err
 			}
 		}
-		if row.ConditionType == "periodic" && (hasTime || retry) {
+		if in.IntervalMinutes != nil {
+			if row.ConditionType != "periodic" || row.IntervalMinutes <= 0 {
+				return ErrValidation{Field: "interval_minutes", Message: "only a periodic wakeup that checks at an interval has one to change"}
+			}
+			// The new interval counts from now, like the first check of a new periodic wakeup.
+			p.IntervalMinutes = int32(*in.IntervalMinutes)
+			next := now.Add(time.Duration(p.IntervalMinutes) * time.Minute).UTC()
+			if !next.Before(p.FireAt) {
+				return ErrValidation{Field: "fire_at", Message: "the end time must follow the next periodic check"}
+			}
+			p.NextFireAt = pgconv.Timestamptz(next)
+		} else if row.ConditionType == "periodic" && (hasTime || retry) {
 			next, err := rescheduleWakeupSlot(row, now, p.FireAt)
 			if err != nil {
 				return err

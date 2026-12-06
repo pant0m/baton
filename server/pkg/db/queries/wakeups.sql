@@ -68,6 +68,7 @@ UPDATE wakeups
 SET fire_at = @fire_at,
     prompt = @prompt,
     next_fire_at = sqlc.narg(next_fire_at),
+    interval_minutes = @interval_minutes,
     status = @status,
     failure_reason = '',
     updated_at = @updated_at

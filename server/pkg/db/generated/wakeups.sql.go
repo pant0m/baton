@@ -1432,21 +1432,23 @@ UPDATE wakeups
 SET fire_at = $1,
     prompt = $2,
     next_fire_at = $3,
-    status = $4,
+    interval_minutes = $4,
+    status = $5,
     failure_reason = '',
-    updated_at = $5
-WHERE workspace_id = $6 AND id = $7
+    updated_at = $6
+WHERE workspace_id = $7 AND id = $8
 RETURNING id, workspace_id, issue_id, chat_id, agent_id, created_by_type, created_by_id, prompt, fire_at, status, fired_run_id, failure_reason, created_at, updated_at, kind, condition_type, watched_issue_id, watched_issue_identifier, watched_issue_title, watched_statuses, watched_pr_states, watched_run_id, watched_member_id, created_run_id, creator_user_id, fired_reason, observed, mode, max_fires, fire_count, deadline_action, next_fire_at, interval_minutes, daily_time, time_zone, watched_assignee_type, watched_assignee_id, watched_label_id, watched_agent_id, watched_outcomes, event_at, event_id, matched_keys, last_checkin_at, last_checkin_note, summary
 `
 
 type UpdateWakeupParams struct {
-	FireAt      time.Time          `json:"fire_at"`
-	Prompt      string             `json:"prompt"`
-	NextFireAt  pgtype.Timestamptz `json:"next_fire_at"`
-	Status      string             `json:"status"`
-	UpdatedAt   time.Time          `json:"updated_at"`
-	WorkspaceID uuid.UUID          `json:"workspace_id"`
-	ID          uuid.UUID          `json:"id"`
+	FireAt          time.Time          `json:"fire_at"`
+	Prompt          string             `json:"prompt"`
+	NextFireAt      pgtype.Timestamptz `json:"next_fire_at"`
+	IntervalMinutes int32              `json:"interval_minutes"`
+	Status          string             `json:"status"`
+	UpdatedAt       time.Time          `json:"updated_at"`
+	WorkspaceID     uuid.UUID          `json:"workspace_id"`
+	ID              uuid.UUID          `json:"id"`
 }
 
 func (q *Queries) UpdateWakeup(ctx context.Context, arg UpdateWakeupParams) (Wakeup, error) {
@@ -1454,6 +1456,7 @@ func (q *Queries) UpdateWakeup(ctx context.Context, arg UpdateWakeupParams) (Wak
 		arg.FireAt,
 		arg.Prompt,
 		arg.NextFireAt,
+		arg.IntervalMinutes,
 		arg.Status,
 		arg.UpdatedAt,
 		arg.WorkspaceID,

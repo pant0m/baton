@@ -1,6 +1,6 @@
 "use client";
 
-import { paths, type UpdateWakeupInput, type Wakeup } from "@baton/core";
+import { MAX_WAKEUP_INTERVAL_MINUTES, paths, type UpdateWakeupInput, type Wakeup } from "@baton/core";
 import { Badge, Button, Field, Input, Select, Textarea } from "@baton/ui";
 import { useState } from "react";
 import { t, type MessageKey } from "../i18n";
@@ -58,10 +58,11 @@ export function WakeupItemCard({
   busy: boolean;
 }) {
   const meta = WAKEUP_STATUS_META[wakeup.status] ?? WAKEUP_STATUS_META.unknown;
-  const [editing, setEditing] = useState<"prompt" | "time">();
+  const [editing, setEditing] = useState<"prompt" | "time" | "interval">();
   const [preset, setPreset] = useState("custom");
   const [customLocal, setCustomLocal] = useState(() => toDatetimeLocalValue(wakeup.fireAt));
   const delayMinutes = WAKEUP_PRESETS.find(option => option.value === preset)?.minutes;
+  const intervalMinutes = wakeup.condition?.type === "periodic" ? wakeup.condition.intervalMinutes : 0;
 
   async function saveTime(event: React.FormEvent) {
     event.preventDefault();
@@ -117,6 +118,21 @@ export function WakeupItemCard({
 
       {editing === "prompt" && wakeup.status === "pending" ? (
         <WakeupPromptEditor prompt={wakeup.prompt} busy={busy} onSave={prompt => void apply({ prompt })} onCancel={() => setEditing(undefined)} />
+      ) : editing === "interval" && wakeup.status === "pending" && intervalMinutes > 0 ? (
+        <form className="grid gap-1.5 pt-1" onSubmit={event => {
+          event.preventDefault();
+          const value = Number(new FormData(event.currentTarget).get("interval"));
+          if (!busy && Number.isInteger(value)) void apply({ intervalMinutes: value });
+        }}>
+          <Field label={t("wakeupIntervalMinutes")}>
+            {props => <Input {...props} name="interval" type="number" min={1} max={MAX_WAKEUP_INTERVAL_MINUTES} step={1}
+              defaultValue={intervalMinutes} disabled={busy} required autoFocus />}
+          </Field>
+          <div className="flex flex-wrap gap-1">
+            <Button type="submit" size="sm" loading={busy}>{t("wakeupRescheduleSave")}</Button>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditing(undefined)}>{t("cancel")}</Button>
+          </div>
+        </form>
       ) : editing === "time" && wakeup.status === "pending" ? (
         <form onSubmit={event => void saveTime(event)} className="grid gap-1.5 pt-1">
           <Select
@@ -175,6 +191,11 @@ export function WakeupItemCard({
               >
                 {t("wakeupRescheduleCustom")}
               </Button>
+              {intervalMinutes > 0 && (
+                <Button variant="ghost" size="sm" disabled={busy} className={compactActionClass} onClick={() => setEditing("interval")}>
+                  {t("wakeupChangeInterval")}
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="sm"

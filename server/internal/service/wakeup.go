@@ -92,6 +92,8 @@ type UpdateWakeupInput struct {
 	Prompt       *string    `json:"prompt"`
 	Status       *string    `json:"status"`
 	WakeNow      bool       `json:"wake_now"`
+	// IntervalMinutes changes how often an interval-based periodic wakeup checks.
+	IntervalMinutes *int `json:"interval_minutes"`
 }
 
 type WakeupService struct {

@@ -349,3 +349,57 @@ func TestWakeupRuleIssueFieldsAndPRChecks(t *testing.T) {
 		t.Fatalf("label addition was not consumed exactly once: %+v", got)
 	}
 }
+
+func TestWakeupRulePeriodicIntervalChange(t *testing.T) {
+	f := newWakeupRuleFixture(t)
+	end := f.now.Add(6 * time.Hour)
+	periodic := f.create(t, service.CreateIssueWakeupInput{
+		FireAt: &end, Condition: &service.WakeupConditionInput{Type: "periodic", IntervalMinutes: 60},
+	})
+	f.now = f.now.Add(10 * time.Minute)
+	changed, err := f.wakeups.Update(f.ctx, f.ws, periodic.ID, f.actor, service.UpdateWakeupInput{IntervalMinutes: new(15)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed.Condition == nil || changed.Condition.IntervalMinutes != 15 || changed.NextFireAt == nil ||
+		!changed.NextFireAt.Equal(f.now.Add(15*time.Minute)) || !changed.FireAt.Equal(end) || changed.Prompt != periodic.Prompt {
+		t.Fatalf("interval change: %+v", changed)
+	}
+
+	// Together with a new end time, the next check is measured against that end time.
+	newEnd := f.now.Add(20 * time.Minute)
+	changed, err = f.wakeups.Update(f.ctx, f.ws, periodic.ID, f.actor, service.UpdateWakeupInput{IntervalMinutes: new(10), FireAt: &newEnd})
+	if err != nil || changed.Condition.IntervalMinutes != 10 || !changed.FireAt.Equal(newEnd) || !changed.NextFireAt.Equal(f.now.Add(10*time.Minute)) {
+		t.Fatalf("interval and end change: %+v, %v", changed, err)
+	}
+
+	for name, in := range map[string]service.UpdateWakeupInput{
+		"zero":          {IntervalMinutes: new(0)},
+		"over a week":   {IntervalMinutes: new(7*24*60 + 1)},
+		"past the end":  {IntervalMinutes: new(30)},
+		"with wake_now": {IntervalMinutes: new(30), WakeNow: true},
+	} {
+		_, err := f.wakeups.Update(f.ctx, f.ws, periodic.ID, f.actor, in)
+		var validation service.ErrValidation
+		if !errors.As(err, &validation) {
+			t.Fatalf("%s: expected a validation error, got %v", name, err)
+		}
+		if want := map[string]string{"past the end": "fire_at", "with wake_now": "wake_now"}[name]; want != "" && validation.Field != want ||
+			want == "" && validation.Field != "interval_minutes" {
+			t.Fatalf("%s: field = %q", name, validation.Field)
+		}
+	}
+
+	dailyEnd := f.now.Add(72 * time.Hour)
+	daily := f.create(t, service.CreateIssueWakeupInput{
+		FireAt: &dailyEnd, Condition: &service.WakeupConditionInput{Type: "periodic", DailyTime: "09:00", TimeZone: "UTC"},
+	})
+	timeWakeup := f.create(t, service.CreateIssueWakeupInput{DelayMinutes: new(30)})
+	for _, id := range []uuid.UUID{daily.ID, timeWakeup.ID} {
+		_, err := f.wakeups.Update(f.ctx, f.ws, id, f.actor, service.UpdateWakeupInput{IntervalMinutes: new(30)})
+		var validation service.ErrValidation
+		if !errors.As(err, &validation) || validation.Field != "interval_minutes" {
+			t.Fatalf("interval on a wakeup without one: %v", err)
+		}
+	}
+}

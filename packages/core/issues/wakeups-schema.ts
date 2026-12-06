@@ -15,6 +15,8 @@ export type WakeupMode = "once" | "repeat";
 export type WakeupDeadlineAction = "wake" | "end";
 export const MAX_WAKEUP_FIRES = 200;
 export const DEFAULT_WAKEUP_FIRES = 20;
+/** The longest check interval the server accepts for a periodic wakeup: one week. */
+export const MAX_WAKEUP_INTERVAL_MINUTES = 7 * 24 * 60;
 
 export const WakeupConditionSchema = z.object({
   type: withUnknown(conditionTypes).default("unknown"),
@@ -209,6 +211,7 @@ export interface UpdateWakeupInput {
   prompt?: string;
   status?: "cancelled" | "pending";
   wakeNow?: boolean;
+  intervalMinutes?: number;
 }
 
 export function updateWakeupBody(input: UpdateWakeupInput) {
@@ -218,5 +221,6 @@ export function updateWakeupBody(input: UpdateWakeupInput) {
     ...(input.prompt !== undefined ? { prompt: input.prompt } : {}),
     ...(input.wakeNow !== undefined ? { wake_now: input.wakeNow } : {}),
     ...(input.status !== undefined ? { status: input.status } : {}),
+    ...(input.intervalMinutes !== undefined ? { interval_minutes: input.intervalMinutes } : {}),
   };
 }
