@@ -194,7 +194,8 @@ func (s *MCPService) startAppOAuth(ctx context.Context, wsID, serverID, userID u
 		}); err != nil {
 			return fmt.Errorf("insert MCP OAuth state: %w", err)
 		}
-		if scope == "team" {
+		// A stored team token stays in use until the new flow completes, so its status is left as it is.
+		if scope == "team" && row.OauthAccessTokenEnc == "" {
 			if _, err := q.UpdateMCPOAuthTokens(ctx, db.UpdateMCPOAuthTokensParams{
 				WorkspaceID:          wsID,
 				ID:                   serverID,
@@ -366,7 +367,7 @@ func (s *MCPService) CancelOAuth(ctx context.Context, userID uuid.UUID, state st
 		if info.AccountScope != "team" || row.OauthStatus != "pending" {
 			return nil
 		}
-		// Starting a flow marks the team account pending; a declined flow keeps the stored token.
+		// A declined flow leaves the pending mark; the status goes back to what the stored token supports.
 		status := "none"
 		if row.OauthAccessTokenEnc != "" {
 			status = "connected"

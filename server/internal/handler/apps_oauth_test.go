@@ -69,6 +69,12 @@ func TestAppOAuthCallbackReturnsToTheStartPage(t *testing.T) {
 			t.Fatalf("%s %s returned to %q, want suffix %q", tc.payload, tc.query, got, tc.want)
 		}
 	}
+	// Runs keep using the stored team token while a reconnect flow is open, so the status must not hide it.
+	start(teamStart, `{"return_to":"apps"}`)
+	resp, body = workspaceResourceRequest(t, client, s, ws, csrf, http.MethodGet, "/api/mcp-servers", "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"oauth_status":"connected"`) {
+		t.Fatalf("status during a reconnect flow = %d %s", resp.StatusCode, body)
+	}
 	resp, body = workspaceResourceRequest(t, client, s, ws, csrf, http.MethodPost, teamStart, `{"return_to":"elsewhere"}`)
 	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, `"field":"return_to"`) {
 		t.Fatalf("unknown return page = %d %s", resp.StatusCode, body)
