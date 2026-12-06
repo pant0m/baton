@@ -885,7 +885,7 @@ export const settingsMessagesEn = {
   quickActionTargetStatusBadge: "Move to: {status}",
   quickActionMissingTarget: "Target archived or unavailable",
   quickActionPromptTemplateUnsupported: "Template placeholders like {{…}} are not interpolated and would be sent verbatim. Remove them or wrap code examples in backticks.",
-  quickActionPromptMentionUnsupported: "Do not embed mention:// links in the prompt. Choose the target agent or squad below instead.",
+  quickActionPromptMentionUnsupported: "Prompts cannot mention members, agents, squads, or @all. Choose the execution target below. Issue and document references are allowed.",
   codeVcsWebhookTitle: "Inbound repository webhook",
   codeVcsWebhookIntro: "Add the URL below as a pull request webhook on GitHub, GitLab, or Gitea to sync PR status and automate issue updates on merge.",
   codeVcsWebhookUrlLabel: "Inbound webhook URL",
