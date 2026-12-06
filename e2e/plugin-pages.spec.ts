@@ -26,6 +26,7 @@ test("installed plugin pages show the viewer's issue statistics and run-written 
         [count, { type: "number", title: "External score", source: { kind: "plugin_data", key: "score" } }, { type: "gauge", needle: 3 }],
         [table], [external],
         [{ type: "bar", title: "By status", source: { kind: "issue_stats", group_by: "status" } }, { type: "trend", title: "Daily runs", source: { kind: "usage" } }],
+        [{ type: "bar", title: "By assignee", source: { kind: "issue_stats", group_by: "assignee" } }, { type: "bar", title: "Long labels", source: { kind: "plugin_data", key: "bars" } }],
         [{ type: "text", markdown: "Report source: https://example.test/a/very/long/path/that/keeps/going/without/any/break/at/all/for/narrow/screens" }]] },
       { id: "project", title: { "zh-CN": "项目报告", en: "Project report" }, mount: "project", rows: [[count], [table]] },
     ]
@@ -33,6 +34,10 @@ test("installed plugin pages show the viewer's issue statistics and run-written 
   await dialog.locator("input[type=file]").first().setInputFiles({ name: "baton-ui.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(manifest)) });
   await expect(dialog.getByText(t("pluginImportLoadedFiles", { names: "baton-ui.json" }))).toBeVisible();
   await dialog.getByRole("button", { name: t("pluginPagesPreviewAction") }).click();
+  // The preview and its warnings come into view next to the actions before the confirm button.
+  const previewResult = dialog.getByRole("group", { name: t("pluginPagesPreviewResult") });
+  await expect(previewResult).toBeFocused();
+  await expect(previewResult.getByText(t("pluginPageWarningsTitle"))).toBeInViewport();
   const preview = dialog.getByRole("region", { name: t("pluginPreviewPages") });
   await expect(preview.getByText("Workspace report")).toBeVisible();
   await expect(preview.getByText("项目报告")).toBeVisible();
@@ -61,7 +66,8 @@ test("installed plugin pages show the viewer's issue statistics and run-written 
   });
   expect(register.status()).toBe(200);
   const runtime = (await register.json()).runtimes[0];
-  const agent = await write(page, "POST", "/api/agents", owner.id, { name: "Report writer", runtime_id: runtime.id });
+  const agentName = "Report-writer-with-an-unbroken-name-for-narrow-screens";
+  const agent = await write(page, "POST", "/api/agents", owner.id, { name: agentName, runtime_id: runtime.id });
   const agentId: string = (await agent.json()).id;
   expect((await write(page, "PUT", `/api/agents/${agentId}/plugins/${pluginId}`, owner.id, { enabled: true })).ok()).toBe(true);
   expect((await write(page, "POST", "/api/issues", owner.id, { title: "Insight sample inside", project_id: projectId, assignee: { type: "agent", id: agentId } })).status()).toBe(201);
@@ -75,6 +81,12 @@ test("installed plugin pages show the viewer's issue statistics and run-written 
   const rowsData = '{"value":[{"zeta":"last letter","alpha":"first letter"}]}';
   expect((await page.request.put(`/api/plugins/${pluginId}/data/rows`, { headers: { ...runHeaders, "Content-Type": "application/json" }, data: rowsData })).status()).toBe(204);
   expect((await page.request.put(`/api/plugins/${pluginId}/data/stale`, { headers: runHeaders, data: { value: { value: 1 } } })).status()).toBe(204);
+  const bars = [{ label: "A-property-value-without-any-break-that-is-wider-than-a-phone-screen-and-then-some", value: 3 }, { label: "Short", value: 1 }];
+  expect((await page.request.put(`/api/plugins/${pluginId}/data/bars`, { headers: runHeaders, data: { value: bars } })).status()).toBe(204);
+  // A project sent in the body would otherwise be ignored and the workspace key deleted.
+  const misplaced = await page.request.delete(`/api/plugins/${pluginId}/data/stale`, { headers: runHeaders, data: { project_id: projectId } });
+  expect(misplaced.status()).toBe(400);
+  expect((await misplaced.json()).error.field).toBe("project_id");
   expect((await page.request.delete(`/api/plugins/${pluginId}/data/stale`, { headers: runHeaders })).status()).toBe(204);
   const stale = await page.request.get(`/api/plugins/${pluginId}/data/stale`, { headers: { "X-Workspace-ID": owner.id } });
   expect(await stale.json()).toEqual({ value: null });
@@ -91,6 +103,8 @@ test("installed plugin pages show the viewer's issue statistics and run-written 
   const rows = page.getByRole("table", { name: "Issue rows" });
   await expect(rows.getByText("Insight sample outside")).toBeVisible();
   await expect(rows.getByText("Insight sample inside")).toBeVisible();
+  await expect(page.getByRole("group", { name: "Long labels" }).getByText(bars[0]!.label, { exact: true }).last()).toHaveAttribute("title", bars[0]!.label);
+  await expect(page.getByRole("group", { name: "By assignee" })).toContainText(agentName);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(() => page.evaluate(() => {
     const wide = [...document.querySelectorAll("body *")].filter(element => element.getBoundingClientRect().right > innerWidth + 0.5)
@@ -134,6 +148,7 @@ test("installed plugin pages show the viewer's issue statistics and run-written 
   await page.goto(`/${owner.slug}/settings/plugins`);
   await page.getByRole("button", { name: t("pluginPagesEditNamed", { name: "issue-report" }) }).click();
   const editor = page.getByRole("dialog", { name: t("pluginPagesEditTitle", { name: "issue-report" }) });
+  await expect(editor.getByLabel(t("pluginPagesManifestLabel"), { exact: true })).toHaveValue(JSON.stringify(manifest));
   const renamed = { ...manifest, pages: [{ ...manifest.pages[0], title: "Renamed report" }, manifest.pages[1]] };
   await editor.getByLabel(t("pluginPagesManifestLabel"), { exact: true }).fill(JSON.stringify(renamed));
   await editor.getByRole("button", { name: t("pluginPagesPreviewAction") }).click();

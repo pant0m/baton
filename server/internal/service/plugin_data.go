@@ -39,6 +39,9 @@ func pluginDataValue(value json.RawMessage) ([]byte, error) {
 		return nil, ErrValidation{Field: "value", Message: "value exceeds 64 KiB"}
 	}
 	raw := compact.Bytes()
+	if field, key, ok := duplicateJSONKey(raw); ok {
+		return nil, ErrValidation{Field: field, Message: fmt.Sprintf("duplicate key %q in an object", key)}
+	}
 	switch raw[0] {
 	case '{':
 	case '[':
@@ -55,6 +58,48 @@ func pluginDataValue(value json.RawMessage) ([]byte, error) {
 		return nil, ErrValidation{Field: "value", Message: "expected an object or array of rows"}
 	}
 	return raw, nil
+}
+
+// duplicateJSONKey finds the first object that repeats a key; json columns would keep both copies.
+func duplicateJSONKey(raw []byte) (field, key string, found bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	var walk func(path string) bool
+	walk = func(path string) bool {
+		token, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		switch token {
+		case json.Delim('{'):
+			seen := map[string]bool{}
+			for dec.More() {
+				name, err := dec.Token()
+				if err != nil {
+					return false
+				}
+				k, _ := name.(string)
+				if seen[k] {
+					field, key, found = path, k, true
+					return true
+				}
+				seen[k] = true
+				if walk(path + "." + k) {
+					return true
+				}
+			}
+			_, _ = dec.Token()
+		case json.Delim('['):
+			for i := 0; dec.More(); i++ {
+				if walk(fmt.Sprintf("%s[%d]", path, i)) {
+					return true
+				}
+			}
+			_, _ = dec.Token()
+		}
+		return false
+	}
+	walk("value")
+	return field, key, found
 }
 
 // pluginDataWriter checks who may change plugin data: bound agent runs, and workspace administrators.

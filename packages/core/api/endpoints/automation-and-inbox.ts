@@ -110,6 +110,9 @@ export function automationAndInboxEndpoints({ request }: RequestContext) {
     listPlugins(scope = {}) {
       return request(pluginsPath, scope, (data) => PluginListSchema.parse(data));
     },
+    getPlugin(id, scope = {}) {
+      return request(() => pluginPath(id), scope, (data) => parsePluginResponse(data));
+    },
     listPluginCatalog(scope = {}) {
       return request(pluginCatalogPath, scope, (data) => PluginCatalogSchema.parse(data));
     },

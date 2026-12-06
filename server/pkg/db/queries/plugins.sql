@@ -3,7 +3,9 @@ SELECT
     p.id, p.workspace_id, p.name, p.version, p.description, p.source_kind, p.template_key,
     p.source_url, p.source_ref, p.source_subpath, p.source_commit_sha,
     p.enabled, p.auto_bind, p.manifest_json, p.hooks_json, p.mcp_json, p.ui_json, p.created_by, p.created_at, p.updated_at,
-    (SELECT count(*) FROM plugin_files pf WHERE pf.workspace_id = p.workspace_id AND pf.plugin_id = p.id)::int AS file_count
+    (SELECT count(*) FROM plugin_files pf WHERE pf.workspace_id = p.workspace_id AND pf.plugin_id = p.id)::int AS file_count,
+    (SELECT count(*) FROM plugin_files pf WHERE pf.workspace_id = p.workspace_id AND pf.plugin_id = p.id
+        AND (pf.rel_path = 'SKILL.md' OR pf.rel_path LIKE '%/SKILL.md'))::int AS skill_count
 FROM plugins p
 WHERE p.workspace_id = $1
 ORDER BY lower(p.name), p.id;

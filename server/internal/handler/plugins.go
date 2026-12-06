@@ -2,6 +2,8 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -33,6 +35,23 @@ func (h *Handler) pluginRoutes(scoped, writes chi.Router) {
 }
 
 func (h *Handler) writePluginError(w http.ResponseWriter, action string, err error) {
+	var manifest service.PluginManifestError
+	if errors.As(err, &manifest) {
+		details := map[string]any{"reason": manifest.Reason}
+		for name, value := range manifest.Params {
+			details[name] = value
+		}
+		type validationDetail struct {
+			Code    string         `json:"code"`
+			Message string         `json:"message"`
+			Field   string         `json:"field"`
+			Details map[string]any `json:"details"`
+		}
+		writeJSON(w, http.StatusBadRequest, struct {
+			Error validationDetail `json:"error"`
+		}{validationDetail{"validation", manifest.Message, manifest.Field, details}})
+		return
+	}
 	h.writeServiceError(w, action, err,
 		notFoundError(service.ErrPluginNotFound),
 		notFoundError(service.ErrProjectNotFound),
@@ -347,6 +366,12 @@ func (h *Handler) deletePluginData(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// A body would be ignored, so a project_id sent there would delete the workspace-level key instead.
+	if n, _ := r.Body.Read(make([]byte, 1)); n > 0 || r.ContentLength > 0 {
+		writeValidationError(w, "project_id", "send project_id as a query parameter; this request takes no body")
+		return
+	}
+	_, _ = io.Copy(io.Discard, r.Body)
 	values, ok := readCollaborationQuery(w, r, "project_id")
 	if !ok {
 		return

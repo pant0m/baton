@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -88,6 +89,7 @@ type PluginSummary struct {
 	HooksJSON       json.RawMessage `json:"hooks_json"`
 	MCPJSON         json.RawMessage `json:"mcp_json"`
 	FileCount       int32           `json:"file_count"`
+	SkillCount      int32           `json:"skill_count"`
 	CreatedBy       uuid.UUID       `json:"created_by"`
 	CreatedAt       time.Time       `json:"created_at"`
 	UpdatedAt       time.Time       `json:"updated_at"`
@@ -353,7 +355,7 @@ func validatePluginFiles(files []PluginFileInput) error {
 	return nil
 }
 
-func pluginSummaryFromRow(row db.Plugin, fileCount int32) PluginSummary {
+func pluginSummaryFromRow(row db.Plugin, fileCount, skillCount int32) PluginSummary {
 	manifest := json.RawMessage(row.ManifestJson)
 	if len(manifest) == 0 {
 		manifest = json.RawMessage("{}")
@@ -385,6 +387,7 @@ func pluginSummaryFromRow(row db.Plugin, fileCount int32) PluginSummary {
 		HooksJSON:       hooks,
 		MCPJSON:         mcp,
 		FileCount:       fileCount,
+		SkillCount:      skillCount,
 		CreatedBy:       row.CreatedBy,
 		CreatedAt:       row.CreatedAt,
 		UpdatedAt:       row.UpdatedAt,
@@ -393,7 +396,11 @@ func pluginSummaryFromRow(row db.Plugin, fileCount int32) PluginSummary {
 
 func pluginDetailFromRows(row db.Plugin, files []db.PluginFile) PluginDetail {
 	outFiles := make([]PluginFileView, 0, len(files))
+	var skills int32
 	for _, f := range files {
+		if path.Base(f.RelPath) == "SKILL.md" {
+			skills++
+		}
 		outFiles = append(outFiles, PluginFileView{
 			ID:        f.ID,
 			RelPath:   f.RelPath,
@@ -403,7 +410,7 @@ func pluginDetailFromRows(row db.Plugin, files []db.PluginFile) PluginDetail {
 		})
 	}
 	return PluginDetail{
-		PluginSummary: pluginSummaryFromRow(row, int32(len(outFiles))),
+		PluginSummary: pluginSummaryFromRow(row, int32(len(outFiles)), skills),
 		Files:         outFiles,
 	}
 }
@@ -450,7 +457,7 @@ func (s *PluginService) List(ctx context.Context, wsID uuid.UUID) ([]PluginSumma
 			CreatedBy:       row.CreatedBy,
 			CreatedAt:       row.CreatedAt,
 			UpdatedAt:       row.UpdatedAt,
-		}, row.FileCount))
+		}, row.FileCount, row.SkillCount))
 	}
 	return out, nil
 }

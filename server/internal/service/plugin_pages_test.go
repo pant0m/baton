@@ -142,6 +142,9 @@ func TestPluginPageChangesRequireConfirmationOnEveryPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if list, err := s.List(t.Context(), f.ws); err != nil || len(list) != 1 || list[0].SkillCount != 1 || plugin.SkillCount != 1 {
+		t.Fatalf("skill count: %+v %v", list, err)
+	}
 	if _, err := s.Update(t.Context(), f.ws, plugin.ID, service.UpdatePluginInput{ReplaceFiles: true, Files: pages("Two")}); !confirmation(err) {
 		t.Fatalf("file replacement: %v", err)
 	}
@@ -179,6 +182,10 @@ func TestBuiltinTemplatesCarryBothUILanguages(t *testing.T) {
 					text, ok := child.(map[string]any)
 					if !ok || text["zh-CN"] == nil || text["en"] == nil {
 						t.Errorf("%s.%s is not in both languages: %v", path, key, child)
+					}
+					// English UI text spells the status the way the rest of the app does.
+					if en, _ := text["en"].(string); strings.Contains(strings.ToLower(en), "cancelled") {
+						t.Errorf("%s.%s says %q", path, key, en)
 					}
 					continue
 				}

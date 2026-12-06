@@ -13,7 +13,7 @@ test("renders the six blocks and keeps working blocks visible when a source fail
       [{ type: "number", title: "Issues", source: { kind: "issue_stats" } }, { type: "bar", title: "Status", source: { kind: "issue_stats", group_by: "status" } }],
       [{ type: "table", title: "Results", source: { kind: "plugin_data", key: "results" } }, { type: "trend", title: "Daily", source: { kind: "plugin_data", key: "daily" } }],
       [{ type: "text", markdown: "**Complete** ![remote](https://media.example.test/assets)" }, { type: "link", title: "Read", href: "https://example.test/report" }],
-      [{ type: "number", title: "Missing", source: { kind: "plugin_data", key: "missing" } }, { type: "future" }],
+      [{ type: "number", title: "Missing", source: { kind: "plugin_data", key: "missing" } }, { type: "future" }, { type: "gauge", title: "Load" }],
       [{ type: "number", title: "Broken", source: { kind: "plugin_data", key: "broken" } }],
     ]
   });
@@ -43,7 +43,9 @@ test("renders the six blocks and keeps working blocks visible when a source fail
   const missing = screen.getByRole("heading", { name: "Missing" }).parentElement;
   expect(await within(missing!).findByText(t("pluginPageNoData"))).toBeTruthy();
   expect(screen.getAllByRole("alert")).toHaveLength(1);
-  expect(screen.getByText(t("pluginBlockUnsupported"))).toBeTruthy();
+  expect(screen.getAllByText(t("pluginBlockUnsupported"))).toHaveLength(2);
+  const future = screen.getByRole("heading", { name: "Load" }).parentElement;
+  expect(within(future!).getByText(t("pluginBlockUnsupported"))).toBeTruthy();
   const table = await screen.findByRole("table", { name: "Results" });
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "green" } });
   expect(within(table).queryByText("Blue")).toBeNull();
@@ -86,6 +88,8 @@ test("renders localized text, author column order, bar values and shape hints, a
     const bars = await screen.findByRole("group", { name: "Bars" });
     expect(within(bars).getByText("12", { selector: "[data-bar-value]" })).toBeTruthy();
     expect(within(bars).getByText("30", { selector: "[data-bar-value]" })).toBeTruthy();
+    // Axis labels may be cut short; the full label stays available on hover.
+    expect(within(bars).getByText("Closed", { selector: "[data-bar-label]" }).getAttribute("title")).toBe("Closed");
     const shape = screen.getByRole("heading", { name: "Shape" }).parentElement;
     expect((await within(shape!).findByRole("alert")).textContent).toBe(t("pluginBlockShapeNumber"));
   } finally {

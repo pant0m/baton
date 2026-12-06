@@ -14,9 +14,12 @@ const gridlines = [0, 25, 50, 75, 100] as const;
 const maxTicks = 10;
 
 // Keep the newest bar labelled and thin the rest evenly so long ranges never crowd the axis.
+function tickStep(count: number) {
+  return Math.ceil(count / maxTicks);
+}
+
 function showsTick(index: number, count: number) {
-  const step = Math.ceil(count / maxTicks);
-  return (count - 1 - index) % step === 0;
+  return (count - 1 - index) % tickStep(count) === 0;
 }
 
 function splitTooltipLine(line: string): readonly [string, string] | null {
@@ -107,7 +110,7 @@ export function BarChart({ items, ariaLabel, emptyLabel, height = 176, formatTic
           <span>{formatTick(0)}</span>
         </div>
       )}
-      <div className="grid min-w-0 flex-1 gap-2">
+      <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-2">
         <div className={`relative ${showValues && !dense ? "mt-4" : ""}`} style={{ height }}>
           <div aria-hidden="true" className="pointer-events-none absolute inset-0">
             {gridlines.map(line => (
@@ -135,7 +138,7 @@ export function BarChart({ items, ariaLabel, emptyLabel, height = 176, formatTic
                     className="block w-full max-w-10 rounded-t-[0.3125rem] bg-chart/85 transition-all group-hover:bg-chart"
                     style={{ height: `${share * 100}%`, minHeight: item.value > 0 ? 3 : 0 }} />
                   <span aria-hidden="true"
-                    className={`pointer-events-none absolute bottom-full z-20 mb-2 hidden whitespace-nowrap border border-divider bg-surface text-caption text-ink shadow-(--shadow-popover) group-hover:block ${
+                    className={`pointer-events-none absolute bottom-full z-20 mb-2 hidden w-max max-w-64 wrap-anywhere border border-divider bg-surface text-caption text-ink shadow-(--shadow-popover) group-hover:block ${
                       hasRichTooltip ? "min-w-44 rounded-panel px-3 py-2.5" : "rounded-control px-2.5 py-1.5"
                     } ${tooltipAlignment(index, items.length)}`}>
                     <TooltipContent item={item} />
@@ -145,12 +148,24 @@ export function BarChart({ items, ariaLabel, emptyLabel, height = 176, formatTic
             })}
           </ul>
         </div>
-        <div aria-hidden="true" className={`flex ${dense ? "gap-0.5" : "gap-1.5"}`}>
-          {items.map((item, index) => (
-            <span key={item.key} className="min-w-0 flex-1 overflow-visible text-center text-dense whitespace-nowrap text-muted tabular-nums">
-              {showsTick(index, items.length) ? item.shortLabel ?? item.label : ""}
-            </span>
-          ))}
+        {/* A label stays within the slots up to the next label and inside the chart; hovering shows the full text. */}
+        <div aria-hidden="true" className={`flex overflow-x-clip ${dense ? "gap-0.5" : "gap-1.5"}`}>
+          {items.map((item, index) => {
+            const step = tickStep(items.length);
+            const last = step > 1 && index === items.length - 1;
+            return (
+              <span key={item.key}
+                className={`relative min-w-0 flex-1 overflow-visible text-center text-dense whitespace-nowrap text-muted tabular-nums ${last ? "text-right" : ""}`}>
+                {showsTick(index, items.length) && (
+                  <span data-bar-label="" title={item.label}
+                    className={`max-w-full truncate align-top ${last ? "absolute top-0 right-0" : "inline-block"}`}
+                    style={step > 1 ? { maxWidth: `calc(${step * 100}% + ${step - 1} * ${dense ? "0.125rem" : "0.375rem"})` } : undefined}>
+                    {item.shortLabel ?? item.label}
+                  </span>
+                )}
+              </span>
+            );
+          })}
         </div>
       </div>
     </div>

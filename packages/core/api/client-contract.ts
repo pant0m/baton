@@ -498,6 +498,7 @@ export interface ApiClient {
   getPluginData(pluginId: string, key: string, projectId?: string, scope?: RequestScope): Promise<PluginData>;
   aggregateIssues(input: IssueAggregateInput, scope?: RequestScope): Promise<IssueAggregate>;
   listPlugins(scope?: RequestScope): Promise<PluginList>;
+  getPlugin(id: string, scope?: RequestScope): Promise<Plugin>;
   listPluginCatalog(scope?: RequestScope): Promise<PluginCatalog>;
   installPluginTemplate(input: InstallPluginTemplateInput, scope?: WriteScope): Promise<Plugin>;
   previewGitPlugin(input: PreviewGitPluginInput, scope?: WriteScope): Promise<GitPluginPreview>;

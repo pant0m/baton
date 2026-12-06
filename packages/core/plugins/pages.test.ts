@@ -48,11 +48,14 @@ test("tables keep declared columns and future blocks keep their type name", () =
     id: "report", mount: "workspace", title: "Report", rows: [[
       { type: "table", title: "Rows", source: { kind: "plugin_data", key: "rows" }, columns: [{ key: "zeta", label: { en: "Last" } }, { key: "alpha" }] },
       { type: "gauge", needle: 3 },
-    ]],
+      { type: "gauge", title: { en: "Load" }, needle: 3 },
+    ], [{ type: "gauge", title: 7 }]],
   }] });
-  const [table, future] = ui.pages[0]?.rows[0] ?? [];
+  const [table, future, titled] = ui.pages[0]?.rows[0] ?? [];
   expect(table?.type === "table" && table.columns?.map(column => column.key)).toEqual(["zeta", "alpha"]);
   expect(future).toEqual({ type: "unknown", name: "gauge" });
+  expect(titled).toEqual({ type: "unknown", name: "gauge", title: { en: "Load" } });
+  expect(ui.pages[0]?.rows[1]?.[0]).toEqual({ type: "unknown", name: "gauge" });
 });
 
 test("plugin data accepts an unwritten key and rejects other shapes", () => {

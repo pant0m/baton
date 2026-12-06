@@ -709,7 +709,6 @@ export const settingsMessagesEn = {
   pluginsInstalledEmpty: "No plugins installed. Choose an official template below or import a custom package.",
   pluginSourceTemplate: "Built-in template",
   pluginSourceCustom: "Custom package",
-  pluginCapabilitySummary: "Files {files} · Hooks {hooks} · MCP {mcp} · Pages {pages}",
   pluginEnabledLabel: "Enabled",
   pluginAutoBindLabel: "Bind to new agents by default",
   pluginToggleEnabledNamed: "Enable plugin {name}",

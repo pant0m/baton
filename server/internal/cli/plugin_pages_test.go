@@ -46,8 +46,8 @@ func TestPluginDataDeleteCommandAndMCP(t *testing.T) {
 	project := uuid.NewString()
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "DELETE" || r.URL.Path != "/api/plugins/"+id+"/data/report" || r.URL.Query().Get("project_id") != project {
-			t.Errorf("unexpected delete: %s %s", r.Method, r.URL)
+		if r.Method != "DELETE" || r.URL.Path != "/api/plugins/"+id+"/data/report" || r.URL.Query().Get("project_id") != project || r.ContentLength != 0 {
+			t.Errorf("unexpected delete: %s %s with %d body bytes", r.Method, r.URL, r.ContentLength)
 		}
 		calls++
 		w.WriteHeader(204)
