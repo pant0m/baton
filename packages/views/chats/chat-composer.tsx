@@ -32,6 +32,7 @@ import { useCurrentWorkPage, useRecentWorkPages } from "../platform/current-work
 import { DraftUploadList, DraftUploadPicker } from "../shared/draft-uploads";
 import { useChatDraftUploads } from "./chat-attachments";
 import { ChatPageContextChip, pageMentionOption } from "./chat-page-context";
+import { appendDraftBlock } from "./chat-draft-text";
 import { useChatDraftStore } from "./chat-draft-store";
 import { findById, findMember } from "../shared/actor-directory";
 import { useAgentWorkload } from "../shared/agent-workload";
@@ -173,6 +174,8 @@ export const chatErrorMessage = errorDescriber({
 export interface ChatComposerHandle {
   focusInput: () => void;
   setPromptAndFocus: (prompt: string) => void;
+  /** Adds a block after the current draft as a new paragraph; uploads stay and nothing is sent. */
+  appendToDraftAndFocus: (block: string) => void;
 }
 
 export function ChatComposer({
@@ -294,22 +297,25 @@ export function ChatComposer({
   const errorId = useId();
   const displayError = validationError ?? error;
 
+  function replaceDraftAndFocus(prompt: string) {
+    const shown = parseMentionText(prompt).text;
+    draftRef.current = shown;
+    selectionRef.current = { start: shown.length, end: shown.length };
+    restoreCaretRef.current = true;
+    pendingOpIdRef.current = null;
+    setTrigger(undefined);
+    setProjectMenuOpen(false);
+    setStoredDraft(prompt);
+    setValidationError(undefined);
+    textareaRef.current?.focus();
+  }
+
   useImperativeHandle(composerRef, () => ({
     focusInput: () => {
       textareaRef.current?.focus();
     },
-    setPromptAndFocus: (prompt: string) => {
-      const shown = parseMentionText(prompt).text;
-      draftRef.current = shown;
-      selectionRef.current = { start: shown.length, end: shown.length };
-      restoreCaretRef.current = true;
-      pendingOpIdRef.current = null;
-      setTrigger(undefined);
-      setProjectMenuOpen(false);
-      setStoredDraft(prompt);
-      setValidationError(undefined);
-      textareaRef.current?.focus();
-    },
+    setPromptAndFocus: replaceDraftAndFocus,
+    appendToDraftAndFocus: (block: string) => replaceDraftAndFocus(appendDraftBlock(storedDraft, block)),
   }));
 
   useEffect(() => {

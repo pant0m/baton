@@ -761,11 +761,13 @@ test("Phase 4 UI Walkthrough (Modules 14-16): Enhanced Cmd+K Full-Text Search, 5
     await expect(vocabPopover.getByText("WarmSessionPool")).toBeVisible();
     await shot(page, "15_phase4_chat_followup_chips_and_voice_vocab.png");
 
-    // Close vocabulary popover and click the pencil icon on the first suggestion chip to insert into composer!
+    // Close the vocabulary popover, hover the first suggestion and edit it from its card: the composer gets the prompt, nothing is sent.
     await page.keyboard.press("Escape");
-    const editChipBtn = chipGroup.getByRole("button", { name: t("chatFollowUpEditAria", { label: firstFollowUp }), exact: true });
-    await editChipBtn.click();
+    await chipGroup.getByRole("button", { name: t("chatFollowUpSendAria", { label: firstFollowUp }), exact: true }).hover();
+    const followUpCard = page.getByRole("group", { name: t("chatFollowUpPreviewHeading"), exact: true });
+    await followUpCard.getByRole("button", { name: t("chatFollowUpEdit"), exact: true }).click();
     await expect(composer).toHaveValue(firstFollowUp);
+    await expect(followUpCard).toBeHidden();
   });
 });
 

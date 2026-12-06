@@ -20,6 +20,7 @@ import {
 } from "../shared/voice-vocabulary-store";
 import { ChatConversationPane, useChatConversation } from "./chat-conversation";
 import { ChatDraftProvider } from "./chat-draft-store";
+import { ChatFollowUpChips } from "./chat-followup-chips";
 
 type StubWorkspace = {
   id: string;
@@ -309,28 +310,36 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
     expect(screen.getByText("Summarize risk impact")).toBeTruthy();
     expect(screen.queryByText("Fourth overflow chip")).toBeNull();
 
-    // Preview card is hidden prior to hover/focus
+    // The resting row has one control per suggestion and no card.
+    expect(within(group).getAllByRole("button")).toHaveLength(3);
     const fullPrompt1 = "Generate a concrete patch for the two missing authentication middleware guards.";
     expect(screen.queryByText(fullPrompt1)).toBeNull();
 
-    // Hover reveals floating preview card
+    // Hovering opens a card with the full, selectable prompt and edit and send actions.
     const chip1SendBtn = screen.getByRole("button", {
       name: t("chatFollowUpSendAria", { label: "Patch auth middleware" }),
     });
-    fireEvent.mouseEnter(chip1SendBtn.parentElement!.parentElement!);
-    expect(screen.getByRole("tooltip")).toBeTruthy();
-    expect(screen.getByText(t("chatFollowUpPreviewHeading"))).toBeTruthy();
-    expect(screen.getByText(fullPrompt1)).toBeTruthy();
+    fireEvent.mouseEnter(chip1SendBtn.parentElement!);
+    const card = screen.getByRole("group", { name: t("chatFollowUpPreviewHeading") });
+    expect(within(card).getByText(fullPrompt1).closest(".pointer-events-none")).toBeNull();
+    expect(within(card).getByRole("button", { name: t("chatFollowUpEdit") })).toBeTruthy();
+    expect(within(card).getByRole("button", { name: t("chatSend") })).toBeTruthy();
+    expect(chip1SendBtn.getAttribute("aria-describedby")).toBe(within(card).getByText(fullPrompt1).id);
 
-    // Mouse leave hides preview card
-    fireEvent.mouseLeave(chip1SendBtn.parentElement!.parentElement!);
-    expect(screen.queryByText(fullPrompt1)).toBeNull();
+    // Leaving the chip closes the card.
+    fireEvent.mouseLeave(chip1SendBtn.parentElement!);
+    await waitFor(() => expect(screen.queryByText(fullPrompt1)).toBeNull());
 
-    // Keyboard focus also reveals preview card, Escape dismisses it
+    // Keyboard focus opens it too, Tab reaches its actions, Escape closes it and returns focus to the chip.
     fireEvent.focus(chip1SendBtn);
+    const focusedCard = screen.getByRole("group", { name: t("chatFollowUpPreviewHeading") });
+    const editInCard = within(focusedCard).getByRole("button", { name: t("chatFollowUpEdit") });
+    fireEvent.blur(chip1SendBtn, { relatedTarget: editInCard });
+    editInCard.focus();
     expect(screen.getByText(fullPrompt1)).toBeTruthy();
-    fireEvent.keyDown(chip1SendBtn, { key: "Escape" });
+    fireEvent.keyDown(editInCard, { key: "Escape" });
     expect(screen.queryByText(fullPrompt1)).toBeNull();
+    expect(document.activeElement).toBe(chip1SendBtn);
   });
 
   it("does not render follow-up chips when the suggestions response is empty", async () => {
@@ -508,33 +517,92 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
     });
   });
 
-  it("inserts prompt into ChatComposer textarea and focuses it on edit button click without sending", async () => {
+  it("edits a suggestion from its card: an empty composer takes the prompt, a draft gets it appended, nothing is sent", async () => {
     const sendChatMessage = vi.fn();
     currentApi.sendChatMessage = sendChatMessage;
     currentApi.listChatSuggestions = vi.fn().mockResolvedValue({
       messageId: "msg-2",
       canRefresh: false,
       suggestions: [
-        {
-          id: "sug-edit",
-          label: "Draft rollout plan",
-          prompt: "Prepare a staged canary rollout plan with rollback metrics.",
-        },
+        { id: "sug-edit", label: "Draft rollout plan", prompt: "Prepare a staged canary rollout plan with rollback metrics." },
+        { id: "sug-two", label: "List risks", prompt: "List the rollout risks." },
       ],
     });
 
-    const queryClient = createTestQueryClient();
-    renderLiveConversation(queryClient);
+    renderLiveConversation(createTestQueryClient());
 
-    const editBtn = await screen.findByRole("button", {
-      name: t("chatFollowUpEditAria", { label: "Draft rollout plan" }),
-    });
-    fireEvent.click(editBtn);
+    const chip = await screen.findByRole("button", { name: t("chatFollowUpSendAria", { label: "Draft rollout plan" }) });
+    fireEvent.mouseEnter(chip.parentElement!);
+    fireEvent.click(within(screen.getByRole("group", { name: t("chatFollowUpPreviewHeading") }))
+      .getByRole("button", { name: t("chatFollowUpEdit") }));
 
     const composerTextarea = screen.getByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
     expect(composerTextarea.value).toBe("Prepare a staged canary rollout plan with rollback metrics.");
     expect(document.activeElement).toBe(composerTextarea);
+    expect(screen.queryByRole("group", { name: t("chatFollowUpPreviewHeading") })).toBeNull();
+
+    fireEvent.change(composerTextarea, { target: { value: "Only the frontend." } });
+    const second = screen.getByRole("button", { name: t("chatFollowUpSendAria", { label: "List risks" }) });
+    fireEvent.click(second, { shiftKey: true });
+    await waitFor(() => expect(composerTextarea.value).toBe("Only the frontend.\n\nList the rollout risks."));
+    expect(composerTextarea.selectionStart).toBe(composerTextarea.value.length);
     expect(sendChatMessage).not.toHaveBeenCalled();
+  });
+
+  it("sends a suggestion from its card and keeps the card closed while suggestions are disabled", async () => {
+    let resolveSend!: (value: unknown) => void;
+    const sendChatMessage = vi.fn().mockImplementation(() => new Promise(resolve => { resolveSend = resolve; }));
+    currentApi.sendChatMessage = sendChatMessage;
+    currentApi.listChatSuggestions = vi.fn().mockResolvedValue({
+      messageId: "msg-2",
+      canRefresh: false,
+      suggestions: [
+        { id: "sug-1", label: "Run checks", prompt: "Run the release checks." },
+        { id: "sug-2", label: "Export report", prompt: "Export the report." },
+      ],
+    });
+    renderLiveConversation(createTestQueryClient());
+
+    const chip = await screen.findByRole("button", { name: t("chatFollowUpSendAria", { label: "Run checks" }) });
+    fireEvent.mouseEnter(chip.parentElement!);
+    fireEvent.click(within(screen.getByRole("group", { name: t("chatFollowUpPreviewHeading") }))
+      .getByRole("button", { name: t("chatSend") }));
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalledTimes(1));
+    expect(sendChatMessage.mock.calls[0]?.[1]).toMatchObject({ body: "Run the release checks." });
+    expect(screen.queryByRole("group", { name: t("chatFollowUpPreviewHeading") })).toBeNull();
+
+    const other = screen.getByRole("button", { name: t("chatFollowUpSendAria", { label: "Export report" }) });
+    expect((other as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.mouseEnter(other.parentElement!);
+    expect(screen.queryByRole("group", { name: t("chatFollowUpPreviewHeading") })).toBeNull();
+
+    await act(async () => {
+      resolveSend({ message: makeMessage({ id: "msg-3", role: "user", turnSeq: 3 }) });
+    });
+  });
+
+  it("offers only send in the card on a surface without a composer, and Shift-click sends there", async () => {
+    currentApi.listChatSuggestions = vi.fn().mockResolvedValue({
+      messageId: "msg-2",
+      canRefresh: false,
+      suggestions: [{ id: "sug-1", label: "Run checks", prompt: "Run the release checks." }],
+    });
+    const onSendPrompt = vi.fn();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <ChatFollowUpChips workspaceId="ws-1" chatId="chat-1"
+          latestMessage={makeMessage({ id: "msg-2", role: "assistant", turnSeq: 2 })}
+          onSendPrompt={onSendPrompt} />
+      </QueryClientProvider>,
+    );
+
+    const chip = await screen.findByRole("button", { name: t("chatFollowUpSendAria", { label: "Run checks" }) });
+    fireEvent.mouseEnter(chip.parentElement!);
+    const card = screen.getByRole("group", { name: t("chatFollowUpPreviewHeading") });
+    expect(within(card).queryByRole("button", { name: t("chatFollowUpEdit") })).toBeNull();
+    expect(within(card).getByRole("button", { name: t("chatSend") })).toBeTruthy();
+    fireEvent.click(chip, { shiftKey: true });
+    await waitFor(() => expect(onSendPrompt).toHaveBeenCalledWith("Run the release checks."));
   });
 
   it("persists per-workspace vocabulary in localStorage and normalizes tokens locally without false positives", () => {

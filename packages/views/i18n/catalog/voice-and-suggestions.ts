@@ -1,8 +1,8 @@
 export const voiceAndSuggestionMessages = {
   chatFollowUpGroupLabel: "后续追问建议",
-  chatFollowUpPreviewHeading: "将发送的完整提示词",
+  chatFollowUpPreviewHeading: "完整提示词",
   chatFollowUpSendAria: "直接发送追问：{label}",
-  chatFollowUpEditAria: "填入输入框编辑：{label}",
+  chatFollowUpEdit: "编辑",
 
   voiceDictationStart: "开始语音听写",
   voiceDictationStop: "停止语音听写",

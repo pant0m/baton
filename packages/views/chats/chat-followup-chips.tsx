@@ -13,23 +13,6 @@ function isCompletedAssistantTurn(message: ChatMessage | undefined): message is 
   return message.body.trim().length > 0;
 }
 
-function PencilInsertIcon() {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="size-3.5 shrink-0"
-    >
-      <path d="M11.25 2.25a1.5 1.5 0 0 1 2.12 2.12L5.75 12l-3 .75.75-3 7.75-7.5Z" />
-    </svg>
-  );
-}
-
 export interface ChatFollowUpChipsProps {
   workspaceId: string;
   chatId: string;
@@ -39,7 +22,8 @@ export interface ChatFollowUpChipsProps {
   readOnly?: boolean;
   isSending?: boolean;
   onSendPrompt: (prompt: string) => Promise<unknown> | void;
-  onInsertPrompt: (prompt: string) => void;
+  /** Puts a prompt into the composer without sending. Surfaces without a composer leave it out. */
+  onInsertPrompt?: (prompt: string) => void;
 }
 
 export function ChatFollowUpChips({
@@ -55,6 +39,7 @@ export function ChatFollowUpChips({
 }: ChatFollowUpChipsProps) {
   const api = useApi();
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const closeTimerRef = useRef<number | undefined>(undefined);
   const [localSending, setLocalSending] = useState(false);
   const [pendingTimedOut, setPendingTimedOut] = useState(false);
   const sendingLockRef = useRef(false);
@@ -65,6 +50,7 @@ export function ChatFollowUpChips({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      window.clearTimeout(closeTimerRef.current);
     };
   }, []);
 
@@ -118,6 +104,26 @@ export function ChatFollowUpChips({
 
   const chipsDisabled = isSending || localSending || refresh.isPending;
 
+  const openPreviewId = chipsDisabled ? null : previewId;
+
+  function openPreview(id: string) {
+    window.clearTimeout(closeTimerRef.current);
+    if (!chipsDisabled) setPreviewId(id);
+  }
+
+  function closePreview(id: string, delayMs = 0) {
+    window.clearTimeout(closeTimerRef.current);
+    const close = () => setPreviewId(current => (current === id ? null : current));
+    if (delayMs > 0) closeTimerRef.current = window.setTimeout(close, delayMs);
+    else close();
+  }
+
+  function editPrompt(prompt: string) {
+    window.clearTimeout(closeTimerRef.current);
+    setPreviewId(null);
+    onInsertPrompt?.(prompt);
+  }
+
   async function handleOneClickSend(prompt: string) {
     if (chipsDisabled || sendingLockRef.current) return;
     sendingLockRef.current = true;
@@ -137,77 +143,74 @@ export function ChatFollowUpChips({
     <div className="flex flex-wrap items-center gap-2 pt-0.5" aria-busy={refresh.isPending || undefined}>
       <div role="group" aria-label={t("chatFollowUpGroupLabel")} className="flex flex-wrap items-center gap-2">
       {visibleSuggestions.map(item => {
-        const tooltipId = `${basePreviewId}-${item.id}`;
-        const showPreview = previewId === item.id;
+        const cardId = `${basePreviewId}-${item.id}`;
+        const showPreview = openPreviewId === item.id;
         return (
           <div
             key={item.id}
             className="relative inline-flex items-center"
-            onMouseEnter={() => setPreviewId(item.id)}
-            onMouseLeave={() => setPreviewId(current => (current === item.id ? null : current))}
-            onFocus={() => setPreviewId(item.id)}
+            onMouseEnter={() => openPreview(item.id)}
+            // The delay lets the pointer cross from the chip into its card.
+            onMouseLeave={() => closePreview(item.id, 150)}
+            onFocus={() => openPreview(item.id)}
             onBlur={event => {
-              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                setPreviewId(current => (current === item.id ? null : current));
-              }
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closePreview(item.id);
             }}
             onKeyDown={event => {
-              if (event.key === "Escape") {
-                setPreviewId(null);
+              if (event.key === "Escape" && showPreview) {
+                event.stopPropagation();
+                // Focus first: the chip's focus handler would reopen a card closed before it.
+                event.currentTarget.querySelector<HTMLButtonElement>("button[data-followup-chip]")?.focus();
+                closePreview(item.id);
               }
             }}
           >
-            <div
+            <button
+              type="button"
+              data-followup-chip=""
               data-primary={item.primary || undefined}
-              className={`inline-flex items-center rounded-full border shadow-(--shadow-card) transition-colors ${
+              disabled={chipsDisabled}
+              aria-label={t("chatFollowUpSendAria", { label: item.label })}
+              aria-describedby={showPreview ? `${cardId}-prompt` : undefined}
+              onClick={event => {
+                if (event.shiftKey && onInsertPrompt) {
+                  editPrompt(item.prompt);
+                  return;
+                }
+                void handleOneClickSend(item.prompt);
+              }}
+              className={`inline-flex min-h-7 cursor-pointer items-center rounded-full border px-3 py-1 text-caption font-medium text-ink shadow-(--shadow-card) transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-60 ${
                 item.primary ? "border-action/45 bg-info-surface" : "border-divider bg-surface"
-              } ${
-                chipsDisabled ? "opacity-60" : "hover:border-action/75"
-              }`}
+              } ${chipsDisabled ? "" : "hover:border-action/75"}`}
             >
-              <button
-                type="button"
-                disabled={chipsDisabled}
-                aria-label={t("chatFollowUpSendAria", { label: item.label })}
-                aria-describedby={showPreview ? tooltipId : undefined}
-                onClick={event => {
-                  if (event.shiftKey) {
-                    setPreviewId(null);
-                    onInsertPrompt(item.prompt);
-                    return;
-                  }
-                  void handleOneClickSend(item.prompt);
-                }}
-                className="inline-flex min-h-7 cursor-pointer items-center px-3 py-1 text-caption font-medium text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:cursor-not-allowed"
-              >
-                <span>{item.label}</span>
-              </button>
-              <button
-                type="button"
-                disabled={chipsDisabled}
-                aria-label={t("chatFollowUpEditAria", { label: item.label })}
-                title={t("chatFollowUpEditAria", { label: item.label })}
-                onClick={() => {
-                  setPreviewId(null);
-                  onInsertPrompt(item.prompt);
-                }}
-                className="inline-flex min-h-7 cursor-pointer items-center border-l border-divider/80 px-2 py-1 text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:cursor-not-allowed"
-              >
-                <PencilInsertIcon />
-              </button>
-            </div>
+              <span>{item.label}</span>
+            </button>
 
             {showPreview && (
-              <div
-                id={tooltipId}
-                role="tooltip"
-                data-testid={`followup-preview-${item.id}`}
-                className="pointer-events-none absolute bottom-full left-0 z-20 mb-2 grid max-w-xs min-w-48 gap-1 rounded-panel border border-divider bg-surface p-2.5 text-caption shadow-(--shadow-popover)"
-              >
-                <span className="text-dense font-medium text-muted">
-                  {t("chatFollowUpPreviewHeading")}
-                </span>
-                <p className="whitespace-pre-wrap break-words text-ink">{item.prompt}</p>
+              <div className="absolute bottom-full start-0 z-20 pb-2">
+                <div
+                  role="group"
+                  aria-labelledby={`${cardId}-heading`}
+                  data-testid={`followup-preview-${item.id}`}
+                  className="grid w-max max-w-xs min-w-56 gap-2 rounded-panel border border-divider bg-surface p-2.5 text-caption shadow-(--shadow-popover)"
+                >
+                  <span id={`${cardId}-heading`} className="text-dense font-medium text-muted">
+                    {t("chatFollowUpPreviewHeading")}
+                  </span>
+                  <p id={`${cardId}-prompt`} className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-ink select-text">
+                    {item.prompt}
+                  </p>
+                  <div className="flex justify-end gap-1.5">
+                    {onInsertPrompt && (
+                      <Button type="button" size="sm" variant="ghost" onClick={() => editPrompt(item.prompt)}>
+                        {t("chatFollowUpEdit")}
+                      </Button>
+                    )}
+                    <Button type="button" size="sm" variant="secondary" onClick={() => void handleOneClickSend(item.prompt)}>
+                      {t("chatSend")}
+                    </Button>
+                  </div>
+                </div>
               </div>
             )}
           </div>

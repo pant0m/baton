@@ -45,6 +45,7 @@ import { ChatWakeupDivider, ChatWakeupPromise } from "./chat-wakeup-transcript";
 import { chatWakeupReported } from "./chat-wakeup-status";
 import { useChatReviewAnchors } from "./chat-review-anchors";
 import { ChatFollowUpChips } from "./chat-followup-chips";
+import { appendDraftBlock } from "./chat-draft-text";
 import { ChatStreamTurn } from "./chat-stream-turn";
 import { ChatMarkdown } from "./chat-markdown";
 import { ChatToolSteps } from "./chat-tool-steps";
@@ -827,9 +828,10 @@ export function ChatConversationPane({ conversation, compact = false }: {
                 })}
                 onInsertPrompt={prompt => {
                   if (composerRef.current) {
-                    composerRef.current.setPromptAndFocus(prompt);
+                    composerRef.current.appendToDraftAndFocus(prompt);
                   } else {
-                    draftStore.getState().setDraft(prompt);
+                    const state = draftStore.getState();
+                    state.setDraft(appendDraftBlock(state.draft, prompt));
                   }
                 }}
               />
