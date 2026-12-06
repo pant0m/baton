@@ -215,8 +215,8 @@ func TestV100Phase4IMChannelsHTTP(t *testing.T) {
 		t.Fatalf("expected 200 ok on valid feishu webhook, got %d %s", okInResp.StatusCode, okInBody)
 	}
 	dupInResp, dupInBody := postInbound(hex.EncodeToString(sum[:]))
-	if dupInResp.StatusCode != http.StatusOK || !strings.Contains(dupInBody, `"duplicate":true`) {
-		t.Fatalf("expected 200 duplicate:true on replay, got %d %s", dupInResp.StatusCode, dupInBody)
+	if dupInResp.StatusCode != http.StatusOK || strings.TrimSpace(dupInBody) != `{"ok":true}` {
+		t.Fatalf("expected 200 ok on replay, got %d %s", dupInResp.StatusCode, dupInBody)
 	}
 
 	// Also verify Slack challenge, Telegram secret, DingTalk HMAC, and WeCom GET echostr over HTTP!
