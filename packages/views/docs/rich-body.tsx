@@ -12,7 +12,7 @@ import { Editor } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, type DecorationSet } from "@tiptap/pm/view";
 import { createPortal } from "react-dom";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -62,7 +62,10 @@ export type { BodyInfo } from "./body-decorations";
 import type { connectEditor, Presence } from "./live-binding";
 import { takeLiveTicket } from "../shared/live-tickets";
 
+export type RichBodyHandle = { restoreDraft: (index: number) => void };
+
 type Props = {
+  ref?: Ref<RichBodyHandle>;
   readOnly?: boolean;
   onPresence: (presence: Presence) => void;
   onAccessCheck: () => void;
@@ -109,6 +112,22 @@ export function RichBody(props: Props) {
     fileAttachmentInput = useRef<HTMLInputElement>(null);
   const editor = useRef<Editor>(undefined);
   const bound = useRef(false);
+  useImperativeHandle(props.ref, () => ({
+    restoreDraft(index) {
+      const { session, readOnly } = latest.current;
+      const draft = session.retained[index];
+      if (!draft || readOnly) return;
+      if (bound.current) {
+        const ed = editor.current;
+        if (!ed || ed.isDestroyed) return;
+        ed.view.dispatch(ed.state.tr.replaceWith(0, ed.state.doc.content.size, decode(draft.content, ed.schema).content));
+        if (draft.title.trim() && draft.title !== session.draft.title) session.edit({ title: draft.title });
+      } else {
+        session.edit({ ...(draft.title.trim() ? { title: draft.title } : {}), content: draft.content });
+      }
+      session.discardRetained(index);
+    },
+  }), []);
   const rejoin = useRef<(() => void) | undefined>(undefined);
   const shown = useRef("");
   const [trigger, setTrigger] = useState<Trigger>();

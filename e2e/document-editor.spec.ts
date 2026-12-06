@@ -275,7 +275,7 @@ test("solo drafts survive navigation and reload while saves are unavailable", as
   await page.goto(path);
   await expect(page.getByText("unsaved device text", { exact: true })).toBeVisible();
   await page.unroute("**/api/docs/" + doc.id);
-  await body.fill("unsaved device text");
+  await page.getByRole("button", { name: t("restoreLocalDraft") }).click();
   await expect(page.getByText(t("docSaved"), {exact: true})).toBeVisible();
   await expect(page.locator("details pre")).toHaveCount(0);
   await page.reload();

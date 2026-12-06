@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { formatDateTimeShort, t } from "../i18n";
 import { issue, mountIssues } from "../issues/issue-test-support";
 import { activeAgent, workspace } from "../test-support";
@@ -35,6 +35,13 @@ vi.mock("./live-binding", () => ({
     return { destroy: () => {}, drain: () => {} };
   },
 }));
+
+// The live-session assertions start after the lazy document editor has loaded.
+beforeAll(async () => { await import("./document-workspace"); });
+beforeEach(() => {
+  triggerClose = undefined;
+  publishPresence = undefined;
+});
 
 const timestamp = "2026-12-02T08:30:00Z";
 const epoch = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";

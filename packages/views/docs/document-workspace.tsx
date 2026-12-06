@@ -38,7 +38,7 @@ import { DocInspectorPane, type DocInspectorTab } from "./doc-inspector-pane";
 import { DocOutlineToggle } from "./doc-outline-toggle";
 import { DocumentConflict, DocumentSession } from "./document-session";
 import type { SelectionAnchor } from "./body-decorations";
-import { RichBody, type BodyInfo } from "./rich-body";
+import { RichBody, type BodyInfo, type RichBodyHandle } from "./rich-body";
 
 // A navigation during the debounce or a conflict must not discard a draft.
 import type { Presence } from "./live-binding";
@@ -187,6 +187,7 @@ export default function DocumentWorkspace({
   onAccessCheck: () => void;
   onDeletedDoc: () => void;
 }) {
+  const bodyHandle = useRef<RichBodyHandle>(null);
   const titleInputRef = useRef<HTMLTextAreaElement>(null);
   const commentsButton = useRef<HTMLButtonElement>(null);
   const inspectorId = useId();
@@ -427,7 +428,7 @@ export default function DocumentWorkspace({
                         session.draft.content !== session.base.content
                       ? "docUnsaved"
                       : session.status === "saved"
-                        ? "docSaved"
+                        ? session.retained.length ? "docLocalDraftRetained" : "docSaved"
                         : session.status === "saving"
                           ? "docSaving"
                           : "docUnsaved",
@@ -571,7 +572,12 @@ export default function DocumentWorkspace({
               <pre className="max-h-52 overflow-auto whitespace-pre-wrap">
                 {draft.content}
               </pre>
-              <Button size="sm" onClick={() => session.discardRetained(i)}>{t("docDiscardDraft")}</Button>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" disabled={isArchived} onClick={() => bodyHandle.current?.restoreDraft(i)}>{t("restoreLocalDraft")}</Button>
+                <CopyButton value={[draft.title, draft.content].filter(Boolean).join("\n\n")} copyLabel={t("copyLocalDraft")}
+                  copiedLabel={t("docCopied")} failedLabel={t("docCopyFailed")} />
+                <Button size="sm" variant="ghost" onClick={() => session.discardRetained(i)}>{t("docDiscardDraft")}</Button>
+              </div>
             </details>
           ))}
           {session.status === "error" && (
@@ -650,6 +656,7 @@ export default function DocumentWorkspace({
             })}
           </button>
           <RichBody
+            ref={bodyHandle}
             readOnly={isArchived}
             onPresence={setPresence}
             onAccessCheck={onAccessCheck}

@@ -168,6 +168,37 @@ const live = (page: Page) => page.getByText(t("docLive"), { exact: true });
 const reconnecting = (page: Page) =>
   page.getByText(t("docReconnecting"), { exact: true });
 
+test("a retained solo draft can be restored and undone in a live document", async ({ page, context, browser, baseURL }) => {
+  const d = await documentFixture(page, "Published paragraph");
+  await page.route("**/collab-ticket", route => route.fulfill({ json: { enabled: false } }));
+  await page.route("**" + d.path, route => route.request().method() === "PATCH" ? route.abort() : route.continue());
+  await page.goto(d.route);
+  const attempt = page.waitForRequest(r => r.method() === "PATCH" && r.url().endsWith(d.path));
+  await body(page).fill("Recovered paragraph");
+  await attempt;
+  await page.close();
+
+  const peerContext = await browser.newContext({ baseURL });
+  try {
+    const editor = await context.newPage();
+    const peer = await peerContext.newPage();
+    await joinAsMember(peer, d.ws);
+    const savedContent = async () =>
+      (await (await peer.request.get(d.path, { headers: { "X-Workspace-ID": d.ws.id } })).json()).content;
+    await Promise.all([editor.goto(d.route), peer.goto(d.route)]);
+    for (const tab of [editor, peer]) await expect(live(tab)).toBeVisible();
+    await editor.getByRole("button", { name: t("restoreLocalDraft") }).click();
+    await expect(body(peer)).toContainText("Recovered paragraph");
+    await expect.poll(savedContent).toBe("Recovered paragraph");
+    await body(editor).focus();
+    await editor.keyboard.press("ControlOrMeta+z");
+    await expect(body(peer)).toContainText("Published paragraph");
+    await expect.poll(savedContent).toBe("Published paragraph");
+  } finally {
+    await peerContext.close();
+  }
+});
+
 test("a member who returns to a document left moments ago is shown to others again", async ({
   page,
   browser,

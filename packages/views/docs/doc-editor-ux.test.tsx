@@ -1,3 +1,4 @@
+import { writeDocDrafts } from "@baton/core";
 import { selectionToolbarPlacement } from "./rich-body";
 import { decode, encode, splitBlocks } from "@baton/editor";
 import type { Editor } from "@tiptap/core";
@@ -1081,4 +1082,17 @@ test("list-item drag handles appear alongside top-level handles, reorder sibling
 test("selection toolbar uses viewport clearance above a selection at the start of an editor", () => {
   expect(selectionToolbarPlacement(100, 108, 148)).toEqual({ above: true, top: 0 });
   expect(selectionToolbarPlacement(-300, 48, 72)).toEqual({ above: false, top: 380 });
+});
+
+test("restoring a retained solo draft updates both editor fields", async () => {
+  const id = "doc-retained-solo";
+  writeDocDrafts(localStorage, [workspace.id, "alice", id].join("/"), "previous", [
+    { title: "Restored title", content: "Restored paragraph", revision: 1 },
+  ]);
+  mountDoc(id, "Saved paragraph");
+  await screen.findByText(t("docLocalDraftRetained"));
+  fireEvent.click(screen.getByRole("button", { name: t("restoreLocalDraft") }));
+  await screen.findByDisplayValue("Restored title");
+  expect(await screen.findByText("Restored paragraph", { selector: ".ProseMirror p" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("docDiscardDraft") })).toBeNull();
 });

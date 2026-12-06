@@ -243,7 +243,11 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     await editor.getByText(/Bob 并发补充/u).click();
     await page.keyboard.press("End");
     await page.keyboard.insertText("Owner 与 Bob 补充");
-    await expect(page.getByText(t("docSaved"), {exact:true})).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: t("docLocalDraftRetained") })).toBeVisible();
+    await expect.poll(async () => {
+      const saved = await apiGet<{ content: string }>(bobPage, owner.id, `/api/docs/${docId}`);
+      return saved.content;
+    }).toContain("Owner 与 Bob 补充");
 
     const docSidebar = page.getByRole("complementary", { name: t("docsSidebarLabel") });
     await docSidebar.getByRole("button", { name: t("docsDocActions", { title: "Baton 1.0 系统架构白皮书" }) }).click();
