@@ -86,12 +86,18 @@ type Trigger = {
   left: number;
   top: number;
   value: string;
+  above?: boolean;
   kind: "comment" | "mention" | "block";
 };
 const key = new PluginKey<DecorationSet>("document-margin");
 function editorInfo(editor: Editor, comments: readonly DocComment[]): BodyInfo {
   return { ...bodyInfo(editor.state.doc), attached: attachedThreadIds(editor.state.doc, comments) };
 }
+export function selectionToolbarPlacement(editorTop: number, selectionTop: number, selectionBottom: number) {
+  const above = selectionTop >= 56;
+  return { above, top: above ? selectionTop - editorTop - 8 : selectionBottom - editorTop + 8 };
+}
+
 export function RichBody(props: Props) {
   const api = useApi(),
     ws = useWorkspace();
@@ -282,6 +288,7 @@ export function RichBody(props: Props) {
       }
       let left = 0,
         top = 0;
+      let above = false;
       const isSelection = from !== to;
       if (typeof Range.prototype.getClientRects === "function") {
         const bounds = element.getBoundingClientRect();
@@ -290,8 +297,7 @@ export function RichBody(props: Props) {
           const endCoords = ed.view.coordsAtPos(to);
           const midpoint = (startCoords.left + endCoords.left) / 2 - bounds.left;
           left = Math.max(0, Math.min(Math.max(0, bounds.width - 340), midpoint - 140));
-          const above = startCoords.top - bounds.top - 46;
-          top = above >= 0 ? above : endCoords.bottom - bounds.top + 6;
+          ({ top, above } = selectionToolbarPlacement(bounds.top, startCoords.top, endCoords.bottom));
         } else {
           const coords = ed.view.coordsAtPos(to);
           left = Math.max(
@@ -307,6 +313,7 @@ export function RichBody(props: Props) {
         to,
         left,
         top,
+        above,
         value,
         kind: from !== to ? "comment" : match![1] === "@" ? "mention" : "block",
       });
@@ -1129,7 +1136,7 @@ export function RichBody(props: Props) {
           ref={menu}
           className={
             trigger.kind === "comment"
-              ? "absolute z-20 w-max max-w-full"
+              ? `absolute z-20 w-max max-w-full ${trigger.above ? "-translate-y-full" : ""}`
               : "absolute z-20 w-52 max-w-full"
           }
           style={{ left: trigger.left, top: trigger.top }}

@@ -1,3 +1,4 @@
+import { selectionToolbarPlacement } from "./rich-body";
 import { decode, encode, splitBlocks } from "@baton/editor";
 import type { Editor } from "@tiptap/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -1075,4 +1076,9 @@ test("list-item drag handles appear alongside top-level handles, reorder sibling
   fireEvent.dragEnd(topHandle);
   expect(ed.state.doc.child(0).type.name).toBe("bulletList");
   expect(ed.state.doc.child(1).textContent).toBe("Intro paragraph");
+});
+
+test("selection toolbar uses viewport clearance above a selection at the start of an editor", () => {
+  expect(selectionToolbarPlacement(100, 108, 148)).toEqual({ above: true, top: 0 });
+  expect(selectionToolbarPlacement(-300, 48, 72)).toEqual({ above: false, top: 380 });
 });
