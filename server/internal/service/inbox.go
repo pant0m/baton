@@ -355,6 +355,9 @@ func inboxItemParams(ctx context.Context, q *db.Queries, in CreateInboxItemInput
 		in.Title = inboxIssueTitle(preference, kind, in.IssueIdentifier, in.Title)
 		if kind == "run_failed" {
 			in.Body = localizedRunFailure(preference, in.Body)
+			if detail, ok := in.Details["repeated_failure"].(RepeatedFailureDetail); ok {
+				in.Body += "\n" + detail.describe(preference)
+			}
 		}
 	}
 	title := truncateInboxText(in.Title, 200)

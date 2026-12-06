@@ -16,6 +16,7 @@ import (
 
 var runColumns = []string{"ID", "STATUS", "TRIGGER", "AGENT_ID", "CREATED_AT"}
 var runDescendantColumns = []string{"ISSUE", "ID", "STATUS", "TRIGGER", "AGENT_ID", "CREATED_AT"}
+var runShowColumns = []string{"ID", "STATUS", "TRIGGER", "AGENT_ID", "EVIDENCE", "CREATED_AT"}
 
 type runRow struct {
 	ID              string    `json:"id"`
@@ -24,6 +25,19 @@ type runRow struct {
 	AgentID         string    `json:"agent_id"`
 	IssueIdentifier string    `json:"issue_identifier"`
 	CreatedAt       time.Time `json:"created_at"`
+	Evidence        string    `json:"evidence"`
+	EvidenceChecks  int       `json:"evidence_checks"`
+}
+
+func (r runRow) evidenceCell() string {
+	switch {
+	case r.Evidence == "":
+		return "-"
+	case r.Evidence == "checked":
+		return fmt.Sprintf("checked (%d)", r.EvidenceChecks)
+	default:
+		return r.Evidence
+	}
 }
 
 func (r runRow) cells() []string {
@@ -79,7 +93,30 @@ func runCommand(deps Deps) *cobra.Command {
 			})
 		},
 	}
-	cmd.AddCommand(cancelCmd, rerunCmd)
+	showCmd := &cobra.Command{
+		Use:   "show <run-id>",
+		Short: "Show an issue run, including the evidence its completion rests on",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if _, err := uuid.Parse(args[0]); err != nil {
+				return usageError("run-id must be a valid UUID")
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodGet, "/api/runs/"+url.PathEscape(args[0]), nil, &raw); err != nil {
+				return err
+			}
+			return printResource(cmd, client, raw, func(rows []runRow) error {
+				return printTable(cmd, runShowColumns, rows, func(r runRow) []string {
+					return []string{r.ID, r.Status, r.TriggerKind, r.AgentID, r.evidenceCell(), r.CreatedAt.UTC().Format(time.RFC3339)}
+				})
+			})
+		},
+	}
+	cmd.AddCommand(cancelCmd, rerunCmd, showCmd)
 	return cmd
 }
 

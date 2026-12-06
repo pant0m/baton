@@ -39,6 +39,8 @@ type RunCompareSide struct {
 	ErrorCount            int        `json:"error_count"`
 	VerificationPassed    int        `json:"verification_passed"`
 	VerificationTotal     int        `json:"verification_total"`
+	Evidence              *string    `json:"evidence"`
+	EvidenceChecks        int32      `json:"evidence_checks"`
 	DiffAdditions         int        `json:"diff_additions"`
 	DiffDeletions         int        `json:"diff_deletions"`
 	DiffFiles             int        `json:"diff_files"`
@@ -162,6 +164,9 @@ func (s *RunService) buildCompareSide(ctx context.Context, q *db.Queries, wsID u
 		side.DurationMS = max(int64(0), s.now().Sub(row.StartedAt.Time).Milliseconds())
 	}
 	side.VerificationPassed, side.VerificationTotal = countRunVerification(row.VerificationResults)
+	if row.Evidence != "" {
+		side.Evidence, side.EvidenceChecks = &row.Evidence, row.EvidenceChecks
+	}
 
 	if row.RuntimeID.Valid {
 		if rt, err := q.GetRuntime(ctx, db.GetRuntimeParams{WorkspaceID: wsID, ID: row.RuntimeID.Bytes}); err == nil {

@@ -57,6 +57,8 @@ func TestChiefOpsCLICommands(t *testing.T) {
 			_, _ = w.Write([]byte(`{"id":"` + commentID + `","body":"resolved"}`))
 		case r.Method == http.MethodPost && (r.URL.Path == "/api/runs/"+runID+"/cancel" || r.URL.Path == "/api/runs/"+runID+"/retry"):
 			_, _ = w.Write([]byte(`{"id":"` + runID + `","status":"cancelled","trigger_kind":"assign","agent_id":"` + agentID + `","created_at":"2026-01-01T00:00:00Z"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/runs/"+runID:
+			_, _ = w.Write([]byte(`{"id":"` + runID + `","status":"completed","trigger_kind":"assign","agent_id":"` + agentID + `","created_at":"2026-01-01T00:00:00Z","evidence":"checked","evidence_checks":2}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/agents/"+agentID+"/skills":
 			_, _ = w.Write([]byte(`{"skills":[{"skill_id":"` + skillA + `","name":"skill-a","enabled":true,"description":"A"}]}`))
 		case r.Method == http.MethodDelete && r.URL.Path == "/api/agents/"+agentID+"/skills/"+skillA:
@@ -127,6 +129,12 @@ func TestChiefOpsCLICommands(t *testing.T) {
 	runCLI("comment", "resolve", "BAT-1", commentID, "--output", "json")
 	runCLI("run", "cancel", runID, "--output", "json")
 	runCLI("run", "rerun", runID, "--output", "json")
+	if out := runCLI("run", "show", runID); !strings.Contains(out, "EVIDENCE") || !strings.Contains(out, "checked (2)") {
+		t.Fatalf("run show out = %s", out)
+	}
+	if out := runCLI("run", "show", runID, "--output", "json"); !strings.Contains(out, `"evidence":"checked"`) {
+		t.Fatalf("run show json = %s", out)
+	}
 	runCLI("agent", "skills", "set", agentID, "--skill", skillB, "--output", "json")
 	if out := runCLI("skill", "search", "deploy", "--output", "json"); !strings.Contains(out, "deploy-check") || strings.Contains(out, "other") {
 		t.Fatalf("skill search out = %s", out)
@@ -160,6 +168,15 @@ func TestChiefOpsCLICommands(t *testing.T) {
 	resOK, _ := respOK.Result.(mcpCallToolResult)
 	if resOK.IsError || len(resOK.Content) == 0 || !strings.Contains(resOK.Content[0].Text, chatID) {
 		t.Fatalf("expected baton_chat_history success, got %+v", respOK.Result)
+	}
+	respRun := s.handleToolsCall(t.Context(), jsonRPCRequest{
+		JSONRPC: "2.0",
+		ID:      json.RawMessage("3"),
+		Params:  json.RawMessage(`{"name":"baton_get_run","arguments":{"run_id":"` + runID + `"}}`),
+	})
+	resRun, _ := respRun.Result.(mcpCallToolResult)
+	if resRun.IsError || len(resRun.Content) == 0 || !regexp.MustCompile(`"evidence":\s*"checked"`).MatchString(resRun.Content[0].Text) {
+		t.Fatalf("expected baton_get_run to return the evidence level, got %+v", respRun.Result)
 	}
 
 	// Ensure view issues sent the expected filter query string.

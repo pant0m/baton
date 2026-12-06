@@ -623,6 +623,9 @@ func TestV080GitPluginPreviewInstallSyncAndSecurityGates(t *testing.T) {
 		len(preview.Files) != 4 {
 		t.Fatalf("unexpected github preview: %+v", preview)
 	}
+	if !strings.Contains(string(preview.HooksJSON), "Verify tests") {
+		t.Fatalf("preview hooks = %s, want the hooks the plugin brings", preview.HooksJSON)
+	}
 
 	// 2) Blank expected_commit_sha is rejected; MCP trust gate rejects install when trust_mcp == false.
 	var vErr service.ErrValidation
@@ -836,6 +839,9 @@ func TestV080RunCompareAndPrivateChatIsolation(t *testing.T) {
 		cmp.Left.ErrorCount != 1 || cmp.Right.ErrorCount != 0 ||
 		cmp.Left.FinalText != "Left final answer" || cmp.Right.FinalText != "Right final answer" {
 		t.Fatalf("unexpected compare KPIs: %+v", cmp)
+	}
+	if cmp.Left.Evidence == nil || *cmp.Left.Evidence != service.RunEvidenceSelfReported {
+		t.Fatalf("compare evidence = %v, want self_reported", cmp.Left.Evidence)
 	}
 	// Verify tool diff: same(read_file), added/removed(edit_file, grep), same(run_tests).
 	if len(cmp.ToolDiff) != 4 || cmp.ToolDiff[0].Op != "same" || cmp.ToolDiff[0].Tool != "read_file" ||

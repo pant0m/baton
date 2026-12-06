@@ -14,6 +14,7 @@ import { NavigationLink } from "../platform/navigation";
 import { projectPriorityLabel } from "../projects/project-display";
 import { isActiveRun, isHttpUrl, isRetryableRun, RunDuration, runFailureKind, runFailureMessage, RunLogsLink, RunPrLink, RunRetryButton, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "../runs/run-display";
 import { RunLogModal } from "../runs/run-log-modal";
+import { RunEvidenceBadge } from "../shared/run-evidence";
 import { LoadFeedback } from "../shared/load-feedback";
 import { stripMarkdownPreview } from "../shared/markdown-preview";
 import { SquadHandoffBadge, squadHandoffTimelineDescription } from "../shared/squad-handoff";
@@ -329,6 +330,7 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
       <div className="grid min-w-0 gap-2 rounded-panel border border-divider bg-surface p-3 shadow-(--shadow-card)">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-caption">
           <RunStatusBadge status={run.status} />
+          <RunEvidenceBadge evidence={run.evidence} />
           <RunWaitReasonText {...run} />
           <span className="inline-flex min-w-0 items-center gap-1.5 self-center">
             <Avatar name={runAgent} kind="agent" size="xs" avatar={runAgentRecord?.avatar} seed={run.agentId} isChiefOfStaff={runAgentRecord?.isChiefOfStaff} />

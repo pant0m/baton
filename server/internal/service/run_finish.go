@@ -51,6 +51,8 @@ const (
 	runRateLimited              = "run failed (upstream request rate or concurrency limit reached)"
 	runQuotaExceeded            = "run failed (upstream model quota or billing limit reached)"
 	runVerificationFailed       = "run failed (verification checks failed)"
+	runVerificationMissing      = "run failed (code changed but no project verification command checked it)"
+	runVerificationRepeated     = "run failed (the same verification failure happened twice)"
 )
 
 func failureMessageForCode(code string) string {
@@ -104,6 +106,10 @@ func failureMessageForCode(code string) string {
 		return runQuotaExceeded
 	case "verification_failed":
 		return runVerificationFailed
+	case "verification_missing":
+		return runVerificationMissing
+	case "verification_repeated":
+		return runVerificationRepeated
 	case "runtime_offline":
 		return runRuntimeOffline
 	default:
@@ -127,7 +133,7 @@ func PublicRunFailureMessage(status, kind, stored string) string {
 		runWorktreeNotGitRepo, runWorktreeNoCommits, runWorktreeUntrackedLimit,
 		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeBranchCheckedOut, runWorktreeDeliveryRefused,
 		runBudgetExceeded, runDoomLoopDetected, runDiffUploadFailed, runShipSecretDetected, runShipFailed, runShipLFSUploadFailed,
-		runAuthFailed, runRateLimited, runQuotaExceeded, runVerificationFailed, "trigger_member_removed", "agent_access_revoked":
+		runAuthFailed, runRateLimited, runQuotaExceeded, runVerificationFailed, runVerificationMissing, runVerificationRepeated, "trigger_member_removed", "agent_access_revoked":
 		return stored
 	}
 	switch kind {
@@ -192,6 +198,14 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 			return protocol.FinishRunResponse{}, err
 		}
 		req.Verification = clean
+	}
+	if len(req.ChangedFiles) > maxFailedChangedFiles {
+		return protocol.FinishRunResponse{}, ErrValidation{Field: "changed_files", Message: "at most 200 changed files are allowed"}
+	}
+	for _, path := range req.ChangedFiles {
+		if path == "" || !validRunGitRef(path, 1024) {
+			return protocol.FinishRunResponse{}, ErrValidation{Field: "changed_files", Message: "each changed file must be a path of at most 1024 bytes without control characters"}
+		}
 	}
 	rawFailureMsg := req.FailureMessage
 	if req.Outcome == "failed" {
@@ -512,6 +526,12 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				return fmt.Errorf("record run verification results: %w", err)
 			}
 			finished, err = attachVerificationToReceipt(ctx, q, finished, req.Verification, now)
+			if err != nil {
+				return err
+			}
+		}
+		if issue.ID != uuid.Nil {
+			finished, err = recordRunEvidence(ctx, q, finished, req, now)
 			if err != nil {
 				return err
 			}
@@ -1274,6 +1294,16 @@ func matchFallbackRoute(routes []FallbackRoute, currentRouteIndex int32, failure
 // A failed run reaches the inbox only when Baton will not try the work again (no retry or failover).
 // A squad leader may also be told, but a stopped run usually needs a person: a credential, quota or decision.
 func (s *RunService) notifyRunFailedInbox(ctx context.Context, wsID, issueID uuid.UUID, actor Actor, run db.Run, rootCreator uuid.UUID) {
+	var repeated *RepeatedFailureDetail
+	if detail, ok := repeatedRunFailureDetail(run); ok {
+		repeated = &detail
+	}
+	s.notifyRunFailure(ctx, wsID, issueID, actor, run, rootCreator, PublicRunFailureMessage(run.Status, run.FailureKind, run.FailureMessage), repeated)
+}
+
+// notifyRunFailure tells the people responsible for the issue that a run stopped,
+// naming the check that failed twice when the stop was for a repeated failure.
+func (s *RunService) notifyRunFailure(ctx context.Context, wsID, issueID uuid.UUID, actor Actor, run db.Run, rootCreator uuid.UUID, body string, repeated *RepeatedFailureDetail) {
 	ws, err := s.queries.GetWorkspaceByID(ctx, wsID)
 	if err != nil {
 		return
@@ -1299,10 +1329,17 @@ func (s *RunService) notifyRunFailedInbox(ctx context.Context, wsID, issueID uui
 		return
 	}
 	identifier := FormatIssueIdentifier(ws.IssuePrefix, issue.Number)
-	body := PublicRunFailureMessage(run.Status, run.FailureKind, run.FailureMessage)
 	iid := issueID
 	aid := actor.ID
 	for userID := range recipients {
+		details := map[string]any{
+			"run_id":          run.ID,
+			"status":          run.Status,
+			"failure_message": body,
+		}
+		if repeated != nil {
+			details["repeated_failure"] = *repeated
+		}
 		s.Inbox.NotifyBestEffort(ctx, CreateInboxItemInput{
 			WorkspaceID:     wsID,
 			UserID:          userID,
@@ -1313,11 +1350,7 @@ func (s *RunService) notifyRunFailedInbox(ctx context.Context, wsID, issueID uui
 			Body:            body,
 			ActorType:       actor.Type,
 			ActorID:         &aid,
-			Details: map[string]any{
-				"run_id":          run.ID,
-				"status":          run.Status,
-				"failure_message": body,
-			},
+			Details:         details,
 		})
 	}
 }

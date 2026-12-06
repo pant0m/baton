@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -52,6 +53,9 @@ type pluginPromptHook struct {
 type extractedPluginHooks struct {
 	Checks      []effectiveVerificationCheck
 	PromptHooks []pluginPromptHook
+	// RequiredEvidence lists checks a plugin declares without a command: a
+	// code-changing run then needs a passing command check from elsewhere.
+	RequiredEvidence []requiredEvidenceCheck
 }
 
 func (h extractedPluginHooks) hasEnforcedPromptTurns() bool {
@@ -192,8 +196,18 @@ func extractPluginHooks(plugins []agent.StagedPlugin, nativeHooks bool) extracte
 						ExtraEnv:       extraEnv,
 					})
 
-				case typ == "prompt" && promptText != "",
-					typ == "check" && cmd == "" && (promptText != "" || desc != ""):
+				case typ == "check" && cmd == "":
+					out.RequiredEvidence = append(out.RequiredEvidence, requiredEvidenceCheck{
+						PluginName: pName,
+						Name:       uniqueHookCheckName(buildPluginHookCheckName(pSlug, eventName, entry.Name, idx+1), seenCheckNames),
+					})
+					if text := cmp.Or(promptText, desc); text != "" {
+						out.PromptHooks = append(out.PromptHooks, pluginPromptHook{
+							PluginName: pName, Event: eventName, Text: text, When: when, EnforceTurn: entry.EnforceTurn,
+						})
+					}
+
+				case typ == "prompt" && promptText != "":
 					text := promptText
 					if text == "" {
 						text = desc

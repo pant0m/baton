@@ -727,6 +727,9 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 		if err != nil {
 			return err
 		}
+		if out.PreviousFailure, err = loadPreviousRunFailure(ctx, q, row); err != nil {
+			return err
+		}
 		session, err := q.GetAgentIssueSession(ctx, db.GetAgentIssueSessionParams{WorkspaceID: wsID, AgentID: agent.ID, IssueID: row.IssueID.Bytes, RuntimeID: runtimeID})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read agent issue session: %w", err)

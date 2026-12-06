@@ -388,8 +388,9 @@ func TestPreCompleteVerificationBlockOnFailureSkipsShip(t *testing.T) {
 		adapter: staticSessionAdapter{
 			kind: agent.EngineKinds()[0],
 			start: func(_ context.Context, opts agent.RunOptions) (agent.Session, error) {
-				startCount.Add(1)
-				_ = os.WriteFile(filepath.Join(opts.WorkDir, "change.txt"), []byte("still broken\n"), 0600)
+				n := startCount.Add(1)
+				// A different failure on every attempt keeps repairing up to the cap.
+				_ = os.WriteFile(filepath.Join(opts.WorkDir, "change.txt"), []byte(strings.Repeat("still broken ", int(n))+"\n"), 0600)
 				return newCompletedSession("s1", "done"), nil
 			},
 		},
@@ -419,7 +420,7 @@ func TestPreCompleteVerificationBlockOnFailureSkipsShip(t *testing.T) {
 			MaxRepairAttempts: 5, // must be capped at 2!
 			BlockOnFailure:    true,
 			Checks: []protocol.VerificationCheck{
-				{Name: "lint", Command: "echo lint failed >&2; exit 1", TimeoutSeconds: 10, When: "always"},
+				{Name: "lint", Command: "cat change.txt >&2; exit 1", TimeoutSeconds: 10, When: "always"},
 			},
 		},
 	}

@@ -225,8 +225,25 @@ function mapRunWait(row: { wait_reason?: RunWaitReason | null; wait_issue_identi
   };
 }
 
+export const runEvidenceLevels = ["checked", "self_reported", "no_change", "check_failed"] as const;
+export type RunEvidenceLevel = typeof runEvidenceLevels[number];
+export type RunEvidence = { level: RunEvidenceLevel; checks: number };
+
+// An unknown level from a newer server is shown as the weakest evidence.
+const runEvidenceFields = {
+  evidence: z.string().nullish(),
+  evidence_checks: z.number().int().nonnegative().nullish(),
+};
+
+function mapRunEvidence(row: { evidence?: string | null; evidence_checks?: number | null }): RunEvidence | null {
+  if (!row.evidence) return null;
+  const level = (runEvidenceLevels as readonly string[]).includes(row.evidence) ? row.evidence as RunEvidenceLevel : "self_reported";
+  return { level, checks: level === "checked" ? row.evidence_checks ?? 0 : 0 };
+}
+
 export const RunSchema = z.object({
   ...runWaitFields,
+  ...runEvidenceFields,
   id: z.string(),
   workspace_id: z.string(),
   scope: RunScopeSchema.optional(),
@@ -313,6 +330,7 @@ export const RunSchema = z.object({
   ...(row.issue_title ? { issueTitle: row.issue_title } : {}),
   transcriptPurgedAt: row.transcript_purged_at ?? null,
   transcriptPurgedBy: row.transcript_purged_by ?? null,
+  evidence: mapRunEvidence(row),
   lastHeartbeatAt: row.last_heartbeat_at,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
@@ -482,6 +500,7 @@ export const RunUsageListSchema = z.object({ usage: z.array(RunUsageEntrySchema)
 export const RunCompareToolDiffOpSchema = withUnknown(["same", "added", "removed"]);
 
 export const RunCompareSideSchema = z.object({
+  ...runEvidenceFields,
   run_id: z.string(),
   status: RunStatusSchema,
   agent_id: z.string(),
@@ -527,6 +546,7 @@ export const RunCompareSideSchema = z.object({
   finalText: row.final_text,
   toolSequence: row.tool_sequence,
   toolSequenceTruncated: row.tool_sequence_truncated,
+  evidence: mapRunEvidence(row),
 }));
 
 export const RunCompareDeltasSchema = z.object({

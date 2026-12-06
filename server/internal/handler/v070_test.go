@@ -302,13 +302,20 @@ func TestV070PluginsInboxQuickActionsAutopilotsAndWorkflowDefaultHTTP(t *testing
 		{Name: "lint", Passed: true, ExitCode: 0, DurationMS: 90, Attempt: 1},
 	})
 	if err := f.server.Pool.QueryRow(t.Context(), `
-		INSERT INTO runs (workspace_id, issue_id, agent_id, trigger_kind, triggered_by_type, triggered_by_id, status, verification_results, created_at, updated_at)
-		VALUES ($1, $2, $3, 'assign', 'member', $4, 'completed', $5, $6, $6) RETURNING id`,
+		INSERT INTO runs (workspace_id, issue_id, agent_id, trigger_kind, triggered_by_type, triggered_by_id, status, verification_results, evidence, evidence_checks, created_at, updated_at)
+		VALUES ($1, $2, $3, 'assign', 'member', $4, 'completed', $5, 'checked', 1, $6, $6) RETURNING id`,
 		f.ws, issueUUID, agentUUID, memberID, verJSON, f.server.Clock.Now()).Scan(&runID); err != nil {
 		t.Fatal(err)
 	}
 	resp, body = v070Request(t, member, http.MethodGet, "/api/runs/"+runID.String(), "")
 	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"verification_results":[{"name":"lint"`) {
 		t.Fatalf("get run detail verification_results = %d %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(body, `"evidence":"checked","evidence_checks":1`) {
+		t.Fatalf("run detail lacks the evidence level: %s", body)
+	}
+	resp, body = v070Request(t, member, http.MethodGet, "/api/issues/"+revIdent+"/runs", "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"evidence":"checked","evidence_checks":1`) {
+		t.Fatalf("issue runs lack the evidence level = %d %s", resp.StatusCode, body)
 	}
 }

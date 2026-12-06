@@ -107,7 +107,7 @@ test("a run keeps its details and separates older updates in the timeline", () =
     routeIndex: 0, routedFromRunId: null, routeReason: "", effectiveModel: "",
     branchName: "", leftoverRef: "", prUrl: "",
     steerable: false, runMode: "json", contextReceipt: null, verificationResults: [], claimedAt: null, startedAt: null, lastHeartbeatAt: null,
-    transcriptPurgedAt: null, transcriptPurgedBy: null,
+    transcriptPurgedAt: null, transcriptPurgedBy: null, evidence: null,
     finishedAt: date(2), createdAt: date(1), updatedAt: date(2),
   };
   const { rows } = buildTimeline(
@@ -127,7 +127,7 @@ test("folds two or more consecutive quiet completed standalone runs while keepin
     routeIndex: 0, routedFromRunId: null, routeReason: "", effectiveModel: "",
     branchName: "", leftoverRef: "", prUrl: "",
     steerable: false, runMode: "json", contextReceipt: null, verificationResults: [], claimedAt: null, startedAt: null, lastHeartbeatAt: null,
-    transcriptPurgedAt: null, transcriptPurgedBy: null,
+    transcriptPurgedAt: null, transcriptPurgedBy: null, evidence: null,
     finishedAt: date(minute + 1), createdAt: date(minute), updatedAt: date(minute + 1),
     ...overrides,
   });

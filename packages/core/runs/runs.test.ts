@@ -28,7 +28,7 @@ const runView = {
   failureKind: "", failureMessage: "",
   branchName: "", leftoverRef: "", prUrl: "",
   steerable: false, runMode: "json", contextReceipt: null, verificationResults: [],
-  transcriptPurgedAt: null, transcriptPurgedBy: null,
+  transcriptPurgedAt: null, transcriptPurgedBy: null, evidence: null,
   claimedAt: null, startedAt: null, finishedAt: null, lastHeartbeatAt: null, createdAt: now, updatedAt: now,
 };
 const event = (seq: number) => ({ seq, kind: "message", payload: { type: "block", text: "hello" }, created_at: now });
@@ -61,6 +61,17 @@ afterEach(() => {
 
 test.each(["queued", "claimed", "running", "completed", "failed", "cancelled"])("parses status %s", status => {
   expect(RunStatusSchema.parse(status)).toBe(status);
+});
+
+test("parses the evidence level and falls back for unknown levels", () => {
+  expect(RunSchema.parse({ ...run, status: "completed", evidence: "checked", evidence_checks: 2 }).evidence)
+    .toEqual({ level: "checked", checks: 2 });
+  expect(RunSchema.parse({ ...run, status: "completed", evidence: "no_change" }).evidence)
+    .toEqual({ level: "no_change", checks: 0 });
+  expect(RunSchema.parse({ ...run, status: "completed", evidence: "peer_reviewed", evidence_checks: 1 }).evidence)
+    .toEqual({ level: "self_reported", checks: 0 });
+  expect(RunSchema.parse({ ...run, evidence: null }).evidence).toBeNull();
+  expect(RunSchema.parse(run).evidence).toBeNull();
 });
 
 test("maps future statuses and the optional session field and strips private data", () => {

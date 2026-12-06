@@ -20,6 +20,7 @@ import {
   type ReviewDeliveryInput,
   type ReviewLineComment,
   type Run,
+  type RunEvidence,
   type Squad,
   type Status,
   type WorkflowStep,
@@ -34,6 +35,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { RunPrLink } from "../runs/run-display";
+import { RunEvidenceBadge, runEvidenceReviewNote } from "../shared/run-evidence";
 import { Markdown } from "../shared/markdown";
 import { statusKeyLabel, statusLabel } from "../shared/status-label";
 import { memberName } from "./issue-display";
@@ -95,12 +97,14 @@ function RoundDetails({
   apiBase,
   expanded = false,
   showPatch = false,
+  evidence,
 }: {
   round: Round;
   members: readonly Member[];
   agents?: readonly Agent[];
   squads?: readonly Squad[];
   prUrl?: string;
+  evidence?: RunEvidence | null;
   apiBase: string;
   expanded?: boolean;
   showPatch?: boolean;
@@ -211,6 +215,7 @@ function RoundDetails({
       {(round.runId || prUrl) && (
         <div className="flex flex-wrap items-center gap-2">
           {round.runId && <NavigationLink href={paths.run(slug, round.runId)}>{t("runDetail")}</NavigationLink>}
+          <RunEvidenceBadge evidence={evidence} />
           <RunPrLink url={prUrl} />
         </div>
       )}
@@ -232,9 +237,11 @@ function ReviewActions({
   busy,
   hasPR,
   lineCommentCount = 0,
+  evidence,
 }: {
   issue: IssueDetail;
   round: Round;
+  evidence?: RunEvidence | null;
   steps: readonly WorkflowStep[];
   statuses: readonly Status[];
   members: readonly Member[];
@@ -243,6 +250,7 @@ function ReviewActions({
   hasPR: boolean;
   lineCommentCount?: number;
 }) {
+  const evidenceNote = runEvidenceReviewNote(evidence);
   const api = useApi();
   const { me } = useAuth();
   const { role } = useWorkspace();
@@ -296,10 +304,11 @@ function ReviewActions({
         </Field>
       )}
       {(canSign || canCancel) && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {canSign && (
             <>
               <Button onClick={() => void decide("approved")}>{t("reviewApprove")}</Button>
+              {evidenceNote && <span className="text-caption text-muted">{evidenceNote}</span>}
               {hasPR && <Button variant="secondary" onClick={() => void decide("approved",true)}>{t("deliveryApproveOnly")}</Button>}
               <Button variant="secondary" disabled={!canReturn} onClick={() => void decide("returned")}>
                 {lineCommentCount > 0
@@ -421,6 +430,8 @@ export function IssueReviewPanel({
   for (const page of issueRuns.data?.pages ?? []) {
     for (const run of page.runs) runById.set(run.id, run);
   }
+  const roundEvidence = (round: Round) =>
+    round.runId ? (runById.get(round.runId) ?? cache.getQueryData<Run>(workKeys.run(ws.id, round.runId)))?.evidence : undefined;
   const roundPrUrl = (round: Round) => {
     if (round.prUrl) return round.prUrl;
     if (!round.runId) return undefined;
@@ -525,7 +536,7 @@ export function IssueReviewPanel({
             {t("reviewVersion", { round: pending.round })} · {t(processing ? "deliveryProcessing" : "reviewPending")}
           </h3>
           {pending.automatic && <p>{t(usesPR || roundPrUrl(pending) ? "deliveryPREffect" : "deliveryAdvanceEffect")}</p>}
-          <RoundDetails round={pending} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(pending)} apiBase={effectiveApiBase} />
+          <RoundDetails round={pending} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(pending)} evidence={roundEvidence(pending)} apiBase={effectiveApiBase} />
           <ReviewDiffPanel
             key={pending.id}
             issueId={issue.id}
@@ -578,6 +589,7 @@ export function IssueReviewPanel({
             act={act}
             hasPR={Boolean(pending.automatic && (usesPR || roundPrUrl(pending)))}
             lineCommentCount={pendingLineCommentCount}
+            evidence={roundEvidence(pending)}
           />
         </div>
       )}
@@ -636,7 +648,7 @@ export function IssueReviewPanel({
               {t("reviewVersion", { round: r.round })} · {t(r.waitingForMerge && issue.statusKey===r.statusKey && rounds[0]?.id===r.id ? "deliveryWaitingMerge" : stateLabels[r.state])}
               {r.invalidatedAt && ` · ${t("reviewInvalidated")}`}
             </summary>
-            <RoundDetails round={r} expanded={expanded.has(r.id)} showPatch={showHistoryPatch(r)} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(r)} apiBase={effectiveApiBase} />
+            <RoundDetails round={r} expanded={expanded.has(r.id)} showPatch={showHistoryPatch(r)} members={members} agents={agents} squads={squads.data?.squads} prUrl={roundPrUrl(r)} evidence={roundEvidence(r)} apiBase={effectiveApiBase} />
             {expanded.has(r.id) && showHistoryPatch(r) && (
               <div className="mt-2">
                 <ReviewDiffPanel

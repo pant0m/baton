@@ -79,16 +79,17 @@ func TestIssueCIStatusAndAutoFixLoop(t *testing.T) {
 	}
 
 	// Failing CI auto-fix loop: max 3 attempts, then limit_reached = true!
+	// Each report fails differently, so the loop runs to the cap.
 	for attempt := 1; attempt <= 3; attempt++ {
 		res, err := f.issues.ReportCIStatus(ctx, f.ws, issue.ID.String(), f.actor, service.ReportIssueCIInput{
 			Status:    "failed",
 			CheckName: "unit-tests",
-			Summary:   strings.Repeat("FAIL TestAuth\n", 700), // also exercises truncation
+			Summary:   strings.Repeat("case ", attempt) + strings.Repeat("\nFAIL TestAuth", 700), // also exercises truncation
 		})
 		if err != nil {
 			t.Fatalf("attempt %d ReportCIStatus: %v", attempt, err)
 		}
-		if res.TriggeredRunID == nil || res.CIFixAttempt != attempt || res.LimitReached {
+		if res.TriggeredRunID == nil || res.CIFixAttempt != attempt || res.LimitReached || res.SameFailure {
 			t.Fatalf("attempt %d result = %+v, want triggered run, attempt=%d, limit_reached=false", attempt, res, attempt)
 		}
 
@@ -275,5 +276,67 @@ func TestAgentGuardrailFieldsAndPublicFailureCodes(t *testing.T) {
 		if saved.FailureMessage != wantMsg || got != wantMsg {
 			t.Fatalf("FailureCode %s -> stored=%q public=%q, want %q", code, saved.FailureMessage, got, wantMsg)
 		}
+	}
+}
+
+func TestIssueCIFixStopsOnTheSameFailureTwice(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	f.issues.Runs.Inbox = service.NewInboxService(f.pool, f.q, statusClock)
+	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+		Title: new("Fix the build"), StatusKey: new("in_progress"),
+		SetAssignee: true, Assignee: &service.Actor{Type: service.ActorAgent, ID: f.agent},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, _, err := f.runs.List(ctx, f.ws, service.RunListInput{IssueRef: issue.Identifier})
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("initial runs = %v, %v", runs, err)
+	}
+	f.mustClaim(t, runs[0].ID)
+	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, runs[0].ID, f.finishRequest("completed", "")); err != nil {
+		t.Fatal(err)
+	}
+	report := func(summary string) service.ReportIssueCIResult {
+		t.Helper()
+		res, err := f.issues.ReportCIStatus(ctx, f.ws, issue.Identifier, f.actor, service.ReportIssueCIInput{Status: "failed", CheckName: "unit-tests", Summary: summary})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+
+	first := report("2026-12-06T10:00:01Z /home/alice/work/repo/auth_test.go:12: want 200, got 500 (1.20s)")
+	if first.TriggeredRunID == nil {
+		t.Fatalf("first failure = %+v, want a fix run", first)
+	}
+	f.mustClaim(t, *first.TriggeredRunID)
+	if _, err := f.runs.FinishRun(ctx, f.ws, f.owner, *first.TriggeredRunID, f.finishRequest("completed", "")); err != nil {
+		t.Fatal(err)
+	}
+
+	second := report("2026-12-06T11:42:09Z /builds/7/repo/auth_test.go:12: want 200, got 500 (0.98s)")
+	if second.TriggeredRunID != nil || !second.SameFailure || second.LimitReached || second.CIFixAttempt != 1 {
+		t.Fatalf("same failure again = %+v, want no fix run and same_failure", second)
+	}
+	inbox, err := f.issues.Runs.Inbox.List(ctx, f.ws, f.owner, "inbox", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, item := range inbox.Items {
+		if item.Kind == "run_failed" && strings.Contains(item.Body, "同样的检查失败连续出现了两次") &&
+			strings.Contains(item.Body, "unit-tests") && strings.Contains(item.Body, "期望：通过") && strings.Contains(item.Body, "want 200, got 500") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("inbox = %+v, want a repeated failure notice", inbox.Items)
+	}
+
+	third := report("FAIL TestLogin: want 302, got 200")
+	if third.TriggeredRunID == nil || third.SameFailure {
+		t.Fatalf("a different failure = %+v, want a fix run", third)
 	}
 }

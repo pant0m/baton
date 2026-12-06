@@ -16,6 +16,7 @@ import { RuntimeCLIBadge, RuntimeStatus, RuntimeTimestamp, useRuntimes } from ".
 import { LoadFeedback } from "../shared/load-feedback";
 import { formatRunCost, isHttpUrl, RunDuration, runFailureKind, runFailureMessage, RunPrLink, RunRetryButton, RunStatusBadge, RunStopButton, runTriggerLabel, RunWaitReasonText } from "./run-display";
 import { RunContextReceipt, RunVerificationResults } from "./run-context-receipt";
+import { RunEvidenceBadge } from "../shared/run-evidence";
 import { RunEventStream } from "./run-event-stream";
 import { RunInputs } from "./run-inputs";
 import { RunExecutionSwimlane } from "./run-log-modal";
@@ -184,6 +185,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
             {run && (
               <>
                 <RunStatusBadge status={run.status} />
+                <RunEvidenceBadge evidence={run.evidence} />
                 {(run.routeIndex > 0 || run.routeReason) && (
                   <>
                     <Badge tone="warning">

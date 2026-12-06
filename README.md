@@ -68,6 +68,10 @@ Ask the Chief of Staff to take a piece of work from assignment through acceptanc
   - An issue can carry up to 3 done checks (name, command, timeout 5 to 600 seconds, default 120), edited under "Done checks" in the issue sidebar, with `baton issue create|update --done-check 'NAME[:SECONDS]=COMMAND'` (repeatable; on update it replaces the list, `--clear-done-checks` removes them), or with `done_checks` on the `baton_create_issue` and `baton_update_issue` MCP tools.
   - The executor runs them with the project checks before a run completes, in the run's working directory under the same isolation and environment rules; the run token never enters their environment. A failing done check fails the run with `verification_failed` after at least one repair turn. When the issue's first run starts, the executor runs them once before the agent starts as a baseline; a check that already passed is marked "passed before the work started, so it does not show this work" and does not block. The sidebar shows each check's latest result, and the run's verification results mark done checks and baseline results.
   - Members who can edit the issue may set them; guests cannot. A run token cannot change the done checks of the issue its run works on, but may give them to a new issue it creates.
+- **Evidence of Done**
+  - Every finished issue run carries an evidence level: `checked` (N command checks passed), `self_reported` (no command check ran), `no_change` (a run in its own worktree left no change, comment or deliverable) or `check_failed`. It appears on timeline run cards, the run page, next to a review round's delivery (with a note beside **Approve** for the two weak levels) and in run comparison. `baton run show <run-id>` and the MCP tool `baton_get_run` return it. The level never changes a run's outcome. Chat runs have none.
+  - A plugin hook that declares a `check` without a `command` requires evidence: an agent bound to it fails a code-changing run with `verification_missing` (permanent, not retried) unless a project verification command passed, and the run's verification results name the missing checks. Runs that change no code are unaffected. Plugin install and binding previews list the commands that will run apart from instruction text.
+  - Within a run, repairing stops when a repair turn fails the checks the same way as the turn before (`verification_repeated`). Timestamps, durations and directories in the output do not count as a difference. The next run on the issue (member retry, re-assignment or CI fix) is told which checks failed, their exit codes and output tail, and the files the failed run changed. A CI failure identical to the one that started the last `ci_fix` run starts no new fix (`same_failure=true`). Both stops send the run failure notice to the triggering member and the issue owner, naming the check with its expected and actual result. The single automatic retry of transient failures is unchanged.
 - **4-Mode Agent Squads & Live Mid-Run Steering**
   - Assemble multi-agent **Squads** across four orchestration patterns:
     - **`leader_dispatch`**: Squad lead decomposes work and delegates tasks to members via `@` mentions.
@@ -378,6 +382,10 @@ Upgrade a self-hosted Baton checkout in one command:
 node scripts/self-update.mjs --check   # Check remote repository for available updates
 make update                            # Pull latest commits, run DB migrations, rebuild CLI/web, and restart
 ```
+
+#### Upgrade notes
+
+- **Required evidence for plugin checks without a command.** Agents bound to the built-in **TDD verification gate** plugin, or to any plugin hook that declares a `check` without a `command`, now fail runs that change code with `verification_missing` unless a project verification command passes. Before upgrading, add verification commands to the project's repository or local directory resource, or unbind the plugin from agents whose projects have none.
 
 ### Desktop Client (`apps/desktop`) & In-App Auto-Update
 

@@ -117,8 +117,18 @@ type RunExecutionBundle struct {
 	// DoneChecks are the issue's own checks; they run with Verification and block completion.
 	DoneChecks []VerificationCheck `json:"done_checks,omitempty"`
 	// DoneCheckBaseline asks the executor to run DoneChecks once before the agent starts.
-	DoneCheckBaseline bool `json:"done_check_baseline,omitempty"`
-	AddCoAuthoredBy   bool `json:"add_co_authored_by,omitempty"`
+	DoneCheckBaseline bool                `json:"done_check_baseline,omitempty"`
+	AddCoAuthoredBy   bool                `json:"add_co_authored_by,omitempty"`
+	PreviousFailure   *PreviousRunFailure `json:"previous_failure,omitempty"`
+}
+
+// PreviousRunFailure is the check failure of the issue's previous run, given to
+// the next run so it starts from what went wrong.
+type PreviousRunFailure struct {
+	RunID        uuid.UUID                 `json:"run_id"`
+	Repeated     bool                      `json:"repeated,omitempty"`
+	Checks       []VerificationCheckResult `json:"checks"`
+	ChangedFiles []string                  `json:"changed_files,omitempty"`
 }
 
 type VerificationCheck struct {
@@ -474,6 +484,9 @@ type FinishRunRequest struct {
 	LeftoverRef         string                    `json:"leftover_ref,omitempty"`
 	PRURL               string                    `json:"pr_url,omitempty"`
 	Verification        []VerificationCheckResult `json:"verification,omitempty"`
+	// ChangedFiles lists the files a run changed when it failed a check, so the
+	// next run on the issue can be told where the previous attempt stopped.
+	ChangedFiles []string `json:"changed_files,omitempty"`
 }
 
 type FinishRunResponse struct {

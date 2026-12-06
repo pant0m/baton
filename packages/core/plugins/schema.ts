@@ -125,6 +125,7 @@ export const GitPluginPreviewSchema = z.object({
   source_commit_sha: z.string().nullish().transform((value) => value ?? ""),
   skill_count: z.number().int().nonnegative().optional().default(0),
   hook_count: z.number().int().nonnegative().optional().default(0),
+  hooks_json: jsonObjectOrEmpty.nullish().transform(value => value ?? {}),
   mcp_count: z.number().int().nonnegative().optional().default(0),
   mcp_servers: z.array(GitPluginMCPServerPreviewSchema).nullish().transform((items) => items ?? []),
   pages_changed: z.boolean().optional(),
@@ -138,6 +139,7 @@ export const GitPluginPreviewSchema = z.object({
   source_commit_sha,
   skill_count,
   hook_count,
+  hooks_json,
   mcp_count,
   mcp_servers,
   requires_mcp_trust,
@@ -153,6 +155,7 @@ export const GitPluginPreviewSchema = z.object({
   sourceCommitSha: source_commit_sha,
   skillCount: skill_count,
   hookCount: hook_count,
+  hooksJson: hooks_json,
   mcpCount: mcp_count,
   mcpServers: mcp_servers,
   requiresMcpTrust: requires_mcp_trust,
@@ -188,6 +191,7 @@ export const PluginTemplateSchema = z.object({
     key: key ?? template_key ?? template.name,
     skillCount: skill_count ?? derivedSkills,
     hookCount: hook_count ?? derivedHooks,
+    hooksJson: hooks_json ?? {},
     mcpCount: mcp_count ?? mcpServers,
   };
 });

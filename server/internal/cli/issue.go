@@ -1049,6 +1049,7 @@ type ciReportRow struct {
 	TriggeredRunID *string `json:"triggered_run_id"`
 	CIFixAttempt   int     `json:"ci_fix_attempt"`
 	LimitReached   bool    `json:"limit_reached"`
+	SameFailure    bool    `json:"same_failure"`
 }
 
 func (row ciReportRow) cells() []string {
@@ -1056,7 +1057,7 @@ func (row ciReportRow) cells() []string {
 	if row.TriggeredRunID != nil && *row.TriggeredRunID != "" {
 		run = *row.TriggeredRunID
 	}
-	return []string{row.CommentID, run, strconv.Itoa(row.CIFixAttempt), strconv.FormatBool(row.LimitReached)}
+	return []string{row.CommentID, run, strconv.Itoa(row.CIFixAttempt), strconv.FormatBool(row.LimitReached), strconv.FormatBool(row.SameFailure)}
 }
 
 func issueCIReportCommand(deps Deps) *cobra.Command {
@@ -1090,7 +1091,7 @@ func issueCIReportCommand(deps Deps) *cobra.Command {
 			if err := client.Do(cmd.Context(), http.MethodPost, issuePath(args[0])+"/ci-status", input, &raw); err != nil {
 				return err
 			}
-			return printResource(cmd, client, raw, tablePrinter[ciReportRow](cmd, []string{"COMMENT ID", "TRIGGERED RUN", "CI FIX ATTEMPT", "LIMIT REACHED"}))
+			return printResource(cmd, client, raw, tablePrinter[ciReportRow](cmd, []string{"COMMENT ID", "TRIGGERED RUN", "CI FIX ATTEMPT", "LIMIT REACHED", "SAME FAILURE"}))
 		},
 	}
 	cmd.Flags().StringVar(&status, "status", "", "CI check status: passed or failed")

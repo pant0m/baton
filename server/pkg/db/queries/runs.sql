@@ -155,6 +155,31 @@ UPDATE runs SET verification_results = @verification_results, updated_at = @upda
 WHERE workspace_id = @workspace_id AND id = @id
 RETURNING *;
 
+-- name: SetRunEvidence :one
+UPDATE runs SET evidence = @evidence, evidence_checks = @evidence_checks,
+    failed_changed_files = @failed_changed_files, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id
+RETURNING *;
+
+-- name: GetPreviousIssueRun :one
+-- The issue run finished most recently before this run was created.
+SELECT * FROM runs
+WHERE workspace_id = @workspace_id AND issue_id = sqlc.arg(issue_id)::uuid AND id <> sqlc.arg(run_id)::uuid
+    AND chat_id IS NULL AND status IN ('completed', 'failed', 'cancelled') AND created_at <= @created_at
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
+-- name: RunProducedOutput :one
+-- A run produced output when it left a code change, a comment or a deliverable version.
+SELECT (
+    EXISTS (SELECT 1 FROM run_diffs d WHERE d.workspace_id = @workspace_id AND d.run_id = sqlc.arg(run_id)::uuid
+        AND (d.total_additions > 0 OR d.total_deletions > 0 OR d.files_json <> '[]'::jsonb))
+    OR EXISTS (SELECT 1 FROM comments c WHERE c.workspace_id = @workspace_id AND c.issue_id = @issue_id
+        AND c.source_run_id = sqlc.arg(run_id)::uuid AND c.deleted_at IS NULL)
+    OR EXISTS (SELECT 1 FROM issue_deliverable_versions v WHERE v.workspace_id = @workspace_id AND v.issue_id = @issue_id
+        AND v.author_type = 'agent' AND v.author_id = @agent_id AND v.created_at >= @since::timestamptz)
+)::boolean AS produced;
+
 -- name: SetCancelledRunDelivery :one
 UPDATE runs
 SET branch_name = CASE WHEN branch_name = '' THEN @branch_name ELSE branch_name END,
@@ -439,6 +464,15 @@ RETURNING *;
 -- name: CountIssueCIFixRuns :one
 SELECT count(*) FROM runs
 WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND trigger_kind = 'ci_fix';
+
+-- name: GetLatestIssueCIFixRun :one
+-- The latest CI fix run of an issue with the CI report that started it.
+SELECT sqlc.embed(r), ri.body AS ci_report
+FROM runs r
+JOIN run_inputs ri ON ri.workspace_id = r.workspace_id AND ri.run_id = r.id AND ri.kind = 'initial_comment'
+WHERE r.workspace_id = @workspace_id AND r.issue_id = sqlc.arg(issue_id)::uuid AND r.trigger_kind = 'ci_fix'
+ORDER BY r.created_at DESC, r.id DESC
+LIMIT 1;
 
 -- name: CountUnfinishedSquadParallelRuns :one
 WITH RECURSIVE parallel_tree(id, status) AS (

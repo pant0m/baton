@@ -1154,6 +1154,9 @@ type Run struct {
 	TranscriptPurgedAt       pgtype.Timestamptz `json:"transcript_purged_at"`
 	TranscriptPurgedBy       pgtype.UUID        `json:"transcript_purged_by"`
 	AppUserID                pgtype.UUID        `json:"app_user_id"`
+	Evidence                 string             `json:"evidence"`
+	EvidenceChecks           int32              `json:"evidence_checks"`
+	FailedChangedFiles       []byte             `json:"failed_changed_files"`
 }
 
 type RunDiff struct {

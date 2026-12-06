@@ -35,6 +35,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { t, useLanguage } from "../i18n";
+import { PluginHookSummary } from "../shared/plugin-hook-summary";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { LoadFeedback } from "../shared/load-feedback";
@@ -335,6 +336,7 @@ export function PluginsSettingsPage() {
                       <p className="text-caption leading-relaxed text-muted wrap-anywhere">{text.description}</p>
                     )}
                     <PagePreview pages={template.ui?.pages} />
+                    <PluginHookSummary hooksJson={template.hooksJson} />
                     <p className="text-caption tabular-nums text-muted">
                       {t("pluginTemplateCapabilities", {
                         skills: template.skillCount,
@@ -850,6 +852,7 @@ function GitInstallPluginDialog({ onClose }: { onClose: () => void }) {
                       pages: preview.ui?.pages.length ?? 0,
                     })}
                   </p>
+                  <PluginHookSummary hooksJson={preview.hooksJson} />
                   <PagePreview pages={preview.ui?.pages} />
                   <PageWarnings warnings={preview.pageWarnings} />
                   <div className="grid gap-1.5 border-t border-divider pt-2.5">
