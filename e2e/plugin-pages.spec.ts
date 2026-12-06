@@ -19,25 +19,37 @@ test("installed plugin pages show the viewer's issue statistics and run-written 
   const filters = { q: "Insight sample" };
   const count = { type: "number", title: "Matching issues", source: { kind: "issue_stats", filters } };
   const table = { type: "table", title: "Issue rows", source: { kind: "issues", filters } };
+  const external = { type: "table", title: { "zh-CN": "外部结果", en: "External rows" }, source: { kind: "plugin_data", key: "rows" } };
   const manifest = {
     version: 1, pages: [
-      { id: "overview", title: "Workspace report", mount: "workspace", rows: [[count, { type: "number", title: "External score", source: { kind: "plugin_data", key: "score" } }], [table]] },
-      { id: "project", title: "Project report", mount: "project", rows: [[count], [table]] },
+      { id: "overview", title: "Workspace report", mount: "workspace", rows: [
+        [count, { type: "number", title: "External score", source: { kind: "plugin_data", key: "score" } }, { type: "gauge", needle: 3 }],
+        [table], [external],
+        [{ type: "bar", title: "By status", source: { kind: "issue_stats", group_by: "status" } }, { type: "trend", title: "Daily runs", source: { kind: "usage" } }],
+        [{ type: "text", markdown: "Report source: https://example.test/a/very/long/path/that/keeps/going/without/any/break/at/all/for/narrow/screens" }]] },
+      { id: "project", title: { "zh-CN": "项目报告", en: "Project report" }, mount: "project", rows: [[count], [table]] },
     ]
   };
-  await dialog.locator("input[type=file]").setInputFiles({ name: "baton-ui.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(manifest)) });
+  await dialog.locator("input[type=file]").first().setInputFiles({ name: "baton-ui.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(manifest)) });
+  await expect(dialog.getByText(t("pluginImportLoadedFiles", { names: "baton-ui.json" }))).toBeVisible();
+  await dialog.getByRole("button", { name: t("pluginPagesPreviewAction") }).click();
   const preview = dialog.getByRole("region", { name: t("pluginPreviewPages") });
   await expect(preview.getByText("Workspace report")).toBeVisible();
-  await expect(preview.getByText("Project report")).toBeVisible();
+  await expect(preview.getByText("项目报告")).toBeVisible();
   await expect(preview).toContainText(t("pluginSourceStats"));
   await expect(preview).toContainText(t("pluginSourceData"));
+  await expect(dialog.getByText(t("pluginWarningUnsupportedBlock", { field: "baton-ui.json.pages[0].rows[0][2]", value: "gauge" }))).toBeVisible();
   const installed = page.waitForResponse(res => new URL(res.url()).pathname === "/api/plugins" && res.request().method() === "POST");
-  await dialog.getByRole("button", { name: t("pluginsImportSubmit") }).click();
+  await dialog.getByRole("button", { name: t("pluginImportConfirmPages") }).click();
   const install = await installed;
   expect(install.status()).toBe(201);
   const pluginId: string = (await install.json()).id;
   await page.goto(`/${owner.slug}/issues`);
-  await expect(extensions.getByRole("link", { name: "Workspace report" })).toBeVisible();
+  const entry = extensions.getByRole("link", { name: "Workspace report" });
+  await expect(entry).toBeVisible();
+  // The icon and the label share one line, like the workspace entries above.
+  const [icon, label] = await Promise.all([entry.locator("svg").boundingBox(), entry.getByText("Workspace report").boundingBox()]);
+  expect(Math.abs((icon!.y + icon!.height / 2) - (label!.y + label!.height / 2))).toBeLessThan(4);
 
   const pat = await write(page, "POST", "/api/tokens", owner.id, { name: "Plugin test runtime" });
   const headers = { Authorization: `Bearer ${(await pat.json()).token}`, "X-Workspace-ID": owner.id };
@@ -57,19 +69,37 @@ test("installed plugin pages show the viewer's issue statistics and run-written 
   const claim = await page.request.post("/api/daemon/runs/claim", { headers, data: { runtime_id: runtime.id, generation: runtime.generation } });
   expect(claim.status()).toBe(200);
   const runToken: string = (await claim.json()).run_token;
-  const result = await page.request.put(`/api/plugins/${pluginId}/data/score`, { headers: { Authorization: `Bearer ${runToken}` }, data: { value: { value: 17 } } });
+  const runHeaders = { Authorization: `Bearer ${runToken}` };
+  const result = await page.request.put(`/api/plugins/${pluginId}/data/score`, { headers: runHeaders, data: { value: { value: 17 } } });
   expect(result.status()).toBe(204);
+  const rowsData = '{"value":[{"zeta":"last letter","alpha":"first letter"}]}';
+  expect((await page.request.put(`/api/plugins/${pluginId}/data/rows`, { headers: { ...runHeaders, "Content-Type": "application/json" }, data: rowsData })).status()).toBe(204);
+  expect((await page.request.put(`/api/plugins/${pluginId}/data/stale`, { headers: runHeaders, data: { value: { value: 1 } } })).status()).toBe(204);
+  expect((await page.request.delete(`/api/plugins/${pluginId}/data/stale`, { headers: runHeaders })).status()).toBe(204);
+  const stale = await page.request.get(`/api/plugins/${pluginId}/data/stale`, { headers: { "X-Workspace-ID": owner.id } });
+  expect(await stale.json()).toEqual({ value: null });
 
   await extensions.getByRole("link", { name: "Workspace report" }).click();
   const route = `/${owner.slug}/x/${pluginId}/overview`;
   await expect(page).toHaveURL(route);
   await expect(page.getByRole("heading", { name: "Matching issues" }).locator("..")).toContainText("2");
   await expect(page.getByRole("heading", { name: "External score" }).locator("..")).toContainText("17");
+  await expect(page.getByText(t("pluginBlockUnsupported"))).toBeVisible();
+  await expect(page).toHaveTitle(`Workspace report | ${t("appName")}`);
+  const externalRows = page.getByRole("table", { name: "外部结果" });
+  await expect(externalRows.getByRole("columnheader")).toHaveText(["zeta", "alpha"]);
   const rows = page.getByRole("table", { name: "Issue rows" });
   await expect(rows.getByText("Insight sample outside")).toBeVisible();
   await expect(rows.getByText("Insight sample inside")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.evaluate(() => {
+    const wide = [...document.querySelectorAll("body *")].filter(element => element.getBoundingClientRect().right > innerWidth + 0.5)
+      .filter(element => !element.closest("[data-plugin-table-scroll], [aria-hidden=true], .sr-only, dialog:not([open])"));
+    return [document.documentElement.scrollWidth, ...wide.slice(0, 3).map(element => `${element.tagName}.${element.className}`)];
+  })).toEqual([390]);
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`/${owner.slug}/projects/${projectId}`);
-  await page.getByRole("tab", { name: "Project report" }).click();
+  await page.getByRole("tab", { name: "项目报告" }).click();
   await expect(rows.getByText("Insight sample inside")).toBeVisible();
   await expect(rows.getByText("Insight sample outside")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Matching issues" }).locator("..")).toContainText("1");
@@ -93,7 +123,7 @@ test("installed plugin pages show the viewer's issue statistics and run-written 
     await expect(guestPage).toHaveURL(`/${owner.slug}/issues`);
     await guestPage.goto(`/${owner.slug}/projects/${projectId}`);
     await expect(guestPage.getByRole("tab", { name: t("projectTabTasks") })).toBeVisible();
-    await expect(guestPage.getByRole("tab", { name: "Project report" })).toHaveCount(0);
+    await expect(guestPage.getByRole("tab", { name: "项目报告" })).toHaveCount(0);
     await expect(guestPage.getByRole("group", { name: t("pluginExtensions") })).toHaveCount(0);
     expect((await guestPage.request.get("/api/plugins/pages", { headers: { "X-Workspace-ID": owner.id } })).status()).toBe(403);
     await guestPage.goto(route);
@@ -101,11 +131,24 @@ test("installed plugin pages show the viewer's issue statistics and run-written 
   } finally {
     await context.close();
   }
+  await page.goto(`/${owner.slug}/settings/plugins`);
+  await page.getByRole("button", { name: t("pluginPagesEditNamed", { name: "issue-report" }) }).click();
+  const editor = page.getByRole("dialog", { name: t("pluginPagesEditTitle", { name: "issue-report" }) });
+  const renamed = { ...manifest, pages: [{ ...manifest.pages[0], title: "Renamed report" }, manifest.pages[1]] };
+  await editor.getByLabel(t("pluginPagesManifestLabel"), { exact: true }).fill(JSON.stringify(renamed));
+  await editor.getByRole("button", { name: t("pluginPagesPreviewAction") }).click();
+  await expect(editor.getByText("Renamed report")).toBeVisible();
+  await editor.getByRole("button", { name: t("pluginPagesReplaceAction") }).click();
+  await expect(editor).toHaveCount(0);
+  await page.goto(route);
+  await expect(extensions.getByRole("link", { name: "Renamed report" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "External score" }).locator("..")).toContainText("17");
+
   expect((await write(page, "PATCH", `/api/plugins/${pluginId}`, owner.id, { enabled: false })).status()).toBe(200);
   await page.goto(route);
   await expect(page.getByText(t("pluginPageUnavailable"))).toBeVisible();
   await expect(extensions).toHaveCount(0);
   await page.goto(`/${owner.slug}/projects/${projectId}?tab=x/${pluginId}/project`);
   await expect(page.getByText(t("pluginPageUnavailable"))).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Project report" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "项目报告" })).toHaveCount(0);
 });
