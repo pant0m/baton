@@ -156,10 +156,9 @@ DELETE FROM attachments WHERE attachments.workspace_id = @workspace_id AND id IN
 
 -- name: PurgeWorkspaceIMDedup :execrows
 DELETE FROM im_inbound_dedup
-WHERE ctid IN (
+WHERE im_inbound_dedup.workspace_id = @workspace_id AND ctid IN (
     SELECT d.ctid FROM im_inbound_dedup d
-    JOIN agent_messaging_channels c ON c.id = d.channel_id
-    WHERE c.workspace_id = @workspace_id
+    WHERE d.workspace_id = @workspace_id
     ORDER BY d.channel_id, d.event_key LIMIT 500 FOR UPDATE OF d
 );
 
@@ -718,6 +717,22 @@ SELECT count(*) FROM (
     UNION ALL
     SELECT deleted FROM removed_autopilot_runs
 ) removed;
+
+-- name: PurgeWorkspaceIMBindingCodes :execrows
+DELETE FROM im_binding_codes WHERE im_binding_codes.workspace_id = @workspace_id AND ctid IN (
+    SELECT c.ctid FROM im_binding_codes c WHERE c.workspace_id = @workspace_id
+    ORDER BY c.channel_id, c.sender_id LIMIT 100 FOR UPDATE
+);
+
+-- name: PurgeWorkspaceIMBindings :execrows
+DELETE FROM im_sender_bindings WHERE im_sender_bindings.workspace_id = @workspace_id AND id IN (
+    SELECT b.id FROM im_sender_bindings b WHERE b.workspace_id = @workspace_id ORDER BY b.id LIMIT 100 FOR UPDATE
+);
+
+-- name: PurgeWorkspaceMessageDrafts :execrows
+DELETE FROM message_issue_drafts WHERE message_issue_drafts.workspace_id = @workspace_id AND id IN (
+    SELECT d.id FROM message_issue_drafts d WHERE d.workspace_id = @workspace_id ORDER BY d.id LIMIT 100 FOR UPDATE
+);
 
 -- name: PurgeWorkspaceMessaging :one
 WITH removed_im_thread_sessions AS (

@@ -1,0 +1,238 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"baton/server/internal/locale"
+	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
+)
+
+var (
+	ErrMessageDraftNotFound  = errors.New("task draft not found")
+	ErrMessageDraftProcessed = errors.New("task draft already processed or expired")
+)
+
+func parseMessageIssueCommand(text string) (title, description string, command bool) {
+	line, body, _ := strings.Cut(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	line = strings.TrimSpace(line)
+	word := line
+	if at := strings.IndexFunc(line, unicode.IsSpace); at >= 0 {
+		word = line[:at]
+		title = strings.TrimSpace(line[at:])
+	}
+	if word != "/任务" && word != "/issue" {
+		return "", "", false
+	}
+	return title, strings.TrimSpace(body), true
+}
+
+func saveMessageDraft(
+	ctx context.Context, q *db.Queries, row db.AgentMessagingChannel, user uuid.UUID,
+	ev parsedIMInboundEvent, title, description, language, origin string, secret []byte, now time.Time,
+) (string, bool, error) {
+	input := IssueInput{Title: &title, Description: &description}
+	if title == "" {
+		return locale.Text(language, "用法：/任务 标题，后续行可填写描述。", "Use /issue Title, followed by an optional description on the next lines."), false, nil
+	}
+	if err := validateIssueInput(&input); err != nil {
+		return locale.Text(language, "请将标题限制在 200 个字符、描述限制在 100000 个字符以内。", "Use a title of up to 200 characters and a description of up to 100,000 characters."), false, nil
+	}
+	contextEnc := ""
+	if ev.SessionWebhook != "" {
+		var err error
+		contextEnc, err = EncryptWeixinToken(secret, ev.SessionWebhook)
+		if err != nil {
+			return "", false, err
+		}
+	}
+	d, err := q.InsertMessageIssueDraft(ctx, db.InsertMessageIssueDraftParams{
+		WorkspaceID: row.WorkspaceID, UserID: user, ChannelID: row.ID, Provider: row.Provider,
+		ExternalThreadKey: ev.ExternalThreadKey, ReplyContextEnc: contextEnc,
+		Title: *input.Title, Description: *input.Description, CreatedAt: now, ExpiresAt: now.Add(7 * 24 * time.Hour),
+	})
+	if err != nil {
+		return "", false, fmt.Errorf("save message issue draft: %w", err)
+	}
+	item, err := inboxItemParams(ctx, q, CreateInboxItemInput{
+		WorkspaceID: d.WorkspaceID, UserID: user, Kind: "message_issue_draft",
+		Title: d.Title, Details: map[string]any{"draft_id": d.ID},
+	}, now)
+	if err != nil {
+		return "", false, err
+	}
+	if _, err := q.CreateInboxItem(ctx, item); err != nil {
+		return "", false, fmt.Errorf("save message draft inbox item: %w", err)
+	}
+	ws, err := q.GetWorkspaceByID(ctx, d.WorkspaceID)
+	if err != nil {
+		return "", false, err
+	}
+	link := origin + "/" + url.PathEscape(ws.Slug) + "/message-drafts/" + d.ID.String()
+	return fmt.Sprintf(locale.Text(language, "已生成任务草稿《%s》，打开链接确认创建： %s", "Task draft “%s” is ready. Review and create it in Baton: %s"), d.Title, link), true, nil
+}
+
+type MessageDraftView struct {
+	ID          uuid.UUID  `json:"id"`
+	Provider    string     `json:"provider"`
+	Title       string     `json:"title"`
+	Description string     `json:"description"`
+	Status      string     `json:"status"`
+	IssueID     *uuid.UUID `json:"issue_id,omitempty"`
+	ExpiresAt   time.Time  `json:"expires_at"`
+}
+
+func (s *IMChannelService) GetDraft(ctx context.Context, ws, user, id uuid.UUID) (MessageDraftView, error) {
+	key := db.GetMessageIssueDraftParams{WorkspaceID: ws, UserID: user, ID: id}
+	d, err := s.queries.GetMessageIssueDraft(ctx, key)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MessageDraftView{}, ErrMessageDraftNotFound
+	}
+	if err != nil {
+		return MessageDraftView{}, err
+	}
+	if d.Status == "pending" && !d.ExpiresAt.After(s.now()) {
+		_, err := s.queries.FinishMessageIssueDraft(ctx, db.FinishMessageIssueDraftParams{WorkspaceID: ws, UserID: user, ID: id, Status: "expired"})
+		if err != nil {
+			return MessageDraftView{}, err
+		}
+		return s.GetDraft(ctx, ws, user, id)
+	}
+	return MessageDraftView{
+		ID: d.ID, Provider: d.Provider, Title: d.Title, Description: d.Description,
+		Status: d.Status, IssueID: pgconv.PtrUUID(d.IssueID), ExpiresAt: d.ExpiresAt,
+	}, nil
+}
+
+func lockPendingDraft(ctx context.Context, q *db.Queries, ws, user, id uuid.UUID, now func() time.Time) (db.MessageIssueDraft, error) {
+	d, err := q.LockMessageIssueDraft(ctx, db.LockMessageIssueDraftParams{WorkspaceID: ws, UserID: user, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return d, ErrMessageDraftNotFound
+	}
+	if err != nil {
+		return d, err
+	}
+	if d.Status != "pending" || !d.ExpiresAt.After(now()) {
+		return d, ErrMessageDraftProcessed
+	}
+	return d, nil
+}
+
+func (s *IMChannelService) DiscardDraft(ctx context.Context, ws, user, id uuid.UUID) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if _, err := lockPendingDraft(ctx, q, ws, user, id, s.now); err != nil {
+			return err
+		}
+		_, err := q.FinishMessageIssueDraft(ctx, db.FinishMessageIssueDraftParams{WorkspaceID: ws, UserID: user, ID: id, Status: "discarded"})
+		return err
+	})
+}
+
+func (s *IMChannelService) ConfirmDraft(ctx context.Context, ws, user, id uuid.UUID, input IssueInput) (Issue, error) {
+	d, err := s.GetDraft(ctx, ws, user, id)
+	if err != nil {
+		return Issue{}, err
+	}
+	if d.Status != "pending" {
+		return Issue{}, ErrMessageDraftProcessed
+	}
+	source := db.MessageIssueDraft{ID: id}
+	input.messageDraft = &source
+	issue, err := s.Issues.Create(ctx, ws, Actor{Type: ActorMember, ID: user}, input)
+	if err != nil {
+		return Issue{}, err
+	}
+	// Once committed, the receipt belongs to the issue even if its browser request disconnects.
+	receiptCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), imSendTimeout)
+	defer cancel()
+	if err := s.deliverIssueReceipt(receiptCtx, source, issue); err != nil {
+		s.logger.Warn("message issue receipt delivery failed", "provider", source.Provider, "channel_id", source.ChannelID, "issue_id", issue.ID)
+	}
+	return issue, nil
+}
+
+func (s *IMChannelService) deliverIssueReceipt(ctx context.Context, source db.MessageIssueDraft, issue Issue) error {
+	ch, err := s.queries.GetAgentMessagingChannel(ctx, db.GetAgentMessagingChannelParams{WorkspaceID: source.WorkspaceID, ID: source.ChannelID})
+	if err != nil {
+		return err
+	}
+	ws, err := s.queries.GetWorkspaceByID(ctx, source.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	token := ""
+	if source.ReplyContextEnc != "" {
+		token, err = DecryptWeixinToken(s.jwtSecret, source.ReplyContextEnc)
+		if err != nil {
+			return err
+		}
+	}
+	reply := issue.Identifier + " " + issue.Title + "\n" + s.appOrigin + "/" + url.PathEscape(ws.Slug) + "/issues/" + url.PathEscape(issue.Identifier)
+	if ch.Provider == "weixin" {
+		if ch.ExternalUserID != source.ExternalThreadKey || ch.OwnerUserID != source.UserID {
+			return ErrMessagingChannelForbidden
+		}
+		bot, err := DecryptWeixinToken(s.jwtSecret, ch.BotTokenEnc)
+		if err != nil {
+			return err
+		}
+		return s.Weixin.sendWeixinReply(ctx, ch.BaseUrl, bot, source.ExternalThreadKey, token, reply)
+	}
+	return s.deliverOutboundReply(ctx, ch, source.ExternalThreadKey, token, reply)
+}
+
+func (s *WeixinService) processIssueCommand(ctx context.Context, row db.AgentMessagingChannel, msg ilinkMessage, title, description, language string) (string, error) {
+	var reply string
+	var created bool
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if err := lockActiveMember(ctx, q, row.WorkspaceID, row.OwnerUserID); err != nil {
+			return err
+		}
+		if err := lockIssueWorkspace(ctx, q, row.WorkspaceID); err != nil {
+			return err
+		}
+		current, err := q.GetAgentMessagingChannel(ctx, db.GetAgentMessagingChannelParams{WorkspaceID: row.WorkspaceID, ID: row.ID})
+		if err != nil {
+			return err
+		}
+		if current.ExternalUserID == "" || current.ExternalUserID != msg.FromUserID || current.OwnerUserID != row.OwnerUserID {
+			return ErrMessagingChannelForbidden
+		}
+		if _, err := imMemberAgent(ctx, q, current, current.OwnerUserID); err != nil {
+			return err
+		}
+		ev := parsedIMInboundEvent{ExternalThreadKey: msg.FromUserID, SessionWebhook: msg.ContextToken}
+		key := msg.ClientID
+		if msg.MessageID != 0 {
+			key = strconv.FormatInt(msg.MessageID, 10)
+		} else if key == "" && msg.Seq != 0 {
+			key = strconv.FormatInt(msg.Seq, 10)
+		}
+		if key != "" {
+			if err := markIMEvent(ctx, q, row.WorkspaceID, row.ID, key, s.now()); err != nil {
+				return err
+			}
+		}
+		reply, created, err = saveMessageDraft(ctx, q, current, current.OwnerUserID, ev, title, description, language, s.appOrigin, s.jwtSecret, s.now())
+		return err
+	})
+	if errors.Is(err, errIMDuplicate) {
+		return "", nil
+	}
+	if err == nil && created {
+		s.publishScoped(row.WorkspaceID, Actor{Type: ActorMember, ID: row.OwnerUserID}, &row.OwnerUserID, EventInboxChanged, nil)
+	}
+	return reply, err
+}

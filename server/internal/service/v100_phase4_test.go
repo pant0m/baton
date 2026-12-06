@@ -250,6 +250,14 @@ func TestV100Phase4IMChannelsSignaturesDedupEchoAndOutbound(t *testing.T) {
 
 	peer := addPhase3Member(t, f, "phase4-im-peer@example.com", "member")
 
+	bindFixture := func(channel, user uuid.UUID, sender string) {
+		t.Helper()
+		_, err := f.q.CreateIMSenderBinding(t.Context(), db.CreateIMSenderBindingParams{WorkspaceID: f.ws, ChannelID: channel, UserID: user, SenderID: sender, CreatedAt: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// 1. Configure Feishu channel & verify secret encryption + webhook_url visibility.
 	feishuSecret := "feishu-signing-secret-001"
 	feishuBotTok := "feishu-bot-token-001"
@@ -275,6 +283,7 @@ func TestV100Phase4IMChannelsSignaturesDedupEchoAndOutbound(t *testing.T) {
 	if err != nil || len(ownerList) != 1 || ownerList[0].WebhookURL == "" {
 		t.Fatalf("expected webhook_url visible to workspace owner, got %+v, %v", ownerList, err)
 	}
+	bindFixture(feishuView.ID, peer, "ou_sender")
 	feishuToken := feishuView.WebhookURL[strings.LastIndex(feishuView.WebhookURL, "/")+1:]
 
 	// Feishu challenge + signature check + bot echo ignore + valid message + dedup + outbound reply.
@@ -286,7 +295,7 @@ func TestV100Phase4IMChannelsSignaturesDedupEchoAndOutbound(t *testing.T) {
 		t.Fatalf("feishu challenge = %+v, %v", chalRes, err)
 	}
 	// Bad Feishu signature rejected BEFORE dedup.
-	feishuMsgRaw := []byte(`{"schema":"2.0","header":{"event_id":"ev_1"},"event":{"sender":{"sender_type":"user"},"message":{"message_id":"om_msg_1","chat_id":"oc_chat_1","message_type":"text","content":"{\"text\":\"@_user_1 请总结今日进度\"}"}}}`)
+	feishuMsgRaw := []byte(`{"schema":"2.0","header":{"event_id":"ev_1"},"event":{"sender":{"sender_type":"user","sender_id":{"open_id":"ou_sender"}},"message":{"chat_type":"p2p","message_id":"om_msg_1","chat_id":"oc_chat_1","message_type":"text","content":"{\"text\":\"@_user_1 请总结今日进度\"}"}}}`)
 	badHeaders := http.Header{}
 	badHeaders.Set("X-Lark-Request-Timestamp", "1700000000")
 	badHeaders.Set("X-Lark-Request-Nonce", "n1")
@@ -353,6 +362,7 @@ func TestV100Phase4IMChannelsSignaturesDedupEchoAndOutbound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bindFixture(slackView.ID, f.owner, "U123")
 	slackToken := slackView.WebhookURL[strings.LastIndex(slackView.WebhookURL, "/")+1:]
 	signSlack := func(ts int64, raw []byte) http.Header {
 		tsStr := strconv.FormatInt(ts, 10)
@@ -364,7 +374,7 @@ func TestV100Phase4IMChannelsSignaturesDedupEchoAndOutbound(t *testing.T) {
 		h.Set("X-Slack-Signature", "v0="+hex.EncodeToString(mac.Sum(nil)))
 		return h
 	}
-	slackRaw := []byte(`{"type":"event_callback","event_id":"EvSlack1","event":{"type":"message","user":"U123","text":"<@U999> check deployment","channel":"C111","ts":"1700.01","thread_ts":"1700.00"}}`)
+	slackRaw := []byte(`{"type":"event_callback","event_id":"EvSlack1","event":{"type":"app_mention","user":"U123","text":"<@U999> check deployment","channel":"C111","ts":"1700.01","thread_ts":"1700.00"}}`)
 	// Replay > 5 min old rejected.
 	if _, err := imSvc.HandleInbound(t.Context(), service.IMInboundRequest{
 		Method: http.MethodPost, Provider: "slack", Token: slackToken, Headers: signSlack(now.Add(-10*time.Minute).Unix(), slackRaw), RawBody: slackRaw,
@@ -386,7 +396,7 @@ func TestV100Phase4IMChannelsSignaturesDedupEchoAndOutbound(t *testing.T) {
 		t.Fatalf("slack inbound 1 = %+v, %v", slackOK1, err)
 	}
 	// Second message in same Slack thread reuses the exact same ChatID!
-	slackRaw2 := []byte(`{"type":"event_callback","event_id":"EvSlack2","event":{"type":"message","user":"U123","text":"follow up in thread","channel":"C111","ts":"1700.05","thread_ts":"1700.00"}}`)
+	slackRaw2 := []byte(`{"type":"event_callback","event_id":"EvSlack2","event":{"type":"app_mention","user":"U123","text":"<@U999> follow up in thread","channel":"C111","ts":"1700.05","thread_ts":"1700.00"}}`)
 	slackOK2, err := imSvc.HandleInbound(t.Context(), service.IMInboundRequest{
 		Method: http.MethodPost, Provider: "slack", Token: slackToken, Headers: signSlack(now.Unix(), slackRaw2), RawBody: slackRaw2,
 	})
@@ -404,8 +414,9 @@ func TestV100Phase4IMChannelsSignaturesDedupEchoAndOutbound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bindFixture(tgView.ID, f.owner, "42")
 	tgToken := tgView.WebhookURL[strings.LastIndex(tgView.WebhookURL, "/")+1:]
-	tgRaw := []byte(`{"update_id":9001,"message":{"message_id":1,"from":{"id":42,"is_bot":false},"chat":{"id":-10088},"text":"hello from telegram"}}`)
+	tgRaw := []byte(`{"update_id":9001,"message":{"message_id":1,"from":{"id":42,"is_bot":false},"chat":{"type":"private","id":42},"text":"hello from telegram"}}`)
 	if _, err := imSvc.HandleInbound(t.Context(), service.IMInboundRequest{
 		Method: http.MethodPost, Provider: "telegram", Token: tgToken, Headers: http.Header{"X-Telegram-Bot-Api-Secret-Token": []string{"wrong"}}, RawBody: tgRaw,
 	}); !errors.Is(err, service.ErrIMSignatureInvalid) {
@@ -434,12 +445,13 @@ func TestV100Phase4IMChannelsSignaturesDedupEchoAndOutbound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bindFixture(dtView.ID, f.owner, "sender")
 	dtToken := dtView.WebhookURL[strings.LastIndex(dtView.WebhookURL, "/")+1:]
 	dtTS := strconv.FormatInt(now.UnixMilli(), 10)
 	dtMac := hmac.New(sha256.New, []byte(dtSecret))
 	dtMac.Write([]byte(dtTS + "\n" + dtSecret))
 	dtSign := base64.StdEncoding.EncodeToString(dtMac.Sum(nil))
-	dtRaw := []byte(`{"msgId":"dt_msg_1","conversationId":"cid_ding_1","text":{"content":"钉钉消息测试"}}`)
+	dtRaw := []byte(`{"msgId":"dt_msg_1","senderId":"sender","conversationType":"1","conversationId":"cid_ding_1","text":{"content":"钉钉消息测试"}}`)
 	dtHeaders := http.Header{}
 	dtHeaders.Set("timestamp", dtTS)
 	dtHeaders.Set("sign", dtSign)
@@ -460,6 +472,7 @@ func TestV100Phase4IMChannelsSignaturesDedupEchoAndOutbound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bindFixture(wcView.ID, f.owner, "member")
 	wcToken := wcView.WebhookURL[strings.LastIndex(wcView.WebhookURL, "/")+1:]
 	wcParts := []string{wcSecret, "1700000123", "nonce99"}
 	slices.Sort(wcParts)
@@ -477,7 +490,7 @@ func TestV100Phase4IMChannelsSignaturesDedupEchoAndOutbound(t *testing.T) {
 	if err != nil || wcGet.PlainText == nil || *wcGet.PlainText != "wecom_echo_ok" {
 		t.Fatalf("wecom GET echostr = %+v, %v", wcGet, err)
 	}
-	wcPostRaw := []byte(`{"msgid":"wc_101","chatid":"wr_group_1","from":{"userid":"zhangsan"},"text":{"content":"企业微信群消息"}}`)
+	wcPostRaw := []byte(`{"msgid":"wc_101","chattype":"single","from":{"userid":"member"},"text":{"content":"企业微信群消息"}}`)
 	wcPost, err := imSvc.HandleInbound(t.Context(), service.IMInboundRequest{
 		Method: http.MethodPost, Provider: "wecom", Token: wcToken, Query: wcQuery, RawBody: wcPostRaw,
 	})

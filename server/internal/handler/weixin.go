@@ -11,6 +11,13 @@ import (
 )
 
 func (h *Handler) messagingRoutes(scoped chi.Router) {
+	personal := scoped.With(middleware.RequireSession("messaging identities and drafts require a signed-in session"))
+	personal.Get("/api/me/messaging-bindings", h.listMessagingBindings)
+	personal.Post("/api/me/messaging-bindings", h.bindMessagingSender)
+	personal.Delete("/api/me/messaging-bindings/{id}", h.removeMessagingBinding)
+	personal.Get("/api/message-drafts/{id}", h.getMessageIssueDraft)
+	personal.Post("/api/message-drafts/{id}/confirm", h.confirmMessageIssueDraft)
+	personal.Post("/api/message-drafts/{id}/discard", h.discardMessageIssueDraft)
 	scoped.Get("/api/messaging-channels", h.listMessagingChannels)
 	scoped.Delete("/api/messaging-channels/{id}", h.deleteMessagingChannel)
 	scoped.With(h.requireVisibleAgent).Get("/api/agents/{id}/messaging-channels", h.listAgentMessagingChannels)

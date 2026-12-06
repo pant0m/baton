@@ -189,7 +189,7 @@ func TestV100Phase4IMChannelsHTTP(t *testing.T) {
 	}
 
 	// Signed Feishu inbound webhook + duplicate check over public HTTP endpoint.
-	rawEvent := []byte(`{"schema":"2.0","event":{"sender":{"sender_type":"user"},"message":{"message_id":"om_http_1","chat_id":"oc_http_1","content":"{\"text\":\"@_user_1 你好机器人\"}"}}}`)
+	rawEvent := []byte(`{"schema":"2.0","event":{"sender":{"sender_type":"user","sender_id":{"open_id":"ou_sender"}},"message":{"message_type":"text","chat_type":"p2p","message_id":"om_http_1","chat_id":"oc_http_1","content":"{\"text\":\"@_user_1 你好机器人\"}"}}}`)
 	ts, nonce := "1700000001", "n_http"
 	sum := sha256.Sum256([]byte(ts + nonce + "secret_sign_xyz" + string(rawEvent)))
 	postInbound := func(sig string) (*http.Response, string) {

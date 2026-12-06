@@ -273,6 +273,8 @@ func New(deps Deps) *Handler {
 	h.workflows.SetPublisher(publisher)
 	h.projects.SetPublisher(accessPublisher)
 	h.issues.Inbox = h.inbox
+	h.imChannels.Issues = h.issues
+	h.imChannels.Weixin = h.weixin
 	h.issues.SetPublisher(accessPublisher)
 	h.workflows.Runs = runs
 	h.projects.Runs = runs

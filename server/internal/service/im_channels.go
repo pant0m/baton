@@ -24,6 +24,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -47,9 +49,7 @@ const (
 var (
 	ErrIMSignatureInvalid = errors.New("invalid IM webhook token or signature")
 	ErrIMPayloadInvalid   = errors.New("invalid IM webhook payload")
-
-	feishuMentionPattern = regexp.MustCompile(`@_user_\d+|@_all`)
-	slackMentionPattern  = regexp.MustCompile(`<@[A-Z0-9]+>`)
+	feishuMentionKey      = regexp.MustCompile(`@_user_[0-9]+`)
 )
 
 func IsIMBotProvider(provider string) bool {
@@ -79,6 +79,7 @@ func imProviderDisplayName(provider string) string {
 }
 
 type UpsertIMChannelInput struct {
+	ExternalBotID      *string
 	AppID              *string
 	BotToken           *string
 	SigningSecret      *string
@@ -114,6 +115,8 @@ type IMChannelService struct {
 	jwtSecret  []byte
 	now        func() time.Time
 	logger     *slog.Logger
+	Issues     *IssueService
+	Weixin     *WeixinService
 	HTTPClient *http.Client
 	safeClient *http.Client
 
@@ -152,7 +155,7 @@ func NewIMChannelService(
 		jwtSecret:       append([]byte(nil), cfg.JWTSecret...),
 		now:             now,
 		logger:          logger,
-		safeClient:      newWebhookHTTPClient(cfg.AllowPrivateWebhookURLs),
+		safeClient:      newWebhookHTTPClient(cfg.AllowPrivateWebhookURLs || cfg.Env == "development"),
 		RunPollInterval: imDefaultRunPollEvery,
 		ReplyTimeout:    imDefaultReplyTimeout,
 		rootCtx:         rootCtx,
@@ -180,10 +183,9 @@ func (s *IMChannelService) allowPrivateURLs() bool {
 
 func (s *IMChannelService) outboundClient() *http.Client {
 	if s.HTTPClient != nil {
-		return s.HTTPClient
-	}
-	if s.config.Env == "development" {
-		return &http.Client{Timeout: imSendTimeout}
+		client := *s.HTTPClient
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		return &client
 	}
 	return s.safeClient
 }
@@ -262,12 +264,14 @@ func (s *IMChannelService) UpsertChannel(
 			target = &existingList[0]
 		}
 
+		externalBotID := ""
 		appID := ""
 		baseURL := ""
 		botTokenEnc := ""
 		signingSecretEnc := ""
 		webhookToken := ""
 		if target != nil {
+			externalBotID = target.ExternalBotID
 			appID = target.AppID
 			baseURL = target.BaseUrl
 			botTokenEnc = target.BotTokenEnc
@@ -275,6 +279,12 @@ func (s *IMChannelService) UpsertChannel(
 			webhookToken = target.WebhookToken
 		}
 
+		if in.ExternalBotID != nil {
+			externalBotID = strings.TrimSpace(*in.ExternalBotID)
+			if len(externalBotID) > 256 || strings.ContainsFunc(externalBotID, unicode.IsControl) {
+				return ErrValidation{Field: "external_bot_id", Message: "bot mention identifier must be at most 256 bytes without control characters"}
+			}
+		}
 		if in.AppID != nil {
 			cleanAppID := strings.TrimSpace(*in.AppID)
 			if len(cleanAppID) > 256 || strings.ContainsRune(cleanAppID, 0) {
@@ -338,6 +348,7 @@ func (s *IMChannelService) UpsertChannel(
 				WorkspaceID:      wsID,
 				ID:               target.ID,
 				AppID:            appID,
+				ExternalBotID:    externalBotID,
 				BaseUrl:          baseURL,
 				BotTokenEnc:      botTokenEnc,
 				SigningSecretEnc: signingSecretEnc,
@@ -351,6 +362,7 @@ func (s *IMChannelService) UpsertChannel(
 				OwnerUserID:      callerUserID,
 				Provider:         provider,
 				AppID:            appID,
+				ExternalBotID:    externalBotID,
 				BaseUrl:          baseURL,
 				BotTokenEnc:      botTokenEnc,
 				SigningSecretEnc: signingSecretEnc,
@@ -372,6 +384,8 @@ func (s *IMChannelService) UpsertChannel(
 }
 
 type parsedIMInboundEvent struct {
+	SenderID          string
+	Group             bool
 	PlainText         *string
 	Challenge         *string
 	Ignored           bool
@@ -411,7 +425,7 @@ func (s *IMChannelService) HandleInbound(ctx context.Context, req IMInboundReque
 		signingSecret = decrypted
 	}
 
-	ev, err := s.verifyAndParseInbound(provider, signingSecret, req)
+	ev, err := s.verifyAndParseInbound(provider, signingSecret, row.ExternalBotID, req)
 	if err != nil {
 		return IMInboundResponse{}, err
 	}
@@ -421,84 +435,31 @@ func (s *IMChannelService) HandleInbound(ctx context.Context, req IMInboundReque
 	if ev.Challenge != nil {
 		return IMInboundResponse{Challenge: ev.Challenge}, nil
 	}
-	if ev.Ignored || ev.EventKey == "" || ev.ExternalThreadKey == "" || strings.TrimSpace(ev.Text) == "" {
+	if ev.Ignored || ev.SenderID == "" || strings.ContainsRune(ev.SenderID, 0) || ev.EventKey == "" || ev.ExternalThreadKey == "" || strings.TrimSpace(ev.Text) == "" {
 		return IMInboundResponse{Ignored: true}, nil
 	}
 
-	now := s.now()
-	inserted, err := s.queries.InsertIMInboundDedup(ctx, db.InsertIMInboundDedupParams{
-		ChannelID: row.ID,
-		EventKey:  ev.EventKey,
-		CreatedAt: now,
-	})
-	if err != nil {
-		return IMInboundResponse{}, fmt.Errorf("insert IM inbound dedup: %w", err)
-	}
-	if inserted == 0 {
-		return IMInboundResponse{Duplicate: true}, nil
-	}
-
-	chatID, err := s.resolveOrCreateThreadChat(ctx, row, ev.ExternalThreadKey)
-	if err != nil {
-		return IMInboundResponse{}, err
-	}
-	sendRes, err := s.chats.SendMessage(ctx, row.WorkspaceID, row.OwnerUserID, chatID, SendChatMessageInput{
-		Body:       ev.Text,
-		BusyAction: "queue",
-	})
-	if errors.Is(err, ErrChatNotFound) || errors.Is(err, ErrChatArchived) {
-		chatID, err = s.createFreshThreadChat(ctx, row, ev.ExternalThreadKey)
-		if err == nil {
-			sendRes, err = s.chats.SendMessage(ctx, row.WorkspaceID, row.OwnerUserID, chatID, SendChatMessageInput{
-				Body:       ev.Text,
-				BusyAction: "queue",
-			})
-		}
-	}
-	if err != nil {
-		return IMInboundResponse{}, err
-	}
-
-	_ = s.queries.UpdateMessagingChannelLastMessage(ctx, db.UpdateMessagingChannelLastMessageParams{
-		ID:            row.ID,
-		LastMessageAt: pgconv.Timestamptz(now),
-	})
-	s.publish(row.WorkspaceID, Actor{Type: ActorMember, ID: row.OwnerUserID}, EventMessagingChannelChanged, MessagingChannelChanged{
-		ID:      row.ID,
-		AgentID: row.AgentID,
-	})
-
-	var runIDPtr *uuid.UUID
-	if sendRes.Run != nil {
-		rid := sendRes.Run.ID
-		runIDPtr = &rid
-		s.spawnReplyDelivery(row, chatID, sendRes.Message, rid, ev.ExternalThreadKey, ev.SessionWebhook)
-	}
-
-	return IMInboundResponse{
-		ChatID: &chatID,
-		RunID:  runIDPtr,
-	}, nil
+	return s.processIMMessage(ctx, row, ev)
 }
 
-func (s *IMChannelService) verifyAndParseInbound(provider, signingSecret string, req IMInboundRequest) (parsedIMInboundEvent, error) {
+func (s *IMChannelService) verifyAndParseInbound(provider, signingSecret, bot string, req IMInboundRequest) (parsedIMInboundEvent, error) {
 	switch provider {
 	case "feishu":
-		return s.parseFeishuInbound(signingSecret, req)
+		return s.parseFeishuInbound(signingSecret, bot, req)
 	case "slack":
-		return s.parseSlackInbound(signingSecret, req)
+		return s.parseSlackInbound(signingSecret, bot, req)
 	case "telegram":
-		return s.parseTelegramInbound(signingSecret, req)
+		return s.parseTelegramInbound(signingSecret, bot, req)
 	case "dingtalk":
 		return s.parseDingTalkInbound(signingSecret, req)
 	case "wecom":
-		return s.parseWeComInbound(signingSecret, req)
+		return s.parseWeComInbound(signingSecret, bot, req)
 	default:
 		return parsedIMInboundEvent{}, ErrMessagingChannelNotFound
 	}
 }
 
-func (s *IMChannelService) parseFeishuInbound(signingSecret string, req IMInboundRequest) (parsedIMInboundEvent, error) {
+func (s *IMChannelService) parseFeishuInbound(signingSecret, bot string, req IMInboundRequest) (parsedIMInboundEvent, error) {
 	if req.Method != http.MethodPost {
 		return parsedIMInboundEvent{}, ErrIMPayloadInvalid
 	}
@@ -530,10 +491,22 @@ func (s *IMChannelService) parseFeishuInbound(signingSecret string, req IMInboun
 		Event struct {
 			Sender struct {
 				SenderType string `json:"sender_type"`
+				SenderID   struct {
+					OpenID string `json:"open_id"`
+				} `json:"sender_id"`
 			} `json:"sender"`
 			Message struct {
+				ChatType string `json:"chat_type"`
+				Mentions []struct {
+					Key string `json:"key"`
+					ID  struct {
+						OpenID string `json:"open_id"`
+					} `json:"id"`
+				} `json:"mentions"`
 				MessageID   string `json:"message_id"`
 				ChatID      string `json:"chat_id"`
+				ThreadID    string `json:"thread_id"`
+				RootID      string `json:"root_id"`
 				MessageType string `json:"message_type"`
 				Content     string `json:"content"`
 			} `json:"message"`
@@ -557,7 +530,7 @@ func (s *IMChannelService) parseFeishuInbound(signingSecret string, req IMInboun
 		return parsedIMInboundEvent{}, ErrIMSignatureInvalid
 	}
 
-	if body.Event.Sender.SenderType != "user" {
+	if body.Event.Sender.SenderType != "user" || body.Event.Sender.SenderID.OpenID == "" || body.Event.Message.MessageType != "text" {
 		return parsedIMInboundEvent{Ignored: true}, nil
 	}
 
@@ -568,21 +541,49 @@ func (s *IMChannelService) parseFeishuInbound(signingSecret string, req IMInboun
 	if strings.HasPrefix(text, "{") && json.Unmarshal([]byte(text), &contentJSON) == nil {
 		text = contentJSON.Text
 	}
-	text = strings.TrimSpace(feishuMentionPattern.ReplaceAllString(text, ""))
+	group := body.Event.Message.ChatType != "p2p"
+	botKeys := make(map[string]bool)
+	for _, mention := range body.Event.Message.Mentions {
+		if bot != "" && mention.ID.OpenID == bot && mention.Key != "" {
+			botKeys[mention.Key] = true
+		}
+	}
+	if group && len(botKeys) == 0 {
+		return parsedIMInboundEvent{Ignored: true}, nil
+	}
+	if len(botKeys) > 0 {
+		text = feishuMentionKey.ReplaceAllStringFunc(text, func(key string) string {
+			if botKeys[key] {
+				return ""
+			}
+			return key
+		})
+	}
+	text = strings.TrimSpace(text)
 
 	eventKey := strings.TrimSpace(body.Event.Message.MessageID)
 	if eventKey == "" {
 		eventKey = strings.TrimSpace(body.Header.EventID)
 	}
 	threadKey := strings.TrimSpace(body.Event.Message.ChatID)
+	if body.Event.Message.ThreadID != "" && threadKey != "" {
+		root := body.Event.Message.RootID
+		if root == "" {
+			root = body.Event.Message.MessageID
+		}
+		if root != "" {
+			threadKey += ":" + root
+		}
+	}
 	return parsedIMInboundEvent{
+		SenderID: body.Event.Sender.SenderID.OpenID, Group: group,
 		EventKey:          eventKey,
 		ExternalThreadKey: threadKey,
 		Text:              text,
 	}, nil
 }
 
-func (s *IMChannelService) parseSlackInbound(signingSecret string, req IMInboundRequest) (parsedIMInboundEvent, error) {
+func (s *IMChannelService) parseSlackInbound(signingSecret, bot string, req IMInboundRequest) (parsedIMInboundEvent, error) {
 	if req.Method != http.MethodPost {
 		return parsedIMInboundEvent{}, ErrIMPayloadInvalid
 	}
@@ -610,15 +611,20 @@ func (s *IMChannelService) parseSlackInbound(signingSecret string, req IMInbound
 	}
 
 	var body struct {
-		Type      string `json:"type"`
-		Challenge string `json:"challenge"`
-		EventID   string `json:"event_id"`
-		Event     struct {
+		Type           string `json:"type"`
+		Challenge      string `json:"challenge"`
+		Authorizations []struct {
+			IsBot  bool   `json:"is_bot"`
+			UserID string `json:"user_id"`
+		} `json:"authorizations"`
+		EventID string `json:"event_id"`
+		Event   struct {
 			Type        string `json:"type"`
 			Subtype     string `json:"subtype"`
 			BotID       string `json:"bot_id"`
 			User        string `json:"user"`
 			Text        string `json:"text"`
+			ChannelType string `json:"channel_type"`
 			Channel     string `json:"channel"`
 			TS          string `json:"ts"`
 			ThreadTS    string `json:"thread_ts"`
@@ -632,7 +638,8 @@ func (s *IMChannelService) parseSlackInbound(signingSecret string, req IMInbound
 		ch := body.Challenge
 		return parsedIMInboundEvent{Challenge: &ch}, nil
 	}
-	if body.Event.BotID != "" || body.Event.Subtype != "" {
+	dm := body.Event.Type == "message" && (body.Event.ChannelType == "im" || strings.HasPrefix(body.Event.Channel, "D"))
+	if body.Event.BotID != "" || body.Event.Subtype != "" || body.Event.User == "" || (!dm && body.Event.Type != "app_mention") {
 		return parsedIMInboundEvent{Ignored: true}, nil
 	}
 	eventKey := strings.TrimSpace(body.EventID)
@@ -643,7 +650,7 @@ func (s *IMChannelService) parseSlackInbound(signingSecret string, req IMInbound
 		eventKey = body.Event.Channel + ":" + body.Event.TS
 	}
 	rootTS := strings.TrimSpace(body.Event.ThreadTS)
-	if rootTS == "" {
+	if rootTS == "" && !dm {
 		rootTS = strings.TrimSpace(body.Event.TS)
 	}
 	threadKey := ""
@@ -652,15 +659,32 @@ func (s *IMChannelService) parseSlackInbound(signingSecret string, req IMInbound
 	} else {
 		threadKey = strings.TrimSpace(body.Event.Channel)
 	}
-	text := strings.TrimSpace(slackMentionPattern.ReplaceAllString(body.Event.Text, ""))
+	text := body.Event.Text
+	for _, auth := range body.Authorizations {
+		if auth.IsBot && auth.UserID != "" {
+			bot = auth.UserID
+			break
+		}
+	}
+	if bot != "" {
+		text = strings.ReplaceAll(text, "<@"+bot+">", "")
+	} else if !dm && strings.Count(text, "<@") == 1 {
+		// An app_mention with a single user mention unambiguously addresses this bot.
+		before, target, _ := strings.Cut(text, "<@")
+		if _, after, ok := strings.Cut(target, ">"); ok {
+			text = before + after
+		}
+	}
+	text = strings.TrimSpace(text)
 	return parsedIMInboundEvent{
+		SenderID: body.Event.User, Group: !dm,
 		EventKey:          eventKey,
 		ExternalThreadKey: threadKey,
 		Text:              text,
 	}, nil
 }
 
-func (s *IMChannelService) parseTelegramInbound(signingSecret string, req IMInboundRequest) (parsedIMInboundEvent, error) {
+func (s *IMChannelService) parseTelegramInbound(signingSecret, bot string, req IMInboundRequest) (parsedIMInboundEvent, error) {
 	if req.Method != http.MethodPost {
 		return parsedIMInboundEvent{}, ErrIMPayloadInvalid
 	}
@@ -673,31 +697,77 @@ func (s *IMChannelService) parseTelegramInbound(signingSecret string, req IMInbo
 	var body struct {
 		UpdateID int64 `json:"update_id"`
 		Message  *struct {
-			MessageID int64 `json:"message_id"`
-			From      *struct {
+			ThreadID int64 `json:"message_thread_id"`
+			From     *struct {
 				ID    int64 `json:"id"`
 				IsBot bool  `json:"is_bot"`
 			} `json:"from"`
 			Chat struct {
-				ID int64 `json:"id"`
+				ID   int64  `json:"id"`
+				Type string `json:"type"`
 			} `json:"chat"`
-			Text    string `json:"text"`
-			Caption string `json:"caption"`
+			Text     string `json:"text"`
+			Entities []struct {
+				Type   string `json:"type"`
+				Offset int    `json:"offset"`
+				Length int    `json:"length"`
+			} `json:"entities"`
+			SenderChat json.RawMessage `json:"sender_chat"`
 		} `json:"message"`
 	}
 	if err := json.Unmarshal(req.RawBody, &body); err != nil {
 		return parsedIMInboundEvent{}, ErrIMPayloadInvalid
 	}
-	if body.Message == nil || (body.Message.From != nil && body.Message.From.IsBot) {
+	if body.Message == nil || body.Message.From == nil || body.Message.From.ID <= 0 || body.Message.From.IsBot || len(body.Message.SenderChat) > 0 || body.Message.Text == "" {
 		return parsedIMInboundEvent{Ignored: true}, nil
 	}
-	text := strings.TrimSpace(body.Message.Text)
-	if text == "" {
-		text = strings.TrimSpace(body.Message.Caption)
+	text := body.Message.Text
+	group := body.Message.Chat.Type != "private"
+	if group {
+		if body.Message.Chat.Type != "group" && body.Message.Chat.Type != "supergroup" {
+			return parsedIMInboundEvent{Ignored: true}, nil
+		}
+		units := utf16.Encode([]rune(text))
+		mention := "@" + strings.TrimPrefix(bot, "@")
+		addressed := false
+		for _, entity := range body.Message.Entities {
+			if bot == "" || entity.Offset < 0 || entity.Length <= 0 || entity.Offset > len(units)-entity.Length {
+				continue
+			}
+			end := entity.Offset + entity.Length
+			value := string(utf16.Decode(units[entity.Offset:end]))
+			replacement := ""
+			switch entity.Type {
+			case "mention":
+				if !strings.EqualFold(value, mention) {
+					continue
+				}
+			case "bot_command":
+				command, target, ok := strings.Cut(value, "@")
+				if !ok || !strings.EqualFold("@"+target, mention) {
+					continue
+				}
+				replacement = command
+			default:
+				continue
+			}
+			text = string(utf16.Decode(units[:entity.Offset])) + replacement + string(utf16.Decode(units[end:]))
+			addressed = true
+			break
+		}
+		if !addressed {
+			return parsedIMInboundEvent{Ignored: true}, nil
+		}
+	}
+	text = strings.TrimSpace(text)
+	thread := strconv.FormatInt(body.Message.Chat.ID, 10)
+	if body.Message.ThreadID > 0 {
+		thread += ":" + strconv.FormatInt(body.Message.ThreadID, 10)
 	}
 	return parsedIMInboundEvent{
+		SenderID: strconv.FormatInt(body.Message.From.ID, 10), Group: group,
 		EventKey:          strconv.FormatInt(body.UpdateID, 10),
-		ExternalThreadKey: strconv.FormatInt(body.Message.Chat.ID, 10),
+		ExternalThreadKey: thread,
 		Text:              text,
 	}, nil
 }
@@ -741,19 +811,24 @@ func (s *IMChannelService) parseDingTalkInbound(signingSecret string, req IMInbo
 	}
 
 	var body struct {
-		MsgID          string `json:"msgId"`
-		ConversationID string `json:"conversationId"`
-		SenderType     string `json:"senderType"`
-		SessionWebhook string `json:"sessionWebhook"`
-		Content        string `json:"content"`
-		Text           struct {
+		MsgID            string `json:"msgId"`
+		ConversationID   string `json:"conversationId"`
+		SenderID         string `json:"senderId"`
+		ConversationType string `json:"conversationType"`
+		IsInAtList       bool   `json:"isInAtList"`
+		MsgType          string `json:"msgtype"`
+		SenderType       string `json:"senderType"`
+		SessionWebhook   string `json:"sessionWebhook"`
+		Content          string `json:"content"`
+		Text             struct {
 			Content string `json:"content"`
 		} `json:"text"`
 	}
 	if err := json.Unmarshal(req.RawBody, &body); err != nil {
 		return parsedIMInboundEvent{}, ErrIMPayloadInvalid
 	}
-	if strings.EqualFold(body.SenderType, "bot") {
+	group := body.ConversationType != "1"
+	if body.SenderID == "" || strings.EqualFold(body.SenderType, "bot") || (body.MsgType != "" && body.MsgType != "text") || (group && !body.IsInAtList) {
 		return parsedIMInboundEvent{Ignored: true}, nil
 	}
 	text := strings.TrimSpace(body.Text.Content)
@@ -761,6 +836,7 @@ func (s *IMChannelService) parseDingTalkInbound(signingSecret string, req IMInbo
 		text = strings.TrimSpace(body.Content)
 	}
 	return parsedIMInboundEvent{
+		SenderID: body.SenderID, Group: group,
 		EventKey:          strings.TrimSpace(body.MsgID),
 		ExternalThreadKey: strings.TrimSpace(body.ConversationID),
 		Text:              text,
@@ -775,7 +851,7 @@ func wecomSHA1(parts ...string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *IMChannelService) parseWeComInbound(signingSecret string, req IMInboundRequest) (parsedIMInboundEvent, error) {
+func (s *IMChannelService) parseWeComInbound(signingSecret, bot string, req IMInboundRequest) (parsedIMInboundEvent, error) {
 	sig := strings.TrimSpace(req.Query.Get("msg_signature"))
 	if sig == "" {
 		sig = strings.TrimSpace(req.Query.Get("signature"))
@@ -817,118 +893,68 @@ func (s *IMChannelService) parseWeComInbound(signingSecret string, req IMInbound
 		return parsedIMInboundEvent{}, ErrIMPayloadInvalid
 	}
 
+	var sender, thread, msgID, text, kind, chatType, responseURL string
 	trimmed := bytes.TrimSpace(req.RawBody)
 	if len(trimmed) > 0 && trimmed[0] == '<' {
-		var xmlMsg struct {
+		var m struct {
 			XMLName      xml.Name `xml:"xml"`
 			MsgID        string   `xml:"MsgId"`
 			ChatID       string   `xml:"ChatId"`
 			FromUserName string   `xml:"FromUserName"`
 			MsgType      string   `xml:"MsgType"`
 			Content      string   `xml:"Content"`
+			ChatType     string   `xml:"ChatType"`
 		}
-		if err := xml.Unmarshal(trimmed, &xmlMsg); err != nil {
+		if err := xml.Unmarshal(trimmed, &m); err != nil {
 			return parsedIMInboundEvent{}, ErrIMPayloadInvalid
 		}
-		threadKey := strings.TrimSpace(xmlMsg.ChatID)
-		if threadKey == "" {
-			threadKey = strings.TrimSpace(xmlMsg.FromUserName)
+		sender, thread, msgID, text, kind, chatType = m.FromUserName, m.ChatID, m.MsgID, m.Content, m.MsgType, m.ChatType
+	} else {
+		var m struct {
+			MsgID    json.RawMessage `json:"msgid"`
+			ChatID   string          `json:"chatid"`
+			ChatType string          `json:"chattype"`
+			MsgType  string          `json:"msgtype"`
+			Content  string          `json:"content"`
+			From     struct {
+				UserID string `json:"userid"`
+			} `json:"from"`
+			Text struct {
+				Content string `json:"content"`
+			} `json:"text"`
+			ResponseURL string `json:"response_url"`
 		}
-		return parsedIMInboundEvent{
-			EventKey:          strings.TrimSpace(xmlMsg.MsgID),
-			ExternalThreadKey: threadKey,
-			Text:              strings.TrimSpace(xmlMsg.Content),
-		}, nil
-	}
-
-	var body struct {
-		MsgID   json.RawMessage `json:"msgid"`
-		ChatID  string          `json:"chatid"`
-		MsgType string          `json:"msgtype"`
-		Content string          `json:"content"`
-		From    struct {
-			UserID string `json:"userid"`
-		} `json:"from"`
-		Text struct {
-			Content string `json:"content"`
-		} `json:"text"`
-	}
-	if err := json.Unmarshal(trimmed, &body); err != nil {
-		return parsedIMInboundEvent{}, ErrIMPayloadInvalid
-	}
-	msgID := strings.Trim(strings.TrimSpace(string(body.MsgID)), `"`)
-	threadKey := strings.TrimSpace(body.ChatID)
-	if threadKey == "" {
-		threadKey = strings.TrimSpace(body.From.UserID)
-	}
-	text := strings.TrimSpace(body.Text.Content)
-	if text == "" {
-		text = strings.TrimSpace(body.Content)
-	}
-	return parsedIMInboundEvent{
-		EventKey:          msgID,
-		ExternalThreadKey: threadKey,
-		Text:              text,
-	}, nil
-}
-
-func (s *IMChannelService) resolveOrCreateThreadChat(ctx context.Context, row db.AgentMessagingChannel, externalThreadKey string) (uuid.UUID, error) {
-	sess, err := s.queries.GetIMThreadSession(ctx, db.GetIMThreadSessionParams{
-		ChannelID:         row.ID,
-		ExternalThreadKey: externalThreadKey,
-	})
-	if err == nil {
-		chat, chatErr := s.queries.GetChatInternal(ctx, db.GetChatInternalParams{
-			WorkspaceID: row.WorkspaceID,
-			ID:          sess.ChatID,
-		})
-		if chatErr == nil && !chat.ArchivedAt.Valid {
-			return chat.ID, nil
+		if err := json.Unmarshal(trimmed, &m); err != nil {
+			return parsedIMInboundEvent{}, ErrIMPayloadInvalid
 		}
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, fmt.Errorf("lookup IM thread session: %w", err)
+		sender, thread, msgID, text, kind, chatType = m.From.UserID, m.ChatID, strings.Trim(string(m.MsgID), `"`), m.Text.Content, m.MsgType, m.ChatType
+		if text == "" {
+			text = m.Content
+		}
+		responseURL = m.ResponseURL
 	}
-	return s.createFreshThreadChat(ctx, row, externalThreadKey)
-}
-
-func (s *IMChannelService) createFreshThreadChat(ctx context.Context, row db.AgentMessagingChannel, externalThreadKey string) (uuid.UUID, error) {
-	agent, err := s.queries.GetAgent(ctx, db.GetAgentParams{
-		WorkspaceID: row.WorkspaceID,
-		ID:          row.AgentID,
-	})
-	if err != nil {
-		return uuid.Nil, agentWriteError("get agent for IM chat", err)
+	group := chatType == "group" || (chatType != "single" && thread != "" && thread != sender)
+	if sender == "" || (kind != "" && kind != "text") {
+		return parsedIMInboundEvent{Ignored: true}, nil
 	}
-	if agent.ArchivedAt.Valid {
-		return uuid.Nil, ErrAgentAlreadyArchived
+	if group {
+		// WeCom includes the addressed bot's display name at the start of group text.
+		rest, ok := strings.CutPrefix(strings.TrimSpace(text), "@"+strings.TrimPrefix(bot, "@"))
+		first, _ := utf8.DecodeRuneInString(rest)
+		if bot == "" || !ok || (rest != "" && !unicode.IsSpace(first)) {
+			return parsedIMInboundEvent{Ignored: true}, nil
+		}
+		text = rest
 	}
-	title := imProviderDisplayName(row.Provider) + " · " + strings.TrimSpace(agent.Name)
-	if utf8.RuneCountInString(title) > 200 {
-		title = string([]rune(title)[:200])
+	if thread == "" {
+		thread = sender
 	}
-	chat, err := s.chats.Create(ctx, row.WorkspaceID, row.OwnerUserID, CreateChatInput{
-		AgentID:    row.AgentID,
-		Title:      title,
-		Visibility: ChatVisibilityPrivate,
-	})
-	if err != nil {
-		return uuid.Nil, err
-	}
-	if _, err := s.queries.UpsertIMThreadSession(ctx, db.UpsertIMThreadSessionParams{
-		WorkspaceID:       row.WorkspaceID,
-		ChannelID:         row.ID,
-		ExternalThreadKey: externalThreadKey,
-		ChatID:            chat.ID,
-		UpdatedAt:         s.now(),
-	}); err != nil {
-		return uuid.Nil, fmt.Errorf("upsert IM thread session: %w", err)
-	}
-	return chat.ID, nil
+	return parsedIMInboundEvent{SenderID: sender, Group: group, EventKey: msgID, ExternalThreadKey: thread, Text: strings.TrimSpace(text), SessionWebhook: responseURL}, nil
 }
 
 func (s *IMChannelService) spawnReplyDelivery(
 	row db.AgentMessagingChannel,
-	chatID uuid.UUID,
+	userID, chatID uuid.UUID,
 	userMsg db.ChatMessage,
 	runID uuid.UUID,
 	externalThreadKey, sessionWebhook string,
@@ -949,25 +975,34 @@ func (s *IMChannelService) spawnReplyDelivery(
 		case <-s.rootCtx.Done():
 			return
 		}
-		reply := s.waitForRunReply(s.rootCtx, row.WorkspaceID, row.OwnerUserID, chatID, userMsg, runID)
+		reply := s.waitForRunReply(s.rootCtx, row.WorkspaceID, userID, chatID, userMsg, runID)
 		if reply == "" || s.rootCtx.Err() != nil {
 			return
 		}
-		if err := s.deliverOutboundReply(s.rootCtx, row, externalThreadKey, sessionWebhook, reply); err != nil && s.rootCtx.Err() == nil {
-			s.logger.Warn("IM outbound reply failed", "provider", row.Provider, "channel_id", row.ID, "error", err)
-			_ = s.queries.UpdateMessagingChannelStatus(s.rootCtx, db.UpdateMessagingChannelStatusParams{
-				ID:        row.ID,
-				Status:    "error",
-				LastError: truncateInboxText(err.Error(), 300),
-				UpdatedAt: s.now(),
-			})
-			return
-		}
-		_ = s.queries.UpdateMessagingChannelLastMessage(s.rootCtx, db.UpdateMessagingChannelLastMessageParams{
-			ID:            row.ID,
-			LastMessageAt: pgconv.Timestamptz(s.now()),
-		})
+		s.recordReplyDelivery(s.rootCtx, row, s.deliverOutboundReply(s.rootCtx, row, externalThreadKey, sessionWebhook, reply))
 	}()
+}
+
+// The inbound event is already committed, so a failed reply is surfaced on the channel instead of to the platform.
+func (s *IMChannelService) recordReplyDelivery(ctx context.Context, row db.AgentMessagingChannel, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		s.logger.Warn("IM outbound reply failed", "provider", row.Provider, "channel_id", row.ID, "error", err)
+		_ = s.queries.UpdateMessagingChannelStatus(ctx, db.UpdateMessagingChannelStatusParams{
+			ID:        row.ID,
+			Status:    "error",
+			LastError: truncateInboxText(err.Error(), 300),
+			UpdatedAt: s.now(),
+		})
+		return
+	}
+	_ = s.queries.UpdateMessagingChannelLastMessage(ctx, db.UpdateMessagingChannelLastMessageParams{
+		ID:            row.ID,
+		WorkspaceID:   row.WorkspaceID,
+		LastMessageAt: pgconv.Timestamptz(s.now()),
+	})
 }
 
 func (s *IMChannelService) waitForRunReply(
@@ -1055,6 +1090,13 @@ func (s *IMChannelService) deliverOutboundReply(
 	row db.AgentMessagingChannel,
 	externalThreadKey, sessionWebhook, reply string,
 ) error {
+	if sessionWebhook == "" && isFixedGroupWebhook(row.Provider, row.BaseUrl) {
+		return errors.New("messaging channel requires a conversation-aware reply endpoint")
+	}
+	return s.postIMReply(ctx, row, externalThreadKey, sessionWebhook, reply)
+}
+
+func (s *IMChannelService) postIMReply(ctx context.Context, row db.AgentMessagingChannel, externalThreadKey, sessionWebhook, reply string) error {
 	botToken := ""
 	if row.BotTokenEnc != "" {
 		dec, err := DecryptWeixinToken(s.jwtSecret, row.BotTokenEnc)
@@ -1069,7 +1111,7 @@ func (s *IMChannelService) deliverOutboundReply(
 		return err
 	}
 	if targetURL == "" {
-		return nil
+		return errors.New("messaging channel has no reply destination")
 	}
 
 	reqCtx, cancel := context.WithTimeout(ctx, imSendTimeout)
@@ -1084,12 +1126,28 @@ func (s *IMChannelService) deliverOutboundReply(
 	}
 	resp, err := s.outboundClient().Do(req)
 	if err != nil {
-		return err
+		// Telegram and session callback URLs can contain credentials.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			return fmt.Errorf("deliver IM reply: %w", urlErr.Err)
+		}
+		return fmt.Errorf("deliver IM reply: %w", err)
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("IM outbound status %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return fmt.Errorf("read IM reply acknowledgment: %w", err)
+	}
+	var ack struct {
+		OK        *bool `json:"ok"`
+		Code      int   `json:"code"`
+		ErrorCode int   `json:"errcode"`
+	}
+	if json.Unmarshal(data, &ack) == nil && ((ack.OK != nil && !*ack.OK) || ack.Code != 0 || ack.ErrorCode != 0) {
+		return errors.New("messaging platform rejected the reply")
 	}
 	return nil
 }
@@ -1099,10 +1157,29 @@ func hasNonRootPath(rawURL string) bool {
 	return err == nil && u.Path != "" && u.Path != "/"
 }
 
+func (s *IMChannelService) sessionReplyURL(raw, configured, providerHost string) (string, error) {
+	value, err := validateWebhookTargetURL(raw, s.allowPrivateURLs())
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(value)
+	if err == nil && u.Scheme == "https" && strings.EqualFold(u.Host, providerHost) {
+		return value, nil
+	}
+	base, baseErr := url.Parse(configured)
+	if err == nil && baseErr == nil && base.Host != "" && base.Scheme == u.Scheme && strings.EqualFold(base.Host, u.Host) {
+		return value, nil
+	}
+	return "", errors.New("messaging session URL does not belong to the configured provider")
+}
+
 func (s *IMChannelService) buildOutboundRequest(
 	provider, baseURL, botToken, externalThreadKey, sessionWebhook, reply string,
 ) (targetURL string, headers map[string]string, payload []byte, err error) {
 	headers = make(map[string]string)
+	if sessionWebhook != "" && isFixedGroupWebhook(provider, sessionWebhook) {
+		return "", nil, nil, errors.New("invalid messaging session reply destination")
+	}
 	switch provider {
 	case "feishu":
 		if baseURL == "" && botToken == "" {
@@ -1114,22 +1191,33 @@ func (s *IMChannelService) buildOutboundRequest(
 		if botToken != "" {
 			headers["Authorization"] = "Bearer " + botToken
 		}
+		chatID, root, topic := strings.Cut(externalThreadKey, ":")
 		if hasNonRootPath(baseURL) {
 			targetURL = baseURL
-			payload, err = json.Marshal(map[string]any{
+			msg := map[string]any{
 				"msg_type": "text",
 				"content":  map[string]string{"text": reply},
-				"chat_id":  externalThreadKey,
-			})
+				"chat_id":  chatID,
+			}
+			if topic {
+				msg["root_id"] = root
+			}
+			payload, err = json.Marshal(msg)
 			return
 		}
-		targetURL = baseURL + "/open-apis/im/v1/messages?receive_id_type=chat_id"
 		contentBytes, _ := json.Marshal(map[string]string{"text": reply})
-		payload, err = json.Marshal(map[string]any{
-			"receive_id": externalThreadKey,
-			"msg_type":   "text",
-			"content":    string(contentBytes),
-		})
+		msg := map[string]any{
+			"msg_type": "text",
+			"content":  string(contentBytes),
+		}
+		if topic {
+			targetURL = baseURL + "/open-apis/im/v1/messages/" + url.PathEscape(root) + "/reply"
+			msg["reply_in_thread"] = true
+		} else {
+			targetURL = baseURL + "/open-apis/im/v1/messages?receive_id_type=chat_id"
+			msg["receive_id"] = chatID
+		}
+		payload, err = json.Marshal(msg)
 		return
 
 	case "slack":
@@ -1170,24 +1258,31 @@ func (s *IMChannelService) buildOutboundRequest(
 		} else {
 			targetURL = baseURL + "/bot" + botToken + "/sendMessage"
 		}
-		payload, err = json.Marshal(map[string]any{
-			"chat_id": externalThreadKey,
-			"text":    reply,
-		})
+		chatID, topicID, topic := strings.Cut(externalThreadKey, ":")
+		msg := map[string]any{"chat_id": chatID, "text": reply}
+		if topic {
+			id, parseErr := strconv.ParseInt(topicID, 10, 64)
+			if parseErr != nil {
+				return "", nil, nil, errors.New("invalid Telegram topic")
+			}
+			msg["message_thread_id"] = id
+		}
+		payload, err = json.Marshal(msg)
 		return
 
 	case "dingtalk":
 		target := baseURL
-		if target == "" && sessionWebhook != "" {
-			validated, vErr := validateWebhookTargetURL(sessionWebhook, s.allowPrivateURLs())
-			if vErr == nil {
-				target = validated
+		if sessionWebhook != "" {
+			validated, vErr := s.sessionReplyURL(sessionWebhook, baseURL, "oapi.dingtalk.com")
+			if vErr != nil {
+				return "", nil, nil, vErr
 			}
+			target = validated
 		}
 		if target == "" {
 			return "", nil, nil, nil
 		}
-		if botToken != "" {
+		if botToken != "" && sessionWebhook == "" {
 			headers["Authorization"] = "Bearer " + botToken
 		}
 		if hasNonRootPath(target) {
@@ -1203,6 +1298,14 @@ func (s *IMChannelService) buildOutboundRequest(
 		return
 
 	case "wecom":
+		if sessionWebhook != "" {
+			targetURL, err = s.sessionReplyURL(sessionWebhook, baseURL, "qyapi.weixin.qq.com")
+			if err != nil {
+				return
+			}
+			payload, err = json.Marshal(map[string]any{"msgtype": "text", "text": map[string]string{"content": reply}})
+			return
+		}
 		if baseURL == "" && botToken == "" {
 			return "", nil, nil, nil
 		}

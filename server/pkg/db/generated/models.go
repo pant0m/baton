@@ -463,10 +463,28 @@ type DocRevision struct {
 	Contributors      []byte             `json:"contributors"`
 }
 
+type ImBindingCode struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ChannelID   uuid.UUID `json:"channel_id"`
+	SenderID    string    `json:"sender_id"`
+	TokenHash   []byte    `json:"token_hash"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
+
 type ImInboundDedup struct {
-	ChannelID uuid.UUID `json:"channel_id"`
-	EventKey  string    `json:"event_key"`
-	CreatedAt time.Time `json:"created_at"`
+	ChannelID   uuid.UUID `json:"channel_id"`
+	EventKey    string    `json:"event_key"`
+	CreatedAt   time.Time `json:"created_at"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+}
+
+type ImSenderBinding struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ChannelID   uuid.UUID `json:"channel_id"`
+	SenderID    string    `json:"sender_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type ImThreadSession struct {
@@ -476,6 +494,7 @@ type ImThreadSession struct {
 	ExternalThreadKey string    `json:"external_thread_key"`
 	ChatID            uuid.UUID `json:"chat_id"`
 	UpdatedAt         time.Time `json:"updated_at"`
+	UserID            uuid.UUID `json:"user_id"`
 }
 
 type InboxItem struct {
@@ -846,6 +865,22 @@ type MemberVisibleIssue struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	IssueID     uuid.UUID `json:"issue_id"`
 	UserID      uuid.UUID `json:"user_id"`
+}
+
+type MessageIssueDraft struct {
+	ID                uuid.UUID   `json:"id"`
+	WorkspaceID       uuid.UUID   `json:"workspace_id"`
+	UserID            uuid.UUID   `json:"user_id"`
+	ChannelID         uuid.UUID   `json:"channel_id"`
+	Provider          string      `json:"provider"`
+	ExternalThreadKey string      `json:"external_thread_key"`
+	ReplyContextEnc   string      `json:"reply_context_enc"`
+	Title             string      `json:"title"`
+	Description       string      `json:"description"`
+	Status            string      `json:"status"`
+	IssueID           pgtype.UUID `json:"issue_id"`
+	CreatedAt         time.Time   `json:"created_at"`
+	ExpiresAt         time.Time   `json:"expires_at"`
 }
 
 type OauthIdentity struct {

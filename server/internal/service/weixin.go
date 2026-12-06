@@ -593,10 +593,19 @@ func (s *WeixinService) DeleteChannel(ctx context.Context, wsID, channelID, call
 	s.StopChannel(channelID)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if err := q.DeleteIMThreadSessionsByChannel(ctx, channelID); err != nil {
+		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
 			return err
 		}
-		if err := q.DeleteIMInboundDedupByChannel(ctx, channelID); err != nil {
+		if err := q.DeleteChannelIMBindingCodes(ctx, db.DeleteChannelIMBindingCodesParams{WorkspaceID: wsID, ChannelID: channelID}); err != nil {
+			return err
+		}
+		if err := q.DeleteChannelIMBindings(ctx, db.DeleteChannelIMBindingsParams{WorkspaceID: wsID, ChannelID: channelID}); err != nil {
+			return err
+		}
+		if err := q.DeleteIMThreadSessionsByChannel(ctx, db.DeleteIMThreadSessionsByChannelParams{WorkspaceID: wsID, ChannelID: channelID}); err != nil {
+			return err
+		}
+		if err := q.DeleteIMInboundDedupByChannel(ctx, db.DeleteIMInboundDedupByChannelParams{WorkspaceID: wsID, ChannelID: channelID}); err != nil {
 			return err
 		}
 		affected, err := q.DeleteAgentMessagingChannel(ctx, db.DeleteAgentMessagingChannelParams{
@@ -901,6 +910,23 @@ func (s *WeixinService) handleIncomingMessage(
 	if err != nil {
 		s.logger.Warn("read WeChat notification language", "channel_id", row.ID, "error", err)
 	}
+	if title, desc, ok := parseMessageIssueCommand(text); ok {
+		reply, err := s.processIssueCommand(ctx, *row, msg, title, desc, preference)
+		if err != nil {
+			if errors.Is(err, ErrMessagingChannelForbidden) || errors.Is(err, ErrNotMember) {
+				reply = imAccessReply(preference)
+			} else {
+				s.logger.Warn("save WeChat task draft failed", "channel_id", row.ID)
+				return
+			}
+		}
+		if reply != "" {
+			if err := s.sendWeixinReply(ctx, baseURL, botToken, msg.FromUserID, msg.ContextToken, reply); err != nil {
+				s.logger.Warn("send WeChat task draft reply failed", "channel_id", row.ID)
+			}
+		}
+		return
+	}
 	if strings.EqualFold(text, "/new") {
 		row.ActiveChatID = pgtype.UUID{}
 		if err := s.queries.UpdateMessagingChannelActiveChat(ctx, db.UpdateMessagingChannelActiveChatParams{
@@ -914,7 +940,7 @@ func (s *WeixinService) handleIncomingMessage(
 		if err := s.sendWeixinReply(ctx, baseURL, botToken, msg.FromUserID, msg.ContextToken, reply); err != nil {
 			s.logger.Warn("send weixin /new reply failed", "channel_id", row.ID, "error", err)
 		}
-		s.touchLastMessageAt(ctx, row.ID)
+		s.touchLastMessageAt(ctx, row.WorkspaceID, row.ID)
 		return
 	}
 
@@ -970,7 +996,7 @@ func (s *WeixinService) handleIncomingMessage(
 		s.logger.Warn("send weixin assistant reply failed", "channel_id", row.ID, "error", err)
 		return
 	}
-	s.touchLastMessageAt(ctx, row.ID)
+	s.touchLastMessageAt(ctx, row.WorkspaceID, row.ID)
 }
 
 func (s *WeixinService) ensureActiveChat(ctx context.Context, row *db.AgentMessagingChannel) (uuid.UUID, error) {
@@ -1095,8 +1121,9 @@ func (s *WeixinService) waitForRunAndCollectReply(
 	}
 }
 
-func (s *WeixinService) touchLastMessageAt(ctx context.Context, channelID uuid.UUID) {
+func (s *WeixinService) touchLastMessageAt(ctx context.Context, wsID, channelID uuid.UUID) {
 	if err := s.queries.UpdateMessagingChannelLastMessage(ctx, db.UpdateMessagingChannelLastMessageParams{
+		WorkspaceID:   wsID,
 		ID:            channelID,
 		LastMessageAt: pgconv.Timestamptz(s.now()),
 	}); err != nil && ctx.Err() == nil {

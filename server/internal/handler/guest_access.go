@@ -14,6 +14,12 @@ import (
 // stays closed to guests until it is listed here. The services still limit
 // each allowed route to the guest's projects.
 var guestRoutes = map[string]bool{
+	"GET /api/me/messaging-bindings":         true,
+	"DELETE /api/me/messaging-bindings/{id}": true,
+	"GET /api/message-drafts/{id}":           true,
+	"POST /api/message-drafts/{id}/discard":  true,
+	"POST /api/message-drafts/{id}/confirm":  true,
+
 	// Lookups the board, issue and doc pages render with.
 	"GET /api/workspace":      true,
 	"GET /api/members":        true,

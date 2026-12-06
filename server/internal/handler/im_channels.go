@@ -35,6 +35,7 @@ func (h *Handler) upsertAgentMessagingChannel(w http.ResponseWriter, r *http.Req
 	}
 	provider := chi.URLParam(r, "provider")
 	var payload struct {
+		ExternalBotID      *string `json:"external_bot_id"`
 		AppID              *string `json:"app_id"`
 		BotToken           *string `json:"bot_token"`
 		SigningSecret      *string `json:"signing_secret"`
@@ -46,6 +47,7 @@ func (h *Handler) upsertAgentMessagingChannel(w http.ResponseWriter, r *http.Req
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
 	view, err := h.imChannels.UpsertChannel(r.Context(), ws.ID, agentID, member.UserID, member.Role, provider, service.UpsertIMChannelInput{
+		ExternalBotID:      payload.ExternalBotID,
 		AppID:              payload.AppID,
 		BotToken:           payload.BotToken,
 		SigningSecret:      payload.SigningSecret,
@@ -131,12 +133,16 @@ func (h *Handler) handleIMInbound(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) writeIMChannelError(w http.ResponseWriter, action string, err error) {
+	if errors.Is(err, service.ErrIMPayloadInvalid) {
+		writeValidationError(w, "body", err.Error())
+		return
+	}
 	h.writeServiceError(w, action, err,
+		notFoundError(service.ErrIMBindingNotFound),
 		notFoundError(service.ErrAgentNotFound),
 		notFoundError(service.ErrMessagingChannelNotFound),
 		forbiddenError(service.ErrMessagingChannelForbidden),
 		conflictError(service.ErrAgentAlreadyArchived, "agent_already_archived"),
 		serviceError{service.ErrIMSignatureInvalid, http.StatusUnauthorized, "unauthorized", service.ErrIMSignatureInvalid.Error()},
-		serviceError{service.ErrIMPayloadInvalid, http.StatusBadRequest, "validation", service.ErrIMPayloadInvalid.Error()},
 	)
 }
