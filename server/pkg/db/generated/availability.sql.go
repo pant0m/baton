@@ -218,7 +218,7 @@ func (q *Queries) ListRunWaitReasons(ctx context.Context, arg ListRunWaitReasons
 const setRunDirectoryWait = `-- name: SetRunDirectoryWait :one
 UPDATE runs SET directory_wait_blocker_id = $1, updated_at = $2
 WHERE workspace_id = $3 AND id = $4
-RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note, transcript_purged_at, transcript_purged_by, app_user_id, evidence, evidence_checks, failed_changed_files, parent_run_id
+RETURNING id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note, transcript_purged_at, transcript_purged_by, app_user_id, evidence, evidence_checks, failed_changed_files, parent_run_id, pending_completion_status_key
 `
 
 type SetRunDirectoryWaitParams struct {
@@ -294,6 +294,7 @@ func (q *Queries) SetRunDirectoryWait(ctx context.Context, arg SetRunDirectoryWa
 		&i.EvidenceChecks,
 		&i.FailedChangedFiles,
 		&i.ParentRunID,
+		&i.PendingCompletionStatusKey,
 	)
 	return i, err
 }

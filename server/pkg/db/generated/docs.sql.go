@@ -728,7 +728,7 @@ func (q *Queries) ListDocComments(ctx context.Context, arg ListDocCommentsParams
 }
 
 const listDocDiscussionRuns = `-- name: ListDocDiscussionRuns :many
-SELECT chats.doc_thread_id, runs.id, runs.workspace_id, runs.issue_id, runs.agent_id, runs.runtime_id, runs.trigger_kind, runs.triggered_by_type, runs.triggered_by_id, runs.status, runs.attempt, runs.retry_of_run_id, runs.generation, runs.failure_kind, runs.failure_message, runs.session_id, runs.claimed_at, runs.started_at, runs.finished_at, runs.last_heartbeat_at, runs.created_at, runs.updated_at, runs.acked_seq, runs.chat_id, runs.chat_turn_seq, runs.squad_id, runs.is_guest, runs.workflow_step, runs.trigger_context, runs.run_mode, runs.steerable, runs.branch_name, runs.leftover_ref, runs.context_receipt, runs.first_delivery_at, runs.delivery_tracking_enabled, runs.directory_wait_blocker_id, runs.pr_url, runs.verification_results, runs.route_index, runs.routed_from_run_id, runs.route_reason, runs.effective_model, runs.effective_thinking_level, runs.context_seq, runs.continuation_summary, runs.continuation_fresh_session, runs.continuation_hop, runs.wakeup_id, runs.silent_checkin_at, runs.silent_checkin_note, runs.transcript_purged_at, runs.transcript_purged_by, runs.app_user_id, runs.evidence, runs.evidence_checks, runs.failed_changed_files, runs.parent_run_id
+SELECT chats.doc_thread_id, runs.id, runs.workspace_id, runs.issue_id, runs.agent_id, runs.runtime_id, runs.trigger_kind, runs.triggered_by_type, runs.triggered_by_id, runs.status, runs.attempt, runs.retry_of_run_id, runs.generation, runs.failure_kind, runs.failure_message, runs.session_id, runs.claimed_at, runs.started_at, runs.finished_at, runs.last_heartbeat_at, runs.created_at, runs.updated_at, runs.acked_seq, runs.chat_id, runs.chat_turn_seq, runs.squad_id, runs.is_guest, runs.workflow_step, runs.trigger_context, runs.run_mode, runs.steerable, runs.branch_name, runs.leftover_ref, runs.context_receipt, runs.first_delivery_at, runs.delivery_tracking_enabled, runs.directory_wait_blocker_id, runs.pr_url, runs.verification_results, runs.route_index, runs.routed_from_run_id, runs.route_reason, runs.effective_model, runs.effective_thinking_level, runs.context_seq, runs.continuation_summary, runs.continuation_fresh_session, runs.continuation_hop, runs.wakeup_id, runs.silent_checkin_at, runs.silent_checkin_note, runs.transcript_purged_at, runs.transcript_purged_by, runs.app_user_id, runs.evidence, runs.evidence_checks, runs.failed_changed_files, runs.parent_run_id, runs.pending_completion_status_key
 FROM doc_comments root
 JOIN chats ON chats.workspace_id = root.workspace_id AND chats.doc_id = root.doc_id AND chats.doc_thread_id = root.id
 JOIN runs ON runs.workspace_id = chats.workspace_id AND runs.chat_id = chats.id
@@ -815,6 +815,7 @@ func (q *Queries) ListDocDiscussionRuns(ctx context.Context, arg ListDocDiscussi
 			&i.Run.EvidenceChecks,
 			&i.Run.FailedChangedFiles,
 			&i.Run.ParentRunID,
+			&i.Run.PendingCompletionStatusKey,
 		); err != nil {
 			return nil, err
 		}
@@ -1026,7 +1027,7 @@ func (q *Queries) ListWorkspaceDocParents(ctx context.Context, workspaceID uuid.
 }
 
 const lockActiveRunsByChats = `-- name: LockActiveRunsByChats :many
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note, transcript_purged_at, transcript_purged_by, app_user_id, evidence, evidence_checks, failed_changed_files, parent_run_id FROM runs
+SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note, transcript_purged_at, transcript_purged_by, app_user_id, evidence, evidence_checks, failed_changed_files, parent_run_id, pending_completion_status_key FROM runs
 WHERE workspace_id = $1 AND chat_id = ANY($2::uuid[])
 AND status IN ('queued', 'claimed', 'running')
 ORDER BY id ASC
@@ -1105,6 +1106,7 @@ func (q *Queries) LockActiveRunsByChats(ctx context.Context, arg LockActiveRunsB
 			&i.EvidenceChecks,
 			&i.FailedChangedFiles,
 			&i.ParentRunID,
+			&i.PendingCompletionStatusKey,
 		); err != nil {
 			return nil, err
 		}
