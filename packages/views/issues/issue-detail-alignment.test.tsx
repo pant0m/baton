@@ -178,6 +178,33 @@ test("header exposes project breadcrumb, overflow actions menu, and collapsible 
   expect(await screen.findByRole("complementary", { name: t("issueFields") })).toBeTruthy();
 });
 
+test("with the sidebar closed, the header offers workspace and private quick actions", async () => {
+  const action = (id: string, name: string, visibility: string, useCount: number) => ({
+    id, workspace_id: workspace.id, name, description: "", prompt: name, target_agent_id: null, target_squad_id: null,
+    target_status_key: "", visibility, use_count: useCount, created_by: aliceId, created_at: date, updated_at: date,
+  });
+  const { writes, endpoint } = mountDetail({
+    respond: ({ path, method }) => {
+      if (path === "/api/quick-actions") {
+        return Response.json({ quick_actions: [action("qa-mine", "My triage", "private", 9), action("qa-ws", "Run QA", "workspace", 1)] });
+      }
+      if (path.endsWith("/quick-actions/qa-ws/run") && method === "POST") return Response.json({ comment_id: "c-1", moved_status_key: "" });
+    },
+  });
+  await screen.findByRole("heading", { level: 1, name: "Align issue detail UX" });
+  const header = screen.getByRole("banner");
+  expect(within(header).queryByRole("button", { name: t("issueQuickActionsHeading") })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: t("issueHideSidebar") }));
+  fireEvent.click(await within(header).findByRole("button", { name: t("issueQuickActionsHeading") }));
+  const menu = await screen.findByRole("menu", { name: t("issueQuickActionsHeading") });
+  const items = within(menu).getAllByRole("menuitem").map(item => item.textContent);
+  expect(items).toEqual(["Run QA", "My triage"]);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Run QA" }));
+  await waitFor(() => expect(writes).toContainEqual({ path: `${endpoint}/quick-actions/qa-ws/run`, method: "POST", body: undefined }));
+  expect(await within(header).findByText(t("issueQuickActionsRan", { name: "Run QA" }))).toBeTruthy();
+});
+
 test("title and empty description support direct click-to-edit, and duplicate/parent banners appear above and below title", async () => {
   const canonical = { ...issue(9, "in_progress", { title: "Canonical tracking task" }), attachments: [] };
   const parentTask = { ...issue(5, "todo", { title: "Epic parent", sub_issue_count: 3, sub_issue_done_count: 1 }), attachments: [] };

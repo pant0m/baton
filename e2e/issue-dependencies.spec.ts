@@ -41,6 +41,10 @@ test("issue dependencies hold assignment until the last unmet blocker is complet
   const waiting = (count: number) => t("issueWaitingCount", { count });
   const card = page.locator(`li[data-issue-id="${d.id}"]`);
   await expect(card.getByText(waiting(2), { exact: true })).toBeVisible();
+  await card.getByRole("button", { name: waiting(2), exact: true }).hover();
+  const explanation = card.getByRole("tooltip");
+  await expect(explanation.getByText(t("issueWaitingProgress", { done: 0, total: 2 }), { exact: true })).toBeVisible();
+  await expect(explanation.getByText(t("issueWaitingStartAuto"), { exact: true })).toBeVisible();
   await issueLink(page, dTitle).click();
   const dependencies = page.getByRole("region", { name: t("issueDependencies"), exact: true });
   await expect(dependencies.getByRole("link", { name: `${b.identifier} B · Draft` })).toBeVisible();

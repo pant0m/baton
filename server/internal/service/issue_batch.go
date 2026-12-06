@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -18,19 +19,27 @@ import (
 const maxBatchIssueIDs = 100
 
 type BatchIssuesInput struct {
-	IssueIDs      []uuid.UUID `json:"issue_ids"`
-	Action        string      `json:"action"`
-	StatusKey     *string     `json:"status_key"`
-	DeferStart    bool        `json:"defer_start"`
-	Priority      *string     `json:"priority"`
-	AssigneeType  *string     `json:"assignee_type"`
-	AssigneeID    *uuid.UUID  `json:"assignee_id"`
-	ClearAssignee bool        `json:"clear_assignee"`
-	OwnerID       *uuid.UUID  `json:"owner_id"`
-	ClearOwner    bool        `json:"clear_owner"`
-	ProjectID     *uuid.UUID  `json:"project_id"`
-	ClearProject  bool        `json:"clear_project"`
-	AddLabelIDs   []uuid.UUID `json:"add_label_ids"`
+	IssueIDs       []uuid.UUID `json:"issue_ids"`
+	Action         string      `json:"action"`
+	StatusKey      *string     `json:"status_key"`
+	DeferStart     bool        `json:"defer_start"`
+	Priority       *string     `json:"priority"`
+	AssigneeType   *string     `json:"assignee_type"`
+	AssigneeID     *uuid.UUID  `json:"assignee_id"`
+	ClearAssignee  bool        `json:"clear_assignee"`
+	OwnerID        *uuid.UUID  `json:"owner_id"`
+	ClearOwner     bool        `json:"clear_owner"`
+	ProjectID      *uuid.UUID  `json:"project_id"`
+	ClearProject   bool        `json:"clear_project"`
+	AddLabelIDs    []uuid.UUID `json:"add_label_ids"`
+	RemoveLabelIDs []uuid.UUID `json:"remove_label_ids"`
+	ClearLabels    bool        `json:"clear_labels"`
+	StartDate      *string     `json:"start_date"`
+	ClearStartDate bool        `json:"clear_start_date"`
+	DueDate        *string     `json:"due_date"`
+	ClearDueDate   bool        `json:"clear_due_date"`
+	ParentID       *uuid.UUID  `json:"parent_id"`
+	ClearParent    bool        `json:"clear_parent"`
 }
 
 type BatchSkippedIssue struct {
@@ -149,6 +158,12 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 	}
 	if in.ClearProject && in.ProjectID != nil {
 		return IssueInput{}, nil, ErrValidation{Field: "project_id", Message: "cannot specify project_id with clear_project"}
+	}
+	if in.ClearParent && in.ParentID != nil {
+		return IssueInput{}, nil, ErrValidation{Field: "parent_id", Message: "cannot specify parent_id with clear_parent"}
+	}
+	if in.ClearLabels && (len(in.AddLabelIDs) > 0 || len(in.RemoveLabelIDs) > 0) {
+		return IssueInput{}, nil, ErrValidation{Field: "clear_labels", Message: "cannot add or remove labels with clear_labels"}
 	}
 
 	spec := IssueInput{DeferStart: in.DeferStart}
@@ -274,6 +289,59 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 		}
 		val := pgconv.UUID(*in.ProjectID)
 		spec.ProjectID = &val
+		hasMutation = true
+	}
+
+	for _, date := range []struct {
+		field string
+		value *string
+		clear bool
+		into  **pgtype.Date
+	}{
+		{"start_date", in.StartDate, in.ClearStartDate, &spec.StartDate},
+		{"due_date", in.DueDate, in.ClearDueDate, &spec.DueDate},
+	} {
+		if date.clear && date.value != nil {
+			return IssueInput{}, nil, ErrValidation{Field: date.field, Message: "cannot specify a date with its clear flag"}
+		}
+		if date.clear {
+			*date.into = &pgtype.Date{}
+			hasMutation = true
+		} else if date.value != nil {
+			parsed, err := time.Parse(time.DateOnly, *date.value)
+			if err != nil || parsed.Year() <= 0 || parsed.Format(time.DateOnly) != *date.value {
+				return IssueInput{}, nil, ErrValidation{Field: date.field, Message: "expected a YYYY-MM-DD date"}
+			}
+			*date.into = &pgtype.Date{Time: parsed, Valid: true}
+			hasMutation = true
+		}
+	}
+
+	// Each issue checks the parent again under the workspace lock, as a single update does.
+	if in.ClearParent {
+		spec.ParentID = &pgtype.UUID{}
+		hasMutation = true
+	} else if in.ParentID != nil {
+		if *in.ParentID == uuid.Nil {
+			return IssueInput{}, nil, ErrValidation{Field: "parent_id", Message: "parent must be an issue in this workspace"}
+		}
+		spec.ParentID = new(pgconv.UUID(*in.ParentID))
+		hasMutation = true
+	}
+
+	if in.ClearLabels {
+		spec.SetLabels = true
+		hasMutation = true
+	}
+	if len(in.RemoveLabelIDs) > 0 {
+		ids, err := normalizeIssueLabelIDs(in.RemoveLabelIDs)
+		if err != nil {
+			return IssueInput{}, nil, ErrValidation{Field: "remove_label_ids", Message: "invalid label IDs"}
+		}
+		if slices.ContainsFunc(in.AddLabelIDs, func(id uuid.UUID) bool { return slices.Contains(ids, id) }) {
+			return IssueInput{}, nil, ErrValidation{Field: "remove_label_ids", Message: "a label cannot be added and removed together"}
+		}
+		spec.RemoveLabelIDs = ids
 		hasMutation = true
 	}
 

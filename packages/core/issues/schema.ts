@@ -425,6 +425,14 @@ export type BatchIssuesInput = {
   projectId?: string | null;
   clearProject?: boolean;
   addLabelIds?: readonly string[];
+  removeLabelIds?: readonly string[];
+  clearLabels?: boolean;
+  startDate?: string;
+  clearStartDate?: boolean;
+  dueDate?: string;
+  clearDueDate?: boolean;
+  parentId?: string;
+  clearParent?: boolean;
 };
 
 export function batchIssuesBody(input: BatchIssuesInput) {
@@ -442,6 +450,14 @@ export function batchIssuesBody(input: BatchIssuesInput) {
     ...(input.projectId !== undefined ? { project_id: input.projectId } : {}),
     ...(input.clearProject !== undefined ? { clear_project: input.clearProject } : {}),
     ...(input.addLabelIds !== undefined ? { add_label_ids: [...input.addLabelIds] } : {}),
+    ...(input.removeLabelIds !== undefined ? { remove_label_ids: [...input.removeLabelIds] } : {}),
+    ...(input.clearLabels !== undefined ? { clear_labels: input.clearLabels } : {}),
+    ...(input.startDate !== undefined ? { start_date: input.startDate } : {}),
+    ...(input.clearStartDate !== undefined ? { clear_start_date: input.clearStartDate } : {}),
+    ...(input.dueDate !== undefined ? { due_date: input.dueDate } : {}),
+    ...(input.clearDueDate !== undefined ? { clear_due_date: input.clearDueDate } : {}),
+    ...(input.parentId !== undefined ? { parent_id: input.parentId } : {}),
+    ...(input.clearParent !== undefined ? { clear_parent: input.clearParent } : {}),
   };
 }
 

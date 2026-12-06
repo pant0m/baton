@@ -1,4 +1,4 @@
-import { docsQueryOptions, type IssueDetail, type Member } from "@baton/core";
+import { docsQueryOptions, projectsQueryOptions, type IssueDetail, type Member } from "@baton/core";
 import { mentionTermAtCaret } from "@baton/editor/markdown-source";
 import { authorColor, decode, encode, extensions } from "@baton/editor";
 import { Callout } from "@baton/ui";
@@ -16,14 +16,12 @@ import { errorMessage } from "../shared/error-message";
 import {
   isVisitor, openLiveSession, releaseLiveSession, TERMINAL_REASONS, yieldWarmSessions, type EnabledGrant,
 } from "../shared/live-sessions";
-import {
-  groupMentionOptions, UnifiedComposerPopover, type MentionEntityType, type UnifiedMentionOption,
-} from "../shared/unified-composer-popover";
+import { UnifiedComposerPopover } from "../shared/unified-composer-popover";
 import { CommentSelectionBubble, useOptionalAnnotationTray } from "./comment-annotations";
+import { DESCRIPTION_MENTION_ORDER, descriptionMentionOptions } from "./description-mentions";
 import { attachmentContent, mentionContent } from "./live-description-content";
 import { setLiveDescriptionVisitors } from "./live-description-presence";
 
-const MENTION_ORDER: readonly MentionEntityType[] = ["member", "doc"];
 /** How long a joined session may stay disconnected before solo editing takes over. */
 const DISCONNECT_MS = 8000;
 
@@ -56,17 +54,10 @@ export default function LiveDescription({ issue, grant, members, apiBase, onEnde
   latest.current = { onEnded, onUnsynced, onSaved, apiBase, description: issue.description, revision: issue.descriptionRevision };
 
   const docs = useQuery({ ...docsQueryOptions(api, workspaceId), enabled: !!trigger });
-  const options: UnifiedMentionOption[] = [];
-  if (trigger) {
-    const term = trigger.term.toLowerCase();
-    for (const member of members)
-      if (member.name.toLowerCase().includes(term))
-        options.push({ type: "member", id: member.userId, name: member.name, avatar: member.avatar });
-    for (const doc of docs.data?.docs ?? [])
-      if (!doc.archivedAt && doc.title.toLowerCase().includes(term))
-        options.push({ type: "doc", id: doc.id, name: doc.title });
-  }
-  const suggestions = groupMentionOptions(options, MENTION_ORDER).flat;
+  const projects = useQuery({ ...projectsQueryOptions(api, workspaceId), enabled: !!trigger });
+  const suggestions = trigger
+    ? descriptionMentionOptions(trigger.term, { members, projects: projects.data?.projects, docs: docs.data?.docs })
+    : [];
   const activeIndex = Math.min(active, suggestions.length - 1);
   const menu = useRef<{ open: boolean; count: number; select: (index: number) => void }>({ open: false, count: 0, select: () => {} });
   menu.current = {
@@ -356,7 +347,7 @@ export default function LiveDescription({ issue, grant, members, apiBase, onEnde
               options={suggestions}
               activeIndex={activeIndex}
               onSelect={option => menu.current.select(suggestions.indexOf(option))}
-              groupOrder={MENTION_ORDER}
+              groupOrder={DESCRIPTION_MENTION_ORDER}
               placement="below"
             />
           </div>

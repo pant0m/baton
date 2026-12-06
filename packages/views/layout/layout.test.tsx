@@ -1,4 +1,5 @@
-import { ApiError, applyRealtimeEvents, createMemoryStorage, getCurrentWorkspaceId, paths } from "@baton/core";
+import { ApiError, applyRealtimeEvents, createMemoryStorage, getCurrentWorkspaceId, paths, ProjectListItemSchema } from "@baton/core";
+import { project } from "../issues/issue-test-support";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState, type ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
@@ -302,6 +303,16 @@ test("projects discloses its links independently and the sidebar keeps views ins
     .toBe(paths.issuesPreset(workspace.slug, "unassigned_project"));
   fireEvent.click(projects);
   expect(nav.queryByRole("link", { name: t("navNoProjectIssues") })).toBeNull();
+});
+
+test("private projects in the sidebar carry a lock with an accessible name", async () => {
+  const row = (id: string, name: string, visibility: string) => ProjectListItemSchema.parse({ ...project, id, name, visibility });
+  mountShell(undefined, { api: { listProjects: vi.fn().mockResolvedValue({ projects: [row("p1", "Atlas", "workspace"), row("p2", "Vault", "private")], truncated: false }) } });
+  const nav = within(await screen.findByRole("navigation", { name: t("workspaceNav") }));
+  fireEvent.click(nav.getByRole("button", { name: t("navToggleProjects") }));
+  const vault = await nav.findByRole("link", { name: /^Vault/u });
+  expect(within(vault).getByRole("img", { name: t("projectVisibilityPrivateBadge") })).toBeTruthy();
+  expect(within(nav.getByRole("link", { name: /^Atlas/u })).queryByRole("img")).toBeNull();
 });
 
 test("G R and the command palette still navigate to the standalone reviews route", async () => {

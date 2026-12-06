@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useRef, useState, type RefObject 
 import { useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { isGlobalChordPending, shouldIgnorePageShortcut } from "../shared/shortcut-guard";
+import { boardNeighbor } from "./board-cursor";
 
 export type IssueQuickTriageMode = "status" | "assignee" | "priority" | "labels";
 
@@ -41,6 +42,16 @@ function getVisibleIssueElements(surface: HTMLElement | null): HTMLElement[] {
     result.push(el);
   }
   return result;
+}
+
+/** Visible card IDs per board column in the focused card's row of columns (its swimlane, if any). */
+function boardColumnsAround(surface: HTMLElement, card: HTMLElement): string[][] | undefined {
+  const column = card.closest("[data-board-column]");
+  if (!column) return undefined;
+  const lane = column.closest("[data-swimlane-id]");
+  return Array.from(surface.querySelectorAll<HTMLElement>("[data-board-column]"))
+    .filter(candidate => candidate.closest("[data-swimlane-id]") === lane)
+    .map(candidate => getVisibleIssueElements(candidate).flatMap(el => el.dataset.issueId ? [el.dataset.issueId] : []));
 }
 
 export function useIssueKeyboardTriage({
@@ -138,6 +149,19 @@ export function useIssueKeyboardTriage({
         if (!focusedIssue) return;
         event.preventDefault();
         currentNav.push(paths.issue(currentSlug, focusedIssue.identifier));
+        return;
+      }
+
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        if (!currentFocusedId || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+        const card = getVisibleIssueElements(surface).find(el => el.dataset.issueId === currentFocusedId);
+        const columns = card && boardColumnsAround(surface, card);
+        const nextId = columns && boardNeighbor(columns, currentFocusedId, event.key === "ArrowRight" ? 1 : -1);
+        if (!nextId) return;
+        event.preventDefault();
+        setFocusedIssueId(nextId);
+        getVisibleIssueElements(surface).find(el => el.dataset.issueId === nextId)
+          ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
         return;
       }
 

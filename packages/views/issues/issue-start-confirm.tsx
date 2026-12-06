@@ -6,7 +6,7 @@ import { statusKeyLabel, statusLabel } from "../shared/status-label";
 import type { IssueStartPrompt } from "./issue-start-dialog";
 import { actorLabel } from "./issue-display";
 
-type StartIssue = Pick<Issue, "assignee" | "statusKey" | "projectId" | "waitingCount" | "startDeferred">;
+export type StartIssue = Pick<Issue, "assignee" | "statusKey" | "projectId" | "waitingCount" | "startDeferred">;
 type ApplyAssignment = (statusKey?: "backlog") => void;
 type PendingStart =
   | { kind: "assignment"; assignee: Actor | null; apply: ApplyAssignment }

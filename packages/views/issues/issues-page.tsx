@@ -4,7 +4,7 @@ import {
   boardColumnQueryOptions, handoffTarget, issueQueryOptions, membersQueryOptions, paths, projectQueryOptions,
   projectsQueryOptions, resolveIssueWorkflow, statusesQueryOptions, useDeleteIssueMutation, useMoveIssueMutation,
   useUpdateIssueMutation, workflowsQueryOptions, type ActorInput, type BoardColumnFilters, type CreateIssueInput, type Issue,
-  type IssueGroupBy, type IssueList as IssuePage, type ReviewDeliveryInput, type UpdateIssueInput, type WorkflowStep,
+  type IssueGroupBy, type IssueList as IssuePage, type QuickAction, type ReviewDeliveryInput, type UpdateIssueInput, type WorkflowStep,
 } from "@baton/core";
 import { Button, Callout, ConfirmDialog, Icon, IconButton, useCopy } from "@baton/ui";
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
@@ -23,6 +23,7 @@ import { LoadFeedback, OverlayLoading } from "../shared/load-feedback";
 import { TasksShell } from "../shared/tasks-shell";
 import { statusLabel } from "../shared/status-label";
 import { useIssueStartConfirmation } from "./issue-start-confirm";
+import { useQuickActionRunner } from "./use-quick-action-runner";
 import { Board } from "./board";
 import { BoardColumn } from "./board-column";
 import { acceptsIssue, planDrop, plannedPosition } from "./drop-plan";
@@ -457,6 +458,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
 
   const statuses = statusesQuery.data?.statuses ?? [];
   const issueStart = useIssueStartConfirmation(statuses, agents, squads);
+  const quickActionRunner = useQuickActionRunner(statuses, agents, squads);
   const workflows = workflowsQuery.data?.workflows;
   const members = membersQuery.data?.members;
   const membersTruncated = membersQuery.data?.truncated;
@@ -786,6 +788,15 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     });
   };
   const onQuickDelete = (issue: Issue) => setDeletingTarget(issue);
+  const onRunQuickAction = (issue: Issue, action: QuickAction) => {
+    quickActionRunner.run(issue, resolveFor(issue), action, {
+      onDone: message => {
+        setRefusal(undefined);
+        setToastNotice(message);
+      },
+      onError: cause => setRefusal(errorMessage(cause)),
+    });
+  };
   const issueMenuContext = useMemo(() => ({
     activeId: menuRequest?.anchor.menuId,
     open: (request: IssueMenuRequest) => {
@@ -1111,6 +1122,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
           onCopyLink={onCopyLink}
           onDelete={onQuickDelete}
           onRefusal={setRefusal}
+          onRunQuickAction={onRunQuickAction}
         />
       </Suspense>
     )}
@@ -1133,6 +1145,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       </Suspense>
     )}
     {issueStart.dialog}
+    {quickActionRunner.dialog}
     {triageMode && focusedIssue && (
       <Suspense fallback={<OverlayLoading />}>
         <IssueQuickTriageDialog

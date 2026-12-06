@@ -93,6 +93,26 @@ test("context menu status changes and deletion wait for confirmation", async () 
   await waitFor(() => expect(writes[1]).toMatchObject({ path: "/api/issues/id-1", method: "DELETE" }));
 });
 
+test("context menu runs a workspace or private quick action on the issue", async () => {
+  const action = (id: string, name: string, visibility: string) => ({
+    id, workspace_id: workspace.id, name, description: "", prompt: name, target_agent_id: null, target_squad_id: null,
+    target_status_key: "", visibility, use_count: 0, created_by: me.user.id, created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z",
+  });
+  const { writes } = mountIssues(<IssuesPage />, {
+    issues: [issue(1)],
+    respond: (url, method) => url.pathname === "/api/quick-actions" ? Response.json({ quick_actions: [action("qa-1", "Summarize", "workspace"), action("qa-2", "Mine", "private")] })
+      : url.pathname === "/api/issues/id-1/quick-actions/qa-2/run" && method === "POST" ? Response.json({ comment_id: "c-1", moved_status_key: "review" })
+        : undefined,
+  });
+  await screen.findByRole("link", { name: "Task 1" });
+  const menu = await openCardMenu(1);
+  fireEvent.click(await menu.findByRole("menuitem", { name: t("issueQuickActionsHeading") }));
+  const actions = within(await screen.findByRole("menu", { name: t("issueQuickActionsHeading") }));
+  fireEvent.click(actions.getByRole("menuitem", { name: "Mine" }));
+  await waitFor(() => expect(writes).toEqual([{ path: "/api/issues/id-1/quick-actions/qa-2/run", method: "POST", body: undefined }]));
+  expect(await screen.findByText(t("issueQuickActionsMoved", { name: "Mine", status: "Review" }))).toBeTruthy();
+});
+
 test("board columns follow Default workflow order and hide cancelled by default", async () => {
   const { reads } = mountIssues(<IssuesPage />, { issues: [issue(1, "todo", { priority: "unrecognized",
     assignee: { type: "member", id: "departed" }, sub_issue_count: 4, sub_issue_done_count: 2 })] });

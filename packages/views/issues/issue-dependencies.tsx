@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { issueDependenciesQueryOptions, paths, useIssueDependencyMutation, type Issue, type IssueDetail, type IssueDependencies, type Status } from "@baton/core";
+import { issueDependenciesQueryOptions, paths, statusesQueryOptions, useIssueDependencyMutation, type Issue, type IssueDetail, type IssueDependencies, type Status } from "@baton/core";
 import { Badge, Button, Field, PropertyRow } from "@baton/ui";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
@@ -10,14 +10,57 @@ import { NavigationLink } from "../platform/navigation";
 import { IssueHoverCard } from "../shared/issue-hover-card";
 import { LoadFeedback } from "../shared/load-feedback";
 import { statusLabel } from "../shared/status-label";
+import { useHoverDisclosure } from "../shared/use-hover-disclosure";
 import { IssueDuplicateRelation } from "./issue-duplicate-relation";
 import { IssueLookupInput } from "./issue-lookup-input";
+import { waitingExplanation, type WaitingStart } from "./waiting-explanation";
 
-export function IssueWaitingBadge({ issue }: { issue: Pick<Issue, "waitingCount" | "hasCancelledBlocker"> }) {
+type WaitingIssue = Pick<Issue, "id" | "waitingCount" | "hasCancelledBlocker" | "startDeferred">;
+
+const waitingStartText = {
+  auto: "issueWaitingStartAuto",
+  cancelled: "issueWaitingStartCancelled",
+  manual: "issueWaitingStartManual",
+  none: "issueWaitingStartNone",
+} as const satisfies Record<WaitingStart, string>;
+
+function WaitingCard({ id, issue }: { id: string; issue: WaitingIssue }) {
+  const api = useApi();
+  const workspace = useWorkspace();
+  const query = useQuery(issueDependenciesQueryOptions(api, workspace.id, issue.id));
+  const statuses = useQuery(statusesQueryOptions(api, workspace.id)).data?.statuses ?? [];
+  const explained = query.data && waitingExplanation(query.data, Boolean(issue.startDeferred));
+  return <div id={id} role="tooltip"
+    className="absolute start-0 top-full z-50 mt-1.5 grid w-80 max-w-[calc(100vw-2rem)] gap-2 rounded-panel border border-divider bg-surface p-3 text-start text-caption text-ink shadow-(--shadow-popover)">
+    {!explained ? <span className="text-muted">{query.isError ? errorMessage(query.error) : t("loading")}</span> : <>
+      <p className="font-medium">{t("issueWaitingProgress", { done: explained.done, total: explained.total })}</p>
+      <ul className="grid gap-1">
+        {explained.open.map(row => <li key={row.id} className="flex min-w-0 items-center gap-1.5">
+          <span className="shrink-0 font-mono text-muted">{row.identifier}</span>
+          <span className="min-w-0 flex-1 truncate">{row.title}</span>
+          <Badge tone={row.state === "cancelled" ? "danger" : "neutral"}>
+            {row.state === "cancelled" ? t("issueDependencyCancelled") : statusLabel(statuses.find(status => status.key === row.statusKey) ?? row.statusKey)}
+          </Badge>
+        </li>)}
+      </ul>
+      <p className="border-t border-divider/70 pt-2 text-muted">{t(waitingStartText[explained.start])}</p>
+    </>}
+  </div>;
+}
+
+export function IssueWaitingBadge({ issue }: { issue: WaitingIssue }) {
+  const cardId = useId();
+  const { open, handlers } = useHoverDisclosure();
   if (!issue.waitingCount) return null;
-  return <Badge tone={issue.hasCancelledBlocker ? "danger" : "warning"} className="shrink-0">
-    {t("issueWaitingCount", { count: issue.waitingCount })}
-  </Badge>;
+  return <span className="relative inline-flex shrink-0" {...handlers}>
+    <button type="button" aria-describedby={open ? cardId : undefined}
+      className="rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action">
+      <Badge tone={issue.hasCancelledBlocker ? "danger" : "warning"}>
+        {t("issueWaitingCount", { count: issue.waitingCount })}
+      </Badge>
+    </button>
+    {open && <WaitingCard id={cardId} issue={issue} />}
+  </span>;
 }
 
 function DependencyEditor({ excludeIssueId, outgoing, change, onClose }: {

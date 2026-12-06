@@ -3,6 +3,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { expect, test, vi } from "vitest";
 import {
   applyRealtimeEvents,
+  batchIssuesBody,
   CommentSchema,
   createApiClient,
   createIssueViewStore,
@@ -314,4 +315,15 @@ test("applyRealtimeEvents invalidates caches for comment_reaction, wakeup, issue
   expect(client.getQueryState(workKeys.chatsInfinite(wsId))?.isInvalidated).toBe(true);
   expect(client.getQueryState(workKeys.issue(wsId, "issue-1"))?.isInvalidated).toBe(true);
   expect(client.getQueryState(workKeys.issues(wsId, {}))?.isInvalidated).toBe(true);
+});
+
+test("batch bodies carry label removal, dates and parent changes", () => {
+  expect(batchIssuesBody({
+    issueIds: ["issue-1"], action: "update", removeLabelIds: ["lbl-1"], startDate: "2026-12-10", clearDueDate: true, parentId: "issue-9",
+  })).toEqual({
+    issue_ids: ["issue-1"], action: "update", remove_label_ids: ["lbl-1"], start_date: "2026-12-10", clear_due_date: true, parent_id: "issue-9",
+  });
+  expect(batchIssuesBody({ issueIds: ["issue-1"], action: "update", clearLabels: true, dueDate: "2026-12-20", clearStartDate: true, clearParent: true })).toEqual({
+    issue_ids: ["issue-1"], action: "update", clear_labels: true, due_date: "2026-12-20", clear_start_date: true, clear_parent: true,
+  });
 });

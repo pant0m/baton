@@ -31,6 +31,11 @@ DELETE FROM issue_labels WHERE workspace_id = @workspace_id AND label_id = @labe
 -- name: DeleteIssueLabelsByIssue :exec
 DELETE FROM issue_labels WHERE workspace_id = @workspace_id AND issue_id = @issue_id;
 
+-- name: DeleteIssueLabelsByIDs :many
+DELETE FROM issue_labels
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND label_id = ANY(@label_ids::uuid[])
+RETURNING label_id;
+
 -- name: InsertIssueLabels :exec
 INSERT INTO issue_labels (workspace_id, issue_id, label_id, created_at)
 SELECT @workspace_id, @issue_id, label_id, @created_at

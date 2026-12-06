@@ -195,7 +195,7 @@ export function BoardColumn({
     </DropArea>
   </>;
 
-  return <section data-issue-column={statusKey} aria-labelledby={heading} className={`min-h-36 min-w-[16.5rem] flex-1 max-w-[22rem] rounded-panel border p-2.5 transition-colors
+  return <section data-issue-column={statusKey} data-board-column="" aria-labelledby={heading} className={`min-h-36 min-w-[16.5rem] flex-1 max-w-[22rem] rounded-panel border p-2.5 transition-colors
     ${blocked ? "border-warning-ink/25 bg-warning-surface" : "border-divider/70 bg-surface-subtle/60"}`}>
     <DropArea statusKey={statusKey} other={other} slot={{ kind: cards.length ? "end" : "top" }} disabled={disabled}
       pointerOnly={cards.length > 0}><div className="min-h-28">{content}</div></DropArea>

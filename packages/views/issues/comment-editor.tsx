@@ -1,21 +1,22 @@
 import {
-  COMMENT_BODY_MAX_CHARS, docsQueryOptions, agentsQueryOptions, issueSearchQueryOptions, projectsQueryOptions, useSquads, workflowsQueryOptions,
+  COMMENT_BODY_MAX_CHARS, agentSkillsQueryOptions, docsQueryOptions, agentsQueryOptions, issueSearchQueryOptions, projectsQueryOptions, useSquads, workflowsQueryOptions,
   type Actor, type Agent, type Attachment, type Member,
 } from "@baton/core";
 import { Button, Field, Textarea } from "@baton/ui";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAgentWorkload } from "../shared/agent-workload";
 import { t } from "../i18n";
 import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
+import { commentSkillOptions } from "./comment-skills";
 import { DraftUploads, formatAttachmentInsertion, initialDraftFiles } from "./draft-uploads";
 import { Markdown } from "../shared/markdown";
 import { MentionHighlight } from "../shared/mention-highlight";
 import { editMentionText, remapMentionOffset, serializeMentionText, useMentionText } from "../shared/mention-text";
 import {
   detectComposerTrigger, groupMentionOptions, UnifiedComposerPopover,
-  type MentionEntityType, type UnifiedMentionOption,
+  type MentionEntityType, type SkillSlashOption, type UnifiedMentionOption,
 } from "../shared/unified-composer-popover";
 import { VoiceDictationButton } from "../shared/voice-dictation-button";
 
@@ -78,13 +79,16 @@ export function CommentEditor({
   const [preview, setPreview] = useState(false);
   const [invalid, setInvalid] = useState<string>();
   const [mention, setMention] = useState<{ start: number; end: number; term: string }>();
+  const [slash, setSlash] = useState<{ start: number; end: number; term: string }>();
+  const [routedAgents, setRoutedAgents] = useState<readonly string[]>([]);
   const [active, setActive] = useState(0);
   const loadActors = !!comment && !!mention && !pending && !preview;
   const agents = useQuery({ ...agentsQueryOptions(api, id), enabled: loadActors && !guest });
   const workload = useAgentWorkload(loadActors);
   const squads = useSquads(api, id, { enabled: loadActors && !guest });
   const issues = useQuery({ ...issueSearchQueryOptions(api, id, mention?.term ?? "", 8), enabled: loadActors });
-  const projects = useQuery({ ...projectsQueryOptions(api, id), enabled: loadActors });
+  // Descriptions refer to projects too.
+  const projects = useQuery({ ...projectsQueryOptions(api, id), enabled: !!mention && !pending && !preview });
   const docs = useQuery({ ...docsQueryOptions(api, id), enabled: !!mention || markdown.includes("](mention://doc/") });
   const workflows = useQuery({ ...workflowsQueryOptions(api, id), enabled: loadActors });
   const docTitles = useMemo(() => new Map((docs.data?.docs ?? []).map(doc => [doc.id, doc.title])), [docs.data]);
@@ -120,6 +124,11 @@ export function CommentEditor({
         rawSuggestions.push({ type: "member", id: member.userId, name: member.name, avatar: member.avatar });
       }
     }
+    for (const project of projects.data?.projects ?? []) {
+      if (project.name.toLowerCase().includes(term)) {
+        rawSuggestions.push({ type: "project", id: project.id, name: project.name });
+      }
+    }
     if (comment) {
       const activeAgents = guest ? [] : (agents.data?.agents ?? []).filter(agent => !agent.archivedAt);
       for (const agent of activeAgents) {
@@ -144,11 +153,6 @@ export function CommentEditor({
           });
         }
       }
-      for (const project of projects.data?.projects ?? []) {
-        if (project.name.toLowerCase().includes(term)) {
-          rawSuggestions.push({ type: "project", id: project.id, name: project.name });
-        }
-      }
       for (const workflow of workflows.data?.workflows ?? []) {
         if (workflow.name.toLowerCase().includes(term)) {
           rawSuggestions.push({ type: "workflow", id: workflow.id, name: workflow.name });
@@ -157,8 +161,14 @@ export function CommentEditor({
     }
   }
   const { flat: suggestions } = groupMentionOptions(rawSuggestions, COMMENT_MENTION_ORDER);
-  const activeIndex = Math.min(active, suggestions.length - 1);
+  const agentSkills = useQueries({
+    queries: routedAgents.map(agentId => ({ ...agentSkillsQueryOptions(api, id, agentId), enabled: !!slash })),
+  });
+  const skillOptions = slash ? commentSkillOptions(slash.term, agentSkills.map(query => query.data?.skills ?? [])) : [];
+  const skillsOpen = skillOptions.length > 0 && !pending && !preview;
   const open = suggestions.length > 0 && !pending && !preview;
+  const listCount = open ? suggestions.length : skillsOpen ? skillOptions.length : 0;
+  const activeIndex = Math.min(active, listCount - 1);
 
   useLayoutEffect(() => {
     const prior = previous.current;
@@ -196,12 +206,16 @@ export function CommentEditor({
     const { selectionStart, selectionEnd, value } = control;
     selection.current = { start: selectionStart, end: selectionEnd };
     if (!findMention) {
-      setMention(previous => selectionStart === selectionEnd && selectionEnd === previous?.end ? previous : undefined);
+      const keep = <T extends { end: number }>(previous: T | undefined) =>
+        selectionStart === selectionEnd && selectionEnd === previous?.end ? previous : undefined;
+      setMention(keep);
+      setSlash(keep);
       return;
     }
-    const next = detectComposerTrigger(value, selectionStart, selectionEnd);
+    const next = detectComposerTrigger(value, selectionStart, selectionEnd, { allowSkill: routedAgents.length > 0 });
     const afterLink = latestParsed.current.ranges.some(range => range.start === next?.start && range.end < selectionEnd);
     setMention(next?.kind === "mention" && !afterLink ? next : undefined);
+    setSlash(next?.kind === "skill" && next.term ? next : undefined);
     setActive(0);
   }
 
@@ -211,6 +225,7 @@ export function CommentEditor({
     selection.current = { start: caret, end: caret };
     restore.current = true;
     setMention(undefined);
+    setSlash(undefined);
     change(next, caret, option ? { ...at, option } : undefined);
   }
 
@@ -222,6 +237,12 @@ export function CommentEditor({
   function selectMention(option: UnifiedMentionOption) {
     if (!mention) return;
     insert(shown.insertionFor(option), mention, option);
+    textarea.current?.focus();
+  }
+
+  function selectSkill(skill: SkillSlashOption) {
+    if (!slash) return;
+    insert(`/${skill.name} `, slash);
     textarea.current?.focus();
   }
 
@@ -280,6 +301,7 @@ export function CommentEditor({
       return;
     }
     setMention(undefined);
+    setSlash(undefined);
     const ids = files.flatMap(file => file.file && file.attachment ? [file.attachment.id] : []);
     void (note ? onSubmit(markdown, ids, true) : onSubmit(markdown, ids));
   }
@@ -287,7 +309,7 @@ export function CommentEditor({
   const recipients = comment === "create" && !guest && <Suspense fallback={null}>
     <CommentRecipientChip issueId={issueId} body={markdown} replyToId={replyToId}
       assignee={assignee} agents={recipientAgents ?? agents.data?.agents} note={note} disabled={pending}
-      onNoteChange={value => { setNote(value); onDraftChange?.(); }} />
+      onNoteChange={value => { setNote(value); onDraftChange?.(); }} onRoutedAgents={setRoutedAgents} />
   </Suspense>;
   const compactToolbarActions = <>
     {recipients}
@@ -346,7 +368,7 @@ export function CommentEditor({
             placeholder={compact ? label : undefined}
             className={compact ? "min-h-[3.25rem]! max-h-44 resize-y" : undefined}
             value={value} disabled={pending} aria-autocomplete="list" aria-haspopup="listbox"
-            aria-controls={open ? listId : undefined} aria-activedescendant={open ? `${listId}-${activeIndex}` : undefined}
+            aria-controls={listCount ? listId : undefined} aria-activedescendant={listCount ? `${listId}-${activeIndex}` : undefined}
             onCompositionStart={() => {
               composing.current = true;
             }}
@@ -364,7 +386,10 @@ export function CommentEditor({
               // The caret waiting to be restored is the newer one.
               if (!restore.current) capture(event.currentTarget, false);
             }}
-            onBlur={() => setMention(undefined)}
+            onBlur={() => {
+              setMention(undefined);
+              setSlash(undefined);
+            }}
             onPaste={event => {
               if (!allowUploads || pending) return;
               const pastedFiles: File[] = [];
@@ -386,29 +411,33 @@ export function CommentEditor({
             onKeyDown={event => {
               if (event.nativeEvent.isComposing || composing.current) return;
               const discussion = comment === "discussion";
-              const shortcut = (event.metaKey || event.ctrlKey) && (discussion || !open);
-              if (event.key === "Enter" && (shortcut || discussion && !open && !event.shiftKey && !event.altKey)) {
+              const menu = listCount > 0;
+              const shortcut = (event.metaKey || event.ctrlKey) && (discussion || !menu);
+              if (event.key === "Enter" && (shortcut || discussion && !menu && !event.shiftKey && !event.altKey)) {
                 event.preventDefault();
                 if (!event.repeat) submitForm();
                 return;
               }
-              if (discussion && event.key === "Escape" && !open && !pending) {
+              if (discussion && event.key === "Escape" && !menu && !pending) {
                 event.preventDefault();
                 onCancel?.();
                 return;
               }
-              if (!open) return;
+              if (!menu) return;
               if (event.key === "Escape") {
                 event.preventDefault();
                 setMention(undefined);
+                setSlash(undefined);
               } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();
                 const direction = event.key === "ArrowDown" ? 1 : -1;
-                setActive((activeIndex + direction + suggestions.length) % suggestions.length);
+                setActive((activeIndex + direction + listCount) % listCount);
               } else if (event.key === "Enter" && (!discussion || !event.shiftKey && !event.altKey)) {
                 event.preventDefault();
                 const option = suggestions[activeIndex];
-                if (option) selectMention(option);
+                const skill = skillOptions[activeIndex];
+                if (open && option) selectMention(option);
+                else if (skill) selectSkill(skill);
               }
             }} />
         </MentionHighlight>
@@ -423,6 +452,8 @@ export function CommentEditor({
           extended={!!comment}
           placement="below"
         />
+        {skillsOpen && !open && <UnifiedComposerPopover mode="skill" id={listId} skills={skillOptions}
+          activeIndex={activeIndex} onSelect={selectSkill} placement="below" />}
       </div>}
     </Field>}
     {preview && (invalid ?? error) && <p role="alert" className="text-caption text-error">{invalid ?? error}</p>}

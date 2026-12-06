@@ -100,6 +100,8 @@ type IssueInput struct {
 	LabelIDs    []uuid.UUID
 	SetLabels   bool
 	AddLabelIDs []uuid.UUID
+	// RemoveLabelIDs detaches these labels and leaves the others in place.
+	RemoveLabelIDs []uuid.UUID
 }
 
 type ChatIssueSource struct {
@@ -900,6 +902,13 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 				}
 				labelsChanged = true
 			}
+		}
+		if len(in.RemoveLabelIDs) > 0 {
+			removed, err := q.DeleteIssueLabelsByIDs(ctx, db.DeleteIssueLabelsByIDsParams{WorkspaceID: wsID, IssueID: row.ID, LabelIds: in.RemoveLabelIDs})
+			if err != nil {
+				return fmt.Errorf("remove issue labels: %w", err)
+			}
+			labelsChanged = labelsChanged || len(removed) > 0
 		}
 		if in.DescriptionAttachmentIDs != nil {
 			attachmentsChanged, err = bindAttachments(ctx, q, wsID, row.ID, pgtype.UUID{}, actor, in.DescriptionAttachmentIDs, updatedAt)

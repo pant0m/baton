@@ -10,7 +10,7 @@ const RecipientMenu = lazy(() => import("./comment-recipient-menu"));
 const notePrefix = /^\s*\/note(?:\s+|$)/iu;
 const chipClass = "min-w-0 max-w-full rounded-full border border-divider px-2 text-caption";
 
-export default function CommentRecipientChip({ issueId, body, replyToId, assignee, agents, note, disabled, onNoteChange }: {
+export default function CommentRecipientChip({ issueId, body, replyToId, assignee, agents, note, disabled, onNoteChange, onRoutedAgents }: {
   issueId: string;
   body: string;
   replyToId?: string;
@@ -19,6 +19,8 @@ export default function CommentRecipientChip({ issueId, body, replyToId, assigne
   note: boolean;
   disabled: boolean;
   onNoteChange: (note: boolean) => void;
+  /** Receives the agents this comment will start or reach. */
+  onRoutedAgents?: (agentIds: readonly string[]) => void;
 }) {
   const api = useApi();
   const { id } = useWorkspace();
@@ -50,6 +52,10 @@ export default function CommentRecipientChip({ issueId, body, replyToId, assigne
     : routed.length ? "commentRecipientStart"
     : preview.isPending ? "commentRecipientLoading" : "commentRecipientNoTarget");
   const label = names ? `${names} · ${outcome}` : outcome;
+  const routedAgents = optedOut ? "" : routed.flatMap(row => row.type === "agent" ? [row.id] : []).join(" ");
+  useEffect(() => {
+    onRoutedAgents?.(routedAgents ? routedAgents.split(" ") : []);
+  }, [routedAgents, onRoutedAgents]);
   const icon = <span className="flex min-w-0 items-center gap-1.5">
     {first && <Avatar name={first.name} seed={first.id} kind={first.type === "agent" ? "agent" : "member"} size="xs"
       avatar={agent?.avatar} isChiefOfStaff={agent?.isChiefOfStaff} />}

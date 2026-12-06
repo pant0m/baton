@@ -419,6 +419,7 @@ export const commonMessagesEn = {
   shortcutGlobalQuickChat: "Toggle quick chat",
   shortcutGlobalHelp: "Show keyboard shortcuts",
   shortcutIssueFocusMove: "Focus the next or previous issue",
+  shortcutIssueFocusColumn: "Move to the column on the left or right of the board",
   shortcutIssueStatus: "Change status",
   shortcutIssueAssignee: "Change assignee",
   shortcutIssuePriority: "Change priority",

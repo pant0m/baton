@@ -160,6 +160,7 @@ function SwimlaneCell({
     <div
       ref={setNodeRef}
       data-issue-column={statusKey}
+      data-board-column=""
       data-swimlane-cell={`${laneId}:${statusKey}`}
       className={`group/cell flex min-h-28 min-w-[16rem] flex-col gap-2 rounded-control border p-2 transition-colors ${
         blocked

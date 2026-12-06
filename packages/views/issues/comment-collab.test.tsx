@@ -8,6 +8,7 @@ import { failure, mountSettings } from "../settings/settings-test-support";
 import { activeAgent, archivedAgent, click, fill, me, setup, workspace } from "../test-support";
 import { CommentEditor } from "./comment-editor";
 import { NewComment } from "./comment-thread";
+import { project as atlas } from "./issue-test-support";
 
 const member = { userId: "12345678-aaaa-4aaa-aaaa-123456789abc", name: "Alice [QA]", email: "a@example.test", avatar: "", role: "owner" } as const;
 const agent = { ...activeAgent, id: "12345678-bbbb-4bbb-abbb-123456789abc" };
@@ -440,4 +441,47 @@ test("the routing preview follows the reply draft and a failed preview allows po
   await waitFor(() => expect(writes.at(-1)).toMatchObject({
     path: commentPath, body: { body: "A correction", reply_to_id: "root" },
   }));
+});
+
+test("the description editor offers projects and stores a canonical project mention", async () => {
+  const projectId = "12345678-dddd-4ddd-addd-123456789abc";
+  const project = { ...atlas, id: projectId };
+  const submitted = vi.fn(async () => {});
+  mountSettings(
+    <CommentEditor issueId="issue" members={[member]} membersReady allowUploads={false} label={t("issueDescription")}
+      submitLabel={t("save")} pending={false} onSubmit={submitted} />,
+    path => path === "/api/projects" ? Response.json({ projects: [project] })
+      : path === "/api/docs" ? Response.json({ docs: [] }) : failure("unexpected", 500),
+  );
+  const textarea = await screen.findByRole("textbox", { name: t("issueDescription") });
+  fireEvent.change(textarea, { target: { value: "See @Atl", selectionStart: 8, selectionEnd: 8 } });
+  const list = await screen.findByRole("listbox");
+  fireEvent.click(await within(list).findByRole("option", { name: /Atlas/u }));
+  click(t("save"));
+  await waitFor(() => expect(submitted).toHaveBeenCalledWith(`See [@Atlas](mention://project/${projectId}) `, []));
+});
+
+test("a slash term offers the routed agent's enabled skills and inserts the chosen one", async () => {
+  const binding = (skill_id: string, name: string, enabled: boolean) => ({ workspace_id: workspace.id, agent_id: agent.id, skill_id,
+    enabled, created_at: agent.created_at, updated_at: agent.updated_at, name, description: "", source_kind: "manual" });
+  mountSettings(<NewComment issueId="issue" members={[member]} membersReady apiBase="" assignee={{ type: "agent", id: agent.id }} />,
+    path => {
+      if (path === commentPath + "/preview") return Response.json({
+        recipients: [{ type: "agent", id: agent.id, name: agent.name, outcome: "start", reason: "routed" }],
+      });
+      if (path === `/api/agents/${agent.id}/skills`) {
+        return Response.json({ skills: [binding("s1", "review-pr", true), binding("s2", "review-old", false)] });
+      }
+      return failure("unexpected", 500);
+    });
+  const field = await screen.findByRole("textbox", { name: t("issueCommentBody") });
+  await screen.findByRole("button", { name: `${agent.name} · 发送后开始` });
+  fireEvent.change(field, { target: { value: "/", selectionStart: 1, selectionEnd: 1 } });
+  expect(screen.queryByRole("listbox", { name: t("composerSkillListLabel") })).toBeNull();
+  fireEvent.change(field, { target: { value: "/rev", selectionStart: 4, selectionEnd: 4 } });
+  const list = await screen.findByRole("listbox", { name: t("composerSkillListLabel") });
+  expect(within(list).getAllByRole("option").map(option => option.textContent)).toEqual(["/review-pr"]);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field).toHaveProperty("value", "/review-pr ");
+  expect(screen.queryByRole("listbox", { name: t("composerSkillListLabel") })).toBeNull();
 });

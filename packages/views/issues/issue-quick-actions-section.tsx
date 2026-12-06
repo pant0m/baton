@@ -1,66 +1,51 @@
-import { projectQueryOptions, quickActionsQueryOptions, resolveIssueWorkflow, useRunQuickActionMutation, workflowsQueryOptions,
+import { projectQueryOptions, quickActionsQueryOptions, resolveIssueWorkflow, workflowsQueryOptions,
   type Agent, type IssueDetail, type IssueType, type Squad, type Status,
 } from "@baton/core";
-import { Button, Callout, Icon } from "@baton/ui";
+import { Button, Callout, LockIcon, Menu } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
-import { statusKeyLabel, statusLabel } from "../shared/status-label";
 import { SidebarSection } from "./issue-section";
-import { useIssueStartConfirmation } from "./issue-start-confirm";
+import { quickActionMenuItems, rankQuickActions, useQuickActionRunner } from "./use-quick-action-runner";
 
-export function IssueQuickActionsSection({ issue, issueTypes, statuses, agents, squads }: {
+type QuickActionProps = {
   issue: IssueDetail;
   issueTypes?: readonly IssueType[];
   statuses: readonly Status[];
   agents?: readonly Agent[];
   squads?: readonly Squad[];
-}) {
+};
+
+/** The workflow only matters when a quick action could move the issue out of the backlog. */
+function useBacklogWorkflow(issue: IssueDetail, issueTypes?: readonly IssueType[]) {
   const api = useApi();
   const { id } = useWorkspace();
-  const query = useQuery(quickActionsQueryOptions(api, id));
-  const runAction = useRunQuickActionMutation(api, id);
-  const start = useIssueStartConfirmation(statuses, agents, squads);
   const backlog = issue.statusKey === "backlog";
   const { data: project } = useQuery({ ...projectQueryOptions(api, id, issue.projectId ?? ""), enabled: backlog && !!issue.projectId });
   const { data: workflows } = useQuery({ ...workflowsQueryOptions(api, id), enabled: backlog });
-  const workflow = resolveIssueWorkflow({ ...issue, project }, workflows?.workflows, issueTypes);
+  return resolveIssueWorkflow({ ...issue, project }, workflows?.workflows, issueTypes);
+}
+
+export function IssueQuickActionsSection({ issue, issueTypes, statuses, agents, squads }: QuickActionProps) {
+  const api = useApi();
+  const { id } = useWorkspace();
+  const query = useQuery(quickActionsQueryOptions(api, id));
+  const runner = useQuickActionRunner(statuses, agents, squads);
+  const workflow = useBacklogWorkflow(issue, issueTypes);
   const [feedback, setFeedback] = useState<string>();
+  const [failure, setFailure] = useState<unknown>();
 
   const actions = query.data?.quickActions ?? [];
   if (!actions.length) return null;
 
-  const topActions = [...actions]
-    .sort((a, b) => b.useCount - a.useCount)
-    .slice(0, 5);
-
-  const statusName = (key: string) => {
-    const found = statuses.find(item => item.key === key);
-    return found ? statusLabel(found) : statusKeyLabel(key);
-  };
-
-  async function trigger(action: (typeof topActions)[number]) {
-    if (runAction.isPending) return;
-    setFeedback(undefined);
-    runAction.reset();
-    try {
-      const result = await runAction.mutateAsync({ id: action.id, issueId: issue.id });
-      setFeedback(
-        result.movedStatusKey
-          ? t("issueQuickActionsMoved", { name: action.name, status: statusName(result.movedStatusKey) })
-          : t("issueQuickActionsRan", { name: action.name }),
-      );
-    } catch {
-      // Error surfaced via runAction.error below.
-    }
-  }
+  const topActions = rankQuickActions(actions).slice(0, 5);
 
   return (
     <SidebarSection title={t("issueQuickActionsHeading")} count={topActions.length}>
-      {start.dialog}
+      {runner.dialog}
       <div className="flex flex-wrap gap-1.5">
         {topActions.map(action => (
           <Button
@@ -68,19 +53,15 @@ export function IssueQuickActionsSection({ issue, issueTypes, statuses, agents, 
             variant="secondary"
             size="sm"
             title={action.description || action.prompt}
-            loading={runAction.isPending && runAction.variables?.id === action.id}
-            disabled={runAction.isPending}
+            loading={runner.pendingId === action.id}
+            disabled={runner.pendingId !== undefined}
             onClick={() => {
-              const apply = () => { void trigger(action); };
-              if (!start.confirmBacklogExit([{ issue, workflow }], action.targetStatusKey, apply, { allowDefer: false })) apply();
+              setFeedback(undefined);
+              setFailure(undefined);
+              runner.run(issue, workflow, action, { onDone: setFeedback, onError: setFailure });
             }}
           >
-            {action.visibility === "private" && (
-              <Icon className="size-3 shrink-0 text-muted">
-                <rect x="5" y="11" width="14" height="10" rx="2" />
-                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-              </Icon>
-            )}
+            {action.visibility === "private" && <LockIcon className="size-3 shrink-0 text-muted" />}
             <span>{action.name}</span>
           </Button>
         ))}
@@ -88,9 +69,33 @@ export function IssueQuickActionsSection({ issue, issueTypes, statuses, agents, 
       {feedback && (
         <p role="status" className="text-caption text-success-ink">{feedback}</p>
       )}
-      {runAction.isError && (
-        <Callout tone="warning" role="alert">{errorMessage(runAction.error)}</Callout>
+      {failure !== undefined && (
+        <Callout tone="warning" role="alert">{errorMessage(failure)}</Callout>
       )}
     </SidebarSection>
   );
+}
+
+/** Quick actions in the issue page header while the properties sidebar is closed. */
+export function IssueQuickActionsMenu({ issue, issueTypes, statuses, agents, squads, onDone, onError }: QuickActionProps & {
+  onDone: (message: string) => void;
+  onError: (cause: unknown) => void;
+}) {
+  const api = useApi();
+  const { id } = useWorkspace();
+  const query = useQuery(quickActionsQueryOptions(api, id));
+  const runner = useQuickActionRunner(statuses, agents, squads);
+  const workflow = useBacklogWorkflow(issue, issueTypes);
+  const actions = query.data?.quickActions ?? [];
+  if (!actions.length) return null;
+  const busy = runner.pendingId !== undefined;
+  return <>
+    {runner.dialog}
+    <Menu
+      label={t("issueQuickActionsHeading")}
+      align="end"
+      loading={busy}
+      items={quickActionMenuItems(actions, action => runner.run(issue, workflow, action, { onDone, onError }), busy)}
+    />
+  </>;
 }
