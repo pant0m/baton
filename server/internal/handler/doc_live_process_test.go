@@ -134,7 +134,15 @@ func TestLiveDocumentProcesses(t *testing.T) {
 	cmd := exec.CommandContext(t.Context(), "pnpm", "exec", "vitest", "run", "integration/live.test.ts", "--reporter=verbose", "--testTimeout=15000")
 
 	cmd.Dir = filepath.Join("..", "..", "..", "apps", "collab")
-	cmd.Env = append(append(os.Environ(), shared...), "LIVE_RESET="+reset.URL, "LIVE_API=http://127.0.0.1:"+public, "LIVE_WS="+f.ws.String(), "LIVE_PAT="+f.pat, "LIVE_OTHER="+second, "LIVE_OTHER_ID="+otherID.String(), "LIVE_AGENT="+f.bundle.RunToken, "LIVE_LARGE="+oversized)
+	origin, err := url.Parse(f.server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cookies []string
+	for _, cookie := range f.client.Jar.Cookies(origin) {
+		cookies = append(cookies, cookie.String())
+	}
+	cmd.Env = append(append(os.Environ(), shared...), "LIVE_COOKIE="+strings.Join(cookies, "; "), "LIVE_CSRF="+f.csrf, "LIVE_RESET="+reset.URL, "LIVE_API=http://127.0.0.1:"+public, "LIVE_WS="+f.ws.String(), "LIVE_PAT="+f.pat, "LIVE_OTHER="+second, "LIVE_OTHER_ID="+otherID.String(), "LIVE_AGENT="+f.bundle.RunToken, "LIVE_LARGE="+oversized)
 	output, err := cmd.CombinedOutput()
 	t.Logf("%s", output)
 	if err != nil {
