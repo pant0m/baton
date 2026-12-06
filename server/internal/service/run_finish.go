@@ -447,9 +447,9 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			}
 			if owner != uuid.Nil && row.Status == "completed" && row.SessionID != "" {
 				if chat.ID != uuid.Nil {
-					out.KeepSession = !chat.ArchivedAt.Valid && chat.AgentID == row.AgentID && s.agentSessionStillWanted(ctx, q, wsID, row, agent)
+					out.KeepSession = !chat.ArchivedAt.Valid && chat.AgentID == row.AgentID && s.agentSessionStillWanted(ctx, q, wsID, owner, row, agent)
 				} else if issue.ID != uuid.Nil && !(strings.TrimSpace(row.ContinuationSummary) != "" && row.ContinuationFreshSession) {
-					out.KeepSession = s.issueSessionStillWanted(ctx, q, wsID, row, issue, squad, agent)
+					out.KeepSession = s.issueSessionStillWanted(ctx, q, wsID, owner, row, issue, squad, agent)
 				}
 			}
 			return nil
@@ -567,7 +567,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				}
 			}
 			if owner != uuid.Nil && finished.Status == "completed" && sessionID != "" && !chat.ArchivedAt.Valid && chat.AgentID == row.AgentID {
-				out.KeepSession = s.agentSessionStillWanted(ctx, q, wsID, row, agent)
+				out.KeepSession = s.agentSessionStillWanted(ctx, q, wsID, owner, row, agent)
 			}
 			return nil
 		}
@@ -791,7 +791,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 		}
 		if owner != uuid.Nil && finished.Status == "completed" && sessionID != "" && saveIssueSession &&
 			!(hasContinuation && row.ContinuationFreshSession) && escalated.ID == uuid.Nil {
-			out.KeepSession = s.issueSessionStillWanted(ctx, q, wsID, row, issue, squad, agent)
+			out.KeepSession = s.issueSessionStillWanted(ctx, q, wsID, owner, row, issue, squad, agent)
 		}
 
 		if finished.Status == "failed" && retry.ID == uuid.Nil && root.ID != uuid.Nil {
@@ -1678,7 +1678,7 @@ func finishChatTurn(ctx context.Context, q *db.Queries, chat db.Chat, row db.Run
 	return msg, false, err
 }
 
-func (s *RunService) agentSessionStillWanted(ctx context.Context, q *db.Queries, wsID uuid.UUID, row db.Run, agent db.Agent) bool {
+func (s *RunService) agentSessionStillWanted(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID, row db.Run, agent db.Agent) bool {
 	if agent.ID != row.AgentID || agent.ArchivedAt.Valid || !row.RuntimeID.Valid || !agent.RuntimeID.Valid || agent.RuntimeID != row.RuntimeID {
 		return false
 	}
@@ -1707,6 +1707,9 @@ func (s *RunService) agentSessionStillWanted(ctx context.Context, q *db.Queries,
 		if resolvedEnv, err := resolveAgentEnvVarsTx(ctx, q, wsID, agent.ID, agent.EnvVars, s.masterKey); err != nil || !slices.Equal(sortedKeys(resolvedEnv), receipt.Execution.EnvVarKeys) {
 			return false
 		}
+		if !s.runAppsUnchanged(ctx, q, owner, row, receipt.MCPServers) {
+			return false
+		}
 	}
 	changed, err := q.HasAgentConfigChangedAfter(ctx, db.HasAgentConfigChangedAfterParams{
 		WorkspaceID: wsID,
@@ -1717,8 +1720,22 @@ func (s *RunService) agentSessionStillWanted(ctx context.Context, q *db.Queries,
 	return err == nil && !changed
 }
 
-func (s *RunService) issueSessionStillWanted(ctx context.Context, q *db.Queries, wsID uuid.UUID, row db.Run, issue db.Issue, squad db.Squad, agent db.Agent) bool {
-	if row.IsGuest || !s.agentSessionStillWanted(ctx, q, wsID, row, agent) {
+// runAppsUnchanged reports whether the run would still be started with the
+// apps it was started with. A parked process keeps the credentials from its
+// start, so it must not outlive an app being removed, disconnected or expiring.
+func (s *RunService) runAppsUnchanged(ctx context.Context, q *db.Queries, owner uuid.UUID, row db.Run, started []protocol.RunContextMCPServer) bool {
+	var current protocol.RunExecutionBundle
+	if _, err := loadRunApps(ctx, q, row, owner, s.appRuntimeOpts(), &current); err != nil {
+		return false
+	}
+	return slices.EqualFunc(started, receiptMCPServers(&current), func(a, b protocol.RunContextMCPServer) bool {
+		return a.Name == b.Name && a.Scope == b.Scope && a.Transport == b.Transport &&
+			slices.Equal(a.EnvKeys, b.EnvKeys) && slices.Equal(a.HeaderKeys, b.HeaderKeys)
+	})
+}
+
+func (s *RunService) issueSessionStillWanted(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID, row db.Run, issue db.Issue, squad db.Squad, agent db.Agent) bool {
+	if row.IsGuest || !s.agentSessionStillWanted(ctx, q, wsID, owner, row, agent) {
 		return false
 	}
 	if !row.SquadID.Valid {

@@ -272,8 +272,11 @@ func (s *MCPService) CompleteOAuthCallback(
 	if userID != stateInfo.UserID {
 		return MCPOAuthCallbackResult{}, ErrMCPOAuthForbidden
 	}
-	var result MCPOAuthCallbackResult
+	// The flow is the caller's own, so a failure still names the page to return to.
+	result := MCPOAuthCallbackResult{Status: "error", MCPServerID: stateInfo.McpServerID, WorkspaceSlug: stateInfo.Slug,
+		AccountScope: stateInfo.AccountScope, ReturnTo: stateInfo.ReturnTo}
 	var flowErr error
+	var agents []uuid.UUID
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		ws, app, scope := stateInfo.WorkspaceID, stateInfo.McpServerID, stateInfo.AccountScope
@@ -301,7 +304,6 @@ func (s *MCPService) CompleteOAuthCallback(
 			flowErr = ErrMCPOAuthStateInvalid
 			return nil
 		}
-		result = MCPOAuthCallbackResult{Status: "error", MCPServerID: app, WorkspaceSlug: stateInfo.Slug, AccountScope: scope, ReturnTo: stateInfo.ReturnTo}
 		form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {redirectURI}, "code_verifier": {consumed.CodeVerifier}}
 		token, err := requestAppToken(ctx, q, row, s.oauthOpts(), form)
 		if err != nil {
@@ -317,12 +319,16 @@ func (s *MCPService) CompleteOAuthCallback(
 			return err
 		}
 		result.Status = "connected"
-		return nil
+		if scope == "personal" {
+			agents, err = touchPersonalGrants(ctx, q, ws, app, s.clock())
+		}
+		return err
 	})
 	if err != nil {
-		return MCPOAuthCallbackResult{}, err
+		return result, err
 	}
 	s.publishAppAccount(stateInfo.WorkspaceID, stateInfo.McpServerID, userID, stateInfo.AccountScope)
+	s.reportAccessChange(stateInfo.WorkspaceID, agents)
 	return result, flowErr
 }
 // CancelOAuth ends a flow the member declined at the provider, so the browser
@@ -342,6 +348,7 @@ func (s *MCPService) CancelOAuth(ctx context.Context, userID uuid.UUID, state st
 	if userID != info.UserID {
 		return MCPOAuthCallbackResult{}, ErrMCPOAuthForbidden
 	}
+	result := MCPOAuthCallbackResult{Status: "denied", MCPServerID: info.McpServerID, WorkspaceSlug: info.Slug, AccountScope: info.AccountScope, ReturnTo: info.ReturnTo}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		row, err := q.LockMCPServerForWrite(ctx, db.LockMCPServerForWriteParams{WorkspaceID: info.WorkspaceID, ID: info.McpServerID})
@@ -372,10 +379,10 @@ func (s *MCPService) CancelOAuth(ctx context.Context, userID uuid.UUID, state st
 		return err
 	})
 	if err != nil {
-		return MCPOAuthCallbackResult{}, err
+		return result, err
 	}
 	s.publishAppAccount(info.WorkspaceID, info.McpServerID, userID, info.AccountScope)
-	return MCPOAuthCallbackResult{Status: "denied", MCPServerID: info.McpServerID, WorkspaceSlug: info.Slug, AccountScope: info.AccountScope, ReturnTo: info.ReturnTo}, nil
+	return result, nil
 }
 
 func (s *MCPService) publishAppAccount(ws, app, user uuid.UUID, scope string) {

@@ -332,6 +332,12 @@ test("rotating a private MCP header preserves a concurrent disable", async () =>
   expect(current.enabled).toBe(false);
 });
 
+test("the OAuth validation message names the fields by their labels", () => {
+  for (const label of ["mcpOAuthClientId", "mcpOAuthAuthUrl", "mcpOAuthTokenUrl"] as const) {
+    expect(t("mcpOAuthValidationRequired")).toContain(t(label));
+  }
+});
+
 test("duplicate MCP name asks for a different name", async () => {
   mountSettings(<MCPSettingsPage />, (_, method) => method === "GET"
     ? Response.json({ mcp_servers: [] }) : failure("mcp_name_conflict"));

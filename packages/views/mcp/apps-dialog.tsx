@@ -1,4 +1,4 @@
-import { ApiError, refreshMCPServers, type AccountScope, type Apps, type AppRegistration, type WorkspaceApp } from "@baton/core";
+import { ApiError, refreshMCPServers, type Apps, type AppRegistration, type WorkspaceApp } from "@baton/core";
 import { Button, Callout, ConnectorIcon, ConfirmDialog, Dialog, DialogBody, DialogFooter, Field, Input, Select } from "@baton/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -8,13 +8,10 @@ import { useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { catalogDescription } from "./app-catalog-text";
+import { allowsScope } from "./app-scope";
 import { MCPForm } from "./mcp-form";
 
 export type AppAction = { kind: "add" | "custom" } | { kind: "connect" | "connectTeam" | "disconnect" | "disconnectTeam" | "machines" | "policy" | "remove"; appId: string };
-type AccountPolicy = AccountScope | "both";
-
-const allowsScope = (policy: AccountPolicy, scope: WorkspaceApp["agents"][number]["accountScope"]) =>
-  scope !== "unknown" && (policy === "both" || policy === scope);
 
 export default function AppsDialog({ action, apps, onAction, onClose }: {
   action: AppAction; apps: Apps; onAction: (next: AppAction) => void; onClose: () => void;
@@ -85,7 +82,9 @@ export default function AppsDialog({ action, apps, onAction, onClose }: {
     </Dialog>;
   }
   const team = action.kind === "connectTeam";
-  const label = t(action.kind === "machines" ? "appMachineSetting" : team ? "appConnectTeam" : "appConnectPersonal");
+  const reconnect = team ? app.oauthStatus === "expired" : app.personalNeedsReconnect;
+  const label = t(action.kind === "machines" ? "appMachineSetting" : team ? (reconnect ? "appReconnectTeam" : "appConnectTeam")
+    : reconnect ? "appReconnect" : "appConnectPersonal");
   return <Dialog title={label} onClose={onClose} busy={pending}>
     <DialogBody><div className="grid gap-3"><strong>{app.name}</strong>
       {!team && <fieldset className="grid gap-2">

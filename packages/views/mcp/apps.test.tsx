@@ -53,6 +53,18 @@ test("an expired account asks for reconnection on both account types", async () 
   expect(card.getByRole("button", { name: t("appReconnectTeam") })).toBeTruthy();
 });
 
+test("reconnecting opens a dialog titled for reconnection", async () => {
+  const expired = { ...app, oauth_status: "expired", personal_connected: true, personal_needs_reconnect: true };
+  mountSettings(<AppsPage />, () => Response.json({ apps: [expired], catalog: [] }), "admin");
+  for (const label of ["appReconnect", "appReconnectTeam"] as const) {
+    fireEvent.click(await screen.findByRole("button", { name: t(label) }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: t(label) })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: t("cancel") }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+});
+
 test("cards show the machine option and the account each agent uses", async () => {
   const connected = { ...app, personal_connected: true, allow_shared_machines: true,
     agents: [...app.agents, { id: "team-agent", name: "Team analyst", account_scope: "team" }] };
@@ -61,6 +73,16 @@ test("cards show the machine option and the account each agent uses", async () =
   expect(card.getByText(t("appSharedMachines"))).toBeTruthy();
   expect(card.getByText(t("appAgentAccount", { account: t("appAccountPersonal") }))).toBeTruthy();
   expect(card.getByText(t("appAgentAccount", { account: t("appAccountTeam") }))).toBeTruthy();
+});
+
+test("cards mark grants whose account type the app no longer allows", async () => {
+  const narrowed = { ...app, allowed_accounts: "personal",
+    agents: [...app.agents, { id: "team-agent", name: "Team analyst", account_scope: "team" }] };
+  mountSettings(<AppsPage />, () => Response.json({ apps: [narrowed], catalog: [] }), "member");
+  const card = within(await screen.findByRole("article", { name: "Remote" }));
+  const stale = card.getByText(t("appGrantInvalid"));
+  expect(stale.closest("li")?.textContent).toContain("Team analyst");
+  expect(card.getAllByText(t("appGrantInvalid"))).toHaveLength(1);
 });
 
 test("members learn that an administrator adds apps", async () => {
@@ -104,6 +126,12 @@ test("a declined authorization shows a notice on return", async () => {
   mountSettings(<AppsPage />, () => Response.json({ apps: [app], catalog: [] }), "member",
     { navigation: { search: "?app=remote&oauth=denied" } });
   expect(await screen.findByText(t("appOAuthDenied"))).toBeTruthy();
+});
+
+test("a completed authorization shows a success notice on return", async () => {
+  mountSettings(<AppsPage />, () => Response.json({ apps: [app], catalog: [] }), "member",
+    { navigation: { search: "?app=remote&oauth=connected" } });
+  expect(await screen.findByText(t("appOAuthConnected"))).toBeTruthy();
 });
 
 test("the catalog stays open after adding and reports errors beside the entry", async () => {

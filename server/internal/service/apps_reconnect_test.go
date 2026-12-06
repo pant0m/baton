@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"baton/server/internal/service"
 	"baton/server/pkg/protocol"
@@ -22,6 +23,8 @@ type appFixture struct {
 	app     service.WorkspaceMCPServer
 	refresh *atomic.Bool
 	changed [][]uuid.UUID
+	// oauthClient reaches the fixture's token endpoint.
+	oauthClient *http.Client
 }
 
 const appCallback = "https://baton.example.test/api/mcp/oauth/callback"
@@ -42,8 +45,9 @@ func newAppFixture(t *testing.T) *appFixture {
 		}
 	}))
 	t.Cleanup(oauth.Close)
+	f.oauthClient = oauth.Client()
 	f.mcp = service.NewMCPService(f.pool, f.q, statusClock)
-	f.mcp.SetOAuthConfig(nil, "test", false, oauth.Client())
+	f.mcp.SetOAuthConfig(nil, "test", false, f.oauthClient)
 	f.mcp.OnAppAccessChanged = func(ws uuid.UUID, agents []uuid.UUID) {
 		if ws != f.ws {
 			t.Error("access change reported for another workspace")
@@ -274,5 +278,127 @@ func TestAppNoticeNamesTheTaskThatNeededIt(t *testing.T) {
 	}
 	if !strings.HasPrefix(body, "任务 "+bundle.Issue.Identifier+"「Run issue」") {
 		t.Fatalf("notice does not name the task: %q", body)
+	}
+}
+
+func TestExpiredTeamAccountIsLeftOutAndAdminsAskedOnce(t *testing.T) {
+	f := newAppFixture(t)
+	ctx := t.Context()
+	admin := addPhase3Member(t, f.runFixture, "admin@example.test", "admin")
+	member := addPhase3Member(t, f.runFixture, "member@example.test", "member")
+	f.connect(t, f.owner, "team", "team")
+	f.expire(t)
+	if _, err := f.mcp.AssignScope(ctx, f.ws, f.agent, f.app.ID, true, "team"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		got := f.claimAs(t, member)
+		if len(got.WorkspaceMCPServers) != 0 {
+			t.Fatal("run received a team token whose refresh failed")
+		}
+		if !strings.Contains(got.Agent.Instructions, "- remote: the team account's authorization has expired") {
+			t.Fatalf("run context does not explain the omission:\n%s", got.Agent.Instructions)
+		}
+	}
+	notices := func(user uuid.UUID) int {
+		t.Helper()
+		var n int
+		if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM inbox_items WHERE workspace_id=$1 AND user_id=$2 AND kind='app_connection_required' AND details->>'app_id'=$3`, f.ws, user, f.app.ID.String()).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if notices(f.owner) != 1 || notices(admin) != 1 || notices(member) != 0 {
+		t.Fatalf("notices owner=%d admin=%d member=%d, want 1 1 0", notices(f.owner), notices(admin), notices(member))
+	}
+	f.connect(t, f.owner, "team-again", "team")
+	f.expire(t)
+	f.claimAs(t, member)
+	if notices(admin) != 2 {
+		t.Fatal("a later failure after reconnecting did not ask again")
+	}
+}
+
+// keepsSession runs one turn of an agent-assigned task triggered by the owner,
+// applies change mid-run and reports whether the finished session may be parked.
+func (f *appFixture) keepsSession(t *testing.T, scope string, change func()) bool {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := f.mcp.AssignScope(ctx, f.ws, f.agent, f.app.ID, true, scope); err != nil {
+		t.Fatal(err)
+	}
+	assignee := service.Actor{Type: service.ActorAgent, ID: f.agent}
+	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Warm app check"), StatusKey: new("backlog"), Assignee: &assignee})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID := f.seedRun(t, issue.ID)
+	if _, err := f.pool.Exec(ctx, `UPDATE runs SET app_user_id=$3 WHERE workspace_id=$1 AND id=$2`, f.ws, runID, f.owner); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.mustClaim(t, runID); len(got.WorkspaceMCPServers) != 1 {
+		t.Fatalf("run started without the app: %+v", got.WorkspaceMCPServers)
+	}
+	if _, err := f.runs.StartRun(ctx, f.ws, f.owner, runID, protocol.StartRunRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.runs.UpdateSession(ctx, f.ws, f.owner, runID, protocol.SessionUpdateRequest{RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation, MainTurn: new(true), SessionID: "warm-app"}); err != nil {
+		t.Fatal(err)
+	}
+	if change != nil {
+		change()
+	}
+	fin := f.finishRequest("completed", "")
+	fin.SessionID, fin.PromptAccepted = "warm-app", true
+	resp, err := f.runs.FinishRun(ctx, f.ws, f.owner, runID, fin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.KeepSession
+}
+
+func TestSessionIsNotParkedWithChangedAppAccess(t *testing.T) {
+	cases := []struct {
+		name, scope string
+		change      func(t *testing.T, f *appFixture)
+		keep        bool
+	}{
+		{"unchanged personal account", "personal", nil, true},
+		{"unchanged team account", "team", nil, true},
+		{"personal account disconnected", "personal", func(t *testing.T, f *appFixture) {
+			if err := f.mcp.DisconnectPersonal(t.Context(), f.ws, f.app.ID, f.owner); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"personal account reconnected", "personal", func(t *testing.T, f *appFixture) {
+			later := service.NewMCPService(f.pool, f.q, func() time.Time { return statusNow.Add(time.Minute) })
+			later.SetOAuthConfig(nil, "test", false, f.oauthClient)
+			f.mcp = later
+			f.connect(t, f.owner, "owner-again", "personal")
+		}, false},
+		{"team account disconnected", "team", func(t *testing.T, f *appFixture) {
+			if _, err := f.mcp.DisconnectOAuth(t.Context(), f.ws, f.app.ID); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"app removed", "team", func(t *testing.T, f *appFixture) {
+			if err := f.mcp.Delete(t.Context(), f.ws, f.app.ID); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newAppFixture(t)
+			f.connect(t, f.owner, "team", "team")
+			f.connect(t, f.owner, "owner", "personal")
+			var change func()
+			if c.change != nil {
+				change = func() { c.change(t, f) }
+			}
+			if got := f.keepsSession(t, c.scope, change); got != c.keep {
+				t.Fatalf("KeepSession = %v, want %v", got, c.keep)
+			}
+		})
 	}
 }

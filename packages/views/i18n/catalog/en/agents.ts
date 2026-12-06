@@ -52,6 +52,7 @@ export const agentMessagesEn = {
   appPolicyAffected: "These agents' grants stop working until someone chooses another account for them:",
   appPolicyConfirm: "Change account types",
   appRemoveConnections: "Every member's personal connection to this app is deleted too.",
+  appOAuthConnected: "Authorization complete. The account is connected.",
   appOAuthDenied: "Authorization was cancelled, so the account was not connected.",
   appOAuthFailed: "Authorization did not complete. Try again.",
   appOpenApps: "Connect on the Apps page",

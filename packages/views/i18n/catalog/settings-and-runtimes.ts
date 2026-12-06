@@ -1128,7 +1128,7 @@ export const settingsMessages = {
   mcpOAuthAuthUrl: "授权地址",
   mcpOAuthTokenUrl: "令牌地址",
   mcpOAuthScopes: "权限范围（空格分隔，可选）",
-  mcpOAuthValidationRequired: "启用 OAuth 时，请填写 Client ID、Authorization URL 与 Token URL。",
+  mcpOAuthValidationRequired: "启用 OAuth 时，请填写客户端 ID、授权地址和令牌地址。",
   mcpOAuthStatusConnected: "OAuth 已连接",
   mcpOAuthStatusExpired: "OAuth 已过期",
   mcpOAuthStatusPending: "OAuth 待完成授权",
