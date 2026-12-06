@@ -210,7 +210,7 @@ func (s *WakeupService) Update(ctx context.Context, wsID, id uuid.UUID, actor Ac
 		retry := row.Status == "failed" && status == "pending"
 		cancel := status == "cancelled" && (row.Status == "pending" || len(edit.runs) > 0)
 		if row.Status != "pending" && !retry && !cancel {
-			return ErrWakeupNotPending
+			return wakeupNotPendingError(row.ID, row.Status)
 		}
 		if retry {
 			if edit.dest.chat.ArchivedAt.Valid {

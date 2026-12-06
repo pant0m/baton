@@ -127,3 +127,15 @@ func invalidWorkspaceLabelError(ctx context.Context, q *db.Queries, wsID uuid.UU
 	}
 	return InvalidWorkspaceEnumError(field, missing, valid, 10, "baton label list")
 }
+
+type sentinelReasonError struct {
+	sentinel error
+	message  string
+}
+
+func (e sentinelReasonError) Error() string { return e.message }
+func (e sentinelReasonError) Unwrap() error { return e.sentinel }
+
+func wrapSentinelReason(sentinel error, message string) error {
+	return sentinelReasonError{sentinel: sentinel, message: message}
+}

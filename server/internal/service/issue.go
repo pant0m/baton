@@ -600,7 +600,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 				return err
 			}
 			if blocker.ID == created.ID {
-				return ErrDependencyCycle
+				return dependencyCycleError(workspace.IssuePrefix, created, blocker)
 			}
 			if err := s.insertIssueDependency(ctx, q, actor, wsID, created.ID, blocker.ID); err != nil {
 				return err

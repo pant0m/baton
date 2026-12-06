@@ -50,11 +50,14 @@ func (s *RunService) RetryRun(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			return runLookupError(err)
 		}
 		if row.Status != "failed" && row.Status != "cancelled" {
-			return ErrRunNotRetryable
+			if row.Status == "queued" || activeRun(row.Status) {
+				return wrapSentinelReason(ErrRunNotRetryable, fmt.Sprintf("run %s is %s and not retryable; only failed or cancelled runs can be retried (wait for it to finish or run \"baton run cancel %s\" first)", row.ID, row.Status, row.ID))
+			}
+			return wrapSentinelReason(ErrRunNotRetryable, fmt.Sprintf("run %s has status %q and is not retryable; only failed or cancelled runs can be retried", row.ID, row.Status))
 		}
-		_, err = q.GetRunRetry(ctx, db.GetRunRetryParams{WorkspaceID: wsID, RetryOfRunID: pgconv.UUID(runID)})
+		existingRetryID, err := q.GetRunRetry(ctx, db.GetRunRetryParams{WorkspaceID: wsID, RetryOfRunID: pgconv.UUID(runID)})
 		if err == nil {
-			return ErrRunAlreadyRetried
+			return wrapSentinelReason(ErrRunAlreadyRetried, fmt.Sprintf("run %s already has retry run %s; inspect or wait for it with \"baton run get %s\"", runID, existingRetryID, existingRetryID))
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read existing run retry: %w", err)
@@ -64,7 +67,14 @@ func (s *RunService) RetryRun(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			return fmt.Errorf("check unfinished issue runs: %w", err)
 		}
 		if active {
-			return ErrIssueRunAlreadyActive
+			if runs, listErr := q.ListRuns(ctx, db.ListRunsParams{WorkspaceID: wsID, IssueID: row.IssueID, PageSize: 20}); listErr == nil {
+				for _, r := range runs {
+					if r.Status == "queued" || activeRun(r.Status) {
+						return wrapSentinelReason(ErrIssueRunAlreadyActive, fmt.Sprintf("issue already has an unfinished run %s (status %q); wait for it to finish or run \"baton run cancel %s\" before retrying", r.ID, r.Status, r.ID))
+					}
+				}
+			}
+			return wrapSentinelReason(ErrIssueRunAlreadyActive, "issue already has an unfinished run; wait for it to finish or cancel it with \"baton run cancel <id>\" before retrying")
 		}
 		if agentErr != nil {
 			return agentWriteError("lock agent for retry", agentErr)

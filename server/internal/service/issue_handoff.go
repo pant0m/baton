@@ -25,7 +25,11 @@ func ShouldHandoff(in HandoffInput, handler StepHandler, handlerActive bool) boo
 		ValidAssigneeActorType(handler.Type) && handler.ID != nil && handlerActive
 }
 
-var ErrWorkflowStepMoved = errors.New("issue left the run's workflow step")
+var ErrWorkflowStepMoved = errors.New("issue left the run's workflow step; re-read the issue with \"baton issue get <issue>\" before changing its status")
+
+func workflowStepMovedError(runStep, currentStatus string) error {
+	return wrapSentinelReason(ErrWorkflowStepMoved, fmt.Sprintf("issue left the run's workflow step %q (current status is %q); re-read the issue with \"baton issue get\" before acting", runStep, currentStatus))
+}
 
 const (
 	runIssueClosed     = "Issue was closed before the run started"
@@ -319,7 +323,7 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 				return out, issueLookupError("read parent for workflow step", err)
 			}
 			if parent.StatusKey != source.WorkflowStep {
-				return out, ErrWorkflowStepMoved
+				return out, workflowStepMovedError(source.WorkflowStep, parent.StatusKey)
 			}
 		}
 		if !(principal.IsChiefOfStaff && !principal.IssueCreation) && !managesChild {
@@ -327,7 +331,7 @@ func resolveIssueRunTrigger(ctx context.Context, q *db.Queries, actor Actor, bef
 				return out, runOtherIssueForbidden(ctx, q, db.Workspace{}, principal, *before, "advance or reassign")
 			}
 			if source.WorkflowStep != "" && before.StatusKey != source.WorkflowStep {
-				return out, ErrWorkflowStepMoved
+				return out, workflowStepMovedError(source.WorkflowStep, before.StatusKey)
 			}
 			owner := agents[source.AgentID].ID != uuid.Nil && before.AssigneeType.String == ActorAgent && before.AssigneeID.Bytes == source.AgentID
 			if before.AssigneeType.String == ActorSquad && source.SquadID == before.AssigneeID && agents[source.AgentID].ID != uuid.Nil && agents[leaderFor[source.SquadID.Bytes]].ID != uuid.Nil {

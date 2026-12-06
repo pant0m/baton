@@ -34,6 +34,10 @@ var (
 	ErrWakeupUnavailable = errors.New("wakeup is no longer available")
 )
 
+func wakeupNotPendingError(id uuid.UUID, status string) error {
+	return wrapSentinelReason(ErrWakeupNotPending, fmt.Sprintf("wakeup %s has status %q and is no longer pending; list current wakeups or create a new wakeup if needed", id, status))
+}
+
 type Wakeup struct {
 	ID             uuid.UUID        `json:"id"`
 	Kind           string           `json:"kind"`
@@ -901,7 +905,7 @@ func (s *WakeupService) processWakeupCandidate(ctx context.Context, candidate db
 		}
 		if w.Status != "pending" {
 			if manual != nil {
-				return ErrWakeupNotPending
+				return wakeupNotPendingError(w.ID, w.Status)
 			}
 			return nil
 		}

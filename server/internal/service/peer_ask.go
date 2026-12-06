@@ -40,6 +40,10 @@ var (
 	ErrPeerAskDuplicatePending = errors.New("a pending peer ask to this agent already exists on this issue")
 )
 
+func peerAskNotPendingError(id uuid.UUID, status string) error {
+	return wrapSentinelReason(ErrPeerAskNotPending, fmt.Sprintf("peer ask %s has status %q and is no longer pending; re-read the issue comments and peer asks before acting", id, status))
+}
+
 type PeerAsk struct {
 	ID             uuid.UUID  `json:"id"`
 	WorkspaceID    uuid.UUID  `json:"workspace_id"`
@@ -754,7 +758,7 @@ func (s *PeerAskService) Reply(ctx context.Context, wsID uuid.UUID, ref string, 
 			if _, lockErr := q.LockPeerAsk(ctx, db.LockPeerAskParams{WorkspaceID: wsID, ID: askID}); lockErr != nil && !errors.Is(lockErr, pgx.ErrNoRows) {
 				return lockErr
 			}
-			return ErrPeerAskNotPending
+			return peerAskNotPendingError(askID, askPre.Status)
 		}
 
 		// Rank 7: comments
@@ -763,7 +767,7 @@ func (s *PeerAskService) Reply(ctx context.Context, wsID uuid.UUID, ref string, 
 			ID:          askPre.AskCommentID,
 		})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && askCommentRow.DeletedAt.Valid) {
-			return ErrPeerAskNotPending
+			return wrapSentinelReason(ErrPeerAskNotPending, fmt.Sprintf("peer ask %s is no longer pending because its question comment was deleted; re-read the issue comments before acting", askID))
 		}
 		if err != nil {
 			return fmt.Errorf("lock ask comment for reply: %w", err)
@@ -849,7 +853,7 @@ func (s *PeerAskService) Reply(ctx context.Context, wsID uuid.UUID, ref string, 
 			return RunForbidden(fmt.Sprintf("peer ask %s is addressed to agent %s, not this run's agent (%s)", askID, lockedAsk.TargetAgentID, principal.AgentID))
 		}
 		if lockedAsk.Status != "pending" {
-			return ErrPeerAskNotPending
+			return peerAskNotPendingError(lockedAsk.ID, lockedAsk.Status)
 		}
 		resolution := "human_reply"
 		if actor.Type == ActorAgent {
@@ -927,7 +931,7 @@ func (s *PeerAskService) Cancel(ctx context.Context, wsID uuid.UUID, ref string,
 			return fmt.Errorf("lock peer ask to cancel: %w", err)
 		}
 		if lockedAsk.Status != "pending" {
-			return ErrPeerAskNotPending
+			return peerAskNotPendingError(lockedAsk.ID, lockedAsk.Status)
 		}
 
 		now := s.now()

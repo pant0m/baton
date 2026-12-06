@@ -312,7 +312,7 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 			return IssueInput{}, nil, fmt.Errorf("read batch project: %w", err)
 		}
 		if project.ArchivedAt.Valid {
-			return IssueInput{}, nil, ErrProjectArchived
+			return IssueInput{}, nil, projectArchivedError(project)
 		}
 		val := pgconv.UUID(*in.ProjectID)
 		spec.ProjectID = &val
