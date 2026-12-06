@@ -530,7 +530,7 @@ func isReadOnlyMCPTool(name string) bool {
 		return true
 	}
 	switch name {
-	case "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_issue_dependencies", "baton_issue_property_list", "baton_list_roster", "baton_doc_get", "baton_doc_update", "baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
+	case "baton_plugin_data_put", "baton_issue_aggregate", "baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_issue_dependencies", "baton_issue_property_list", "baton_list_roster", "baton_doc_get", "baton_doc_update", "baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
 		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel", "baton_download_attachment":
 		return true
 	default:
@@ -770,6 +770,20 @@ func issueDependencyMCPTool(name, description string, needsBlocker bool) mcpTool
 
 func batonMCPTools() []mcpToolDefinition {
 	return append([]mcpToolDefinition{
+
+		{
+			Name: "baton_plugin_data_put", Description: "Store a JSON object or rows for a plugin bound to this run's agent. Supply project_id to restrict reads to the project's members.",
+			InputSchema: map[string]any{"type": "object", "required": []string{"plugin_id", "key", "value"}, "additionalProperties": false, "properties": map[string]any{
+				"plugin_id": map[string]any{"type": "string", "format": "uuid"}, "key": map[string]any{"type": "string"},
+				"value":      map[string]any{"oneOf": []any{map[string]any{"type": "object"}, map[string]any{"type": "array", "items": map[string]any{"type": "object"}}}},
+				"project_id": map[string]any{"type": "string", "format": "uuid"}, "workspace": map[string]any{"type": "string"}}},
+		},
+		{
+			Name: "baton_issue_aggregate", Description: "Count visible issues using saved-view filters, optionally grouped by status, type, label, assignee or property:<uuid>.",
+			InputSchema: map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+				"filters": map[string]any{"type": "object"}, "group_by": map[string]any{"type": "string"},
+				"project_id": map[string]any{"type": "string", "format": "uuid"}, "workspace": map[string]any{"type": "string"}}},
+		},
 		{
 			Name:        "baton_list_workspaces",
 			Description: "List Baton workspaces accessible to the authenticated user or token.",
@@ -1403,6 +1417,10 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 		known  = true
 	)
 	switch params.Name {
+	case "baton_plugin_data_put":
+		result = s.callPluginDataPut(ctx, params.Arguments)
+	case "baton_issue_aggregate":
+		result = s.callIssueAggregate(ctx, params.Arguments)
 	case "baton_list_workspaces":
 		result = s.callListWorkspaces(ctx, params.Arguments)
 	case "baton_list_issues":

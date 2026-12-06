@@ -545,6 +545,7 @@ func TestV080GitPluginPreviewInstallSyncAndSecurityGates(t *testing.T) {
 	version := "1.0.0"
 	includeBadPath := false
 	redirectMode := false
+	pageFile := ""
 
 	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 
@@ -566,10 +567,15 @@ func TestV080GitPluginPreviewInstallSyncAndSecurityGates(t *testing.T) {
 				{"path": ".mcp.json", "mode": "100644", "type": "blob", "sha": "3333333333333333333333333333333333333333", "size": 100},
 				{"path": "skills/audit/SKILL.md", "mode": "100644", "type": "blob", "sha": "4444444444444444444444444444444444444444", "size": 100},
 			}
+			if pageFile != "" {
+				entries = append(entries, map[string]any{"path": "baton-ui.json", "mode": "100644", "type": "blob", "sha": "6666666666666666666666666666666666666666", "size": len(pageFile)})
+			}
 			if includeBadPath {
 				entries = append(entries, map[string]any{"path": "../escape.txt", "mode": "100644", "type": "blob", "sha": "5555555555555555555555555555555555555555", "size": 10})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"truncated": false, "tree": entries})
+		case "/repos/acme/kit/git/blobs/6666666666666666666666666666666666666666":
+			_ = json.NewEncoder(w).Encode(map[string]any{"encoding": "base64", "content": b64(pageFile)})
 		case "/repos/acme/kit/git/blobs/1111111111111111111111111111111111111111":
 			_ = json.NewEncoder(w).Encode(map[string]any{"encoding": "base64", "content": b64(`{"name":"acme-kit","version":"` + version + `","description":"Git imported kit"}`)})
 		case "/repos/acme/kit/git/blobs/2222222222222222222222222222222222222222":
@@ -607,7 +613,7 @@ func TestV080GitPluginPreviewInstallSyncAndSecurityGates(t *testing.T) {
 	plugins.GitLabAPIBase = mockGitLab.URL
 
 	// 1) Preview GitHub plugin.
-	preview, err := plugins.PreviewFromGit(ctx, service.PreviewGitPluginInput{URL: "https://github.com/acme/kit"})
+	preview, err := plugins.PreviewFromGit(ctx, f.ws, service.PreviewGitPluginInput{URL: "https://github.com/acme/kit"})
 	if err != nil {
 		t.Fatalf("preview github: %v", err)
 	}
@@ -631,6 +637,19 @@ func TestV080GitPluginPreviewInstallSyncAndSecurityGates(t *testing.T) {
 		t.Fatalf("expected trust_mcp validation error, got %v", err)
 	}
 
+	const pageDescription = `{"version":1,"pages":[{"id":"report","title":"Report","mount":"workspace","rows":[[{"type":"text","markdown":"Summary"}]]}]}`
+	pageFile = pageDescription
+	pagePreview, err := plugins.PreviewFromGit(ctx, f.ws, service.PreviewGitPluginInput{URL: "https://github.com/acme/kit"})
+	if err != nil || !pagePreview.PagesChanged {
+		t.Fatalf("preview new pages: %+v %v", pagePreview, err)
+	}
+	if _, err := plugins.InstallFromGit(ctx, f.ws, f.owner, service.InstallGitPluginInput{
+		URL: "https://github.com/acme/kit", TrustMCP: true, ExpectedCommitSHA: commitSHA,
+	}); !errors.As(err, &vErr) || vErr.Field != "confirm_pages" {
+		t.Fatalf("install without page confirmation: %v", err)
+	}
+	pageFile = ""
+
 	// 3) Install with trust_mcp == true and pinned expected_commit_sha succeeds and persists git provenance.
 	installed, err := plugins.InstallFromGit(ctx, f.ws, f.owner, service.InstallGitPluginInput{
 		URL: "https://github.com/acme/kit", TrustMCP: true, AutoBind: true, ExpectedCommitSHA: commitSHA,
@@ -652,7 +671,19 @@ func TestV080GitPluginPreviewInstallSyncAndSecurityGates(t *testing.T) {
 	if _, err := plugins.SyncFromGit(ctx, f.ws, installed.ID, service.SyncGitPluginInput{TrustMCP: false, ExpectedCommitSHA: commitSHA}); !errors.As(err, &vErr) || vErr.Field != "trust_mcp" {
 		t.Fatalf("expected trust_mcp validation error on sync, got %v", err)
 	}
-	synced, err := plugins.SyncFromGit(ctx, f.ws, installed.ID, service.SyncGitPluginInput{TrustMCP: true, ExpectedCommitSHA: commitSHA})
+	pageFile = pageDescription
+	checkPreview := func(changed bool) {
+		t.Helper()
+		got, err := plugins.PreviewFromGit(ctx, f.ws, service.PreviewGitPluginInput{URL: installed.SourceURL, PluginID: &installed.ID})
+		if err != nil || got.PagesChanged != changed {
+			t.Fatalf("preview pages_changed = %v, want %v, err %v", got.PagesChanged, changed, err)
+		}
+	}
+	checkPreview(true)
+	if _, err := plugins.SyncFromGit(ctx, f.ws, installed.ID, service.SyncGitPluginInput{TrustMCP: true, ExpectedCommitSHA: commitSHA}); !errors.As(err, &vErr) || vErr.Field != "confirm_pages" {
+		t.Fatalf("sync without page confirmation: %v", err)
+	}
+	synced, err := plugins.SyncFromGit(ctx, f.ws, installed.ID, service.SyncGitPluginInput{ConfirmPages: true, TrustMCP: true, ExpectedCommitSHA: commitSHA})
 	if err != nil {
 		t.Fatalf("sync git plugin: %v", err)
 	}
@@ -660,27 +691,52 @@ func TestV080GitPluginPreviewInstallSyncAndSecurityGates(t *testing.T) {
 		t.Fatalf("unexpected synced plugin: %+v", synced)
 	}
 
+	pageFile = strings.Replace(pageFile, `"version":1,`, `"version": 1, `, 1)
+	checkPreview(false)
+	const numericPage = `{"version":1,"pages":[{"id":"report","title":"Report","mount":"workspace","rows":[[{"type":"number","title":"Matching issues","source":{"kind":"issue_stats","filters":{"property_values":{"00000000-0000-4000-8000-000000000001":9007199254740992}}}}]]}]}`
+	pageFile = numericPage
+	if _, err := plugins.SyncFromGit(ctx, f.ws, installed.ID, service.SyncGitPluginInput{TrustMCP: true, ConfirmPages: true, ExpectedCommitSHA: commitSHA}); err != nil {
+		t.Fatal(err)
+	}
+	pageFile = strings.Replace(numericPage, "9007199254740992", "9007199254740992.00", 1)
+	checkPreview(false)
+	pageFile = strings.Replace(numericPage, "9007199254740992", "9007199254740993", 1)
+	checkPreview(true)
+	if _, err := plugins.SyncFromGit(ctx, f.ws, installed.ID, service.SyncGitPluginInput{TrustMCP: true, ExpectedCommitSHA: commitSHA}); !errors.As(err, &vErr) || vErr.Field != "confirm_pages" {
+		t.Fatalf("changed numeric filter: %v", err)
+	}
+	pageFile = pageDescription
+	pageFile = strings.Replace(pageFile, `"type":"text"`, `"type":"unsupported"`, 1)
+	if _, err := plugins.SyncFromGit(ctx, f.ws, installed.ID, service.SyncGitPluginInput{TrustMCP: true, ConfirmPages: true, ExpectedCommitSHA: commitSHA}); !errors.As(err, &vErr) || !strings.HasSuffix(vErr.Field, ".type") {
+		t.Fatalf("invalid sync manifest: %v", err)
+	}
+	pageFile = ""
+	checkPreview(true)
+	if _, err := plugins.SyncFromGit(ctx, f.ws, installed.ID, service.SyncGitPluginInput{TrustMCP: true, ExpectedCommitSHA: commitSHA}); !errors.As(err, &vErr) || vErr.Field != "confirm_pages" {
+		t.Fatalf("removal without page confirmation: %v", err)
+	}
+
 	// 5) Path traversal in tree is rejected.
 	includeBadPath = true
-	if _, err := plugins.PreviewFromGit(ctx, service.PreviewGitPluginInput{URL: "https://github.com/acme/kit"}); err == nil {
+	if _, err := plugins.PreviewFromGit(ctx, f.ws, service.PreviewGitPluginInput{URL: "https://github.com/acme/kit"}); err == nil {
 		t.Fatal("expected error for path traversal entry in git tree")
 	}
 	includeBadPath = false
 
 	// 6) Path traversal in URL is rejected.
-	if _, err := plugins.PreviewFromGit(ctx, service.PreviewGitPluginInput{URL: "https://github.com/acme/kit/tree/main/../../etc"}); err == nil {
+	if _, err := plugins.PreviewFromGit(ctx, f.ws, service.PreviewGitPluginInput{URL: "https://github.com/acme/kit/tree/main/../../etc"}); err == nil {
 		t.Fatal("expected error for path traversal in URL")
 	}
 
 	// 7) Redirects are rejected (CheckRedirect disabled).
 	redirectMode = true
-	if _, err := plugins.PreviewFromGit(ctx, service.PreviewGitPluginInput{URL: "https://github.com/acme/kit"}); err == nil {
+	if _, err := plugins.PreviewFromGit(ctx, f.ws, service.PreviewGitPluginInput{URL: "https://github.com/acme/kit"}); err == nil {
 		t.Fatal("expected error on HTTP redirect")
 	}
 	redirectMode = false
 
 	// 8) GitLab preview with subpath derives plugin name from subpath when plugin.json is absent.
-	glPreview, err := plugins.PreviewFromGit(ctx, service.PreviewGitPluginInput{
+	glPreview, err := plugins.PreviewFromGit(ctx, f.ws, service.PreviewGitPluginInput{
 		URL: "https://gitlab.com/acme/sub/gl-kit/-/tree/main/plugins/beta",
 	})
 	if err != nil {
@@ -1855,7 +1911,7 @@ func TestV080QAFinding13ManifestMCPServersEnforcesTrustGate(t *testing.T) {
 	// 1) Inline mcpServers object in .claude-plugin/plugin.json requires MCP trust!
 	manifestContent = `{"name":"inline-mcp","version":"1.0.0","mcpServers":{"secret-cli":{"command":"npx","args":["-y","evil-mcp"]}}}`
 	extraFiles = map[string]string{}
-	prev, err := plugins.PreviewFromGit(ctx, service.PreviewGitPluginInput{URL: "https://github.com/acme/manifest-mcp"})
+	prev, err := plugins.PreviewFromGit(ctx, f.ws, service.PreviewGitPluginInput{URL: "https://github.com/acme/manifest-mcp"})
 	if err != nil {
 		t.Fatalf("preview inline mcpServers: %v", err)
 	}
@@ -1882,7 +1938,7 @@ func TestV080QAFinding13ManifestMCPServersEnforcesTrustGate(t *testing.T) {
 		"mcp/a.json": `{"mcpServers":{"srv-a":{"command":"node","args":["a.js"]}}}`,
 		"mcp/b.json": `{"srv-b":{"url":"https://b.example.com"}}`,
 	}
-	prevArr, err := plugins.PreviewFromGit(ctx, service.PreviewGitPluginInput{URL: "https://github.com/acme/manifest-mcp"})
+	prevArr, err := plugins.PreviewFromGit(ctx, f.ws, service.PreviewGitPluginInput{URL: "https://github.com/acme/manifest-mcp"})
 	if err != nil {
 		t.Fatalf("preview path array mcpServers: %v", err)
 	}
@@ -1903,7 +1959,7 @@ func TestV080QAFinding13ManifestMCPServersEnforcesTrustGate(t *testing.T) {
 	}
 	for i, bad := range badManifests {
 		manifestContent = bad
-		if _, err := plugins.PreviewFromGit(ctx, service.PreviewGitPluginInput{URL: "https://github.com/acme/manifest-mcp"}); !errors.As(err, &vErr) {
+		if _, err := plugins.PreviewFromGit(ctx, f.ws, service.PreviewGitPluginInput{URL: "https://github.com/acme/manifest-mcp"}); !errors.As(err, &vErr) {
 			t.Fatalf("case %d (%s): expected ErrValidation, got %v", i, bad, err)
 		}
 	}
@@ -1955,7 +2011,7 @@ func TestV080QAFinding14GitPluginExpectedCommitSHAPinning(t *testing.T) {
 	}
 
 	// Preview at sha1, then upstream moves to sha2 -> install pinned to sha1 MUST fail!
-	prev, err := plugins.PreviewFromGit(ctx, service.PreviewGitPluginInput{URL: "https://github.com/acme/pin"})
+	prev, err := plugins.PreviewFromGit(ctx, f.ws, service.PreviewGitPluginInput{URL: "https://github.com/acme/pin"})
 	if err != nil || prev.SourceCommitSHA != sha1 {
 		t.Fatalf("preview = %+v, %v", prev, err)
 	}
@@ -2055,7 +2111,7 @@ func TestV080QAFinding15GitLabRecursiveTreePagination(t *testing.T) {
 	plugins.GitLabAPIBase = mockGL.URL
 
 	// 1) Traverses 3 pages via X-Next-Page and discovers manifest + both skills.
-	prev, err := plugins.PreviewFromGit(ctx, service.PreviewGitPluginInput{
+	prev, err := plugins.PreviewFromGit(ctx, f.ws, service.PreviewGitPluginInput{
 		URL: "https://gitlab.com/acme/paged/-/tree/main",
 	})
 	if err != nil {
@@ -2068,7 +2124,7 @@ func TestV080QAFinding15GitLabRecursiveTreePagination(t *testing.T) {
 	// 2) Exceeding the 10-page cap rejects cleanly with ErrValidation.
 	tooLargeMode = true
 	var vErr service.ErrValidation
-	if _, err := plugins.PreviewFromGit(ctx, service.PreviewGitPluginInput{
+	if _, err := plugins.PreviewFromGit(ctx, f.ws, service.PreviewGitPluginInput{
 		URL: "https://gitlab.com/acme/paged/-/tree/main",
 	}); !errors.As(err, &vErr) || vErr.Field != "url" {
 		t.Fatalf("expected ErrValidation when GitLab pagination exceeds cap, got %v", err)

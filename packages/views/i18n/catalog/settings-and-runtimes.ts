@@ -726,7 +726,7 @@ export const settingsMessages = {
   pluginInstalledBadge: "已安装",
   pluginsImportDialogTitle: "导入插件 (.claude-plugin JSON)",
   pluginsImportUploadLabel: "上传插件文件（可选）",
-  pluginsImportUploadHint: "支持一次选择 plugin.json、SKILL.md、hooks.json、.mcp.json 自动填充下方字段。",
+  pluginsImportUploadHint: "支持一次选择 plugin.json、baton-ui.json、SKILL.md、hooks.json 和 .mcp.json。",
   pluginsImportManifestLabel: ".claude-plugin/plugin.json（必填）",
   pluginsImportManifestPlaceholder: "{\"name\": \"my-harness\", \"version\": \"1.0.0\", \"description\": \"自定义插件包\"}",
   pluginsImportManifestInvalid: "请输入有效的 plugin.json 对象，且必须包含非空 name 字段。",

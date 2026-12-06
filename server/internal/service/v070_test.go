@@ -332,8 +332,8 @@ func TestPluginSystemCatalogCRUDAndAutoBind(t *testing.T) {
 	agents := service.NewAgentService(f.pool, q, statusClock)
 
 	catalog := plugins.Catalog()
-	if len(catalog) != 4 {
-		t.Fatalf("catalog count = %d, want 4", len(catalog))
+	if len(catalog) != 5 {
+		t.Fatalf("catalog count = %d, want 5", len(catalog))
 	}
 
 	// Install template with auto_bind = true.

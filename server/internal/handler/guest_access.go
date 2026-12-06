@@ -59,6 +59,7 @@ var guestRoutes = map[string]bool{
 	"PUT /api/projects/{id}/subscription":    true,
 	"DELETE /api/projects/{id}/subscription": true,
 
+	"GET /api/issues/aggregate":                                  true,
 	"GET /api/issues":                                            true,
 	"POST /api/issues":                                           true,
 	"GET /api/issues/{issue}":                                    true,

@@ -14,7 +14,7 @@ import {
   AGENT_STATUS_LABELS, ASSIGNEE_TYPE_LABELS, DATE_WINDOW_LABELS, DUE_LABELS,
   PROJECT_STATUS_LABELS, READ_STATE_LABELS, RELATION_LABELS, issueFilterChoices,
 } from "./issue-filter-facets";
-import { issuePriorityLabel } from "./issue-priority";
+import { issuePriorityLabel } from "../shared/issue-priority";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
 
 const IssueFilterMenu = lazy(() =>

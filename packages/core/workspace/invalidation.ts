@@ -102,7 +102,7 @@ export function refreshInbox(client: QueryClient, wsId: string): Promise<void> {
 
 export function refreshPlugins(client: QueryClient, wsId: string): Promise<void> {
   return refreshQueries(client, [
-    { queryKey: workKeys.plugins(wsId), exact: true },
+    { queryKey: workKeys.plugins(wsId) },
     { queryKey: workPrefixes.agentPlugins(wsId) },
   ]);
 }

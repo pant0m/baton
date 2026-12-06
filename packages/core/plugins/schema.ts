@@ -1,3 +1,4 @@
+import { PluginUISchema } from "./pages";
 import { z } from "zod";
 import { timestamp } from "../api/work-fields";
 
@@ -27,6 +28,7 @@ export const PluginFileSchema = z.object({
 }));
 
 export const PluginSchema = z.object({
+  ui: PluginUISchema.optional(),
   id: z.string(),
   workspace_id: z.string(),
   name: z.string(),
@@ -110,6 +112,7 @@ export const GitPluginFilePreviewSchema = z.object({
 }));
 
 export const GitPluginPreviewSchema = z.object({
+  ui: PluginUISchema.optional(),
   name: z.string().nullish().transform((value) => value ?? ""),
   version: z.string().nullish().transform((value) => value ?? ""),
   description: z.string().nullish().transform((value) => value ?? ""),
@@ -121,6 +124,7 @@ export const GitPluginPreviewSchema = z.object({
   hook_count: z.number().int().nonnegative().optional().default(0),
   mcp_count: z.number().int().nonnegative().optional().default(0),
   mcp_servers: z.array(GitPluginMCPServerPreviewSchema).nullish().transform((items) => items ?? []),
+  pages_changed: z.boolean().optional(),
   requires_mcp_trust: z.boolean().optional().default(false),
   files: z.array(GitPluginFilePreviewSchema).nullish().transform((items) => items ?? []),
 }).transform(({
@@ -133,6 +137,7 @@ export const GitPluginPreviewSchema = z.object({
   mcp_count,
   mcp_servers,
   requires_mcp_trust,
+  pages_changed,
   files,
   ...preview
 }) => ({
@@ -146,10 +151,12 @@ export const GitPluginPreviewSchema = z.object({
   mcpCount: mcp_count,
   mcpServers: mcp_servers,
   requiresMcpTrust: requires_mcp_trust,
+  ...(pages_changed !== undefined ? { pagesChanged: pages_changed } : {}),
   files,
 }));
 
 export const PluginTemplateSchema = z.object({
+  ui: PluginUISchema.optional(),
   key: z.string().optional(),
   template_key: z.string().optional(),
   name: z.string(),
@@ -244,11 +251,13 @@ export interface InstallPluginTemplateInput {
 }
 
 export interface PreviewGitPluginInput {
+  pluginId?: string;
   url: string;
   ref?: string;
 }
 
 export interface InstallGitPluginInput {
+  confirmPages?: boolean;
   url: string;
   ref?: string;
   trustMcp?: boolean;
@@ -258,12 +267,14 @@ export interface InstallGitPluginInput {
 }
 
 export interface SyncGitPluginInput {
+  confirmPages?: boolean;
   id: string;
   trustMcp?: boolean;
   expectedCommitSha?: string;
 }
 
 export interface SyncGitPluginOptions {
+  confirmPages?: boolean;
   trustMcp?: boolean;
   expectedCommitSha?: string;
 }
@@ -313,6 +324,7 @@ export function installPluginTemplateBody(input: InstallPluginTemplateInput) {
 
 export function previewGitPluginBody(input: PreviewGitPluginInput) {
   return {
+    ...(input.pluginId ? { plugin_id: input.pluginId } : {}),
     url: input.url,
     ...(input.ref !== undefined ? { ref: input.ref } : {}),
   };
@@ -322,6 +334,7 @@ export function installGitPluginBody(input: InstallGitPluginInput) {
   return {
     url: input.url,
     ...(input.ref !== undefined ? { ref: input.ref } : {}),
+    ...(input.confirmPages !== undefined ? { confirm_pages: input.confirmPages } : {}),
     ...(input.trustMcp !== undefined ? { trust_mcp: input.trustMcp } : {}),
     ...(input.expectedCommitSha ? { expected_commit_sha: input.expectedCommitSha } : {}),
     ...(input.autoBind !== undefined ? { auto_bind: input.autoBind } : {}),
@@ -331,6 +344,7 @@ export function installGitPluginBody(input: InstallGitPluginInput) {
 
 export function syncGitPluginBody(input: SyncGitPluginOptions = {}) {
   return {
+    ...(input.confirmPages !== undefined ? { confirm_pages: input.confirmPages } : {}),
     ...(input.trustMcp !== undefined ? { trust_mcp: input.trustMcp } : {}),
     ...(input.expectedCommitSha ? { expected_commit_sha: input.expectedCommitSha } : {}),
   };

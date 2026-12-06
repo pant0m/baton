@@ -18,9 +18,9 @@ import (
 // rank (issues/chats, skills/mcp_servers) are mutually exclusive: one
 // transaction locks rows of at most one of them, which the tracer reports.
 var lockRanks = map[string]int{
-	"im_binding_codes":          11,
-	"im_sender_bindings":        12,
-	"message_issue_drafts":      15,
+	"im_binding_codes":     11,
+	"im_sender_bindings":   12,
+	"message_issue_drafts": 15,
 
 	"workspaces":                10,
 	"issue_statuses":            20,
@@ -44,6 +44,7 @@ var lockRanks = map[string]int{
 	"run_inputs":                140,
 	"peer_asks":                 150,
 	"mcp_personal_connections":  160,
+	"plugin_data":               170,
 }
 
 // membersTable may only be locked before any ranked table (pins, saved views).

@@ -964,6 +964,17 @@ type Plugin struct {
 	SourceRef       string    `json:"source_ref"`
 	SourceSubpath   string    `json:"source_subpath"`
 	SourceCommitSha string    `json:"source_commit_sha"`
+	UiJson          []byte    `json:"ui_json"`
+}
+
+type PluginDatum struct {
+	ID          uuid.UUID   `json:"id"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	PluginID    uuid.UUID   `json:"plugin_id"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+	Key         string      `json:"key"`
+	Value       []byte      `json:"value"`
+	SizeBytes   int32       `json:"size_bytes"`
 }
 
 type PluginFile struct {

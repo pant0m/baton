@@ -2,7 +2,7 @@
 
 import {
   ApiError, membersQueryOptions, paths, pinsQueryOptions, projectFoldersQueryOptions, projectQueryOptions,
-  projectSubscriptionQueryOptions, useArchiveProjectMutation, useCreatePinMutation, useDeletePinMutation,
+  publishedPluginPagesQueryOptions, projectSubscriptionQueryOptions, useArchiveProjectMutation, useCreatePinMutation, useDeletePinMutation,
   useDeleteProjectMutation, useProjectMembers, useRestoreProjectMutation, useSubscribeProjectMutation,
   useUnsubscribeProjectMutation, useUpdateProjectMutation, workflowsQueryOptions,
   type Project, type ProjectContents,
@@ -34,11 +34,17 @@ const ProjectActivityTab = lazy(() =>
   import("./project-activity-tab").then(({ ProjectActivityTab }) => ({ default: ProjectActivityTab })),
 );
 
-type ProjectTab = "tasks" | "overview" | "docs" | "activity";
+const PluginPageRoute = lazy(() =>
+  import("../shared/plugin-page").then(({ PluginPageRoute }) => ({ default: PluginPageRoute })),
+);
+type ProjectTab = "tasks" | "overview" | "docs" | "activity" | `x/${string}/${string}`;
+const extensionTab = (plugin: string, page: string): ProjectTab => `x/${plugin}/${page}`;
 
 function parseProjectTab(search: string): ProjectTab | null {
   const value = new URLSearchParams(search).get("tab");
   if (value === "tasks" || value === "overview" || value === "docs" || value === "activity") return value;
+  const [section, plugin, page, extra] = (value ?? "").split("/");
+  if (section === "x" && plugin && page && extra === undefined) return extensionTab(plugin, page);
   return null;
 }
 
@@ -119,9 +125,8 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
   const detailsId = useId();
 
   useEffect(() => {
-    const parsed = parseProjectTab(search);
-    if (parsed && parsed !== activeTab) setActiveTab(parsed);
-  }, [activeTab, search]);
+    setActiveTab(parseProjectTab(search) ?? "tasks");
+  }, [search]);
 
   function selectTab(next: ProjectTab) {
     setActiveTab(next);
@@ -135,6 +140,10 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
   const canAdminister = workspace.role === "owner" || workspace.role === "admin";
   // Project resources point at members' machines and repositories.
   const guest = useIsGuest();
+  const published = useQuery({ ...publishedPluginPagesQueryOptions(api, workspace.id), enabled: !guest && !deleting });
+  const extensionTabs = guest ? [] : (published.data?.plugins.flatMap(plugin => plugin.ui.pages.filter(page => page.mount === "project")
+    .map(page => [extensionTab(plugin.id, page.id), page.title] as const)) ?? []);
+  const [, pluginId, pageId] = activeTab.split("/");
   const canEdit = canEditProject(workspace.role);
   const canSwitch = canAdminister || (canEdit && project.lead?.type === "member" && project.lead.id === me.user.id);
   const canDelete = canAdminister || (canEdit && project.creator.type === "member" && project.creator.id === me.user.id);
@@ -332,11 +341,12 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
 
       <div role="tablist" aria-label={project.name} className="flex flex-wrap items-center gap-1 border-b border-divider pb-1">
         {([
-          ["tasks", "projectTabTasks"],
-          ["overview", "projectTabOverview"],
-          ["docs", "projectTabDocs"],
-          ["activity", "projectTabActivity"],
-        ] as const).map(([tabKey, labelKey]) => {
+          ["tasks", t("projectTabTasks")],
+          ["overview", t("projectTabOverview")],
+          ["docs", t("projectTabDocs")],
+          ["activity", t("projectTabActivity")],
+          ...extensionTabs,
+        ] as const).map(([tabKey, label]) => {
           const selected = activeTab === tabKey;
           return (
             <button
@@ -351,7 +361,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
                   : "text-muted hover:bg-surface-subtle/60 hover:text-ink"
               }`}
             >
-              <span>{t(labelKey)}</span>
+              <span>{label}</span>
               {tabKey === "tasks" && project.progress.total > 0 && (
                 <span aria-hidden="true" className="rounded-full bg-surface px-1.5 py-0.25 text-dense tabular-nums text-muted ring-1 ring-divider/70">
                   {project.progress.total}
@@ -365,6 +375,9 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
       <div className={`grid items-start gap-5 ${detailsOpen ? "lg:grid-cols-[minmax(0,1fr)_20rem]" : ""}`}>
         <div className="min-w-0">
           {activeTab === "tasks" && !deleting && board}
+          {pluginId && pageId && <Suspense fallback={<LoadFeedback queries={[]} pending />}>
+            <PluginPageRoute pluginId={pluginId} pageId={pageId} projectId={project.id} />
+          </Suspense>}
 
           {activeTab === "overview" && (
             <ProjectOverviewTab

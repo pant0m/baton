@@ -266,6 +266,7 @@ export type IssueListFilters = {
   projectStatus?: IssueProjectStatus;
   due?: IssueDueFilter;
   includeSubtasks?: boolean;
+  propertyValues?: Record<string, unknown>;
   filterRules?: IssueFilterRules;
   q?: string;
   limit?: number;
@@ -301,7 +302,7 @@ export function normalizeIssueFilters({
   statusKey, sort, limit, projectId, projectIds, assignee, assignees, assigneeType,
   priority, priorities, labelId, labelIds, typeKey, creator, creators, parentId,
   createdWindow, updatedWindow, createdAfter, updatedAfter,
-  agentStatus, readState, subscribed, relation, projectStatus, due, includeSubtasks, filterRules,
+  agentStatus, readState, subscribed, relation, projectStatus, due, includeSubtasks, filterRules, propertyValues,
   q, order,
 }: IssueListFilters) {
   const normalizedRules = filterRules && filterRules.conditions.length > 0
@@ -326,6 +327,7 @@ export function normalizeIssueFilters({
     subscribed: subscribed === undefined ? undefined : subscribed,
     relation, projectStatus, due,
     includeSubtasks: includeSubtasks === false ? false : undefined,
+    propertyValues,
     filterRules: normalizedRules,
     q, order,
     statusKey: [...new Set(typeof statusKey === "string" ? [statusKey] : statusKey)].sort(),
@@ -376,6 +378,7 @@ export function issueListParams({ cursor, ...input }: ListIssuesInput) {
   if (filters.projectStatus !== undefined) query.set("project_status", filters.projectStatus);
   if (filters.due !== undefined) query.set("due", filters.due);
   if (filters.includeSubtasks === false) query.set("include_subtasks", "false");
+  if (filters.propertyValues !== undefined) query.set("property_values", JSON.stringify(filters.propertyValues));
   if (filters.filterRules !== undefined) query.set("filter_rules", JSON.stringify(filters.filterRules));
   if (filters.q !== undefined) query.set("q", filters.q);
   if (filters.sort !== undefined) query.set("sort", filters.sort);

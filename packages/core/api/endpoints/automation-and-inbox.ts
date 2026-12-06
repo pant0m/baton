@@ -1,3 +1,4 @@
+import { PublishedPluginPagesSchema, IssueAggregateSchema, PluginDataSchema } from "../../plugins/pages";
 import {
   AutopilotListSchema,
   AutopilotRunListSchema,
@@ -91,6 +92,18 @@ export function automationAndInboxEndpoints({ request }: RequestContext) {
     },
     unsnoozeInboxItem(id, scope = {}) {
       return request(() => `${inboxItemPath(id)}/unsnooze`, { ...scope, method: "POST" });
+    },
+    listPluginPages(scope = {}) {
+      return request(`${pluginsPath}/pages`, scope, data => PublishedPluginPagesSchema.parse(data));
+    },
+    getPluginData(pluginId, key, projectId, scope = {}) {
+      return request(() => withQuery(`${pluginPath(pluginId)}/data/${encodeURIComponent(key)}`, { project_id: projectId }), scope, data => PluginDataSchema.parse(data));
+    },
+    aggregateIssues(input, scope = {}) {
+      return request(() => withQuery("/api/issues/aggregate", {
+        group_by: input.groupBy, project_id: input.projectId,
+        filters: input.filters ? JSON.stringify(input.filters) : undefined,
+      }), scope, data => IssueAggregateSchema.parse(data));
     },
     listPlugins(scope = {}) {
       return request(pluginsPath, scope, (data) => PluginListSchema.parse(data));

@@ -41,11 +41,14 @@ type GitPluginFilePreview struct {
 }
 
 type PreviewGitPluginInput struct {
-	URL string `json:"url"`
-	Ref string `json:"ref"`
+	PluginID *uuid.UUID `json:"plugin_id,omitempty"`
+	URL      string     `json:"url"`
+	Ref      string     `json:"ref"`
 }
 
 type PreviewGitPluginResult struct {
+	PagesChanged     bool                        `json:"pages_changed"`
+	UI               json.RawMessage             `json:"ui"`
 	Name             string                      `json:"name"`
 	Version          string                      `json:"version"`
 	Description      string                      `json:"description"`
@@ -62,6 +65,7 @@ type PreviewGitPluginResult struct {
 }
 
 type InstallGitPluginInput struct {
+	ConfirmPages      bool   `json:"confirm_pages"`
 	URL               string `json:"url"`
 	Ref               string `json:"ref"`
 	ExpectedCommitSHA string `json:"expected_commit_sha"`
@@ -71,6 +75,7 @@ type InstallGitPluginInput struct {
 }
 
 type SyncGitPluginInput struct {
+	ConfirmPages      bool   `json:"confirm_pages"`
 	ExpectedCommitSHA string `json:"expected_commit_sha"`
 	TrustMCP          bool   `json:"trust_mcp"`
 }
@@ -951,7 +956,19 @@ func parseFetchedGitPlugin(loc gitPluginLocation, ref, commitSHA string, files [
 	}
 	hookCount := countHooksFromJSON(hooksBytes)
 
+	ui, err := pluginUIFromFiles(files)
+	if err != nil {
+		return parsedGitPluginBundle{}, err
+	}
+	var pageManifest struct {
+		Pages []json.RawMessage `json:"pages"`
+	}
+	if err := json.Unmarshal(ui, &pageManifest); err != nil {
+		return parsedGitPluginBundle{}, fmt.Errorf("read validated plugin pages: %w", err)
+	}
 	preview := PreviewGitPluginResult{
+		UI:               ui,
+		PagesChanged:     len(pageManifest.Pages) != 0,
 		Name:             name,
 		Version:          version,
 		Description:      description,
@@ -975,10 +992,17 @@ func parseFetchedGitPlugin(loc gitPluginLocation, ref, commitSHA string, files [
 	}, nil
 }
 
-func (s *PluginService) PreviewFromGit(ctx context.Context, in PreviewGitPluginInput) (PreviewGitPluginResult, error) {
+func (s *PluginService) PreviewFromGit(ctx context.Context, wsID uuid.UUID, in PreviewGitPluginInput) (PreviewGitPluginResult, error) {
 	bundle, err := s.fetchGitPlugin(ctx, in.URL, in.Ref, "")
 	if err != nil {
 		return PreviewGitPluginResult{}, err
+	}
+	if in.PluginID != nil {
+		changed, err := s.q.PluginPagesChanged(ctx, db.PluginPagesChangedParams{WorkspaceID: wsID, ID: *in.PluginID, IncomingUi: bundle.Preview.UI})
+		if err != nil {
+			return PreviewGitPluginResult{}, pluginWriteError("compare pages for sync preview", err)
+		}
+		bundle.Preview.PagesChanged = changed
 	}
 	return bundle.Preview, nil
 }
@@ -993,6 +1017,9 @@ func (s *PluginService) InstallFromGit(ctx context.Context, wsID, actorID uuid.U
 	}
 	if bundle.Preview.RequiresMCPTrust && !in.TrustMCP {
 		return PluginDetail{}, ErrValidation{Field: "trust_mcp", Message: "explicit MCP trust confirmation is required"}
+	}
+	if bundle.Preview.PagesChanged && !in.ConfirmPages {
+		return PluginDetail{}, ErrValidation{Field: "confirm_pages", Message: "confirm the pages shown in the installation preview"}
 	}
 	enabled := true
 	if in.Enabled != nil {
@@ -1014,6 +1041,7 @@ func (s *PluginService) InstallFromGit(ctx context.Context, wsID, actorID uuid.U
 			ManifestJson: bundle.ManifestJSON,
 			HooksJson:    bundle.HooksJSON,
 			McpJson:      bundle.MCPJSON,
+			UiJson:       bundle.Preview.UI,
 			CreatedBy:    actorID,
 			CreatedAt:    now,
 		})
@@ -1082,6 +1110,15 @@ func (s *PluginService) SyncFromGit(ctx context.Context, wsID, id uuid.UUID, in 
 		if locked.SourceKind != "git" || locked.SourceUrl == "" {
 			return ErrValidation{Field: "source_kind", Message: "only git plugins can be synced"}
 		}
+		if !in.ConfirmPages {
+			changed, err := q.PluginPagesChanged(ctx, db.PluginPagesChangedParams{WorkspaceID: wsID, ID: id, IncomingUi: bundle.Preview.UI})
+			if err != nil {
+				return pluginWriteError("compare pages for git sync", err)
+			}
+			if changed {
+				return ErrValidation{Field: "confirm_pages", Message: "confirm the page changes shown in the sync preview"}
+			}
+		}
 		now := s.now()
 		updated, err := q.UpdatePlugin(ctx, db.UpdatePluginParams{
 			Name:         locked.Name,
@@ -1092,6 +1129,7 @@ func (s *PluginService) SyncFromGit(ctx context.Context, wsID, id uuid.UUID, in 
 			ManifestJson: bundle.ManifestJSON,
 			HooksJson:    bundle.HooksJSON,
 			McpJson:      bundle.MCPJSON,
+			UiJson:       bundle.Preview.UI,
 			UpdatedAt:    now,
 			WorkspaceID:  wsID,
 			ID:           id,

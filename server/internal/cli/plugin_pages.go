@@ -1,0 +1,130 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"regexp"
+
+	"github.com/google/uuid"
+	"github.com/spf13/cobra"
+)
+
+var pluginDataKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+type pluginDataWrite struct {
+	ProjectID string          `json:"project_id,omitempty"`
+	Value     json.RawMessage `json:"value"`
+}
+
+func putPluginData(ctx context.Context, client *Client, plugin, key string, input pluginDataWrite) error {
+	if id, err := uuid.Parse(plugin); err != nil || id == uuid.Nil {
+		return usageError("expected a plugin UUID")
+	}
+	if !pluginDataKeyPattern.MatchString(key) {
+		return usageError("expected a valid plugin data key")
+	}
+	if !json.Valid(input.Value) {
+		return usageError("value must be JSON")
+	}
+	return client.Do(ctx, http.MethodPut, "/api/plugins/"+url.PathEscape(plugin)+"/data/"+url.PathEscape(key), input, nil)
+}
+
+func pluginCommand(deps Deps) *cobra.Command {
+	root := &cobra.Command{Use: "plugin", Short: "Work with installed plugins"}
+	data := &cobra.Command{Use: "data", Short: "Manage plugin data"}
+	var project, value string
+	put := &cobra.Command{Use: "put <plugin-id> <key> --value <json>", Short: "Store a JSON object or rows for an installed plugin", Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			return putPluginData(cmd.Context(), client, args[0], args[1], pluginDataWrite{ProjectID: project, Value: json.RawMessage(value)})
+		}}
+	put.Flags().StringVar(&project, "project", "", "Project UUID for a project-scoped key")
+	put.Flags().StringVar(&value, "value", "", "JSON object or array of rows")
+	data.AddCommand(put)
+	root.AddCommand(data)
+	return root
+}
+
+func aggregateIssues(ctx context.Context, client *Client, project, group string, filters json.RawMessage) (json.RawMessage, error) {
+	query := url.Values{}
+	if project != "" {
+		query.Set("project_id", project)
+	}
+	if group != "" {
+		query.Set("group_by", group)
+	}
+	if len(filters) > 0 {
+		if !json.Valid(filters) {
+			return nil, usageError("filters must be JSON")
+		}
+		query.Set("filters", string(filters))
+	}
+	var result json.RawMessage
+	err := client.Do(ctx, http.MethodGet, "/api/issues/aggregate?"+query.Encode(), nil, &result)
+	return result, err
+}
+
+func issueAggregateCommand(deps Deps) *cobra.Command {
+	var project, group, filters string
+	cmd := &cobra.Command{Use: "aggregate", Short: "Count visible issues using saved-view filters", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		client, err := workspaceClient(cmd, deps)
+		if err != nil {
+			return err
+		}
+		result, err := aggregateIssues(cmd.Context(), client, project, group, json.RawMessage(filters))
+		if err != nil {
+			return err
+		}
+		return printJSON(cmd, client, result)
+	}}
+	cmd.Flags().StringVar(&project, "project", "", "Project UUID")
+	cmd.Flags().StringVar(&group, "group-by", "", "status, type, label, assignee or property:<uuid>")
+	cmd.Flags().StringVar(&filters, "filters", "", "Saved-view filter object as JSON")
+	return cmd
+}
+
+func (s *mcpStdioServer) callPluginDataPut(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Plugin    string `json:"plugin_id"`
+		Key       string `json:"key"`
+		Workspace string `json:"workspace"`
+		pluginDataWrite
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	if err := putPluginData(ctx, client, args.Plugin, args.Key, args.pluginDataWrite); err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(map[string]bool{"ok": true})
+}
+
+func (s *mcpStdioServer) callIssueAggregate(ctx context.Context, raw json.RawMessage) mcpCallToolResult {
+	var args struct {
+		Project   string          `json:"project_id"`
+		Group     string          `json:"group_by"`
+		Filters   json.RawMessage `json:"filters"`
+		Workspace string          `json:"workspace"`
+	}
+	if err := decodeToolArgs(raw, &args); err != nil {
+		return toolErrorResult(err)
+	}
+	client, _, err := s.resolveWorkspaceClient(ctx, args.Workspace)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	result, err := aggregateIssues(ctx, client, args.Project, args.Group, args.Filters)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	return toolSuccessResult(result)
+}

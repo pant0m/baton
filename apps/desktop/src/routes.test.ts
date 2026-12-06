@@ -23,6 +23,10 @@ function webWorkspacePages(): string[][] {
 }
 
 describe("workspaceRouteOf", () => {
+  it("opens a declarative workspace page", () => {
+    assert.deepEqual(workspaceRouteOf(["x", "plugin", "report"]), { page: "pluginPage", pluginId: "plugin", pageId: "report" });
+    assert.deepEqual(workspaceRouteOf(["x", "plugin", "report", "extra"]), { page: "unknown" });
+  });
   it("has a page for every workspace page of the web app", () => {
     const pages = webWorkspacePages();
     assert.ok(pages.length > 20, "the web workspace pages were not found");

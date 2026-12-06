@@ -17,7 +17,7 @@ import { findById, findMember } from "../shared/actor-directory";
 import { useIssueMenuTrigger } from "./issue-context-menu-trigger";
 import { useIssueBatchSelection } from "./issue-list";
 import { useOptionalIssuePeek } from "./issue-peek-context";
-import { issuePriorityLabel } from "./issue-priority";
+import { issuePriorityLabel } from "../shared/issue-priority";
 import { IssueTypeBadge, useWorkspaceIssueTypes } from "./use-issue-types";
 import { useIsIssueKeyboardFocused } from "./use-issue-keyboard-triage";
 import type { DropSlot } from "./drop-plan";

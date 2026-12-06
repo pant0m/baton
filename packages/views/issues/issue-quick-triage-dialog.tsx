@@ -18,7 +18,7 @@ import { RecentAssigneeChips } from "../shared/recent-assignee-chips";
 import { useIssueStartConfirmation } from "./issue-start-confirm";
 import { priorityTones, type MoveTarget } from "./issue-card";
 import { actorLabel } from "./issue-display";
-import { issuePriorityLabel, priorities } from "./issue-priority";
+import { issuePriorityLabel, priorities } from "../shared/issue-priority";
 import { useWorkspaceAssigneePicks } from "../shared/issue-view-provider";
 import type { IssueQuickTriageMode } from "./use-issue-keyboard-triage";
 

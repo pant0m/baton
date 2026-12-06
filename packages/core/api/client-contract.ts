@@ -1,4 +1,5 @@
 import type { MessageDraft, MessagingBindings } from "../messaging-channels/message-drafts";
+import type { PublishedPluginPages, IssueAggregateInput, IssueAggregate, PluginData } from "../plugins/pages";
 /** The API client contract. Type-only, so endpoint modules can type against it without importing the factory. */
 import type {
   CreateWorkspaceInviteInput, CreateWorkspaceInviteResponse, DepartureImpact, GuestProjects, Member, MemberList, MemberOverview, PersonalInvite, PublicInvite,
@@ -490,6 +491,9 @@ export interface ApiClient {
   unarchiveInboxItem(id: string, scope?: WriteScope): Promise<void>;
   snoozeInboxItem(id: string, snoozedUntil: string, scope?: WriteScope): Promise<void>;
   unsnoozeInboxItem(id: string, scope?: WriteScope): Promise<void>;
+  listPluginPages(scope?: RequestScope): Promise<PublishedPluginPages>;
+  getPluginData(pluginId: string, key: string, projectId?: string, scope?: RequestScope): Promise<PluginData>;
+  aggregateIssues(input: IssueAggregateInput, scope?: RequestScope): Promise<IssueAggregate>;
   listPlugins(scope?: RequestScope): Promise<PluginList>;
   listPluginCatalog(scope?: RequestScope): Promise<PluginCatalog>;
   installPluginTemplate(input: InstallPluginTemplateInput, scope?: WriteScope): Promise<Plugin>;

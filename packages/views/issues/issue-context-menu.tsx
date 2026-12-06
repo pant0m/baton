@@ -43,7 +43,7 @@ import { errorMessage } from "../shared/error-message";
 import type { MoveTarget } from "./issue-card";
 import type { IssueMenuRequest } from "./issue-context-menu-trigger";
 import { actorLabel } from "./issue-display";
-import { issuePriorityLabel } from "./issue-priority";
+import { issuePriorityLabel } from "../shared/issue-priority";
 
 export type IssueMenuDialog =
   | { kind: "rename"; issue: Issue }

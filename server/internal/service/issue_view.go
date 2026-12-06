@@ -61,7 +61,8 @@ func IssueTimeWindowDuration(window string) (time.Duration, bool) {
 
 // IssueViewFilters mirrors what the issue toolbar can express. A view stores these conditions, never results.
 type IssueViewFilters struct {
-	Query string `json:"q,omitempty"`
+	PropertyValues json.RawMessage `json:"property_values,omitempty"`
+	Query          string          `json:"q,omitempty"`
 	// ProjectID is a project UUID or "none". Project page views never carry it.
 	ProjectID string `json:"project_id,omitempty"`
 	// Assignee is "none" or "<member|agent|squad>:<uuid>".
@@ -419,6 +420,12 @@ func ParseIssueViewFilters(raw json.RawMessage, projectScoped bool) (IssueViewFi
 			case "creators":
 				out.Creators = list
 			}
+		case "property_values":
+			normalized, err := normalizePropertyFilter(value)
+			if err != nil {
+				return invalid(err.Error())
+			}
+			out.PropertyValues = normalized
 		case "filter_rules":
 			var rules *IssueFilterRules
 			if err := json.Unmarshal(value, &rules); err != nil {
@@ -595,6 +602,7 @@ func (s *IssueViewService) ListWithCounts(ctx context.Context, wsID, viewerID uu
 func issueListInputFromView(view IssueView) IssueListInput {
 	f := view.Filters
 	in := IssueListInput{
+		PropertyValues:     f.PropertyValues,
 		Query:              f.Query,
 		StatusKeys:         f.StatusKeys,
 		Priority:           f.Priority,

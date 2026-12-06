@@ -41,7 +41,7 @@ import { IssueAssigneeProperty } from "./issue-assignee-property";
 import { IssueActionsMenu, IssueDuplicateBanner } from "./issue-detail-chrome";
 import { IssueReactionsBar } from "./reaction-bar";
 import { issueCreationText, IssueTime } from "./issue-display";
-import { issuePriorityLabel, priorities } from "./issue-priority";
+import { issuePriorityLabel, priorities } from "../shared/issue-priority";
 import { IssuePropertyChip, useFieldSave } from "./issue-property-field";
 import { IssueStatusProperty } from "./issue-status-property";
 import { IssueTitle } from "./issue-title";

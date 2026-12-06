@@ -28,7 +28,7 @@ import { priorityTones } from "./issue-card";
 import { useIssueMenuTrigger } from "./issue-context-menu-trigger";
 import { useIssueBatchSelection } from "./issue-list";
 import { useOptionalIssuePeek } from "./issue-peek-context";
-import { issuePriorityLabel } from "./issue-priority";
+import { issuePriorityLabel } from "../shared/issue-priority";
 import { issuePropertyDisplay } from "./issue-property-values";
 
 type TableColumnKey = "identifier" | "title" | "status" | "priority" | "assignee" | "project" | "dueDate" | "updatedAt";

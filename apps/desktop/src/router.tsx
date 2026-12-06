@@ -43,6 +43,9 @@ import { decodeSegment, workspaceRouteOf } from "./routes";
 
 const MessageDraftPage = lazy(() => import("@baton/views/issues/message-draft-page").then(module => ({ default: module.MessageDraftPage })));
 const MessagingBindPage = lazy(() => import("@baton/views/settings/messaging-bind-page").then(module => ({ default: module.MessagingBindPage })));
+const PluginPageRoute = lazy(() =>
+  import("@baton/views/shared/plugin-page").then(({ PluginPageRoute }) => ({ default: PluginPageRoute })),
+);
 
 function WorkspaceHomeRedirect({ slug }: { slug: string }) {
   const { replace } = useNavigation();
@@ -110,6 +113,8 @@ function renderWorkspaceRoute(slug: string, rest: readonly string[], search: str
       return <TeamMembersPage />;
     case "usage":
       return <TeamUsagePage />;
+    case "pluginPage":
+      return <Suspense fallback={null}><PluginPageRoute pluginId={route.pluginId} pageId={route.pageId} /></Suspense>;
     case "dashboard":
       return <DashboardPage />;
     case "runCompare": {

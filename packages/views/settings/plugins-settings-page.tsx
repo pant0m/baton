@@ -11,6 +11,7 @@ import {
   usePreviewGitPluginMutation,
   useSyncGitPluginMutation,
   useUpdatePluginMutation,
+  PluginUISchema, type PluginPage,
   type GitPluginPreview,
   type Plugin,
   type PluginFileInput,
@@ -35,9 +36,37 @@ import { useState, type ChangeEvent, type FormEvent } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
-import { errorMessage } from "../shared/error-message";
+import { errorMessage, validationField } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { SettingsCard, ToggleSwitch } from "./settings-controls";
+
+const sourceLabels = {
+  issue_stats: "pluginSourceStats", issues: "pluginSourceIssues", usage: "pluginSourceUsage", plugin_data: "pluginSourceData",
+} as const;
+
+function pluginErrorMessage(cause: unknown): string {
+  const field = validationField(cause);
+  return field?.startsWith("baton-ui.json")
+    ? t("pluginManifestFieldError", { field })
+    : errorMessage(cause);
+}
+
+function PagePreview({ pages, removed = false }: { pages?: PluginPage[]; removed?: boolean }) {
+  if (!pages?.length) return null;
+  const title = t(removed ? "pluginPagesRemoved" : "pluginPreviewPages");
+  return <section aria-label={title} className="grid gap-1 border-t border-divider pt-2">
+    <h3 className="text-caption font-medium">{title}</h3>
+    <ul className="grid gap-1 text-caption">
+      {pages.map(page => {
+        const sources = [...new Set(page.rows.flatMap(row => row.flatMap(block =>
+          "source" in block ? [t(sourceLabels[block.source.kind])] : [])))];
+        return <li key={page.id}><strong>{page.title}</strong>
+          <span className="ms-2 text-muted">{[t(page.mount === "project" ? "pluginPageProject" : "pluginPageWorkspace"), ...sources].join(" · ")}</span>
+        </li>;
+      })}
+    </ul>
+  </section>;
+}
 
 function countHooks(hooksJson: Record<string, unknown>): number {
   const root = typeof hooksJson.hooks === "object" && hooksJson.hooks !== null && !Array.isArray(hooksJson.hooks)
@@ -116,7 +145,7 @@ export function PluginsSettingsPage() {
     try {
       await updatePlugin.mutateAsync({ id: plugin.id, input: patch });
     } catch (cause) {
-      setActionError(errorMessage(cause));
+      setActionError(pluginErrorMessage(cause));
     } finally {
       setTogglingKey(undefined);
     }
@@ -129,7 +158,7 @@ export function PluginsSettingsPage() {
     try {
       await installTemplate.mutateAsync({ templateKey: template.key });
     } catch (cause) {
-      setActionError(errorMessage(cause));
+      setActionError(pluginErrorMessage(cause));
     } finally {
       setInstallingKey(undefined);
     }
@@ -144,10 +173,11 @@ export function PluginsSettingsPage() {
     setSyncingId(plugin.id);
     try {
       const incoming = await previewGitPlugin.mutateAsync({
+        pluginId: plugin.id,
         url: plugin.sourceUrl,
         ...(plugin.sourceRef ? { ref: plugin.sourceRef } : {}),
       });
-      if (incoming.requiresMcpTrust) {
+      if (incoming.requiresMcpTrust || incoming.pagesChanged) {
         setSyncApproval({ plugin, incoming });
         return;
       }
@@ -156,7 +186,7 @@ export function PluginsSettingsPage() {
         ...(incoming.sourceCommitSha ? { expectedCommitSha: incoming.sourceCommitSha } : {}),
       });
     } catch (cause) {
-      setActionError(errorMessage(cause));
+      setActionError(pluginErrorMessage(cause));
     } finally {
       setSyncingId(undefined);
     }
@@ -306,6 +336,7 @@ export function PluginsSettingsPage() {
                     {template.description && (
                       <p className="text-caption leading-relaxed text-muted wrap-anywhere">{template.description}</p>
                     )}
+                    <PagePreview pages={template.ui?.pages} />
                     <p className="text-caption tabular-nums text-muted">
                       {t("pluginTemplateCapabilities", {
                         skills: template.skillCount,
@@ -344,39 +375,35 @@ export function PluginsSettingsPage() {
 
       {canManage && syncApproval && (
         <ConfirmDialog
-          title={t("pluginGitSyncConfirmTitle")}
+          title={t(syncApproval.incoming.requiresMcpTrust ? "pluginGitSyncConfirmTitle" : "pluginPageSyncTitle")}
           confirmLabel={t("pluginGitSyncConfirmAction")}
           cancelLabel={t("cancel")}
           pending={syncGitPlugin.isPending}
-          error={syncGitPlugin.isError ? errorMessage(syncGitPlugin.error) : undefined}
+          error={syncGitPlugin.isError ? pluginErrorMessage(syncGitPlugin.error) : undefined}
           onClose={() => {
             syncGitPlugin.reset();
             setSyncApproval(undefined);
           }}
           onConfirm={() => {
             setSyncingId(syncApproval.plugin.id);
-            syncGitPlugin.mutate(
-              {
-                id: syncApproval.plugin.id,
-                trustMcp: true,
-                ...(syncApproval.incoming.sourceCommitSha
-                  ? { expectedCommitSha: syncApproval.incoming.sourceCommitSha }
-                  : {}),
-              },
-              {
-                onSuccess: () => setSyncApproval(undefined),
-                onSettled: () => setSyncingId(undefined),
-              },
-            );
+            void syncGitPlugin.mutateAsync({
+              id: syncApproval.plugin.id,
+              trustMcp: syncApproval.incoming.requiresMcpTrust,
+              ...(syncApproval.incoming.pagesChanged ? { confirmPages: true } : {}),
+              expectedCommitSha: syncApproval.incoming.sourceCommitSha,
+            }).then(() => setSyncApproval(undefined), () => {}).finally(() => setSyncingId(undefined));
           }}
         >
           <div className="grid gap-3">
-            <p className="text-muted">
+            <PagePreview pages={syncApproval.incoming.ui?.pages} />
+            <PagePreview removed pages={syncApproval.plugin.ui?.pages.filter(old =>
+              !syncApproval.incoming.ui?.pages.some(page => page.id === old.id))} />
+            {syncApproval.incoming.requiresMcpTrust && <p className="text-muted">
               {t("pluginGitSyncConfirmBody", {
                 name: syncApproval.plugin.name,
                 count: syncApproval.incoming.mcpServers.length || syncApproval.incoming.mcpCount,
               })}
-            </p>
+            </p>}
             {syncApproval.incoming.sourceCommitSha && (
               <div className="flex flex-wrap items-center gap-2 text-caption">
                 <span className="text-muted">{t("pluginGitSyncConfirmCommitLabel")}</span>
@@ -410,7 +437,7 @@ export function PluginsSettingsPage() {
           title={t("pluginConfirmUninstall")}
           cancelLabel={t("cancel")}
           pending={deletePlugin.isPending}
-          error={deletePlugin.isError ? errorMessage(deletePlugin.error) : undefined}
+          error={deletePlugin.isError ? pluginErrorMessage(deletePlugin.error) : undefined}
           onClose={() => {
             deletePlugin.reset();
             setUninstalling(undefined);
@@ -435,19 +462,23 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
 
   const [manifestText, setManifestText] = useState("");
   const [skillText, setSkillText] = useState("");
+  const [uiText, setUiText] = useState<string>();
   const [hooksText, setHooksText] = useState("");
   const [mcpText, setMcpText] = useState("");
   const [autoBind, setAutoBind] = useState(false);
   const [errors, setErrors] = useState<{ manifest?: string; hooks?: string; mcp?: string; general?: string }>({});
 
   async function handleFileUpload(event: ChangeEvent<HTMLInputElement>) {
-    const fileList = event.currentTarget.files;
+    const input = event.currentTarget;
+    const fileList = input.files;
     if (!fileList || fileList.length === 0) return;
     setErrors({});
     for (const file of Array.from(fileList)) {
       const text = await file.text();
       const lower = file.name.toLocaleLowerCase();
-      if (lower === "plugin.json" || lower.endsWith("plugin.json")) {
+      if (lower === "baton-ui.json") {
+        setUiText(text);
+      } else if (lower === "plugin.json" || lower.endsWith("plugin.json")) {
         setManifestText(text);
       } else if (lower === "skill.md" || lower.endsWith(".md")) {
         setSkillText(text);
@@ -457,7 +488,7 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
         setMcpText(text);
       }
     }
-    event.currentTarget.value = "";
+    input.value = "";
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -496,6 +527,7 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
     const files: PluginFileInput[] = [
       { relPath: ".claude-plugin/plugin.json", content: manifestText.trim() },
     ];
+    if (uiText !== undefined) files.push({ relPath: "baton-ui.json", content: uiText });
     if (skillText.trim()) {
       files.push({ relPath: `skills/${name}/SKILL.md`, content: skillText });
     }
@@ -515,7 +547,7 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
       });
       onClose();
     } catch (cause) {
-      setErrors({ general: errorMessage(cause) });
+      setErrors({ general: pluginErrorMessage(cause) });
     }
   }
 
@@ -538,6 +570,7 @@ function ImportPluginDialog({ onClose }: { onClose: () => void }) {
                 />
               )}
             </Field>
+            {uiText !== undefined && <PagePreview pages={PluginUISchema.parse(parseJsonObject(uiText)).pages} />}
             <Field label={t("pluginsImportManifestLabel")} error={errors.manifest}>
               {props => (
                 <Textarea
@@ -657,7 +690,7 @@ function GitInstallPluginDialog({ onClose }: { onClose: () => void }) {
       setPreview(next);
     } catch (cause) {
       setPreview(null);
-      setActionError(errorMessage(cause));
+      setActionError(pluginErrorMessage(cause));
     }
   }
 
@@ -676,13 +709,14 @@ function GitInstallPluginDialog({ onClose }: { onClose: () => void }) {
         url: url.trim(),
         ...(trimmedRef ? { ref: trimmedRef } : {}),
         trustMcp: preview.requiresMcpTrust ? trustMcp : false,
+        ...(preview.ui?.pages.length ? { confirmPages: true } : {}),
         ...(preview.sourceCommitSha ? { expectedCommitSha: preview.sourceCommitSha } : {}),
         autoBind,
         enabled: true,
       });
       onClose();
     } catch (cause) {
-      setActionError(errorMessage(cause));
+      setActionError(pluginErrorMessage(cause));
     }
   }
 
@@ -773,6 +807,7 @@ function GitInstallPluginDialog({ onClose }: { onClose: () => void }) {
                       mcp: preview.mcpCount,
                     })}
                   </p>
+                  <PagePreview pages={preview.ui?.pages} />
                   <div className="grid gap-1.5 border-t border-divider pt-2.5">
                     <span className="text-caption font-medium text-ink">
                       {t("pluginsGitFilesTitle", { count: preview.files.length })}

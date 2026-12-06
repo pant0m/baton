@@ -21,7 +21,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { ActorOptions, useWorkspaceSquads } from "../shared/actor-options";
 import { errorMessage } from "../shared/error-message";
 import { useIssueStartConfirmation } from "./issue-start-confirm";
-import { issuePriorityLabel, priorities } from "./issue-priority";
+import { issuePriorityLabel, priorities } from "../shared/issue-priority";
 
 export interface BatchOutcomeBanner {
   tone: "info" | "warning";

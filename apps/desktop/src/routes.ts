@@ -8,6 +8,7 @@ export type WorkspaceRoute =
   | { page: "runtimes" | "members" | "usage" | "dashboard" | "runCompare" | "settings" }
   | { page: "messagingBind" }
   | { page: "messageDraft"; id: string }
+  | { page: "pluginPage"; pluginId: string; pageId: string }
   | { page: "issue"; issue: string }
   | { page: "project" | "agent" | "squad" | "skill" | "member" | "run"; id: string }
   | { page: "chats"; id?: string }
@@ -54,6 +55,9 @@ export function workspaceRouteOf(rest: readonly string[]): WorkspaceRoute {
   if (section === "settings") return { page: "settings" };
   if (section === "docs" && param !== undefined && extra === "history" && rest.length === 3) {
     return { page: "docHistory", docId: decodeSegment(param) };
+  }
+  if (section === "x" && param && extra && rest.length === 3) {
+    return { page: "pluginPage", pluginId: decodeSegment(param), pageId: decodeSegment(extra) };
   }
   if (extra !== undefined) return unknown;
 

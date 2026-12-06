@@ -111,6 +111,7 @@ func (s *WorkspaceService) PurgeDeletedWorkspace(ctx context.Context, wsID uuid.
 		{"runs", q.PurgeWorkspaceRuns},
 		{"run inputs", q.PurgeWorkspaceRunInputs},
 		{"peer asks", q.PurgeWorkspacePeerAsks},
+		{"plugin data", q.PurgeWorkspacePluginData},
 		{"members", q.PurgeWorkspaceMembers},
 		{"issue details", q.PurgeWorkspaceIssueDetails},
 		{"settings", q.PurgeWorkspaceSettings},

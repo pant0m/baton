@@ -48,6 +48,7 @@ type PluginFileView struct {
 }
 
 type PluginTemplate struct {
+	UI           json.RawMessage   `json:"ui,omitempty"`
 	TemplateKey  string            `json:"template_key"`
 	Name         string            `json:"name"`
 	Version      string            `json:"version"`
@@ -59,6 +60,7 @@ type PluginTemplate struct {
 }
 
 type PluginSummary struct {
+	UI              json.RawMessage `json:"ui"`
 	ID              uuid.UUID       `json:"id"`
 	WorkspaceID     uuid.UUID       `json:"workspace_id"`
 	Name            string          `json:"name"`
@@ -155,8 +157,8 @@ func BuiltinPluginTemplates() []PluginTemplate {
 			Version:      "1.0.0",
 			Description:  "多视角架构、安全、并发与测试覆盖率代码审查 Harness，内置 Stop 完工核对 Hook。",
 			ManifestJSON: json.RawMessage(`{"name":"code-review-harness","version":"1.0.0","description":"多视角架构、安全、并发与测试覆盖率代码审查 Harness"}`),
-			HooksJSON: json.RawMessage(`{"hooks":{"Stop":[{"matcher":"*","hooks":[{"type":"prompt","prompt":"Verify architecture boundaries, security invariants, error handling, and test coverage before completing the review."}]}]}}`),
-			MCPJSON:   json.RawMessage(`{}`),
+			HooksJSON:    json.RawMessage(`{"hooks":{"Stop":[{"matcher":"*","hooks":[{"type":"prompt","prompt":"Verify architecture boundaries, security invariants, error handling, and test coverage before completing the review."}]}]}}`),
+			MCPJSON:      json.RawMessage(`{}`),
 			Files: []PluginFileInput{
 				{
 					RelPath: ".claude-plugin/plugin.json",
@@ -228,6 +230,14 @@ func BuiltinPluginTemplates() []PluginTemplate {
 					Content: "---\nname: release-checklist\ndescription: Verify version bumps, changelogs, reversible migrations, and end-to-end smoke checks before release.\n---\n\n# Release Checklist\n\n1. **Version & Changelog**: Ensure package manifests and release notes reflect the target semver.\n2. **Migrations**: Verify both `.up.sql` and `.down.sql` apply cleanly and obey zero-FK guardrails.\n3. **Tests & Vet**: Run `go vet`, race-detector unit tests, and typecheck/build across apps.\n4. **Smoke Check**: Confirm health endpoint, realtime sync, and core create/run/complete workflows.\n",
 				},
 			},
+		},
+		{
+			TemplateKey: "issue-insights", Name: "issue-insights", Version: "1.0.0",
+			Description:  "工作区和项目的任务统计与近期任务列表。",
+			ManifestJSON: json.RawMessage(`{"name":"issue-insights","version":"1.0.0"}`),
+			HooksJSON:    json.RawMessage("{}"), MCPJSON: json.RawMessage("{}"),
+			UI:    json.RawMessage(issueInsightsUI),
+			Files: []PluginFileInput{{RelPath: "baton-ui.json", Content: issueInsightsUI}},
 		},
 	}
 }
@@ -325,6 +335,7 @@ func pluginSummaryFromRow(row db.Plugin, fileCount int32) PluginSummary {
 		mcp = json.RawMessage("{}")
 	}
 	return PluginSummary{
+		UI:              row.UiJson,
 		ID:              row.ID,
 		WorkspaceID:     row.WorkspaceID,
 		Name:            row.Name,
@@ -403,6 +414,7 @@ func (s *PluginService) List(ctx context.Context, wsID uuid.UUID) ([]PluginSumma
 			ManifestJson:    row.ManifestJson,
 			HooksJson:       row.HooksJson,
 			McpJson:         row.McpJson,
+			UiJson:          row.UiJson,
 			CreatedBy:       row.CreatedBy,
 			CreatedAt:       row.CreatedAt,
 			UpdatedAt:       row.UpdatedAt,
@@ -509,8 +521,13 @@ func (s *PluginService) Create(ctx context.Context, wsID, actorID uuid.UUID, in 
 }
 
 func (s *PluginService) createPlugin(ctx context.Context, wsID, _ uuid.UUID, params db.CreatePluginParams, files []PluginFileInput) (PluginDetail, error) {
+	ui, err := pluginUIFromFiles(files)
+	if err != nil {
+		return PluginDetail{}, err
+	}
+	params.UiJson = ui
 	var detail PluginDetail
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		row, err := q.CreatePlugin(ctx, params)
 		if err != nil {
@@ -595,6 +612,13 @@ func (s *PluginService) Update(ctx context.Context, wsID, id uuid.UUID, in Updat
 				return err
 			}
 		}
+		ui := row.UiJson
+		if in.ReplaceFiles {
+			ui, err = pluginUIFromFiles(in.Files)
+			if err != nil {
+				return err
+			}
+		}
 		now := s.now()
 		updated, err := q.UpdatePlugin(ctx, db.UpdatePluginParams{
 			Name:         name,
@@ -605,6 +629,7 @@ func (s *PluginService) Update(ctx context.Context, wsID, id uuid.UUID, in Updat
 			ManifestJson: manifest,
 			HooksJson:    hooks,
 			McpJson:      mcp,
+			UiJson:       ui,
 			UpdatedAt:    now,
 			WorkspaceID:  wsID,
 			ID:           id,
@@ -644,6 +669,9 @@ func (s *PluginService) Delete(ctx context.Context, wsID, id uuid.UUID) error {
 		q := s.q.WithTx(tx)
 		if _, err := q.LockPluginForWrite(ctx, db.LockPluginForWriteParams{WorkspaceID: wsID, ID: id}); err != nil {
 			return pluginWriteError("lock plugin for delete", err)
+		}
+		if err := q.DeletePluginData(ctx, db.DeletePluginDataParams{WorkspaceID: wsID, PluginID: id}); err != nil {
+			return fmt.Errorf("delete plugin data: %w", err)
 		}
 		if err := q.DeletePluginFiles(ctx, db.DeletePluginFilesParams{WorkspaceID: wsID, PluginID: id}); err != nil {
 			return fmt.Errorf("delete plugin files: %w", err)
@@ -717,8 +745,17 @@ func (s *PluginService) UnbindPlugin(ctx context.Context, wsID, agentID, pluginI
 		}
 		return err
 	}
-	_, err := s.q.DeleteAgentPlugin(ctx, db.DeleteAgentPluginParams{WorkspaceID: wsID, AgentID: agentID, PluginID: pluginID})
-	return err
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		if _, err := q.LockPluginForBinding(ctx, db.LockPluginForBindingParams{WorkspaceID: wsID, ID: pluginID}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			return fmt.Errorf("lock plugin for unbinding: %w", err)
+		}
+		_, err := q.DeleteAgentPlugin(ctx, db.DeleteAgentPluginParams{WorkspaceID: wsID, AgentID: agentID, PluginID: pluginID})
+		return err
+	})
 }
 
 // LoadEnabledAgentPlugins reads through the caller's execution-bundle snapshot.

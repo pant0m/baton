@@ -2,7 +2,7 @@
 
 import {
   chatSummaryQueryOptions, inboxCountQueryOptions, matchesSection, myReviewsQuery, paths,
-  projectsQueryOptions,
+  projectsQueryOptions, publishedPluginPagesQueryOptions,
 } from "@baton/core";
 import {
   Avatar, Badge, BarChartIcon, Button, Callout, ChecklistIcon, ChevronsUpDownIcon, CollapseSidebarIcon,
@@ -165,6 +165,9 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
   const [projectsExpanded, setProjectsExpanded] = useState(false);
   const settingsLink = useRef<HTMLAnchorElement>(null);
   const reviews = useQuery({ ...myReviewsQuery(api, workspace.id, me.user.id), enabled: !guest });
+  const published = useQuery({ ...publishedPluginPagesQueryOptions(api, workspace.id), enabled: !guest });
+  const extensions = published.data?.plugins.flatMap(plugin => plugin.ui.pages
+    .filter(page => page.mount === "workspace").map(page => ({ pluginId: plugin.id, page }))) ?? [];
   const inbox = useQuery(inboxCountQueryOptions(api, workspace.id));
   useInboxSnoozeWake(workspace.id, inbox.data?.nextSnoozeWakeAt);
   const projectsQuery = useQuery({ ...projectsQueryOptions(api, workspace.id), enabled: !collapsed && projectsExpanded });
@@ -270,6 +273,15 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
           )}
           {workspaceNavItems.filter(item => !guest || guestWorkspaceNavKeys.has(item.key)).map(item => renderLink(item))}
         </div>
+
+        {!guest && extensions.length > 0 && <div role="group" aria-label={t("pluginExtensions")} className="mb-3 grid gap-0.5">
+          {!collapsed && <span className="px-2.5 pb-0.5 text-dense font-semibold tracking-wide text-muted">{t("pluginExtensions")}</span>}
+          {extensions.map(({ pluginId, page }) => <NavigationLink key={`${pluginId}/${page.id}`}
+            href={paths.pluginPage(workspace.slug, pluginId, page.id)} variant="nav" title={page.title}>
+            {page.icon === "chart" ? <BarChartIcon /> : page.icon === "table" ? <ProjectBoardIcon /> : <DocsBookIcon />}
+            <span className={collapsed ? "sr-only" : "truncate"}>{page.title}</span>
+          </NavigationLink>)}
+        </div>}
 
         {!collapsed && <Pins key={workspace.id} followingLink={settingsLink} />}
         <div className="mt-auto grid gap-0.5 border-t border-divider pt-2">

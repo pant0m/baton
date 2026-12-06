@@ -29,7 +29,7 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { IssueCard, priorityTones, type MoveTarget } from "./issue-card";
 import { actorLabel } from "./issue-display";
 import { getFamilyTone, serializeCardSnapshot, useIssueFamilyContext } from "./issue-family-context";
-import { issuePriorityLabel, priorities } from "./issue-priority";
+import { issuePriorityLabel, priorities } from "../shared/issue-priority";
 
 export type MatrixQuickCreatePreset = {
   initialStatusKey: string;

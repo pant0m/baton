@@ -24,7 +24,7 @@ import {
   AGENT_STATUS_LABELS, ASSIGNEE_TYPE_LABELS, DATE_WINDOW_LABELS, DUE_LABELS,
   PROJECT_STATUS_LABELS, READ_STATE_LABELS, RELATION_LABELS, type issueFilterChoices,
 } from "./issue-filter-facets";
-import { issuePriorityLabel, priorities } from "./issue-priority";
+import { issuePriorityLabel, priorities } from "../shared/issue-priority";
 
 type FacetId =
   | "assigneeType" | "status" | "agentStatus" | "readState" | "priority" | "createdWindow" | "updatedWindow" | "typeKey"

@@ -6,11 +6,12 @@
 
 ## 总顺序和通用规则
 
-- 同一个事务内按以下顺序获取行锁：`workspaces (1)` → `im_binding_codes (1.1, channel_id/sender_id asc)` → `im_sender_bindings (1.2, id asc)` → `message_issue_drafts (1.5, id asc)` → `issue_statuses (2, key asc)` → `workflows (3, id asc)` → `project_folders (3.5, id asc)` → `projects (4, id asc)` → `issue_properties (4.5, id asc)` → `issues (5a, id asc) / chats (5b, id asc)` → `labels (6, id asc)` → `comments (7, root, replies id asc)` → `attachments (8, id asc)` → `runtimes (9, id asc)` → `squads (10, id asc)` → `agents (11, id asc)` → `skills (12a, id asc) / mcp_servers (12b, id asc) / plugins (12c, id asc)` → `runs (13, id asc)` → `run_inputs (14, id asc)` → `peer_asks (15, id asc)`。
+- 同一个事务内按以下顺序获取行锁：`workspaces (1)` → `im_binding_codes (1.1, channel_id/sender_id asc)` → `im_sender_bindings (1.2, id asc)` → `message_issue_drafts (1.5, id asc)` → `issue_statuses (2, key asc)` → `workflows (3, id asc)` → `project_folders (3.5, id asc)` → `projects (4, id asc)` → `issue_properties (4.5, id asc)` → `issues (5a, id asc) / chats (5b, id asc)` → `labels (6, id asc)` → `comments (7, root, replies id asc)` → `attachments (8, id asc)` → `runtimes (9, id asc)` → `squads (10, id asc)` → `agents (11, id asc)` → `skills (12a, id asc) / mcp_servers (12b, id asc) / plugins (12c, id asc)` → `runs (13, id asc)` → `run_inputs (14, id asc)` → `peer_asks (15, id asc)` → `mcp_personal_connections (16, id asc)` → `plugin_data (17, id asc)`。
 - 取得后序锁后不得回头取得前序锁。`issues (5a)` 与 `chats (5b)` 互斥，每个运行和运行令牌只能绑定其中一种范围，由数据库 CHECK 保证。校验小队及其队长、成员时，先按 ID 升序锁定所有涉及的小队，再按 ID 升序锁定所有涉及的智能体。
 
 ## 各操作的加锁序列
 
+- 插件数据写入依次锁定可选项目（共享）、插件、可选的令牌所属运行（共享），然后更新数据键。绑定变更和解绑持有同一插件的共享锁。插件卸载锁定插件后按 ID 升序清理数据，项目删除在项目锁内按 ID 升序清理该项目的数据。
 - `Account.UpdateProfile` 只更新当前成员的 `users` 行。首次记录界面语言时，在同一次更新中检查该字段是否为空。
 - `Account.SendCode` 在验证码签发的邮箱级咨询锁内无行锁读取收件人界面语言，然后更新验证码。邮件在事务提交后发送。收件箱通知无锁读取收件人界面语言，之后沿用现有写入流程。
 - `account_deletion_codes` 只在持有该账号 `users` 行锁（`FOR UPDATE`）时读写。`Account.SendAccountDeletionCode` 先无锁读取注销预检，再锁 `users` 行并写入验证码，邮件在提交后发送。

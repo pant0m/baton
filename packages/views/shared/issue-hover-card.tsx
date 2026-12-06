@@ -15,11 +15,12 @@ import {
 import { Avatar, Badge, type BadgeTone } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { formatCalendarDate, t, type MessageKey } from "../i18n";
+import { formatCalendarDate, t } from "../i18n";
 import { useOptionalApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { findById, findMember } from "./actor-directory";
 import { agentName } from "./actor-options";
+import { issuePriorityLabel } from "./issue-priority";
 import { statusLabel } from "./status-label";
 
 const hoverPriorityTones: Record<Issue["priority"], BadgeTone> = {
@@ -29,15 +30,6 @@ const hoverPriorityTones: Record<Issue["priority"], BadgeTone> = {
   low: "neutral",
   none: "neutral",
   unknown: "neutral",
-};
-
-const hoverPriorityLabels: Record<Issue["priority"], MessageKey> = {
-  urgent: "issuePriorityUrgent",
-  high: "issuePriorityHigh",
-  medium: "issuePriorityMedium",
-  low: "issuePriorityLow",
-  none: "issuePriorityNone",
-  unknown: "issueUnknownPriority",
 };
 
 function resolveMemberLabel(id: string, members: readonly Member[] | undefined, truncated = false): string {
@@ -152,7 +144,7 @@ function IssueHoverCardBody({
         <span className="font-mono text-dense font-semibold tabular-nums text-muted">{issue.identifier}</span>
         <div className="flex flex-wrap items-center gap-1">
           <Badge tone="neutral">{statusText}</Badge>
-          <Badge tone={hoverPriorityTones[issue.priority]}>{t(hoverPriorityLabels[issue.priority])}</Badge>
+          <Badge tone={hoverPriorityTones[issue.priority]}>{issuePriorityLabel(issue.priority)}</Badge>
         </div>
       </div>
 
