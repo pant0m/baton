@@ -92,7 +92,8 @@ func (h *Handler) previewGitPlugin(w http.ResponseWriter, r *http.Request) {
 	if !h.readCollaborationJSON(w, r, &in, 64<<10) {
 		return
 	}
-	preview, err := h.plugins.PreviewFromGit(r.Context(), in)
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	preview, err := h.plugins.PreviewFromGit(r.Context(), ws.ID, in)
 	if err != nil {
 		h.writePluginError(w, "preview git plugin", err)
 		return

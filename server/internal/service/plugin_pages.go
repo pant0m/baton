@@ -41,20 +41,54 @@ type pluginPageBlock struct {
 	Source   json.RawMessage `json:"source,omitempty"`
 }
 
-func decodePageObject(raw []byte, field string, target any) error {
+func decodePageObject(raw []byte, field string, target any, fields ...string) error {
 	if !json.Valid(raw) || !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
 		return ErrValidation{Field: field, Message: "expected a JSON object"}
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if err := d.Decode(target); err != nil {
+	if err := json.Unmarshal(raw, target); err != nil {
 		if e, ok := err.(*json.UnmarshalTypeError); ok && e.Field != "" {
 			field += "." + e.Field
 		}
-		if key, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
-			field += "." + strings.Trim(key, `"`)
-		}
 		return ErrValidation{Field: field, Message: err.Error()}
+	}
+	// Go matches struct fields case-insensitively; the published JSON contract is case-sensitive.
+	switch v := target.(type) {
+	case *pluginPageBlock:
+		switch v.Type {
+		case "number", "table", "bar", "trend":
+			fields = []string{"type", "title", "source"}
+		case "text":
+			fields = []string{"type", "title", "markdown"}
+		case "link":
+			fields = []string{"type", "title", "href"}
+		default:
+			return ErrValidation{Field: field + ".type", Message: "unknown block type"}
+		}
+	case *pluginPageSource:
+		switch v.Kind {
+		case "issue_stats":
+			fields = []string{"kind", "filters", "group_by"}
+		case "issues":
+			fields = []string{"kind", "filters"}
+		case "usage":
+			fields = []string{"kind", "range", "metric"}
+		case "plugin_data":
+			fields = []string{"kind", "key"}
+		default:
+			return ErrValidation{Field: field + ".kind", Message: "unknown data source"}
+		}
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &object); err != nil {
+		return ErrValidation{Field: field, Message: "expected an object"}
+	}
+	for key, value := range object {
+		if !slices.Contains(fields, key) {
+			return ErrValidation{Field: field + "." + key, Message: "unexpected field"}
+		}
+		if bytes.Equal(value, []byte("null")) {
+			return ErrValidation{Field: field + "." + key, Message: "unexpected null"}
+		}
 	}
 	return nil
 }
@@ -100,8 +134,6 @@ func validatePluginBlock(raw json.RawMessage, path string, project bool) error {
 		if !validPageText(b.Markdown, 4000) {
 			return ErrValidation{Field: path + ".markdown", Message: "expected Markdown of 1 to 4000 characters"}
 		}
-	default:
-		return ErrValidation{Field: path + ".type", Message: "unknown block type"}
 	}
 	if b.Title != "" && !validPageText(b.Title, 80) {
 		return ErrValidation{Field: path + ".title", Message: "invalid title"}
@@ -110,9 +142,6 @@ func validatePluginBlock(raw json.RawMessage, path string, project bool) error {
 		return ErrValidation{Field: path + ".href", Message: "expected a workspace path or an HTTP(S) link"}
 	}
 	if b.Type == "text" || b.Type == "link" {
-		if b.Source != nil {
-			return ErrValidation{Field: path + ".source", Message: "static blocks have no data source"}
-		}
 		return nil
 	}
 	path += ".source"
@@ -153,8 +182,6 @@ func validatePluginBlock(raw json.RawMessage, path string, project bool) error {
 		if !pluginNamePattern.MatchString(s.Key) {
 			return ErrValidation{Field: path + ".key", Message: "expected a plugin data key"}
 		}
-	default:
-		return ErrValidation{Field: path + ".kind", Message: "unknown data source"}
 	}
 	return nil
 }
@@ -172,7 +199,7 @@ func pluginUIFromFiles(files []PluginFileInput) (json.RawMessage, error) {
 			Version int               `json:"version"`
 			Pages   []json.RawMessage `json:"pages"`
 		}
-		if err := decodePageObject([]byte(file.Content), field, &manifest); err != nil {
+		if err := decodePageObject([]byte(file.Content), field, &manifest, "version", "pages"); err != nil {
 			return nil, err
 		}
 		if manifest.Version != 1 {
@@ -191,7 +218,7 @@ func pluginUIFromFiles(files []PluginFileInput) (json.RawMessage, error) {
 				Mount string              `json:"mount"`
 				Rows  [][]json.RawMessage `json:"rows"`
 			}
-			if err := decodePageObject(raw, path, &page); err != nil {
+			if err := decodePageObject(raw, path, &page, "id", "title", "icon", "mount", "rows"); err != nil {
 				return nil, err
 			}
 			if !pluginPageID.MatchString(page.ID) || ids[page.ID] {
@@ -239,6 +266,9 @@ type PublishedPluginPages struct {
 }
 
 func (s *PluginService) PublishedPages(ctx context.Context, wsID uuid.UUID) ([]PublishedPluginPages, error) {
+	if viewerIsGuest(ctx) {
+		return nil, ErrRunForbidden
+	}
 	rows, err := s.q.ListPluginPages(ctx, wsID)
 	if err != nil {
 		return nil, fmt.Errorf("list plugin pages: %w", err)

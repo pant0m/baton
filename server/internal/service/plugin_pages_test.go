@@ -22,6 +22,10 @@ func TestPluginPageManifestInstallation(t *testing.T) {
 	for _, tc := range []struct{ raw, field string }{
 		{`{"version":2,"pages":[]}`, "version"},
 		{manifest(`{"type":"text"}`), "markdown"},
+		{`{"VERSION":1,"pages":[]}`, "VERSION"},
+		{manifest(`{"type":"text","markdown":"Text","title":null}`), "title"},
+		{manifest(`{"type":"text","markdown":"Text","href":"/issues"}`), "href"},
+		{manifest(`{"type":"number","title":"Count","source":{"kind":"issue_stats","key":"report"}}`), "key"},
 		{manifest(`{"type":"script"}`), "type"},
 		{manifest(`{"type":"link","title":"Link","href":"data:text/plain,text"}`), "href"},
 		{manifest(`{"type":"number","title":"Count","source":{"kind":"issue_stats","filters":{"invalid":true}}}`), "filters.invalid"},

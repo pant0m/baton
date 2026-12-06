@@ -41,11 +41,13 @@ type GitPluginFilePreview struct {
 }
 
 type PreviewGitPluginInput struct {
-	URL string `json:"url"`
-	Ref string `json:"ref"`
+	PluginID *uuid.UUID `json:"plugin_id,omitempty"`
+	URL      string     `json:"url"`
+	Ref      string     `json:"ref"`
 }
 
 type PreviewGitPluginResult struct {
+	PagesChanged     bool                        `json:"pages_changed"`
 	UI               json.RawMessage             `json:"ui"`
 	Name             string                      `json:"name"`
 	Version          string                      `json:"version"`
@@ -983,11 +985,20 @@ func parseFetchedGitPlugin(loc gitPluginLocation, ref, commitSHA string, files [
 	}, nil
 }
 
-func (s *PluginService) PreviewFromGit(ctx context.Context, in PreviewGitPluginInput) (PreviewGitPluginResult, error) {
+func (s *PluginService) PreviewFromGit(ctx context.Context, wsID uuid.UUID, in PreviewGitPluginInput) (PreviewGitPluginResult, error) {
+	current := json.RawMessage(emptyPluginUI)
+	if in.PluginID != nil {
+		row, err := s.q.GetPlugin(ctx, db.GetPluginParams{WorkspaceID: wsID, ID: *in.PluginID})
+		if err != nil {
+			return PreviewGitPluginResult{}, pluginWriteError("read plugin for sync preview", err)
+		}
+		current = row.UiJson
+	}
 	bundle, err := s.fetchGitPlugin(ctx, in.URL, in.Ref, "")
 	if err != nil {
 		return PreviewGitPluginResult{}, err
 	}
+	bundle.Preview.PagesChanged = pluginPagesChanged(current, bundle.Preview.UI)
 	return bundle.Preview, nil
 }
 
