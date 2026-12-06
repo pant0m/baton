@@ -18,6 +18,10 @@ const impactLabels = [
   ["privateAgents", "departureArchiveAgents"],
   ["runtimes", "departureDisconnectRuntimes"],
   ["workspaceAgents", "departureDetachAgents"],
+  ["cancelledRuns", "departureCancelRuns"],
+  ["privateViews", "departureDeleteViews"],
+  ["privateQuickActions", "departureDeleteQuickActions"],
+  ["sharedViews", "departureKeepSharedViews"],
 ] as const satisfies readonly (readonly [keyof DepartureImpact, MessageKey])[];
 
 const describeError = errorDescriber({ last_owner: "errorLastOwner" });

@@ -136,7 +136,7 @@ test("members see online runtimes grouped by machine with metadata and expandabl
     if (path === "/api/agents/workload") {
       return Response.json({ agents: [{ agent_id: activeAgent.id, online: true, queued: 0, running: 2 }] });
     }
-    return Response.json({ runtimes: [runtime, offline] });
+    return Response.json({ runtimes: [runtime, { ...offline, last_heartbeat_at: "1970-01-01T00:00:00Z" }] });
   }, "member");
   const onlineRow = within(await screen.findByRole("row", { name: /Build station/u }));
   expect(onlineRow.getByText("pi 1.6.1")).toBeTruthy();
@@ -156,6 +156,11 @@ test("members see online runtimes grouped by machine with metadata and expandabl
   fireEvent.click(screen.getByLabelText(t("runtimeShowOffline")));
   const offlineRow = within(screen.getByRole("row", { name: /Laptop/u }));
   expect(offlineRow.getByText(t("runtimeOffline"))).toBeTruthy();
+  expect(offlineRow.getByText(t("runtimeDisconnectedOnDeparture"))).toBeTruthy();
+  fireEvent.click(offlineRow.getByRole("button", { name: t("runtimeExpandMachine", { name: "Laptop" }) }));
+  const disconnected = within(screen.getByRole("region", { name: t("runtimeMachineCliList", { name: "Laptop" }) }));
+  expect(disconnected.getByText(t("runtimeDisconnectedOnDeparture"))).toBeTruthy();
+  expect(disconnected.queryByRole("time")).toBeNull();
   expect(screen.queryByText(t("runtimeOfflineHidden", { count: 1 }))).toBeNull();
 });
 

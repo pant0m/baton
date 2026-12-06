@@ -317,7 +317,7 @@ func (q *Queries) LockDepartureRuns(ctx context.Context, arg LockDepartureRunsPa
 
 const memberDepartureImpact = `-- name: MemberDepartureImpact :one
 WITH owned_runtimes AS (
-    SELECT id FROM runtimes WHERE workspace_id = $2 AND owner_user_id = $3
+    SELECT id FROM runtimes WHERE workspace_id = $3 AND owner_user_id = $4
 )
 SELECT
     (SELECT count(*) FROM autopilots WHERE workspace_id = m.workspace_id AND created_by = m.user_id AND enabled)::int AS autopilots,
@@ -327,32 +327,65 @@ SELECT
     (SELECT count(*) FROM squad_members WHERE workspace_id = m.workspace_id AND member_type = 'member' AND member_id = m.user_id)::int AS squads,
     (SELECT count(*) FROM agents WHERE workspace_id = m.workspace_id AND created_by = m.user_id AND visibility = 'private' AND archived_at IS NULL)::int AS private_agents,
     (SELECT count(*) FROM owned_runtimes)::int AS runtimes,
-    (SELECT count(*) FROM agents a WHERE a.workspace_id = m.workspace_id AND a.visibility IN ('workspace', 'members')
+    (SELECT count(*) FROM agents a WHERE a.workspace_id = m.workspace_id AND a.archived_at IS NULL
+        AND NOT (a.visibility = 'private' AND a.created_by = m.user_id)
         AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, $1::uuid) AND
         (a.runtime_id IN (SELECT id FROM owned_runtimes) OR EXISTS (
             SELECT 1 FROM jsonb_array_elements(a.fallback_routes) route JOIN owned_runtimes rt ON rt.id::text = route->>'runtime_id'
-        )))::int AS workspace_agents
-FROM members m WHERE m.workspace_id = $2 AND m.user_id = $3
+        )))::int AS workspace_agents,
+    (SELECT count(*) FROM issue_views WHERE workspace_id = m.workspace_id AND owner_id = m.user_id AND NOT shared)::int AS private_views,
+    (SELECT count(*) FROM issue_views WHERE workspace_id = m.workspace_id AND owner_id = m.user_id AND shared)::int AS shared_views,
+    (SELECT count(*) FROM quick_actions WHERE workspace_id = m.workspace_id AND created_by = m.user_id AND visibility = 'private')::int AS private_quick_actions,
+    (SELECT count(*) FROM runs r
+        LEFT JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
+        LEFT JOIN runtimes rt ON rt.workspace_id = r.workspace_id AND rt.id = r.runtime_id
+        WHERE r.workspace_id = m.workspace_id AND r.status IN ('queued', 'claimed', 'running')
+          AND ((r.triggered_by_type = 'member' AND r.triggered_by_id = m.user_id)
+            OR (a.visibility = 'private' AND a.created_by = m.user_id AND a.archived_at IS NULL)
+            OR (r.status = 'queued' AND (r.runtime_id IN (SELECT id FROM owned_runtimes)
+                OR (a.runtime_id IN (SELECT id FROM owned_runtimes)
+                    AND NOT (a.visibility = 'private' AND a.created_by = m.user_id)
+                    AND (r.route_index = 0 OR rt.id IS NULL OR rt.last_heartbeat_at < $2)))))
+          AND (EXISTS (SELECT 1 FROM member_visible_issues v WHERE v.workspace_id = r.workspace_id
+                AND v.issue_id = r.issue_id AND v.user_id = $1)
+            OR EXISTS (SELECT 1 FROM chats c JOIN members viewer ON viewer.workspace_id = c.workspace_id
+                AND viewer.user_id = $1 AND viewer.role <> 'guest'
+                WHERE c.workspace_id = r.workspace_id AND c.id = r.chat_id AND (
+                    (c.doc_id IS NULL AND (c.visibility = 'workspace' OR c.owner_user_id = $1))
+                    OR (c.doc_thread_id IS NOT NULL AND EXISTS (SELECT 1 FROM doc_readers dr
+                        WHERE dr.workspace_id = c.workspace_id AND dr.doc_id = c.doc_id AND dr.user_id = $1))
+                ))))::int AS cancelled_runs
+FROM members m WHERE m.workspace_id = $3 AND m.user_id = $4
 `
 
 type MemberDepartureImpactParams struct {
 	ViewerID    uuid.UUID `json:"viewer_id"`
+	OnlineSince time.Time `json:"online_since"`
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	UserID      uuid.UUID `json:"user_id"`
 }
 
 type MemberDepartureImpactRow struct {
-	Autopilots      int32 `json:"autopilots"`
-	Workflows       int32 `json:"workflows"`
-	PendingReviews  int32 `json:"pending_reviews"`
-	Squads          int32 `json:"squads"`
-	PrivateAgents   int32 `json:"private_agents"`
-	Runtimes        int32 `json:"runtimes"`
-	WorkspaceAgents int32 `json:"workspace_agents"`
+	Autopilots          int32 `json:"autopilots"`
+	Workflows           int32 `json:"workflows"`
+	PendingReviews      int32 `json:"pending_reviews"`
+	Squads              int32 `json:"squads"`
+	PrivateAgents       int32 `json:"private_agents"`
+	Runtimes            int32 `json:"runtimes"`
+	WorkspaceAgents     int32 `json:"workspace_agents"`
+	PrivateViews        int32 `json:"private_views"`
+	SharedViews         int32 `json:"shared_views"`
+	PrivateQuickActions int32 `json:"private_quick_actions"`
+	CancelledRuns       int32 `json:"cancelled_runs"`
 }
 
 func (q *Queries) MemberDepartureImpact(ctx context.Context, arg MemberDepartureImpactParams) (MemberDepartureImpactRow, error) {
-	row := q.db.QueryRow(ctx, memberDepartureImpact, arg.ViewerID, arg.WorkspaceID, arg.UserID)
+	row := q.db.QueryRow(ctx, memberDepartureImpact,
+		arg.ViewerID,
+		arg.OnlineSince,
+		arg.WorkspaceID,
+		arg.UserID,
+	)
 	var i MemberDepartureImpactRow
 	err := row.Scan(
 		&i.Autopilots,
@@ -362,6 +395,10 @@ func (q *Queries) MemberDepartureImpact(ctx context.Context, arg MemberDeparture
 		&i.PrivateAgents,
 		&i.Runtimes,
 		&i.WorkspaceAgents,
+		&i.PrivateViews,
+		&i.SharedViews,
+		&i.PrivateQuickActions,
+		&i.CancelledRuns,
 	)
 	return i, err
 }
@@ -466,11 +503,11 @@ func (q *Queries) SettleDepartingIssueOwnersAndReviewers(ctx context.Context, ar
 
 const settleDepartureAgents = `-- name: SettleDepartureAgents :many
 WITH locked AS MATERIALIZED (
-    SELECT a.workspace_id, a.id, (a.visibility = 'private') AS archive,
+    SELECT a.workspace_id, a.id, (a.visibility = 'private' AND a.created_by = $3 AND a.archived_at IS NULL)::boolean AS archive,
         COALESCE(a.runtime_id = ANY($2::uuid[]), false)::boolean AS unbind
-    FROM agents a WHERE a.workspace_id = ANY($3::uuid[]) AND (
-        (a.visibility = 'private' AND a.created_by = $4 AND a.archived_at IS NULL)
-        OR (a.visibility IN ('workspace', 'members') AND (a.runtime_id = ANY($2::uuid[]) OR EXISTS (
+    FROM agents a WHERE a.workspace_id = ANY($4::uuid[]) AND (
+        (a.visibility = 'private' AND a.created_by = $3 AND a.archived_at IS NULL)
+        OR (NOT (a.visibility = 'private' AND a.created_by = $3) AND (a.runtime_id = ANY($2::uuid[]) OR EXISTS (
             SELECT 1 FROM jsonb_array_elements(a.fallback_routes) route WHERE route->>'runtime_id' IN (SELECT id::text FROM unnest($2::uuid[]) id)
         )))
     ) ORDER BY a.id FOR UPDATE
@@ -482,20 +519,21 @@ UPDATE agents a SET archived_at = CASE WHEN l.archive THEN $1::timestamptz ELSE 
         WHERE NOT COALESCE(f.route->>'runtime_id' IN (SELECT id::text FROM unnest($2::uuid[]) id), false)
     ), '[]'::jsonb) END, updated_at = $1
 FROM locked l WHERE a.workspace_id = l.workspace_id AND a.id = l.id
-RETURNING a.workspace_id, a.id, a.visibility, l.archive, l.unbind
+RETURNING a.workspace_id, a.id, a.visibility, a.created_by, l.archive, l.unbind
 `
 
 type SettleDepartureAgentsParams struct {
 	UpdatedAt    time.Time   `json:"updated_at"`
 	RuntimeIds   []uuid.UUID `json:"runtime_ids"`
-	WorkspaceIds []uuid.UUID `json:"workspace_ids"`
 	UserID       uuid.UUID   `json:"user_id"`
+	WorkspaceIds []uuid.UUID `json:"workspace_ids"`
 }
 
 type SettleDepartureAgentsRow struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	ID          uuid.UUID `json:"id"`
 	Visibility  string    `json:"visibility"`
+	CreatedBy   uuid.UUID `json:"created_by"`
 	Archive     bool      `json:"archive"`
 	Unbind      bool      `json:"unbind"`
 }
@@ -504,8 +542,8 @@ func (q *Queries) SettleDepartureAgents(ctx context.Context, arg SettleDeparture
 	rows, err := q.db.Query(ctx, settleDepartureAgents,
 		arg.UpdatedAt,
 		arg.RuntimeIds,
-		arg.WorkspaceIds,
 		arg.UserID,
+		arg.WorkspaceIds,
 	)
 	if err != nil {
 		return nil, err
@@ -518,6 +556,7 @@ func (q *Queries) SettleDepartureAgents(ctx context.Context, arg SettleDeparture
 			&i.WorkspaceID,
 			&i.ID,
 			&i.Visibility,
+			&i.CreatedBy,
 			&i.Archive,
 			&i.Unbind,
 		); err != nil {

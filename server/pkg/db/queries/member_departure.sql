@@ -10,11 +10,34 @@ SELECT
     (SELECT count(*) FROM squad_members WHERE workspace_id = m.workspace_id AND member_type = 'member' AND member_id = m.user_id)::int AS squads,
     (SELECT count(*) FROM agents WHERE workspace_id = m.workspace_id AND created_by = m.user_id AND visibility = 'private' AND archived_at IS NULL)::int AS private_agents,
     (SELECT count(*) FROM owned_runtimes)::int AS runtimes,
-    (SELECT count(*) FROM agents a WHERE a.workspace_id = m.workspace_id AND a.visibility IN ('workspace', 'members')
+    (SELECT count(*) FROM agents a WHERE a.workspace_id = m.workspace_id AND a.archived_at IS NULL
+        AND NOT (a.visibility = 'private' AND a.created_by = m.user_id)
         AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, @viewer_id::uuid) AND
         (a.runtime_id IN (SELECT id FROM owned_runtimes) OR EXISTS (
             SELECT 1 FROM jsonb_array_elements(a.fallback_routes) route JOIN owned_runtimes rt ON rt.id::text = route->>'runtime_id'
-        )))::int AS workspace_agents
+        )))::int AS workspace_agents,
+    (SELECT count(*) FROM issue_views WHERE workspace_id = m.workspace_id AND owner_id = m.user_id AND NOT shared)::int AS private_views,
+    (SELECT count(*) FROM issue_views WHERE workspace_id = m.workspace_id AND owner_id = m.user_id AND shared)::int AS shared_views,
+    (SELECT count(*) FROM quick_actions WHERE workspace_id = m.workspace_id AND created_by = m.user_id AND visibility = 'private')::int AS private_quick_actions,
+    (SELECT count(*) FROM runs r
+        LEFT JOIN agents a ON a.workspace_id = r.workspace_id AND a.id = r.agent_id
+        LEFT JOIN runtimes rt ON rt.workspace_id = r.workspace_id AND rt.id = r.runtime_id
+        WHERE r.workspace_id = m.workspace_id AND r.status IN ('queued', 'claimed', 'running')
+          AND ((r.triggered_by_type = 'member' AND r.triggered_by_id = m.user_id)
+            OR (a.visibility = 'private' AND a.created_by = m.user_id AND a.archived_at IS NULL)
+            OR (r.status = 'queued' AND (r.runtime_id IN (SELECT id FROM owned_runtimes)
+                OR (a.runtime_id IN (SELECT id FROM owned_runtimes)
+                    AND NOT (a.visibility = 'private' AND a.created_by = m.user_id)
+                    AND (r.route_index = 0 OR rt.id IS NULL OR rt.last_heartbeat_at < @online_since)))))
+          AND (EXISTS (SELECT 1 FROM member_visible_issues v WHERE v.workspace_id = r.workspace_id
+                AND v.issue_id = r.issue_id AND v.user_id = @viewer_id)
+            OR EXISTS (SELECT 1 FROM chats c JOIN members viewer ON viewer.workspace_id = c.workspace_id
+                AND viewer.user_id = @viewer_id AND viewer.role <> 'guest'
+                WHERE c.workspace_id = r.workspace_id AND c.id = r.chat_id AND (
+                    (c.doc_id IS NULL AND (c.visibility = 'workspace' OR c.owner_user_id = @viewer_id))
+                    OR (c.doc_thread_id IS NOT NULL AND EXISTS (SELECT 1 FROM doc_readers dr
+                        WHERE dr.workspace_id = c.workspace_id AND dr.doc_id = c.doc_id AND dr.user_id = @viewer_id))
+                ))))::int AS cancelled_runs
 FROM members m WHERE m.workspace_id = @workspace_id AND m.user_id = @user_id;
 
 -- name: DeleteDepartureIssueSubscriptions :exec
@@ -82,11 +105,11 @@ RETURNING s.workspace_id, s.id;
 
 -- name: SettleDepartureAgents :many
 WITH locked AS MATERIALIZED (
-    SELECT a.workspace_id, a.id, (a.visibility = 'private') AS archive,
+    SELECT a.workspace_id, a.id, (a.visibility = 'private' AND a.created_by = @user_id AND a.archived_at IS NULL)::boolean AS archive,
         COALESCE(a.runtime_id = ANY(@runtime_ids::uuid[]), false)::boolean AS unbind
     FROM agents a WHERE a.workspace_id = ANY(@workspace_ids::uuid[]) AND (
         (a.visibility = 'private' AND a.created_by = @user_id AND a.archived_at IS NULL)
-        OR (a.visibility IN ('workspace', 'members') AND (a.runtime_id = ANY(@runtime_ids::uuid[]) OR EXISTS (
+        OR (NOT (a.visibility = 'private' AND a.created_by = @user_id) AND (a.runtime_id = ANY(@runtime_ids::uuid[]) OR EXISTS (
             SELECT 1 FROM jsonb_array_elements(a.fallback_routes) route WHERE route->>'runtime_id' IN (SELECT id::text FROM unnest(@runtime_ids::uuid[]) id)
         )))
     ) ORDER BY a.id FOR UPDATE
@@ -98,7 +121,7 @@ UPDATE agents a SET archived_at = CASE WHEN l.archive THEN @updated_at::timestam
         WHERE NOT COALESCE(f.route->>'runtime_id' IN (SELECT id::text FROM unnest(@runtime_ids::uuid[]) id), false)
     ), '[]'::jsonb) END, updated_at = @updated_at
 FROM locked l WHERE a.workspace_id = l.workspace_id AND a.id = l.id
-RETURNING a.workspace_id, a.id, a.visibility, l.archive, l.unbind;
+RETURNING a.workspace_id, a.id, a.visibility, a.created_by, l.archive, l.unbind;
 
 -- name: LockDepartureRuns :many
 SELECT r.* FROM runs r WHERE r.workspace_id = ANY(@workspace_ids::uuid[]) AND r.status IN ('queued','claimed','running') AND (

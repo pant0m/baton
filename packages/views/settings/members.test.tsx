@@ -33,7 +33,7 @@ test("owners manage member roles, remove members, create invites with copyable l
 
   const { writes } = mountSettings(<MembersSettingsPage />, (path, method, body) => {
     if (path === "/api/members/bob/departure-impact") return Response.json({
-      autopilots: 2, workflows: 0, pending_reviews: 1, squads: 0, private_agents: 0, runtimes: 0, workspace_agents: 0,
+      cancelled_runs: 3, private_views: 1, shared_views: 2, private_quick_actions: 4, autopilots: 2, workflows: 0, pending_reviews: 1, squads: 0, private_agents: 0, runtimes: 0, workspace_agents: 0,
     });
     if (path === "/api/members" && method === "GET") {
       return Response.json({ members });
@@ -117,6 +117,10 @@ test("owners manage member roles, remove members, create invites with copyable l
   const confirmRemove = await screen.findByRole("dialog", { name: t("memberConfirmRemove") });
   expect(await within(confirmRemove).findByText(t("departurePauseAutopilots", { count: 2 }))).toBeTruthy();
   expect(within(confirmRemove).getByText(t("departureTransferReviews", { count: 1 }))).toBeTruthy();
+  for (const [key, count] of [["departureCancelRuns", 3], ["departureDeleteViews", 1], ["departureKeepSharedViews", 2],
+    ["departureDeleteQuickActions", 4]] as const) {
+    expect(within(confirmRemove).getByText(t(key, { count }))).toBeTruthy();
+  }
   expect(within(confirmRemove).queryByText(t("departureArchiveAgents", { count: 0 }))).toBeNull();
   fireEvent.click(within(confirmRemove).getByRole("button", { name: t("memberConfirmRemove") }));
   await waitFor(() => expect(screen.queryByText("Bob")).toBeNull());

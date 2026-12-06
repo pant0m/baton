@@ -915,7 +915,12 @@ export const settingsMessages = {
   departureLeaveSquads: "退出 {count} 个小队",
   departureArchiveAgents: "归档 {count} 个私有智能体",
   departureDisconnectRuntimes: "断开 {count} 个运行时",
-  departureDetachAgents: "{count} 个工作区智能体将移除相关运行时绑定或备用路由",
+  departureDetachAgents: "{count} 个共享或绑定智能体将移除相关运行时绑定或备用路由",
+  departureCancelRuns: "{count} 个运行将取消",
+  departureDeleteViews: "{count} 个私有视图将删除",
+  departureDeleteQuickActions: "{count} 个私有快捷操作将删除",
+  departureKeepSharedViews: "{count} 个共享视图将继续供团队使用",
+  runtimeDisconnectedOnDeparture: "成员离开时已断开",
   memberLeaveWorkspaceWarning: "退出后，你将立即失去工作区「{workspace}」的访问权限，并断开你的在线执行端连接。",
   // Onboarding & Desktop runtime notices
   onboardingBackToWorkspace: "返回工作区",

@@ -228,7 +228,10 @@ func settleDepartureExecution(ctx context.Context, q *db.Queries, userID uuid.UU
 				d.changed(EventChatPinnedAgentsChanged, nil, &uid)
 			}
 		} else {
-			if row.Visibility == AgentVisibilityMembers {
+			switch row.Visibility {
+			case AgentVisibilityPrivate:
+				d.changed(EventAgentChanged, row.ID, &row.CreatedBy)
+			case AgentVisibilityMembers:
 				viewers, err := q.ListAgentViewers(ctx, db.ListAgentViewersParams{WorkspaceID: row.WorkspaceID, AgentID: row.ID})
 				if err != nil {
 					return fmt.Errorf("read detached agent audience: %w", err)
@@ -236,7 +239,7 @@ func settleDepartureExecution(ctx context.Context, q *db.Queries, userID uuid.UU
 				for _, uid := range viewers {
 					d.changed(EventAgentChanged, row.ID, &uid)
 				}
-			} else {
+			default:
 				d.changed(EventAgentChanged, row.ID, nil)
 			}
 			if row.Unbind {
@@ -322,7 +325,9 @@ func (s *WorkspaceService) DepartureImpact(ctx context.Context, wsID, userID uui
 	if userID != viewer.UserID && !CanAdministerWorkspace(viewer.Role) {
 		return db.MemberDepartureImpactRow{}, ErrMemberForbidden
 	}
-	result, err := s.queries.MemberDepartureImpact(ctx, db.MemberDepartureImpactParams{WorkspaceID: wsID, UserID: userID, ViewerID: viewer.UserID})
+	result, err := s.queries.MemberDepartureImpact(ctx, db.MemberDepartureImpactParams{
+		WorkspaceID: wsID, UserID: userID, ViewerID: viewer.UserID, OnlineSince: s.now().Add(-runtimeOnlineWindow),
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return result, ErrMemberNotFound
 	}
