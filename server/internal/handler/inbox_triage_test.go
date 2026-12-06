@@ -3,6 +3,7 @@ package handler_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,5 +99,37 @@ func TestInboxArchiveAllTouchesOnlyTheCallersItemsInTheRequestedTab(t *testing.T
 	fields = projectFields(t, resp, body, http.StatusOK)
 	if string(fields["archived"]) != "1" || inboxArchivedAt(t, f, snoozed) == nil || inboxArchivedAt(t, f, notListed) != nil {
 		t.Fatalf("archive all snoozed = %s", body)
+	}
+}
+
+func TestInboxItemsSayWhetherTheMemberFollowsTheIssue(t *testing.T) {
+	f := newProjectFixture(t)
+	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/issues", `{"title":"Followed issue"}`)
+	issueID := strings.Trim(string(projectFields(t, resp, body, http.StatusCreated)["id"]), `"`)
+	if _, err := f.server.Pool.Exec(t.Context(), `
+		INSERT INTO inbox_items (workspace_id, user_id, issue_id, kind, title, body, actor_type, created_at)
+		VALUES ($1, $2, $3, 'comment_mention', 'Note', '', 'system', $4)`, f.ws, f.userID(t), issueID, f.server.Clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	subscribed := func() string {
+		t.Helper()
+		resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodGet, "/api/inbox", "")
+		var list struct {
+			Items []map[string]json.RawMessage `json:"items"`
+		}
+		if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &list) != nil || len(list.Items) != 1 {
+			t.Fatalf("list inbox = %d %s", resp.StatusCode, body)
+		}
+		return string(list.Items[0]["subscribed"])
+	}
+	if got := subscribed(); got != "true" {
+		t.Fatalf("creator's item subscribed = %s, want true", got)
+	}
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/issues/"+issueID+"/subscribe", `{"subscribed":false}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("unsubscribe = %d %s", resp.StatusCode, body)
+	}
+	if got := subscribed(); got != "false" {
+		t.Fatalf("item subscribed after unsubscribing = %s, want false", got)
 	}
 }

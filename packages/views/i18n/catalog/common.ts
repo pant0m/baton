@@ -331,6 +331,8 @@ export const commonMessages = {
   inboxArchivedNotice: "已归档：{title}",
   inboxSnoozedNotice: "{time} 再提醒：{title}",
   inboxUndo: "撤销",
+  inboxUnsubscribeArchive: "取消订阅并归档",
+  inboxUnsubscribedNotice: "已取消订阅并归档：{title}",
   inboxMarkRead: "标为已读",
   inboxMarkUnread: "标为未读",
   inboxSnooze: "稍后提醒",

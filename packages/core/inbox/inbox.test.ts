@@ -103,6 +103,8 @@ test("inbox schemas map snake_case fields and safe nullable defaults", () => {
     returnedAt: null,
   });
 
+  expect(InboxItemSchema.parse({ ...wireItem, subscribed: true })).toMatchObject({ subscribed: true });
+  expect(InboxItemSchema.parse({ ...wireItem, subscribed: false })).not.toHaveProperty("subscribed");
   expect(InboxListSchema.parse({ items: null })).toEqual({ items: [], unreadCount: 0 });
   expect(InboxArchiveAllResultSchema.parse({})).toEqual({ archived: 0 });
   expect(InboxArchiveAllResultSchema.safeParse({ archived: -1 }).success).toBe(false);

@@ -227,6 +227,7 @@ SELECT
     COALESCE(creator.name, '')::text AS creation_agent_name,
     COALESCE(requester.name, '')::text AS creation_requester_name,
     (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
+    (subscriber.user_id IS NOT NULL)::boolean AS subscribed,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -283,6 +284,7 @@ type GetInboxItemEnrichedRow struct {
 	CreationAgentName     string             `json:"creation_agent_name"`
 	CreationRequesterName string             `json:"creation_requester_name"`
 	SubscribedByAgent     bool               `json:"subscribed_by_agent"`
+	Subscribed            bool               `json:"subscribed"`
 	ActorName             string             `json:"actor_name"`
 }
 
@@ -311,6 +313,7 @@ func (q *Queries) GetInboxItemEnriched(ctx context.Context, arg GetInboxItemEnri
 		&i.CreationAgentName,
 		&i.CreationRequesterName,
 		&i.SubscribedByAgent,
+		&i.Subscribed,
 		&i.ActorName,
 	)
 	return i, err
@@ -364,6 +367,7 @@ SELECT
     COALESCE(creator.name, '')::text AS creation_agent_name,
     COALESCE(requester.name, '')::text AS creation_requester_name,
     (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
+    (subscriber.user_id IS NOT NULL)::boolean AS subscribed,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -422,6 +426,7 @@ type ListArchivedInboxItemsRow struct {
 	CreationAgentName     string             `json:"creation_agent_name"`
 	CreationRequesterName string             `json:"creation_requester_name"`
 	SubscribedByAgent     bool               `json:"subscribed_by_agent"`
+	Subscribed            bool               `json:"subscribed"`
 	ActorName             string             `json:"actor_name"`
 }
 
@@ -456,6 +461,7 @@ func (q *Queries) ListArchivedInboxItems(ctx context.Context, arg ListArchivedIn
 			&i.CreationAgentName,
 			&i.CreationRequesterName,
 			&i.SubscribedByAgent,
+			&i.Subscribed,
 			&i.ActorName,
 		); err != nil {
 			return nil, err
@@ -485,6 +491,7 @@ SELECT
     COALESCE(creator.name, '')::text AS creation_agent_name,
     COALESCE(requester.name, '')::text AS creation_requester_name,
     (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
+    (subscriber.user_id IS NOT NULL)::boolean AS subscribed,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -545,6 +552,7 @@ type ListInboxItemsRow struct {
 	CreationAgentName     string             `json:"creation_agent_name"`
 	CreationRequesterName string             `json:"creation_requester_name"`
 	SubscribedByAgent     bool               `json:"subscribed_by_agent"`
+	Subscribed            bool               `json:"subscribed"`
 	ActorName             string             `json:"actor_name"`
 }
 
@@ -584,6 +592,7 @@ func (q *Queries) ListInboxItems(ctx context.Context, arg ListInboxItemsParams) 
 			&i.CreationAgentName,
 			&i.CreationRequesterName,
 			&i.SubscribedByAgent,
+			&i.Subscribed,
 			&i.ActorName,
 		); err != nil {
 			return nil, err
@@ -613,6 +622,7 @@ SELECT
     COALESCE(creator.name, '')::text AS creation_agent_name,
     COALESCE(requester.name, '')::text AS creation_requester_name,
     (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
+    (subscriber.user_id IS NOT NULL)::boolean AS subscribed,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -673,6 +683,7 @@ type ListSnoozedInboxItemsRow struct {
 	CreationAgentName     string             `json:"creation_agent_name"`
 	CreationRequesterName string             `json:"creation_requester_name"`
 	SubscribedByAgent     bool               `json:"subscribed_by_agent"`
+	Subscribed            bool               `json:"subscribed"`
 	ActorName             string             `json:"actor_name"`
 }
 
@@ -712,6 +723,7 @@ func (q *Queries) ListSnoozedInboxItems(ctx context.Context, arg ListSnoozedInbo
 			&i.CreationAgentName,
 			&i.CreationRequesterName,
 			&i.SubscribedByAgent,
+			&i.Subscribed,
 			&i.ActorName,
 		); err != nil {
 			return nil, err

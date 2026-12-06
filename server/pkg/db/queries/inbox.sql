@@ -31,6 +31,7 @@ SELECT
     COALESCE(creator.name, '')::text AS creation_agent_name,
     COALESCE(requester.name, '')::text AS creation_requester_name,
     (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
+    (subscriber.user_id IS NOT NULL)::boolean AS subscribed,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -78,6 +79,7 @@ SELECT
     COALESCE(creator.name, '')::text AS creation_agent_name,
     COALESCE(requester.name, '')::text AS creation_requester_name,
     (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
+    (subscriber.user_id IS NOT NULL)::boolean AS subscribed,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -125,6 +127,7 @@ SELECT
     COALESCE(creator.name, '')::text AS creation_agent_name,
     COALESCE(requester.name, '')::text AS creation_requester_name,
     (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
+    (subscriber.user_id IS NOT NULL)::boolean AS subscribed,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name
@@ -185,6 +188,7 @@ SELECT
     COALESCE(creator.name, '')::text AS creation_agent_name,
     COALESCE(requester.name, '')::text AS creation_requester_name,
     (subscriber.subscribed_by_agent_id IS NOT NULL)::boolean AS subscribed_by_agent,
+    (subscriber.user_id IS NOT NULL)::boolean AS subscribed,
     COALESCE(
         CASE i.actor_type
             WHEN 'member' THEN u.name

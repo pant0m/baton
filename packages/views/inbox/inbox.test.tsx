@@ -30,6 +30,7 @@ function wireItem(overrides: Partial<{
   creation_agent_name: string;
   creation_requester_name: string;
   subscribed_by_agent: boolean;
+  subscribed: boolean;
   actor_type: string;
   details: Record<string, string>;
 }> = {}) {
@@ -493,4 +494,30 @@ test("snoozing the last open item selects the previous one and the notice undoes
   fireEvent.click(notice.getByRole("button", { name: t("inboxUndo") }));
   await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/second/unsnooze", method: "POST", body: undefined }));
   await screen.findByRole("button", { name: "Second" });
+});
+
+test("unsubscribe and archive leaves a followed issue and its undo follows it again", async () => {
+  const { requests } = mountInbox({
+    inbox: [wireItem({ id: "followed", subscribed: true, read_at: now }), wireItem({ id: "other", issue_id: "issue-7", issue_title: "Not followed", read_at: now })],
+    stateful: true,
+    respond: (path, method, body) => path.endsWith("/subscribe") && method === "POST"
+      ? Response.json({ subscribed: (body as { subscribed: boolean }).subscribed, subscriber_ids: [] }) : undefined,
+  });
+  fireEvent.contextMenu((await screen.findByText("Not followed")).closest("li")!);
+  expect(within(await screen.findByRole("menu")).queryByRole("menuitem", { name: t("inboxUnsubscribeArchive") })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+  fireEvent.contextMenu(screen.getByText("Ship unified inbox").closest("li")!);
+  fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: t("inboxUnsubscribeArchive") }));
+  await waitFor(() => expect(requests.filter(request => request.method === "POST").map(request => [request.path, request.body])).toEqual([
+    ["/api/issues/issue-42/subscribe", { subscribed: false }],
+    ["/api/inbox/followed/archive", undefined],
+  ]));
+  const notice = within(await screen.findByRole("status", { name: t("inboxUndoNoticeLabel") }));
+  expect(notice.getByText(t("inboxUnsubscribedNotice", { title: "Ship unified inbox" }))).toBeTruthy();
+  fireEvent.click(notice.getByRole("button", { name: t("inboxUndo") }));
+  await waitFor(() => expect(requests.filter(request => request.method === "POST").slice(2).map(request => [request.path, request.body])).toEqual([
+    ["/api/issues/issue-42/subscribe", { subscribed: true }],
+    ["/api/inbox/followed/unarchive", undefined],
+  ]));
 });

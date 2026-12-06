@@ -332,6 +332,8 @@ export const commonMessagesEn = {
   inboxArchivedNotice: "Archived: {title}",
   inboxSnoozedNotice: "Snoozed until {time}: {title}",
   inboxUndo: "Undo",
+  inboxUnsubscribeArchive: "Unsubscribe and archive",
+  inboxUnsubscribedNotice: "Unsubscribed and archived: {title}",
   inboxMarkRead: "Mark as read",
   inboxMarkUnread: "Mark as unread",
   inboxSnooze: "Snooze",

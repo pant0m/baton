@@ -37,6 +37,7 @@ type InboxItemView struct {
 	CreationAgentName     string          `json:"creation_agent_name,omitempty"`
 	CreationRequesterName string          `json:"creation_requester_name,omitempty"`
 	SubscribedByAgent     bool            `json:"subscribed_by_agent,omitempty"`
+	Subscribed            bool            `json:"subscribed"`
 	Kind                  string          `json:"kind"`
 	Title                 string          `json:"title"`
 	Body                  string          `json:"body"`
@@ -112,6 +113,7 @@ type enrichedInboxFields struct {
 	CreationAgentName     string
 	CreationRequesterName string
 	SubscribedByAgent     bool
+	Subscribed            bool
 	ActorName             string
 }
 
@@ -131,6 +133,7 @@ func toInboxItemView(row enrichedInboxFields) InboxItemView {
 		CreationAgentName:     row.CreationAgentName,
 		CreationRequesterName: row.CreationRequesterName,
 		SubscribedByAgent:     row.SubscribedByAgent,
+		Subscribed:            row.Subscribed,
 		Kind:                  row.Kind,
 		Title:                 row.Title,
 		Body:                  truncateInboxText(NeutralDocMentions(row.Body), 500),
