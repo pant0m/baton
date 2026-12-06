@@ -53,18 +53,22 @@ test("upload an image in a comment, open its thumbnail at full size, download a 
   await expect(thumbnail).toBeVisible();
   await expect.poll(() => thumbnail.locator("img").evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(1);
   // The image takes its own line under the text, and the file list does not repeat it.
-  const comment = page.getByRole("article").filter({ has: thumbnail });
-  const leadBottom = await thumbnail.evaluate(button => {
-    const lead = button.previousSibling;
-    if (!lead?.textContent?.includes("Screenshot below:")) throw new Error("The text before the image is missing");
-    const range = document.createRange();
-    range.selectNodeContents(lead);
-    return range.getBoundingClientRect().bottom;
+  const comment = page.getByRole("article").filter({ hasText: "Screenshot below:" });
+  const textBottom = await comment.evaluate(article => {
+    const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      if (walker.currentNode.textContent?.includes("Screenshot below:")) {
+        const range = document.createRange();
+        range.selectNodeContents(walker.currentNode);
+        return range.getBoundingClientRect().bottom;
+      }
+    }
+    throw new Error("The comment text is missing");
   });
-  expect((await thumbnail.boundingBox())!.y).toBeGreaterThanOrEqual(leadBottom);
-  const files = comment.getByRole("list", { name: t("issueAttachments"), exact: true });
-  await expect(files.getByRole("link", { name: png.name, exact: true })).toHaveCount(0);
-  await expect(files.getByRole("link", { name: text.name, exact: true })).toBeVisible();
+  expect((await thumbnail.boundingBox())!.y).toBeGreaterThanOrEqual(textBottom);
+  const commentFiles = comment.getByRole("list", { name: t("issueAttachments"), exact: true });
+  await expect(commentFiles.getByRole("link", { name: text.name, exact: true })).toBeVisible();
+  await expect(commentFiles.getByRole("link", { name: png.name, exact: true })).toHaveCount(0);
   await thumbnail.click();
   const viewer = page.getByRole("dialog", { name: png.name });
   await visibleImage(viewer);
