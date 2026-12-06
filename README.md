@@ -120,6 +120,44 @@ Ask the Chief of Staff to take a piece of work from assignment through acceptanc
 
 ---
 
+## Plugin pages
+
+Install the **issue-insights** template in **Settings → Plugins** to add an issue overview under **Extensions** and an issue breakdown tab in each project. Full workspace members see data they can already access. Project tabs automatically scope every source to the open project. Disabling a plugin removes its navigation entries and makes its page URLs unavailable.
+
+To publish a read-only page, put `baton-ui.json` at the root of the plugin bundle. Administrators can review each page, its mount and its data sources before installing. Git synchronization requires confirmation for changes to the page descriptions, including removals.
+
+```json
+{
+  "version": 1,
+  "pages": [{
+    "id": "open-issues",
+    "title": "Issue breakdown",
+    "icon": "chart",
+    "mount": "project",
+    "rows": [[{
+      "type": "bar",
+      "title": "Issues by status",
+      "source": { "kind": "issue_stats", "group_by": "status" }
+    }]]
+  }]
+}
+```
+
+Version 1 accepts up to 8 pages in a 64 KiB file. Page IDs start with a lowercase letter and accept lowercase letters, digits, underscores and hyphens up to 64 characters. A page has a title of up to 80 characters, a `workspace` or `project` mount, an optional `chart`, `table` or `file` icon, and 1–12 rows of 1–3 blocks. Workspace pages open at `/<workspace>/x/<plugin-id>/<page-id>`.
+
+| Block | Source or content |
+| --- | --- |
+| `number` | `issue_stats` for a total, `usage` for a metric, or `plugin_data` containing `{"value":7}` |
+| `table` | `issues` for a filtered issue list, or `plugin_data` containing an array of row objects |
+| `bar` | `issue_stats` with `group_by`, or `plugin_data` containing rows such as `{"label":"Open","value":7}` |
+| `trend` | `usage` by day, or `plugin_data` containing rows such as `{"date":"2026-01-01","value":7}` |
+| `text` | `markdown` up to 4,000 characters, with an optional title |
+| `link` | A title and an `href` up to 2,048 characters. A path such as `/issues` opens in the workspace. HTTP(S) addresses open in a new tab. |
+
+Data blocks require a `title` and a `source`. Both issue sources accept saved-view `filters`, including a `property_values` object keyed by custom-property UUID. Statistics group by `status`, `type`, `label`, `assignee` or `property:<uuid>`. Usage accepts `range` (`7d`, `30d` by default, or `90d`) and `metric` (`run_count` by default, `total_tokens`, `cost_usd` or `duration_ms`). The complete built-in manifest shows both mounts. [issue-insights example](server/internal/service/templates/issue-insights/baton-ui.json)
+
+A `plugin_data` source names a `key`. A run of an agent bound to the enabled plugin can write through `baton plugin data put <plugin-id> score --value '{"value":7}'` or the `baton_plugin_data_put` MCP tool. A workspace owner or administrator can also send `PUT /api/plugins/<plugin-id>/data/score` with a personal access token and `{"value":{"value":7}}`. Add `--project <id>` or a `project_id` field to write a value for that project. Keys are scoped to the plugin and project. Full members can read workspace keys and keys for projects they can see. Each plugin can store 128 keys and 1 MiB in total, with a 64 KiB limit per value. Uninstalling the plugin deletes its values.
+
 ## Quick Start
 
 ### Prerequisites

@@ -14,7 +14,7 @@
 ### Task 2 — Visible issue statistics
 
 - Test counts and grouping for members, guests, private projects and multi-valued dimensions.
-- Reuse the saved-view parser and existing count predicates. Extend filter rules for custom properties and use the same rules in the issue list.
+- Reuse the saved-view parser and existing count predicates. Add the custom-property value map to saved-view filters and apply it in the issue list and statistics.
 
 ### Task 3 — Scoped plugin data
 

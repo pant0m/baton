@@ -253,6 +253,44 @@ make update                            # 拉取最新代码、执行数据库迁
 2. **自动推送与 Draft PR 创建**：扫描通过后自动推送 `baton/<任务编号>` 分支，通过本机或智能体配置的 `GITHUB_TOKEN` / `GH_TOKEN` / `GITLAB_TOKEN` 自动在 GitHub 或 GitLab 创建（或复用已有）**Draft PR / Draft MR**，并将 PR 链接写入运行详情与任务时间线（`pr_url`）。
 3. **最多 3 轮 CI 失败自动修复（`baton issue ci-report`）**：CI 流水线可通过 `baton issue ci-report <任务编号> --status <passed|failed> [--check <检查名>] [--summary <日志摘要>] [--pr-url <PR地址>]` 回传构建结果；当状态为 `failed` 时，系统自动写入结构化 CI 评论并向负责智能体派发 `ci_fix` 自动修复运行（同一任务最多自动触发 **3 次** `ci_fix`，达到上限后标记 `limit_reached=true` 并交由人工介入）。
 
+## 插件页面
+
+在「设置 → 插件」安装内置模板 **issue-insights** 后，侧栏「扩展」会显示任务概览，每个项目会增加任务分布标签。正式成员按自己的权限查看，项目标签里的所有数据源都限定在当前项目。停用插件会移除入口，直接打开原地址会显示「页面不可用」。
+
+在插件根目录放入 `baton-ui.json` 即可声明只读页面。安装预览会列出页面标题、挂载位置和数据来源。Git 同步增删或修改页面描述时，管理员需要重新确认。
+
+```json
+{
+  "version": 1,
+  "pages": [{
+    "id": "open-issues",
+    "title": "任务分布",
+    "icon": "chart",
+    "mount": "project",
+    "rows": [[{
+      "type": "bar",
+      "title": "按状态统计",
+      "source": { "kind": "issue_stats", "group_by": "status" }
+    }]]
+  }]
+}
+```
+
+版本 1 的文件最多 64 KiB、8 个页面。页面 ID 以小写字母开头，支持小写字母、数字、下划线和连字符，最多 64 个字符。页面标题最多 80 个字符，`mount` 取 `workspace` 或 `project`，可选 `icon` 取 `chart`、`table` 或 `file`。`rows` 有 1～12 行，每行 1～3 个块。工作区页面地址为 `/<工作区>/x/<插件 ID>/<页面 ID>`。
+
+| 块 | 数据来源或内容 |
+| --- | --- |
+| `number` | `issue_stats` 任务总数、`usage` 用量指标，或形如 `{"value":7}` 的 `plugin_data` |
+| `table` | `issues` 筛选后的任务列表，或由行对象组成的 `plugin_data` 数组 |
+| `bar` | 带 `group_by` 的 `issue_stats`，或由 `{"label":"进行中","value":7}` 这类行组成的 `plugin_data` 数组 |
+| `trend` | 按天取值的 `usage`，或由 `{"date":"2026-01-01","value":7}` 这类行组成的 `plugin_data` 数组 |
+| `text` | `markdown` 最多 4,000 个字符，标题可选 |
+| `link` | 标题和最多 2,048 个字符的 `href`。`/issues` 这样的路径在当前工作区打开，HTTP(S) 地址在新标签页打开 |
+
+数据块需要 `title` 和 `source`。两种任务来源都接收保存视图的 `filters`，其中 `property_values` 以自定义属性 UUID 为键。任务统计可按 `status`、`type`、`label`、`assignee` 或 `property:<uuid>` 分组。用量的 `range` 支持 `7d`、`30d`（默认）、`90d`，`metric` 支持 `run_count`（默认）、`total_tokens`、`cost_usd`、`duration_ms`。内置示例包含两种挂载位置。[issue-insights 页面描述](server/internal/service/templates/issue-insights/baton-ui.json)
+
+`plugin_data` 来源通过 `key` 读取值。绑定了启用插件的智能体可在运行中使用 `baton plugin data put <插件 ID> score --value '{"value":7}'` 或 MCP 工具 `baton_plugin_data_put` 写入。工作区所有者和管理员也能用个人访问令牌向 `PUT /api/plugins/<插件 ID>/data/score` 发送 `{"value":{"value":7}}`。命令行的 `--project <ID>` 和请求体中的 `project_id` 可指定项目。同名工作区键和项目键分别保存。正式成员只能读取工作区键和自己可见项目的键。每个值最多 64 KiB，每个插件最多 128 个键、总计 1 MiB。卸载时删除该插件的全部数据。
+
 ## 工作流交接、小队与私密对话
 
 - 在自定义工作流中，可以为步骤指定智能体或小队并填写交接指令。任务进入该步骤时，系统自动交接并触发运行。没有项目且任务类型未绑定工作流的任务沿用默认工作流的步骤，进入人工验收步骤时仍会生成待审轮次。此类任务不触发自动交接。智能体可以用 `baton issue status` 推进任务，接手人仍是当前智能体时不会重复启动。待规划任务不会触发运行。
