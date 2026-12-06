@@ -63,6 +63,16 @@ test("cards show the machine option and the account each agent uses", async () =
   expect(card.getByText(t("appAgentAccount", { account: t("appAccountTeam") }))).toBeTruthy();
 });
 
+test("cards mark grants whose account type the app no longer allows", async () => {
+  const narrowed = { ...app, allowed_accounts: "personal",
+    agents: [...app.agents, { id: "team-agent", name: "Team analyst", account_scope: "team" }] };
+  mountSettings(<AppsPage />, () => Response.json({ apps: [narrowed], catalog: [] }), "member");
+  const card = within(await screen.findByRole("article", { name: "Remote" }));
+  const stale = card.getByText(t("appGrantInvalid"));
+  expect(stale.closest("li")?.textContent).toContain("Team analyst");
+  expect(card.getAllByText(t("appGrantInvalid"))).toHaveLength(1);
+});
+
 test("members learn that an administrator adds apps", async () => {
   mountSettings(<AppsPage />, () => Response.json({ apps: [], catalog: [] }), "member");
   expect(await screen.findByText(t("appEmptyMember"))).toBeTruthy();

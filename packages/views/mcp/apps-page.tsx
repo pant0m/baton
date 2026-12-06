@@ -14,6 +14,7 @@ import { LoadFeedback } from "../shared/load-feedback";
 import { TeamShell } from "../shared/team-shell";
 import type { AppAction } from "./apps-dialog";
 import { catalogDescription } from "./app-catalog-text";
+import { allowsScope } from "./app-scope";
 import { OAuthReturnNotice } from "./oauth-return-notice";
 
 const AppsDialog = lazy(() => import("./apps-dialog"));
@@ -70,13 +71,15 @@ function AppCard({ app, admin, slug, catalogText, selected, onAction }: {
     {personal && app.personalConnected && <p className="text-control">
       <span className="text-muted">{t("appMachineSetting")}</span> {t(app.allowSharedMachines ? "appSharedMachines" : "appOwnMachines")}
     </p>}
-    {app.agents.length > 0 && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-control">
+    {app.agents.length > 0 && <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-control">
       <span className="text-muted">{t("appAgents")}</span>
-      {app.agents.map(agent => <span key={agent.id} className="inline-flex flex-wrap items-baseline gap-1">
+      <ul className="flex flex-wrap gap-x-3 gap-y-1">{app.agents.map(agent => <li key={agent.id} className="inline-flex flex-wrap items-baseline gap-1">
         <NavigationLink href={paths.agent(slug, agent.id)}>{agent.name}</NavigationLink>
         {agent.accountScope !== "unknown" && <span className="text-caption text-muted">
           {t("appAgentAccount", { account: t(agent.accountScope === "personal" ? "appAccountPersonal" : "appAccountTeam") })}</span>}
-      </span>)}
+        {app.allowedAccounts !== "unknown" && agent.accountScope !== "unknown" && !allowsScope(app.allowedAccounts, agent.accountScope) &&
+          <span className="text-caption text-warning-ink">{t("appGrantInvalid")}</span>}
+      </li>)}</ul>
     </div>}
     <div className="flex flex-wrap items-center gap-2">
       {personal && app.oauthEnabled && <Button size="sm" variant="secondary" onClick={() => act(app.personalConnected ? "machines" : "connect")}>
