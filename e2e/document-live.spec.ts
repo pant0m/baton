@@ -173,9 +173,11 @@ test("a retained solo draft can be restored and undone in a live document", asyn
   await page.route("**/collab-ticket", route => route.fulfill({ json: { enabled: false } }));
   await page.route("**" + d.path, route => route.request().method() === "PATCH" ? route.abort() : route.continue());
   await page.goto(d.route);
-  const attempt = page.waitForRequest(r => r.method() === "PATCH" && r.url().endsWith(d.path));
+  // Closing the tab while the route handler is still pending lets the PATCH reach the server,
+  // so the draft must be seen to fail before the tab goes away.
+  const failed = page.waitForEvent("requestfailed", r => r.method() === "PATCH" && r.url().endsWith(d.path));
   await body(page).fill("Recovered paragraph");
-  await attempt;
+  await failed;
   await page.close();
 
   const peerContext = await browser.newContext({ baseURL });
