@@ -520,12 +520,17 @@ for raw in sys.stdin:
 
 func TestCodexWarmUsageLimitExceededClassifiesAsPermanentQuotaFailure(t *testing.T) {
 	bin := writeMockAppServer(t, `
+import signal
+
 if sys.argv[1:] == ["--version"]:
     print("codex-cli 0.180.0")
     sys.exit(0)
 if sys.argv[1:] == ["app-server", "--help"]:
     print("Usage: codex app-server --listen stdio://")
     sys.exit(0)
+
+# Let stdin EOF deliver the shutdown diagnostic even if SIGTERM arrives first.
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
 def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
@@ -556,8 +561,6 @@ for raw in sys.stdin:
                 }
             }
         })
-        sys.stderr.write("\x1b[2m2026-12-02T17:41:00Z\x1b[0m \x1b[31mERROR\x1b[0m rmcp::transport::worker: worker quit with fatal: Transport channel closed, when Client(HttpRequest(mcp))\n")
-        sys.stderr.flush()
         send({
             "jsonrpc": "2.0",
             "method": "turn/completed",
@@ -572,6 +575,8 @@ for raw in sys.stdin:
                 }
             }
         })
+
+print("Transport channel closed during shutdown", file=sys.stderr, flush=True)
 `)
 
 	pool := warmpool.New(warmpool.Config{MaxIdle: 4, IdleTTL: time.Minute})
@@ -582,6 +587,7 @@ for raw in sys.stdin:
 		WorkDir:  t.TempDir(),
 		Prompt:   "check quota",
 		WarmPool: pool,
+		Timeout:  10 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -590,13 +596,16 @@ for raw in sys.stdin:
 	if res.Outcome != "failed" {
 		t.Fatalf("outcome = %q, want failed", res.Outcome)
 	}
-	if !strings.Contains(res.FailureMessage, "Transport channel closed") {
-		t.Fatalf("expected trailing transport stderr in FailureMessage, got %q", res.FailureMessage)
-	}
 	if res.FailureKind != agent.FailurePermanent {
 		t.Fatalf("FailureKind = %q, want %q (message=%q)", res.FailureKind, agent.FailurePermanent, res.FailureMessage)
 	}
 	if code := agent.ClassifyFailureCode(res.FailureMessage); code != agent.FailureCodeQuotaExceeded {
 		t.Fatalf("ClassifyFailureCode = %q, want %q (message=%q)", code, agent.FailureCodeQuotaExceeded, res.FailureMessage)
+	}
+	if !strings.Contains(res.FailureMessage, "You’ve hit your usage limit.") {
+		t.Fatalf("expected provider quota message in FailureMessage, got %q", res.FailureMessage)
+	}
+	if !strings.Contains(res.FailureMessage, "Transport channel closed during shutdown") {
+		t.Fatalf("expected trailing transport stderr in FailureMessage, got %q", res.FailureMessage)
 	}
 }
