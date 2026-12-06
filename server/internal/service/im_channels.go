@@ -1144,7 +1144,15 @@ func (s *IMChannelService) waitForRunReply(
 		case <-ctx.Done():
 			return ""
 		case <-deadline.C:
-			return ""
+			// A run nobody claimed stays queued; tell the sender once instead of staying silent.
+			if terminalRun.Status != "queued" {
+				return ""
+			}
+			preference, err := imReplyLanguage(ctx, s.queries, wsID, ownerUserID)
+			if err != nil {
+				s.logger.Warn("read messaging notification language", "workspace_id", wsID, "error", err)
+			}
+			return locale.Text(preference, "智能体现在不可用，你的消息已保存在 Baton，它恢复后会在 Baton 中处理。", "The agent is not available right now. Your message was saved in Baton and will be handled there when the agent is back.")
 		case <-ticker.C:
 			terminalRun, done = check()
 		}
