@@ -637,6 +637,19 @@ func TestV080GitPluginPreviewInstallSyncAndSecurityGates(t *testing.T) {
 		t.Fatalf("expected trust_mcp validation error, got %v", err)
 	}
 
+	const pageDescription = `{"version":1,"pages":[{"id":"report","title":"Report","mount":"workspace","rows":[[{"type":"text","markdown":"Summary"}]]}]}`
+	pageFile = pageDescription
+	pagePreview, err := plugins.PreviewFromGit(ctx, f.ws, service.PreviewGitPluginInput{URL: "https://github.com/acme/kit"})
+	if err != nil || !pagePreview.PagesChanged {
+		t.Fatalf("preview new pages: %+v %v", pagePreview, err)
+	}
+	if _, err := plugins.InstallFromGit(ctx, f.ws, f.owner, service.InstallGitPluginInput{
+		URL: "https://github.com/acme/kit", TrustMCP: true, ExpectedCommitSHA: commitSHA,
+	}); !errors.As(err, &vErr) || vErr.Field != "confirm_pages" {
+		t.Fatalf("install without page confirmation: %v", err)
+	}
+	pageFile = ""
+
 	// 3) Install with trust_mcp == true and pinned expected_commit_sha succeeds and persists git provenance.
 	installed, err := plugins.InstallFromGit(ctx, f.ws, f.owner, service.InstallGitPluginInput{
 		URL: "https://github.com/acme/kit", TrustMCP: true, AutoBind: true, ExpectedCommitSHA: commitSHA,
@@ -658,7 +671,7 @@ func TestV080GitPluginPreviewInstallSyncAndSecurityGates(t *testing.T) {
 	if _, err := plugins.SyncFromGit(ctx, f.ws, installed.ID, service.SyncGitPluginInput{TrustMCP: false, ExpectedCommitSHA: commitSHA}); !errors.As(err, &vErr) || vErr.Field != "trust_mcp" {
 		t.Fatalf("expected trust_mcp validation error on sync, got %v", err)
 	}
-	pageFile = `{"version":1,"pages":[{"id":"report","title":"Report","mount":"workspace","rows":[[{"type":"text","markdown":"Summary"}]]}]}`
+	pageFile = pageDescription
 	checkPreview := func(changed bool) {
 		t.Helper()
 		got, err := plugins.PreviewFromGit(ctx, f.ws, service.PreviewGitPluginInput{URL: installed.SourceURL, PluginID: &installed.ID})
