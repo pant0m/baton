@@ -207,12 +207,12 @@ flowchart LR
 
 #### 插件的声明式页面
 
-插件根目录的 `baton-ui.json` 使用版本 1。安装、文件替换和 Git 同步均校验该文件，错误指向具体页面、行、块和字段。校验后的描述保存在 `plugins.ui_json`。Git 预览按提交号展示页面及来源，带 `plugin_id` 的预览返回 `pages_changed`。安装带页面的 Git 插件和同步页面变更需要 `confirm_pages`，同步在插件行锁内复查。内置 `issue-insights` 模板展示工作区和项目两种页面。
+插件根目录的 `baton-ui.json` 使用版本 1。安装、文件替换、页面替换和 Git 同步均校验该文件，错误指向具体页面、行、块和字段并给出原因，JSON 语法错误给出行号和列号。校验后的描述保存在 `plugins.ui_json`。Git 预览和 `POST /api/plugins/preview-ui` 返回页面、`pages_changed` 和 `warnings`（不支持的块类型、工作区中不存在的自定义属性或状态）。安装带页面的模板、导入、Git 安装、同步页面变更、`PATCH` 替换文件使页面变化，以及 `PUT /api/plugins/{id}/ui` 替换页面，都需要 `confirm_pages`；已有插件在插件行锁内比较新旧描述。页面替换只换 `baton-ui.json`，保留其他文件、绑定和数据，Git 插件只能通过同步修改页面。内置 `issue-insights` 模板的页面文字和模板名称、说明都有中英文。
 
 - 客户端从 `GET /api/plugins/pages` 读取启用插件的页面，在侧栏「扩展」及项目标签栏挂载。工作区地址为 `/<slug>/x/<plugin-id>/<page-id>`，项目标签使用 `tab=x/<plugin-id>/<page-id>`。正式成员可读，访客不可读，停用后直接访问显示「页面不可用」。网页与桌面端使用同一个渲染器，各数据块独立处理加载和错误。
-- 页面最多 64 KiB、8 个页面，每页 1～12 行、每行 1～3 块。块支持 `number`、`table`、`bar`、`trend`、`text`、`link`。客户端仅渲染内置组件和有限的 Markdown。外部链接由查看者点击后打开，插件脚本和内嵌框架均不执行。未知块在原位显示升级提示。字段和可直接安装的示例见[中文 README](../../README.zh-CN.md#插件页面)。
+- 页面最多 64 KiB、8 个页面，每页 1～12 行、每行 1～3 块。块支持 `number`、`table`、`bar`、`trend`、`text`、`link`。不认识的块类型只要是带小写 `type` 的对象就原样保存，预览中列为不支持，页面上显示升级提示，其余块正常渲染；版本号、链接、上限和已知块里的数据来源仍严格校验。标题、链接文字、列名和 Markdown 可写成字符串或 `zh-CN`/`en` 对象，按界面语言、英文、中文的顺序取值。`plugin_data` 表格可用 `columns` 声明列和顺序。客户端仅渲染内置组件和有限的 Markdown，`script`、`style` 的内容整体丢弃。外部链接由查看者点击后打开，插件脚本和内嵌框架均不执行。字段和可直接安装的示例见[中文 README](../../README.zh-CN.md#插件页面)。
 - `issues` 复用任务列表，`usage` 复用运营看板汇总。`issue_stats` 使用 `GET /api/issues/aggregate`，接收保存视图的 JSON `filters`、可选 `project_id` 和一个 `group_by`。任务总数及各分组都使用查看者的任务列表可见条件。多标签、多选属性按值计数，任务总数只计一次。正式成员和访客调用统计接口时分别继承自己的范围。CLI 和 MCP 入口为 `baton issue aggregate`、`baton_issue_aggregate`。
-- `plugin_data` 一行保存工作区、插件、可选项目、键、JSONB 值和字节数。`GET /api/plugins/{id}/data/{key}` 按查看者身份读取。`PUT` 允许有个人访问令牌的工作区所有者、管理员或绑定该启用插件的有效运行。运行身份由令牌判定。项目键另验项目可见性。键最多 64 个字符，单值最多 64 KiB，跨项目总计最多 128 键、1 MiB。同一插件的写入以插件行锁串行核算配额。删除项目清理项目键，卸载清理全部键。
+- `plugin_data` 一行保存工作区、插件、可选项目、键、JSON 值和字节数。值用 `json` 类型保存写入时的键顺序，表格不声明列时按第一行的键顺序显示。`GET /api/plugins/{id}/data/{key}` 按查看者身份读取，未写入的键返回 `{"value": null}`。`PUT` 和 `DELETE` 允许有个人访问令牌的工作区所有者、管理员或绑定该启用插件的有效运行，CLI 和 MCP 入口为 `baton plugin data put|delete`、`baton_plugin_data_put`、`baton_plugin_data_delete`。运行身份由令牌判定。项目键另验项目可见性。键最多 64 个字符，单值最多 64 KiB，跨项目总计最多 128 键、1 MiB。同一插件的写入以插件行锁串行核算配额。删除项目清理项目键，卸载清理全部键。
 
 ### 3.8 私密对话、快捷对话抽屉、用量治理与单文件回放导出
 - **私密对话（`chats`）与全局快捷对话抽屉（`⌘J` / `Ctrl+J`）**：成员与单个智能体的私享会话空间，工作区内其他成员与管理员均不可见；支持流式回复、中途追加、一键「建为任务」以及任意页面唤起的非模态快捷抽屉。
