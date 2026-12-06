@@ -101,7 +101,7 @@ func TestIssuePropertyDefinitionLifecycle(t *testing.T) {
 		{"options", `{"name":"A","kind":"select","options":[" "]}`},
 		{"options", `{"name":"A","kind":"select","options":[` + strings.Join(options, ",") + `]}`},
 		{"options", `{"name":"A","kind":"select","options":"x"}`},
-		{"", `{"name":"A","kind":"text","extra":true}`},
+		{"extra", `{"name":"A","kind":"text","extra":true}`},
 	} {
 		resp, body := propertyRequest(t, f, http.MethodPost, "", tc.input)
 		assertStatusError(t, resp, body, http.StatusBadRequest, "validation", tc.field)
@@ -375,7 +375,7 @@ func TestIssuePropertyValuesAreTyped(t *testing.T) {
 	resp, body = f.request(t, http.MethodPut, path+"/properties/"+ids["Notes"], `{}`)
 	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "value")
 	resp, body = f.request(t, http.MethodPut, path+"/properties/"+ids["Notes"], `{"value":"x","extra":1}`)
-	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "")
+	assertStatusError(t, resp, body, http.StatusBadRequest, "validation", "extra")
 	for _, property := range []string{uuid.NewString(), "not-a-uuid"} {
 		resp, body = f.request(t, http.MethodPut, path+"/properties/"+property, `{"value":"x"}`)
 		assertStatusError(t, resp, body, http.StatusNotFound, "not_found", "")

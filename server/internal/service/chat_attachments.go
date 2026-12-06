@@ -146,10 +146,10 @@ func lockNewIssueAttachments(ctx context.Context, q *db.Queries, ws uuid.UUID, a
 		chatIDs = attachmentIDs(rows)
 	}
 	if len(chatIDs) > descriptionAttachmentLimit {
-		return nil, AttachmentIDsError("attachment_ids")
+		return nil, AttachmentIDError("attachment_ids", chatIDs[descriptionAttachmentLimit], fmt.Sprintf("at most %d attachments are allowed", descriptionAttachmentLimit))
 	}
 	if len(chatIDs)+len(in.DescriptionAttachmentIDs) > descriptionAttachmentLimit {
-		return nil, AttachmentIDsError("description_attachment_ids")
+		return nil, AttachmentIDError("description_attachment_ids", in.DescriptionAttachmentIDs[descriptionAttachmentLimit-len(chatIDs)], fmt.Sprintf("at most %d attachments are allowed", descriptionAttachmentLimit))
 	}
 	ids := append(slices.Clone(chatIDs), in.DescriptionAttachmentIDs...)
 	if len(ids) == 0 {

@@ -55,13 +55,7 @@ func (h *Handler) readJSON(w http.ResponseWriter, r *http.Request, dst any, onIn
 }
 
 func (h *Handler) readJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64, onInvalid func()) bool {
-	return h.decodeJSONLimit(w, r, dst, limit, func(err error) {
-		if field, message, ok := describeJSONDecodeError(err); ok && field != "" {
-			writeValidationError(w, field, message)
-			return
-		}
-		onInvalid()
-	})
+	return h.decodeJSONLimit(w, r, dst, limit, func(error) { onInvalid() })
 }
 
 func (h *Handler) decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64, onInvalid func(error)) bool {
@@ -390,25 +384,30 @@ var errResourceNotFound = errors.New("not found")
 // names no resource, so it answers 404 not_found while explaining that a UUID
 // is expected for that resource kind.
 func readResourceID(w http.ResponseWriter, r *http.Request, key string) (uuid.UUID, bool) {
-	return readResourceIDWith(w, r, key, errResourceNotFound)
-}
-
-// readResourceIDWith reads the UUID path parameter key and answers 404
-// not_found naming the resource kind and stating when the ID is not a UUID.
-func readResourceIDWith(w http.ResponseWriter, r *http.Request, key string, notFound error) (uuid.UUID, bool) {
 	raw := chi.URLParam(r, key)
 	id, err := uuid.Parse(raw)
 	if err != nil {
-		kind := resourceKindForParam(r, key, notFound)
+		kind := resourceKindForParam(r, key, errResourceNotFound)
 		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("%s %q not found; %s must be a UUID", kind, sanitizeJSONFieldName(raw), key))
 		return uuid.Nil, false
 	}
 	if id == uuid.Nil {
-		kind := resourceKindForParam(r, key, notFound)
+		kind := resourceKindForParam(r, key, errResourceNotFound)
 		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("%s %q not found; %s must be a non-nil UUID", kind, raw, key))
 		return uuid.Nil, false
 	}
 	return id, true
+}
+
+// readResourceIDWith is readResourceID answering with the message of the
+// resource's not-found sentinel, so a malformed ID and an unknown ID get
+// byte-identical responses.
+func readResourceIDWith(w http.ResponseWriter, r *http.Request, key string, notFound error) (uuid.UUID, bool) {
+	id, ok := parsePathID(r, key)
+	if !ok {
+		writeError(w, http.StatusNotFound, "not_found", notFound.Error())
+	}
+	return id, ok
 }
 
 func resourceKindForParam(r *http.Request, key string, notFound error) string {

@@ -147,7 +147,7 @@ func (s *IssueService) changeDependency(ctx context.Context, ws uuid.UUID, ref, 
 				return runWorkspaceForbidden(run.WorkspaceID)
 			}
 			if run.Scope == "chat" {
-				return DenyChatRunPrincipal(ctx)
+				return RunForbidden(fmt.Sprintf("run token is scoped to chat %s and cannot modify issue dependencies; only an issue run may modify dependencies", run.ChatID))
 			}
 			if run.IsGuest {
 				return RunForbidden("guest run tokens cannot modify issue dependencies")

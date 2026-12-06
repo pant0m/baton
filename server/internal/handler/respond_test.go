@@ -12,8 +12,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-
-	"baton/server/internal/service"
 )
 
 type jsonDeadlineRecorder struct {
@@ -220,7 +218,6 @@ func TestReadResourceIDNamesResourceKindAndNonUUID(t *testing.T) {
 		pattern  string
 		param    string
 		raw      string
-		sentinel error
 		mustHave []string
 	}{
 		{
@@ -245,19 +242,17 @@ func TestReadResourceIDNamesResourceKindAndNonUUID(t *testing.T) {
 			mustHave: []string{"workspace member", "non-nil UUID"},
 		},
 		{
-			name:     "run non-UUID via readResourceIDWith",
-			pattern:  "/api/runs/{id}",
+			name:     "run non-UUID via readResourceID",
+			pattern:  "/api/runs/{id}/events",
 			param:    "id",
 			raw:      "BAT-1",
-			sentinel: service.ErrRunNotFound,
 			mustHave: []string{"run", "BAT-1", "UUID"},
 		},
 		{
-			name:     "doc non-UUID via readResourceIDWith",
+			name:     "doc non-UUID via readResourceID",
 			pattern:  "/api/docs/{id}",
 			param:    "id",
 			raw:      "architecture-notes",
-			sentinel: service.ErrDocNotFound,
 			mustHave: []string{"document", "architecture-notes", "UUID"},
 		},
 	}
@@ -266,11 +261,7 @@ func TestReadResourceIDNamesResourceKindAndNonUUID(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			router := chi.NewRouter()
 			router.Get(tc.pattern, func(w http.ResponseWriter, r *http.Request) {
-				if tc.sentinel != nil {
-					readResourceIDWith(w, r, tc.param, tc.sentinel)
-				} else {
-					readResourceID(w, r, tc.param)
-				}
+				readResourceID(w, r, tc.param)
 			})
 			target := strings.ReplaceAll(tc.pattern, "{"+tc.param+"}", tc.raw)
 			target = strings.ReplaceAll(target, "{id}", uuid.NewString())

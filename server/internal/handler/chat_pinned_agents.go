@@ -96,7 +96,13 @@ func (h *Handler) reorderChatPinnedAgents(w http.ResponseWriter, r *http.Request
 		AgentIDs []uuid.UUID `json:"agent_ids"`
 	}
 	invalid := func() { writeValidationError(w, "agent_ids", "agent_ids must be an array of agent UUIDs") }
-	if !h.readJSON(w, r, &input, invalid) {
+	if !h.decodeJSONLimit(w, r, &input, 64<<10, func(err error) {
+		if field, message, ok := describeJSONDecodeError(err); ok && field != "" {
+			writeValidationError(w, field, message)
+			return
+		}
+		invalid()
+	}) {
 		return
 	}
 	if input.AgentIDs == nil {

@@ -365,8 +365,15 @@ func AttachmentIDsError(field string) ErrValidation {
 	return ErrValidation{Field: field, Message: fmt.Sprintf("invalid %s; expected an array of uploaded attachment UUIDs (upload files first with \"baton attachment upload <file>\")", field)}
 }
 
-func AttachmentIDError(field string, id uuid.UUID, reason string) ErrValidation {
-	return ErrValidation{Field: field, Message: fmt.Sprintf("invalid attachment ID %q in %s: %s", id, field, reason)}
+func AttachmentRawIDError(field, rawID string) ErrValidation {
+	return ErrValidation{
+		Field:   field,
+		Message: fmt.Sprintf("invalid attachment ID %q in %s; pass distinct unbound attachment UUIDs uploaded by this caller (upload with \"baton attachment upload <file>\")", sanitizeErrorValue(rawID), field),
+	}
+}
+
+func AttachmentIDError(field string, id uuid.UUID, _ string) ErrValidation {
+	return AttachmentRawIDError(field, id.String())
 }
 
 func (s *AttachmentService) BindCommentAttachments(ctx context.Context, tx pgx.Tx, comment Comment, ids []uuid.UUID) error {

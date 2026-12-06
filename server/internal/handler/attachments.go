@@ -51,6 +51,15 @@ func toAttachmentResponses(rows []db.Attachment) []attachmentResponse {
 func readAttachmentIDs(w http.ResponseWriter, field string, raw json.RawMessage) ([]uuid.UUID, bool) {
 	var ids []uuid.UUID
 	if err := json.Unmarshal(raw, &ids); err != nil || ids == nil {
+		var rawStrings []string
+		if json.Unmarshal(raw, &rawStrings) == nil && rawStrings != nil {
+			for _, item := range rawStrings {
+				if _, pErr := uuid.Parse(item); pErr != nil {
+					writeValidationError(w, field, service.AttachmentRawIDError(field, item).Message)
+					return nil, false
+				}
+			}
+		}
 		writeValidationError(w, field, service.AttachmentIDsError(field).Message)
 		return nil, false
 	}

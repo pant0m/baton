@@ -25,7 +25,7 @@ func TestDelegateIssueCreationBindsProjectAttributionAndSubscription(t *testing.
 	for _, tc := range []struct{ input, field string }{
 		{`{"agent_id":"invalid","prompt":"Ship"}`, "agent_id"},
 		{fmt.Sprintf(`{"agent_id":%q,"project_id":"invalid","prompt":"Ship"}`, agent), "project_id"},
-		{fmt.Sprintf(`{"agent_id":%q,"prompt":"Ship","user_id":"untrusted"}`, agent), ""},
+		{fmt.Sprintf(`{"agent_id":%q,"prompt":"Ship","user_id":"untrusted"}`, agent), "user_id"},
 	} {
 		resp, body := workspaceResourceRequest(t, member.client, member.server, member.ws, member.csrf, "POST", "/api/issues/delegate", tc.input)
 		assertStatusError(t, resp, body, 400, "validation", tc.field)

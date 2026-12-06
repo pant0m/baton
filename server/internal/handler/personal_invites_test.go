@@ -71,7 +71,7 @@ func TestPersonalInvitationResponsesHTTP(t *testing.T) {
 		resp, body = authRequest(t, f.client, f.server, "POST", "/api/invites/"+token+"/decline", "", f.csrf)
 		assertStatusError(t, resp, body, 403, "forbidden", "")
 		resp, body = authRequest(t, recipient.client, f.server, "POST", path+"/"+id+"/accept", `{"role":"owner"}`, recipient.csrf)
-		assertStatusError(t, resp, body, 400, "validation", "")
+		assertStatusError(t, resp, body, 400, "validation", "role")
 
 		wantStatus := "declined"
 		switch action {
