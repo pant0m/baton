@@ -277,6 +277,19 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 			},
 		},
 		{
+			Name: "baton_app_list", Description: "List workspace apps and visible agent grants.",
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{"workspace": wsProp}, "additionalProperties": false},
+		},
+		{
+			Name: "baton_app_grant", Description: "Set an agent's remote app grant (admin or admin-originated Chief).",
+			InputSchema: map[string]any{"type": "object", "required": []string{"agent_id", "app_id", "account_scope"},
+				"properties": map[string]any{
+					"agent_id": map[string]any{"type": "string"}, "app_id": map[string]any{"type": "string"},
+					"account_scope": map[string]any{"type": "string", "enum": []string{"team", "personal"}},
+					"enabled":       map[string]any{"type": "boolean"}, "workspace": wsProp,
+				}, "additionalProperties": false},
+		},
+		{
 			Name:        "baton_skill_list",
 			Description: "List workspace skills.",
 			InputSchema: map[string]any{
@@ -1195,6 +1208,10 @@ func (s *mcpStdioServer) callChiefOpsTool(ctx context.Context, name string, raw 
 		return s.callAgentSkillsList(ctx, raw), true
 	case "baton_agent_skills_set":
 		return s.callAgentSkillsSet(ctx, raw), true
+	case "baton_app_list":
+		return s.callSimpleList(ctx, raw, "/api/apps"), true
+	case "baton_app_grant":
+		return s.callAppGrant(ctx, raw), true
 	case "baton_skill_list":
 		return s.callSimpleList(ctx, raw, "/api/skills"), true
 	case "baton_skill_get":
