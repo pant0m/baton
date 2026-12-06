@@ -74,6 +74,33 @@ func (q *Queries) FinishMessageIssueDraft(ctx context.Context, arg FinishMessage
 	return result.RowsAffected(), nil
 }
 
+const getMessageDraftIssue = `-- name: GetMessageDraftIssue :one
+SELECT (ws.issue_prefix || '-' || i.number::text)::text AS identifier, i.title
+FROM issues i JOIN workspaces ws ON ws.id = i.workspace_id
+WHERE i.workspace_id = $1 AND i.id = $2 AND EXISTS (
+    SELECT 1 FROM member_visible_issues v
+    WHERE v.workspace_id = i.workspace_id AND v.issue_id = i.id AND v.user_id = $3
+)
+`
+
+type GetMessageDraftIssueParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	IssueID     uuid.UUID `json:"issue_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+type GetMessageDraftIssueRow struct {
+	Identifier string `json:"identifier"`
+	Title      string `json:"title"`
+}
+
+func (q *Queries) GetMessageDraftIssue(ctx context.Context, arg GetMessageDraftIssueParams) (GetMessageDraftIssueRow, error) {
+	row := q.db.QueryRow(ctx, getMessageDraftIssue, arg.WorkspaceID, arg.IssueID, arg.UserID)
+	var i GetMessageDraftIssueRow
+	err := row.Scan(&i.Identifier, &i.Title)
+	return i, err
+}
+
 const getMessageIssueDraft = `-- name: GetMessageIssueDraft :one
 SELECT id, workspace_id, user_id, channel_id, provider, external_thread_key, reply_context_enc, title, description, status, issue_id, created_at, expires_at FROM message_issue_drafts WHERE workspace_id = $1 AND user_id = $2 AND id = $3
 `
@@ -187,4 +214,33 @@ func (q *Queries) LockMessageIssueDraft(ctx context.Context, arg LockMessageIssu
 		&i.ExpiresAt,
 	)
 	return i, err
+}
+
+const settleMessageDraftInbox = `-- name: SettleMessageDraftInbox :exec
+UPDATE inbox_items SET read_at = coalesce(read_at, $1),
+    issue_id = $2::uuid,
+    details = details || jsonb_build_object('draft_status', $3::text)
+WHERE workspace_id = $4 AND user_id = $5 AND kind = 'message_issue_draft'
+    AND details->>'draft_id' = ($6::uuid)::text
+`
+
+type SettleMessageDraftInboxParams struct {
+	Now         pgtype.Timestamptz `json:"now"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	Status      string             `json:"status"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	UserID      uuid.UUID          `json:"user_id"`
+	DraftID     uuid.UUID          `json:"draft_id"`
+}
+
+func (q *Queries) SettleMessageDraftInbox(ctx context.Context, arg SettleMessageDraftInboxParams) error {
+	_, err := q.db.Exec(ctx, settleMessageDraftInbox,
+		arg.Now,
+		arg.IssueID,
+		arg.Status,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.DraftID,
+	)
+	return err
 }

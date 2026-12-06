@@ -522,8 +522,7 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		}
 		issue = issues[0]
 		if in.messageDraft != nil {
-			_, err := q.FinishMessageIssueDraft(ctx, db.FinishMessageIssueDraftParams{WorkspaceID: wsID, UserID: actor.ID, ID: in.messageDraft.ID, Status: "created", IssueID: pgconv.UUID(created.ID)})
-			if err != nil {
+			if _, err := settleMessageDraft(ctx, q, wsID, actor.ID, in.messageDraft.ID, "created", pgconv.UUID(created.ID), s.now()); err != nil {
 				return fmt.Errorf("confirm message issue draft: %w", err)
 			}
 		}
