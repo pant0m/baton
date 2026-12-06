@@ -3,6 +3,7 @@
 import {
   canAdministerWorkspace,
   ApiError,
+  formatMarkdownQuote,
   generateClientOpId,
   paths,
   projectsQueryOptions,
@@ -29,7 +30,7 @@ import {
   type Squad,
   type Workflow,
 } from "@baton/core";
-import { ArrowDownIcon, Avatar, Badge, Button, Callout, CopyButton, StatusDot } from "@baton/ui";
+import { ArrowDownIcon, Avatar, Badge, Button, Callout, CloseIcon, CopyButton, IconButton, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentName } from "../shared/actor-options";
@@ -136,6 +137,7 @@ export function ChatMessageCard({
   currentUserId,
   runSummary,
   onOpenRunLog,
+  onQuote,
 }: {
   message: ChatMessage;
   previous?: ChatMessage;
@@ -153,8 +155,12 @@ export function ChatMessageCard({
   currentUserId?: string;
   runSummary?: ChatRunSummary;
   onOpenRunLog?: () => void;
+  /** Receives text selected in an agent reply, to quote it in the next message. */
+  onQuote?: (quote: string) => void;
 }) {
   const isUser = message.role === "user";
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [selectedQuote, setSelectedQuote] = useState<string | null>(null);
   const isAutopilot = isUser && message.authorType === "autopilot";
   const hasBody = message.body.trim().length > 0;
   const hasAttachments = message.attachments.length > 0;
@@ -176,6 +182,24 @@ export function ChatMessageCard({
     ? formatRunTimeWindow(runSummary.startedAt, runSummary.finishedAt, runSummary.createdAt)
     : null;
   const actionClass = "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100";
+  const quotable = !isUser && hasBody && onQuote !== undefined;
+
+  function checkSelection() {
+    const container = bodyRef.current;
+    const selection = typeof window.getSelection === "function" ? window.getSelection() : null;
+    if (!container || !selection || selection.isCollapsed) {
+      setSelectedQuote(null);
+      return;
+    }
+    const text = selection.toString().trim();
+    const inside = (node: Node | null) => node !== null && container.contains(node);
+    setSelectedQuote(text && inside(selection.anchorNode) && inside(selection.focusNode) ? text : null);
+  }
+
+  function clearSelection() {
+    setSelectedQuote(null);
+    window.getSelection?.()?.removeAllRanges();
+  }
   const replyTime = runSummary?.finishedAt ?? message.createdAt;
 
   return (
@@ -197,20 +221,35 @@ export function ChatMessageCard({
       )}
       <div className={isAutopilot ? "rounded-control border border-divider bg-surface-subtle/60 px-4 py-2.5 text-ink" : isUser ? "rounded-2xl bg-surface-subtle px-4 py-2.5 text-ink" : undefined}>
       {hasBody && (
-        <ChatMarkdown
-          source={message.body}
-          slug={slug}
-          members={members}
-          agents={agents}
-          squads={squads}
-          projects={projects}
-          workflows={workflows}
-          membersReady={membersReady}
-          membersTruncated={membersTruncated}
-        />
+        <div ref={bodyRef} onMouseUp={quotable ? checkSelection : undefined} onKeyUp={quotable ? checkSelection : undefined}>
+          <ChatMarkdown
+            source={message.body}
+            slug={slug}
+            members={members}
+            agents={agents}
+            squads={squads}
+            projects={projects}
+            workflows={workflows}
+            membersReady={membersReady}
+            membersTruncated={membersTruncated}
+          />
+        </div>
       )}
       {hasAttachments && <div className={hasBody ? "mt-2" : undefined}><ChatMessageAttachments files={message.attachments} /></div>}
       </div>
+      {quotable && selectedQuote && (
+        <div className="flex w-fit items-center gap-1 rounded-full border border-divider bg-surface py-0.5 ps-1 pe-0.5 shadow-(--shadow-popover)">
+          <Button size="sm" variant="ghost" className="min-h-6 px-2 text-caption"
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => {
+              onQuote(selectedQuote);
+              clearSelection();
+            }}>
+            {t("chatQuoteSelection")}
+          </Button>
+          <IconButton aria-label={t("close")} size="sm" className="size-6!" onClick={clearSelection}><CloseIcon /></IconButton>
+        </div>
+      )}
       {!isUser && message.status === "committed" && !hasBody && !hasAttachments && (
         <p className="text-caption text-muted">{t("chatMessageNoResponse")}</p>
       )}
@@ -701,6 +740,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
   ]);
 
   if (!chat) return null;
+  const canQuote = !chat.docThreadId && !chat.archivedAt && (agent === undefined || agent.archivedAt === null);
 
   return (
     <>
@@ -795,6 +835,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
                     chatVisibility={chat.visibility}
                     currentUserId={currentUserId}
                     runSummary={summary}
+                    onQuote={canQuote ? quote => composerRef.current?.appendToDraftAndFocus(`${formatMarkdownQuote(quote)}\n\n`) : undefined}
                     onOpenRunLog={runId ? () => setInspectedRun({
                       runId,
                       runSummary: summary,

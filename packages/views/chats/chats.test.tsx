@@ -1273,6 +1273,49 @@ test("welcome starters fill and focus the composer", async () => {
   expect(writes).toEqual([]);
 });
 
+test("selecting part of an agent reply quotes it after the draft without sending", async () => {
+  const { writes } = mountChatRoute(
+    <ChatDetailPage id="chat-1" />,
+    paths.chat(workspace.slug, "chat-1"),
+    chatRouteResponder({
+      ...emptyDetail,
+      messages: [
+        wireMessage({ id: "m1", body: "构建为什么失败？" }),
+        wireMessage({ id: "m2", role: "assistant", author_type: "agent", author_id: boundAgent.id, body: "缓存目录不可写，@alice 请检查权限。" }),
+      ],
+    }),
+  );
+  const replyText = await screen.findByText("缓存目录不可写，@alice 请检查权限。");
+  const question = screen.getByText("构建为什么失败？");
+  const composer = screen.getByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
+  fireEvent.change(composer, { target: { value: "补充一点" } });
+
+  // A selection in the member's own message offers nothing.
+  selectText(question.firstChild!, 0, 4);
+  fireEvent.mouseUp(question);
+  expect(screen.queryByRole("button", { name: t("chatQuoteSelection") })).toBeNull();
+
+  selectText(replyText.firstChild!, 0, 18);
+  fireEvent.mouseUp(replyText);
+  fireEvent.click(await screen.findByRole("button", { name: t("chatQuoteSelection") }));
+
+  expect(composer.value).toBe("补充一点\n\n> 缓存目录不可写，\\@alice 请检查\n\n");
+  expect(document.activeElement).toBe(composer);
+  expect(composer.selectionStart).toBe(composer.value.length);
+  expect(screen.queryByRole("button", { name: t("chatQuoteSelection") })).toBeNull();
+  expect(window.getSelection()?.isCollapsed ?? true).toBe(true);
+  expect(writes).toEqual([]);
+});
+
+function selectText(node: Node, start: number, end: number) {
+  const range = document.createRange();
+  range.setStart(node, start);
+  range.setEnd(node, end);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
 test("the unbound-agent hint sits beside the composer instead of the header", async () => {
   mountChatRoute(
     <ChatDetailPage id="chat-1" />,
