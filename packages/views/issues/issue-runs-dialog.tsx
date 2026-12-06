@@ -12,7 +12,7 @@ import { formatCount, formatRelativeTime, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
-import { formatReportedCost, formatRunCost, isActiveRun, RunDuration, RunStatusBadge, runTriggerLabel } from "../runs/run-display";
+import { formatReportedCost, formatRunCost, isActiveRun, RunDuration, RunStatusBadge, runFailureMessage, runTriggerLabel } from "../runs/run-display";
 import { agentName } from "../shared/actor-options";
 import { LoadFeedback } from "../shared/load-feedback";
 import { stripMarkdownPreview } from "../shared/markdown-preview";
@@ -38,7 +38,7 @@ function buildCumulativeChart(
         value: runningCost,
         formattedValue: formatRunCost(runningCost),
         tooltipLines: [
-          t("issueRunsChartRunCost", { value: formatRunCost(run.costUsd ?? null) }),
+          ...(run.startedAt || run.costUsd != null ? [t("issueRunsChartRunCost", { value: formatRunCost(run.costUsd ?? null) })] : []),
           t("issueRunsChartCumulativeCost", { value: formatRunCost(runningCost) }),
         ],
       };
@@ -213,6 +213,7 @@ export function IssueRunsDialog({
                             <span className="truncate text-muted" title={trigger}>{trigger}</span>
                           </div>
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-dense text-muted tabular-nums">
+                            {(run.status === "failed" || run.status === "cancelled") && run.failureMessage && <span>{runFailureMessage(run.failureMessage)}</span>}
                             <span>{formatRelativeTime(run.finishedAt ?? run.startedAt ?? run.createdAt)}</span>
                             {active ? (
                               <RunDuration {...run} live startedAt={run.startedAt ?? run.claimedAt ?? run.createdAt} />
@@ -221,7 +222,7 @@ export function IssueRunsDialog({
                                 {run.totalTokens != null && (
                                   <span>· {t("issueRunsDialogTokensSummary", { total: formatCount(run.totalTokens) })}</span>
                                 )}
-                                <span>· {formatRunCost(run.costUsd ?? null)}</span>
+                                {(run.startedAt || run.costUsd != null) && <span>· {formatRunCost(run.costUsd ?? null)}</span>}
                               </>
                             )}
                           </div>

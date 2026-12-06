@@ -39,7 +39,7 @@ export function AgentRecentRuns({ agentId }: { agentId: string }) {
     {runs && (runs.length ? (
       <ul className="divide-y divide-divider rounded-panel border border-divider bg-surface px-4 shadow-(--shadow-card)">
         {runs.map(run => {
-          const failure = run.status === "failed"
+          const failure = run.status === "failed" || run.status === "cancelled"
             ? (runFailureMessage(run.failureMessage) || runFailureKind(run.failureKind))
             : "";
           return <li key={run.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
@@ -58,7 +58,7 @@ export function AgentRecentRuns({ agentId }: { agentId: string }) {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted tabular-nums">
                 <span>{runTriggerLabel(run.triggerKind)}</span>
                 <IssueTime value={run.createdAt} />
-                {(run.startedAt || run.finishedAt) && (
+                {run.startedAt && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-surface-subtle px-2 py-0.5 text-dense text-ink">
                     <span className="text-muted">{t("runDuration")}</span>
                     <RunDuration key={run.id} {...run} />

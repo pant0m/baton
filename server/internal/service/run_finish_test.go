@@ -545,3 +545,19 @@ func TestCodexUsageLimitExceededFinishesAsPermanentQuotaExceeded(t *testing.T) {
 		})
 	}
 }
+
+func TestPublicRunDepartureReasons(t *testing.T) {
+	for _, tt := range []struct{ status, stored, want string }{
+		{"cancelled", "runtime_owner_removed", "runtime_owner_removed"},
+		{"cancelled", "trigger_member_removed", "trigger_member_removed"},
+		{"cancelled", "agent_archived", "agent_archived"},
+		{"failed", "agent_access_revoked", "agent_access_revoked"},
+		{"cancelled", "internal detail", ""},
+		{"cancelled", "agent_access_revoked", ""},
+		{"completed", "runtime_owner_removed", ""},
+	} {
+		if got := service.PublicRunFailureMessage(tt.status, "", tt.stored); got != tt.want {
+			t.Errorf("%s/%s: got %q, want %q", tt.status, tt.stored, got, tt.want)
+		}
+	}
+}

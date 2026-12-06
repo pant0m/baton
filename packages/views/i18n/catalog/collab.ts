@@ -53,6 +53,7 @@ export const collabMessages = {
   runFailureTransient: "临时故障",
   runFailurePermanent: "永久错误",
   runTriggerMemberRemoved: "发起运行的成员已离开工作区",
+  runAgentAccessRevoked: "智能体访问权限已撤销",
   runRuntimeOwnerRemoved: "运行时所有者已离开工作区",
   recipientAgentArchived: "接收任务的智能体已归档",
   wakeupCreatorRemoved: "创建唤醒的成员已离开工作区",

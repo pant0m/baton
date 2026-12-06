@@ -54,6 +54,7 @@ export const collabMessagesEn = {
   runFailureTransient: "Temporary failure",
   runFailurePermanent: "Permanent error",
   runTriggerMemberRemoved: "The member who triggered the run has left the workspace",
+  runAgentAccessRevoked: "Access to the agent was revoked",
   runRuntimeOwnerRemoved: "The runtime owner has left the workspace",
   recipientAgentArchived: "The assigned agent has been archived",
   wakeupCreatorRemoved: "The member who created the wakeup has left the workspace",
