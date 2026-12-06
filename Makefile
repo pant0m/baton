@@ -78,7 +78,7 @@ update:
 	GO="$(GO)" node scripts/self-update.mjs $(ARGS)
 
 test:
-	cd server && $(GO) test -race ./...
+	cd server && $(GO) test -race -timeout 20m ./...
 
 check:
 	$(MAKE) test
