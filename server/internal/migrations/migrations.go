@@ -46,7 +46,7 @@ func Up(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) (applied []string, 
 		if slices.Contains(recorded, m.version) {
 			continue
 		}
-		err := runInTx(ctx, pool, m, "INSERT INTO schema_migrations (version) VALUES ($1)")
+		err := runInTx(ctx, pool, m, directionUp, "INSERT INTO schema_migrations (version) VALUES ($1)")
 		if err != nil {
 			return applied, fmt.Errorf("apply migration %s: %w", m.version, err)
 		}
@@ -81,7 +81,7 @@ func Down(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS, steps int) (rever
 		if i < 0 {
 			return reverted, fmt.Errorf("revert migration %s: no %s.down.sql file", version, version)
 		}
-		err := runInTx(ctx, pool, available[i], "DELETE FROM schema_migrations WHERE version = $1")
+		err := runInTx(ctx, pool, available[i], directionDown, "DELETE FROM schema_migrations WHERE version = $1")
 		if err != nil {
 			return reverted, fmt.Errorf("revert migration %s: %w", version, err)
 		}
@@ -158,7 +158,7 @@ func recordedVersions(ctx context.Context, pool *pgxpool.Pool) ([]string, error)
 
 // runInTx executes the migration's SQL and recordSQL, which takes the version
 // as its only parameter, in one transaction.
-func runInTx(ctx context.Context, pool *pgxpool.Pool, m migration, recordSQL string) error {
+func runInTx(ctx context.Context, pool *pgxpool.Pool, m migration, direction, recordSQL string) error {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
@@ -167,10 +167,24 @@ func runInTx(ctx context.Context, pool *pgxpool.Pool, m migration, recordSQL str
 	// discards the connection, so the error carries nothing to act on.
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	mcpSecrets := strings.HasSuffix(m.version, "_mcp_secret_storage")
+	if mcpSecrets && direction == directionDown {
+		if _, err := tx.Exec(ctx, "LOCK TABLE mcp_servers, agent_private_mcp_servers IN ACCESS EXCLUSIVE MODE"); err != nil {
+			return err
+		}
+		if err := migrateMCPCredentials(ctx, tx, false); err != nil {
+			return err
+		}
+	}
 	// Without arguments pgx sends the text over the simple protocol, which is
 	// what lets one file hold several statements.
 	if _, err := tx.Exec(ctx, m.sql); err != nil {
 		return err
+	}
+	if mcpSecrets && direction == directionUp {
+		if err := migrateMCPCredentials(ctx, tx, true); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(ctx, recordSQL, m.version); err != nil {
 		return fmt.Errorf("update schema_migrations: %w", err)

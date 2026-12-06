@@ -744,7 +744,8 @@ func TestV100Phase4MCPOAuthPKCEAndRunHeaderInjection(t *testing.T) {
 	defer oauthIdP.Close()
 
 	mcpSvc := service.NewMCPService(f.pool, f.q, clock)
-	jwtKey := []byte("0123456789abcdef0123456789abcdef")
+	// The fixture and its agent secrets share the test workspace master key.
+	var jwtKey []byte
 
 	// SSRF validation in production WITHOUT OAuthHTTPClient rejects http://127.0.0.1 and https://10.0.0.1!
 	mcpSvc.SetOAuthConfig(jwtKey, "production", false, nil)
@@ -834,6 +835,11 @@ func TestV100Phase4MCPOAuthPKCEAndRunHeaderInjection(t *testing.T) {
 	}
 	if wsMCP[0].Headers["Authorization"] != "Bearer mcp_access_initial_111" || wsMCP[0].Headers["X-Custom"] != "static-val" {
 		t.Fatalf("unexpected injected run headers: %+v", wsMCP[0].Headers)
+	}
+
+	security := service.NewSecurityService(f.pool, f.q, clock)
+	if _, err := security.RotateDEK(t.Context(), f.ws, service.RoleOwner); err != nil {
+		t.Fatal(err)
 	}
 
 	// Advance clock past token expiry (10m) and verify automatic refresh under row lock injects refreshed token!

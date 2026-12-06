@@ -14,9 +14,15 @@ import (
 )
 
 const countWorkspaceEncryptedSecrets = `-- name: CountWorkspaceEncryptedSecrets :one
-SELECT count(*)::bigint
-FROM agent_secrets
-WHERE workspace_id = $1
+SELECT (
+    (SELECT count(*) FROM agent_secrets WHERE agent_secrets.workspace_id = $1)
+    + (SELECT coalesce(sum(num_nonnulls(nullif(oauth_client_secret_enc, ''), nullif(oauth_access_token_enc, ''), nullif(oauth_refresh_token_enc, ''))), 0)
+       FROM mcp_servers WHERE mcp_servers.workspace_id = $1)
+    + (SELECT count(*) FROM (
+        SELECT env, headers FROM mcp_servers WHERE mcp_servers.workspace_id = $1
+        UNION ALL SELECT env, headers FROM agent_private_mcp_servers WHERE agent_private_mcp_servers.workspace_id = $1
+      ) s CROSS JOIN LATERAL jsonb_object_keys(coalesce(nullif(s.env, 'null'), '{}') || coalesce(nullif(s.headers, 'null'), '{}')) keys)
+)::bigint
 `
 
 func (q *Queries) CountWorkspaceEncryptedSecrets(ctx context.Context, workspaceID uuid.UUID) (int64, error) {

@@ -166,3 +166,53 @@ func TestMCPTransportValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestMCPSecretsRotateWithoutExposingValues(t *testing.T) {
+	f := newWorkflowFixture(t)
+	ctx := t.Context()
+	q := db.New(f.pool)
+	mcp := service.NewMCPService(f.pool, q, statusClock)
+	agent, err := service.NewAgentService(f.pool, q, statusClock).Create(ctx, f.ws, f.owner, service.AgentInput{Name: new("Reviewer")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, err := mcp.Create(ctx, f.ws, f.owner, service.MCPInput{Name: new("remote"), Transport: new("http"), URL: new("https://example.test/mcp"), Headers: map[string]*string{"X-Key": new("workspace-value")}, OAuthClientSecret: new("client-value")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mcp.Assign(ctx, f.ws, agent.ID, shared.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	priv, err := mcp.CreatePrivate(ctx, f.ws, agent.ID, service.PrivateMCPInput{MCPInput: service.MCPInput{Name: new("local"), Transport: new("stdio"), Command: new("tool"), Env: map[string]*string{"KEY": new("private-value")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var header, env, client string
+	read := func() {
+		t.Helper()
+		if err := f.pool.QueryRow(ctx, `SELECT headers->>'X-Key', oauth_client_secret_enc FROM mcp_servers WHERE workspace_id=$1 AND id=$2`, f.ws, shared.ID).Scan(&header, &client); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.pool.QueryRow(ctx, `SELECT env->>'KEY' FROM agent_private_mcp_servers WHERE workspace_id=$1 AND id=$2`, f.ws, priv.ID).Scan(&env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read()
+	if header == "workspace-value" || env == "private-value" || client == "client-value" {
+		t.Fatal("MCP credentials stored in plaintext")
+	}
+	beforeHeader, beforeEnv, beforeClient := header, env, client
+	security := service.NewSecurityService(f.pool, q, statusClock)
+	result, err := security.RotateDEK(ctx, f.ws, service.RoleOwner)
+	if err != nil || result.ReencryptedCount != 3 {
+		t.Fatalf("rotated %d credentials: %v", result.ReencryptedCount, err)
+	}
+	read()
+	if header == beforeHeader || env == beforeEnv || client == beforeClient {
+		t.Fatal("MCP credentials kept previous ciphertext")
+	}
+	ws, private, err := mcp.LoadAgentMCPLayersForRun(ctx, f.ws, agent.ID)
+	if err != nil || len(ws) != 1 || ws[0].Headers["X-Key"] != "workspace-value" || len(private) != 1 || private[0].Env["KEY"] != "private-value" {
+		t.Fatalf("rotated credentials unavailable: %v", err)
+	}
+}

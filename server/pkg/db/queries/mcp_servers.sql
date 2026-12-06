@@ -12,11 +12,11 @@ INSERT INTO mcp_servers (
     workspace_id, name, normalized_name, transport, description, command,
     args, env, cwd, url, headers,
     oauth_enabled, oauth_client_id, oauth_client_secret_enc, oauth_auth_url, oauth_token_url, oauth_scopes, oauth_status,
-    created_by, created_at, updated_at
+    created_by, created_at, updated_at, secret_key_version
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
     $12, $13, $14, $15, $16, $17, $18,
-    $19, $20, $20
+    $19, $20, $20, @secret_key_version
 )
 RETURNING *;
 
@@ -31,7 +31,7 @@ UPDATE mcp_servers SET name = $3, normalized_name = $4, transport = $5,
     oauth_auth_url = $16, oauth_token_url = $17, oauth_scopes = $18,
     oauth_status = $19, oauth_access_token_enc = $20, oauth_refresh_token_enc = $21,
     oauth_expires_at = $22, oauth_last_error = $23,
-    updated_at = $24
+    updated_at = $24, secret_key_version = @secret_key_version
 WHERE workspace_id = $1 AND id = $2
 RETURNING *;
 
@@ -104,8 +104,8 @@ WHERE workspace_id = $1 AND agent_id = $2 ORDER BY normalized_name, id;
 -- name: CreatePrivateMCPServer :one
 INSERT INTO agent_private_mcp_servers (
     workspace_id, agent_id, name, normalized_name, transport, description, command,
-    args, env, cwd, url, headers, enabled, created_at, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)
+    args, env, cwd, url, headers, enabled, created_at, updated_at, secret_key_version
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, @secret_key_version)
 RETURNING *;
 
 -- name: LockPrivateMCPServerForWrite :one
@@ -115,7 +115,7 @@ WHERE workspace_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE;
 -- name: UpdatePrivateMCPServer :one
 UPDATE agent_private_mcp_servers SET name = $4, normalized_name = $5, transport = $6,
     description = $7, command = $8, args = $9, env = $10, cwd = $11, url = $12,
-    headers = $13, enabled = $14, updated_at = $15
+    headers = $13, enabled = $14, updated_at = $15, secret_key_version = @secret_key_version
 WHERE workspace_id = $1 AND agent_id = $2 AND id = $3
 RETURNING *;
 

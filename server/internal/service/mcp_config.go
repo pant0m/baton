@@ -14,8 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"baton/server/internal/workspacekey"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/protocol"
+	"github.com/google/uuid"
 )
 
 var (
@@ -145,7 +147,7 @@ type mcpOAuthFields struct {
 	LastError       string
 }
 
-func applyMCPOAuthInput(transport string, cur mcpOAuthFields, in MCPInput, opts mcpOAuthRuntimeOpts) (mcpOAuthFields, error) {
+func applyMCPOAuthInput(transport string, cur mcpOAuthFields, in MCPInput, opts mcpOAuthRuntimeOpts, key workspacekey.Key) (mcpOAuthFields, error) {
 	if in.OAuth != nil {
 		if in.OAuthEnabled == nil {
 			in.OAuthEnabled = in.OAuth.Enabled
@@ -195,7 +197,7 @@ func applyMCPOAuthInput(transport string, cur mcpOAuthFields, in MCPInput, opts 
 		if sec == "" {
 			out.ClientSecretEnc = ""
 		} else {
-			enc, err := EncryptMCPToken(opts.jwtSecret, sec)
+			enc, err := key.Encrypt(sec)
 			if err != nil {
 				return out, err
 			}
@@ -301,7 +303,13 @@ func mergeMCPValues(values map[string]string, patch map[string]*string, field st
 	return values, nil
 }
 
-func encodeMCPFields(config protocol.MCPServerConfig) (args, env, headers []byte) {
+func encodeMCPFields(config protocol.MCPServerConfig, key workspacekey.Key) (args, env, headers []byte, err error) {
+	config.Env = maps.Clone(config.Env)
+	config.Headers = maps.Clone(config.Headers)
+	if err = transformMCPConfig(&config, key.Encrypt); err != nil {
+		return
+	}
+
 	if config.Args == nil {
 		config.Args = []string{}
 	}
@@ -325,6 +333,32 @@ func workspaceMCPConfig(row db.McpServer) (protocol.MCPServerConfig, error) {
 	}, row.Args, row.Env, row.Headers)
 }
 
+func transformMCPConfig(config *protocol.MCPServerConfig, change workspacekey.Transform) error {
+	if err := workspacekey.MapValues(config.Env, change); err != nil {
+		return err
+	}
+	return workspacekey.MapValues(config.Headers, change)
+}
+
+func storedMCPKey(ctx context.Context, q *db.Queries, ws uuid.UUID, version int32, master []byte) (workspacekey.Key, error) {
+	if version == 0 {
+		return nil, nil
+	}
+	return workspacekey.Load(ctx, q, ws, version, master)
+}
+
+func privateMCPConfigForRun(ctx context.Context, q *db.Queries, row db.AgentPrivateMcpServer, master []byte) (protocol.MCPServerConfig, error) {
+	config, err := privateMCPConfig(row)
+	if err != nil {
+		return config, err
+	}
+	key, err := storedMCPKey(ctx, q, row.WorkspaceID, row.SecretKeyVersion, master)
+	if err != nil {
+		return config, err
+	}
+	return config, transformMCPConfig(&config, key.Decrypt)
+}
+
 func workspaceMCPConfigForRun(
 	ctx context.Context,
 	pool *pgxpool.Pool,
@@ -334,6 +368,13 @@ func workspaceMCPConfigForRun(
 ) (protocol.MCPServerConfig, error) {
 	config, err := workspaceMCPConfig(row)
 	if err != nil {
+		return protocol.MCPServerConfig{}, err
+	}
+	key, err := storedMCPKey(ctx, q, row.WorkspaceID, row.SecretKeyVersion, opts.jwtSecret)
+	if err != nil {
+		return protocol.MCPServerConfig{}, err
+	}
+	if err := transformMCPConfig(&config, key.Decrypt); err != nil {
 		return protocol.MCPServerConfig{}, err
 	}
 	if !row.OauthEnabled || row.OauthAccessTokenEnc == "" {
@@ -349,7 +390,7 @@ func workspaceMCPConfigForRun(
 		}
 	}
 	if accessToken == "" {
-		dec, decErr := DecryptMCPToken(opts.jwtSecret, row.OauthAccessTokenEnc)
+		dec, decErr := key.Decrypt(row.OauthAccessTokenEnc)
 		if decErr != nil {
 			return protocol.MCPServerConfig{}, decErr
 		}

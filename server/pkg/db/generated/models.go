@@ -122,22 +122,23 @@ type AgentPlugin struct {
 }
 
 type AgentPrivateMcpServer struct {
-	ID             uuid.UUID `json:"id"`
-	WorkspaceID    uuid.UUID `json:"workspace_id"`
-	AgentID        uuid.UUID `json:"agent_id"`
-	Name           string    `json:"name"`
-	NormalizedName string    `json:"normalized_name"`
-	Transport      string    `json:"transport"`
-	Description    string    `json:"description"`
-	Command        string    `json:"command"`
-	Args           []byte    `json:"args"`
-	Env            []byte    `json:"env"`
-	Cwd            string    `json:"cwd"`
-	Url            string    `json:"url"`
-	Headers        []byte    `json:"headers"`
-	Enabled        bool      `json:"enabled"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID               uuid.UUID `json:"id"`
+	WorkspaceID      uuid.UUID `json:"workspace_id"`
+	AgentID          uuid.UUID `json:"agent_id"`
+	Name             string    `json:"name"`
+	NormalizedName   string    `json:"normalized_name"`
+	Transport        string    `json:"transport"`
+	Description      string    `json:"description"`
+	Command          string    `json:"command"`
+	Args             []byte    `json:"args"`
+	Env              []byte    `json:"env"`
+	Cwd              string    `json:"cwd"`
+	Url              string    `json:"url"`
+	Headers          []byte    `json:"headers"`
+	Enabled          bool      `json:"enabled"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+	SecretKeyVersion int32     `json:"secret_key_version"`
 }
 
 type AgentPromptRevision struct {
@@ -832,6 +833,7 @@ type McpServer struct {
 	OauthRefreshTokenEnc string             `json:"oauth_refresh_token_enc"`
 	OauthExpiresAt       pgtype.Timestamptz `json:"oauth_expires_at"`
 	OauthLastError       string             `json:"oauth_last_error"`
+	SecretKeyVersion     int32              `json:"secret_key_version"`
 }
 
 type Member struct {

@@ -2,8 +2,6 @@ package service
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -81,58 +79,6 @@ func (o mcpOAuthRuntimeOpts) client() *http.Client {
 		return o.safeClient
 	}
 	return newWebhookHTTPClient(o.allowPrivateURLs)
-}
-
-func deriveMCPOAuthKey(jwtSecret []byte) []byte {
-	h := sha256.New()
-	h.Write([]byte("baton-mcp-oauth-v1:"))
-	if len(jwtSecret) == 0 {
-		h.Write([]byte("default-dev-key"))
-	} else {
-		h.Write(jwtSecret)
-	}
-	return h.Sum(nil)
-}
-
-func EncryptMCPToken(jwtSecret []byte, plaintext string) (string, error) {
-	block, err := aes.NewCipher(deriveMCPOAuthKey(jwtSecret))
-	if err != nil {
-		return "", fmt.Errorf("create cipher: %w", err)
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf("create gcm: %w", err)
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", fmt.Errorf("generate nonce: %w", err)
-	}
-	sealed := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
-	return base64.StdEncoding.EncodeToString(sealed), nil
-}
-
-func DecryptMCPToken(jwtSecret []byte, encoded string) (string, error) {
-	raw, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		return "", fmt.Errorf("decode base64 token: %w", err)
-	}
-	block, err := aes.NewCipher(deriveMCPOAuthKey(jwtSecret))
-	if err != nil {
-		return "", fmt.Errorf("create cipher: %w", err)
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf("create gcm: %w", err)
-	}
-	if len(raw) < gcm.NonceSize() {
-		return "", errors.New("encrypted token too short")
-	}
-	nonce, ciphertext := raw[:gcm.NonceSize()], raw[gcm.NonceSize():]
-	plain, err := gcm.Open(nil, nonce, ciphertext, nil)
-	if err != nil {
-		return "", fmt.Errorf("decrypt token: %w", err)
-	}
-	return string(plain), nil
 }
 
 func validateMCPOAuthURL(field, raw string, allowLoopbackHTTP, allowPrivate bool) (string, error) {
@@ -363,9 +309,13 @@ func (s *MCPService) CompleteOAuthCallback(
 		return MCPOAuthCallbackResult{}, err
 	}
 
+	key, err := storedMCPKey(ctx, s.q, serverRow.WorkspaceID, serverRow.SecretKeyVersion, opts.jwtSecret)
+	if err != nil {
+		return MCPOAuthCallbackResult{}, err
+	}
 	clientSecret := ""
 	if serverRow.OauthClientSecretEnc != "" {
-		dec, decErr := DecryptMCPToken(opts.jwtSecret, serverRow.OauthClientSecretEnc)
+		dec, decErr := key.Decrypt(serverRow.OauthClientSecretEnc)
 		if decErr != nil {
 			return MCPOAuthCallbackResult{}, fmt.Errorf("decrypt MCP OAuth client secret: %w", decErr)
 		}
@@ -399,35 +349,45 @@ func (s *MCPService) CompleteOAuthCallback(
 		return MCPOAuthCallbackResult{}, fmt.Errorf("%w: %v", ErrMCPOAuthExchangeFailed, exchErr)
 	}
 
-	accessEnc, err := EncryptMCPToken(opts.jwtSecret, tokResp.AccessToken)
+	err = s.writeWorkspaceServer(ctx, consumed.WorkspaceID, consumed.McpServerID, func(q *db.Queries, current db.McpServer) error {
+		key, err := storedMCPKey(ctx, q, current.WorkspaceID, current.SecretKeyVersion, opts.jwtSecret)
+		if err != nil {
+			return err
+		}
+		accessEnc, err := key.Encrypt(tokResp.AccessToken)
+		if err != nil {
+			return err
+		}
+		refreshEnc := ""
+		if strings.TrimSpace(tokResp.RefreshToken) != "" {
+			refreshEnc, err = key.Encrypt(strings.TrimSpace(tokResp.RefreshToken))
+			if err != nil {
+				return err
+			}
+		}
+		var expiresAt pgtype.Timestamptz
+		if tokResp.ExpiresIn > 0 {
+			expiresAt = pgconv.Timestamptz(s.clock().Add(time.Duration(tokResp.ExpiresIn) * time.Second))
+		}
+
+		if _, err := q.UpdateMCPOAuthTokens(ctx, db.UpdateMCPOAuthTokensParams{
+			WorkspaceID:          consumed.WorkspaceID,
+			ID:                   consumed.McpServerID,
+			OauthStatus:          "connected",
+			OauthAccessTokenEnc:  accessEnc,
+			OauthRefreshTokenEnc: refreshEnc,
+			OauthExpiresAt:       expiresAt,
+			OauthLastError:       "",
+			UpdatedAt:            s.clock(),
+		}); err != nil {
+			return fmt.Errorf("persist MCP OAuth tokens: %w", err)
+		}
+
+		return nil
+	})
 	if err != nil {
 		return MCPOAuthCallbackResult{}, err
 	}
-	refreshEnc := ""
-	if strings.TrimSpace(tokResp.RefreshToken) != "" {
-		refreshEnc, err = EncryptMCPToken(opts.jwtSecret, strings.TrimSpace(tokResp.RefreshToken))
-		if err != nil {
-			return MCPOAuthCallbackResult{}, err
-		}
-	}
-	var expiresAt pgtype.Timestamptz
-	if tokResp.ExpiresIn > 0 {
-		expiresAt = pgconv.Timestamptz(s.clock().Add(time.Duration(tokResp.ExpiresIn) * time.Second))
-	}
-
-	if _, err := s.q.UpdateMCPOAuthTokens(ctx, db.UpdateMCPOAuthTokensParams{
-		WorkspaceID:          consumed.WorkspaceID,
-		ID:                   consumed.McpServerID,
-		OauthStatus:          "connected",
-		OauthAccessTokenEnc:  accessEnc,
-		OauthRefreshTokenEnc: refreshEnc,
-		OauthExpiresAt:       expiresAt,
-		OauthLastError:       "",
-		UpdatedAt:            s.clock(),
-	}); err != nil {
-		return MCPOAuthCallbackResult{}, fmt.Errorf("persist MCP OAuth tokens: %w", err)
-	}
-
 	s.publish(consumed.WorkspaceID, Actor{Type: ActorMember, ID: userID}, EventMCPChanged, consumed.McpServerID)
 	return MCPOAuthCallbackResult{
 		Status:        "connected",
@@ -497,12 +457,6 @@ func exchangeMCPOAuthToken(ctx context.Context, client *http.Client, tokenURL st
 	var parsed mcpTokenEndpointResponse
 	_ = json.Unmarshal(raw, &parsed)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if parsed.ErrorDesc != "" {
-			return mcpTokenEndpointResponse{}, fmt.Errorf("token endpoint status %d: %s", resp.StatusCode, parsed.ErrorDesc)
-		}
-		if parsed.Error != "" {
-			return mcpTokenEndpointResponse{}, fmt.Errorf("token endpoint status %d: %s", resp.StatusCode, parsed.Error)
-		}
 		return mcpTokenEndpointResponse{}, fmt.Errorf("token endpoint status %d", resp.StatusCode)
 	}
 	if strings.TrimSpace(parsed.AccessToken) == "" {
@@ -529,12 +483,16 @@ func refreshMCPOAuthTokenUnderLock(
 			return err
 		}
 		now := opts.now()
+		key, err := storedMCPKey(ctx, q, wsID, locked.SecretKeyVersion, opts.jwtSecret)
+		if err != nil {
+			return err
+		}
 		if !locked.OauthEnabled || locked.OauthAccessTokenEnc == "" {
 			return nil
 		}
 		// Another concurrent run may have already refreshed the token while we waited on the row lock.
 		if !locked.OauthExpiresAt.Valid || now.Add(mcpOAuthRefreshGrace).Before(locked.OauthExpiresAt.Time) {
-			dec, decErr := DecryptMCPToken(opts.jwtSecret, locked.OauthAccessTokenEnc)
+			dec, decErr := key.Decrypt(locked.OauthAccessTokenEnc)
 			if decErr != nil {
 				return decErr
 			}
@@ -544,13 +502,13 @@ func refreshMCPOAuthTokenUnderLock(
 		if locked.OauthRefreshTokenEnc == "" {
 			return errors.New("MCP OAuth access token expired and no refresh_token is available")
 		}
-		refreshToken, err := DecryptMCPToken(opts.jwtSecret, locked.OauthRefreshTokenEnc)
+		refreshToken, err := key.Decrypt(locked.OauthRefreshTokenEnc)
 		if err != nil {
 			return err
 		}
 		clientSecret := ""
 		if locked.OauthClientSecretEnc != "" {
-			clientSecret, err = DecryptMCPToken(opts.jwtSecret, locked.OauthClientSecretEnc)
+			clientSecret, err = key.Decrypt(locked.OauthClientSecretEnc)
 			if err != nil {
 				return err
 			}
@@ -580,13 +538,13 @@ func refreshMCPOAuthTokenUnderLock(
 			})
 			return err
 		}
-		newAccessEnc, err := EncryptMCPToken(opts.jwtSecret, tokResp.AccessToken)
+		newAccessEnc, err := key.Encrypt(tokResp.AccessToken)
 		if err != nil {
 			return err
 		}
 		newRefreshEnc := locked.OauthRefreshTokenEnc
 		if strings.TrimSpace(tokResp.RefreshToken) != "" {
-			newRefreshEnc, err = EncryptMCPToken(opts.jwtSecret, strings.TrimSpace(tokResp.RefreshToken))
+			newRefreshEnc, err = key.Encrypt(strings.TrimSpace(tokResp.RefreshToken))
 			if err != nil {
 				return err
 			}

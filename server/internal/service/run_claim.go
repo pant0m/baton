@@ -712,7 +712,7 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			}
 			out.AgentPrivateMCPServers = make([]protocol.MCPServerConfig, 0, len(privateRows))
 			for _, privRow := range privateRows {
-				cfg, err := privateMCPConfig(privRow)
+				cfg, err := privateMCPConfigForRun(ctx, q, privRow, opts.jwtSecret)
 				if err != nil {
 					return err
 				}
