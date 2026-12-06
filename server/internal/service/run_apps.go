@@ -98,6 +98,7 @@ func loadRunApps(ctx context.Context, q *db.Queries, row db.Run, owner uuid.UUID
 	out.WorkspaceMCPServers = []protocol.MCPServerConfig{}
 	for _, g := range grants {
 		if !allowsAppScope(g.McpServer.AllowedAccounts, g.AccountScope) {
+			notices = append(notices, appNotice{g.McpServer.ID, g.McpServer.Name, appOmittedScope})
 			continue
 		}
 		if g.AccountScope == "personal" && user == uuid.Nil {
@@ -133,7 +134,10 @@ func loadRunApps(ctx context.Context, q *db.Queries, row db.Run, owner uuid.UUID
 	return notices, nil
 }
 
-const appOmittedNoMember = "no_member"
+const (
+	appOmittedNoMember = "no_member"
+	appOmittedScope    = "scope_not_allowed"
+)
 
 // appRunContext tells the agent why a granted app is absent so it does not
 // retry tools that were never configured.
@@ -142,6 +146,7 @@ var appRunContext = map[string]string{
 	"machine":          "the member's personal account is limited to their own machines and this run is on another member's machine",
 	"expired":          "the member's personal authorization has expired",
 	appOmittedNoMember: "the app uses personal accounts and no member triggered this run",
+	appOmittedScope:    "the app no longer allows the account type this agent was granted; an administrator must choose another account type",
 }
 
 var appNoticeText = map[string]map[string][2]string{
@@ -155,6 +160,12 @@ var appNoticeText = map[string]map[string][2]string{
 		"machine": {"%s was not used in this run", "This run executed on another member's machine and your personal account is limited to your own machines. You can change this on the Apps page."},
 		"expired": {"Reconnect %s", "Your personal authorization has expired, so this run did not use the app."},
 	},
+}
+
+// appNoticeOrigin names the work that needed the app: [task, chat].
+var appNoticeOrigin = map[string][2]string{
+	"zh-CN": {"任务 %s「%s」需要这个应用。", "一条对话消息需要这个应用。"},
+	"en":    {"Task %s \"%s\" needed this app. ", "A chat message needed this app. "},
 }
 
 func (s *RunService) addAppNotices(ctx context.Context, run db.Run, notices []appNotice, out *protocol.RunExecutionBundle) error {
@@ -174,9 +185,15 @@ func (s *RunService) addAppNotices(ctx context.Context, run db.Run, notices []ap
 	if err != nil {
 		return err
 	}
-	texts := appNoticeText["zh-CN"]
-	if lang == "en" {
-		texts = appNoticeText["en"]
+	if lang != "en" {
+		lang = "zh-CN"
+	}
+	texts := appNoticeText[lang]
+	origin := ""
+	if out.Issue.Identifier != "" {
+		origin = fmt.Sprintf(appNoticeOrigin[lang][0], out.Issue.Identifier, out.Issue.Title)
+	} else if run.ChatID.Valid {
+		origin = appNoticeOrigin[lang][1]
 	}
 	for _, n := range notices {
 		text, ok := texts[n.reason]
@@ -189,7 +206,7 @@ func (s *RunService) addAppNotices(ctx context.Context, run db.Run, notices []ap
 		}
 		added, err := s.queries.CreateAppConnectionNotice(ctx, db.CreateAppConnectionNoticeParams{
 			WorkspaceID: run.WorkspaceID, UserID: user, Title: truncateInboxText(fmt.Sprintf(text[0], n.name), 200),
-			Body: text[1], Details: details, CreatedAt: s.now(),
+			Body: origin + text[1], Details: details, CreatedAt: s.now(),
 		})
 		if err != nil {
 			return fmt.Errorf("create app connection notice: %w", err)

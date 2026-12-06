@@ -302,6 +302,14 @@ func (s *RunService) UpdateSession(ctx context.Context, wsID, owner, runID uuid.
 	})
 }
 
+// CloseAgentSessions closes the parked processes of agents whose run
+// configuration changed outside the agent itself, such as app credentials.
+func (s *RunService) CloseAgentSessions(ws uuid.UUID, agents []uuid.UUID) {
+	for _, agent := range agents {
+		s.CloseParkedSessions(Event{Type: EventAgentChanged, WorkspaceID: ws, Value: agent})
+	}
+}
+
 func (s *RunService) CloseParkedSessions(event Event) {
 	if s.OnCloseSession == nil {
 		return
