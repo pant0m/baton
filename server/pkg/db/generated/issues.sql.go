@@ -39,8 +39,8 @@ WHERE i.workspace_id = $1
         OR (COALESCE(cardinality($4::uuid[]), 0) > 0 AND i.project_id = ANY($4::uuid[]))
         OR ($5::boolean AND i.project_id IS NULL)
     )
-    AND i.property_values @> $6::jsonb
-        AND (COALESCE(cardinality($7::text[]), 0) = 0 OR i.status_key = ANY($7::text[]))
+    AND ($6::jsonb = '{}'::jsonb OR i.property_values @> $6::jsonb)
+    AND (COALESCE(cardinality($7::text[]), 0) = 0 OR i.status_key = ANY($7::text[]))
     AND (
         (COALESCE(cardinality($8::text[]), 0) = 0 AND NOT $9::boolean)
         OR (COALESCE(cardinality($8::text[]), 0) > 0 AND i.assignee_type IS NOT NULL AND i.assignee_id IS NOT NULL
@@ -1231,7 +1231,7 @@ WITH entries AS (
             OR (COALESCE(cardinality($6::uuid[]), 0) > 0 AND i.project_id = ANY($6::uuid[]))
             OR ($7::boolean AND i.project_id IS NULL)
         )
-        AND i.property_values @> $8::jsonb
+        AND ($8::jsonb = '{}'::jsonb OR i.property_values @> $8::jsonb)
         AND (COALESCE(cardinality($9::text[]), 0) = 0 OR i.status_key = ANY($9::text[]))
         AND (
             (COALESCE(cardinality($10::text[]), 0) = 0 AND NOT $11::boolean)

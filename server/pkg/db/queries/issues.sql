@@ -155,7 +155,7 @@ WITH entries AS (
             OR (COALESCE(cardinality(@project_ids::uuid[]), 0) > 0 AND i.project_id = ANY(@project_ids::uuid[]))
             OR (@without_project::boolean AND i.project_id IS NULL)
         )
-        AND i.property_values @> @property_values::jsonb
+        AND (@property_values::jsonb = '{}'::jsonb OR i.property_values @> @property_values::jsonb)
         AND (COALESCE(cardinality(@status_keys::text[]), 0) = 0 OR i.status_key = ANY(@status_keys::text[]))
         AND (
             (COALESCE(cardinality(@assignee_refs::text[]), 0) = 0 AND NOT @without_assignee::boolean)
@@ -378,8 +378,8 @@ WHERE i.workspace_id = @workspace_id
         OR (COALESCE(cardinality(@project_ids::uuid[]), 0) > 0 AND i.project_id = ANY(@project_ids::uuid[]))
         OR (@without_project::boolean AND i.project_id IS NULL)
     )
-    AND i.property_values @> @property_values::jsonb
-        AND (COALESCE(cardinality(@status_keys::text[]), 0) = 0 OR i.status_key = ANY(@status_keys::text[]))
+    AND (@property_values::jsonb = '{}'::jsonb OR i.property_values @> @property_values::jsonb)
+    AND (COALESCE(cardinality(@status_keys::text[]), 0) = 0 OR i.status_key = ANY(@status_keys::text[]))
     AND (
         (COALESCE(cardinality(@assignee_refs::text[]), 0) = 0 AND NOT @without_assignee::boolean)
         OR (COALESCE(cardinality(@assignee_refs::text[]), 0) > 0 AND i.assignee_type IS NOT NULL AND i.assignee_id IS NOT NULL
