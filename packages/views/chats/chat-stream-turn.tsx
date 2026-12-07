@@ -56,7 +56,7 @@ export function ChatStreamTurn({
     : t(stream.phase === "typing" && stream.text ? "chatStreamRunning" : "chatStreamClaimed");
 
   return (
-    <article className="grid w-full max-w-[96%] min-w-0 gap-3 rounded-2xl rounded-bl-sm border border-action/30 bg-surface p-4 shadow-(--shadow-card)">
+    <article className="grid w-full max-w-[96%] min-w-0 grid-cols-[minmax(0,1fr)] gap-3 rounded-2xl rounded-bl-sm border border-action/30 bg-surface p-4 shadow-(--shadow-card)">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Avatar name={agentLabel} kind="agent" size="xs" avatar={agent?.avatar} seed={agent?.id ?? activeRun.agentId} isChiefOfStaff={agent?.isChiefOfStaff} />

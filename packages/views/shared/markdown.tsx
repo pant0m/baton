@@ -257,7 +257,7 @@ function pastedDocId(href: string | undefined, slug: string, apiBase: string) {
 
 export function Markdown({
   source, slug, members, agents, squads, projects, workflows, membersReady = true, membersTruncated = false, apiBase = "",
-  headingIdPrefix, imageThumbnails = false, issueLinks,
+  headingIdPrefix, imageThumbnails = false, issueLinks, className,
 }: {
   source: string;
   slug: string;
@@ -276,6 +276,8 @@ export function Markdown({
     resolveHref: (href: string) => string | undefined;
     render: (identifier: string, label: ReactNode, href?: string) => ReactNode;
   };
+  /** Extra classes on the root, e.g. the reading rhythm of a surface. */
+  className?: string;
 }) {
   const normalized = source.replace(/^\uFEFF/, "");
   const api = useOptionalApi();
@@ -411,10 +413,10 @@ export function Markdown({
       return <CodeBlock raw={raw}>{children}</CodeBlock>;
     },
   };
-  return <div className="min-w-0 wrap-anywhere [&_a]:text-action [&_a]:underline [&_blockquote]:border-s-2 [&_blockquote]:border-border-strong
+  return <div className={`min-w-0 wrap-anywhere [&_a]:text-action [&_a]:underline [&_blockquote]:border-s-2 [&_blockquote]:border-border-strong
     [&_blockquote]:ps-3 [&_blockquote]:text-muted [&_code]:font-mono [&_li]:ms-5 [&_ol]:list-decimal [&_p+p]:mt-2
     [&_table]:my-2 [&_td]:border [&_td]:border-divider [&_td]:p-2
-    [&_th]:border [&_th]:border-divider [&_th]:p-2 [&_ul]:list-disc">
+    [&_th]:border [&_th]:border-divider [&_th]:p-2 [&_ul]:list-disc ${className ?? ""}`}>
     <ReactMarkdown skipHtml disallowedElements={["sup", "section"]} remarkPlugins={[
       remarkGfm,
       remarkCjkFriendly,

@@ -219,7 +219,8 @@ export function ChatMessageCard({
   const replyTime = runSummary?.finishedAt ?? message.createdAt;
 
   return (
-    <article className={isUser && !isAutopilot ? "group ml-auto grid w-fit min-w-0 max-w-[82%] gap-1" : "group grid min-w-0 gap-1.5 py-1 text-ink"}>
+    <article className={isUser && !isAutopilot ? "group ml-auto grid w-fit min-w-0 max-w-[82%] grid-cols-[minmax(0,1fr)] gap-1"
+      : "group grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 py-1 text-ink"}>
       {isAutopilot && (
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone="info">{t("chatMessageAutopilot")}</Badge>
@@ -773,9 +774,10 @@ export function ChatConversationPane({ conversation, compact = false }: {
         >
           <section
             ref={contentRef}
+            // A single shrinkable track keeps wide code blocks and tables from stretching the column.
             className={compact
-              ? "grid w-full min-w-0 gap-3 px-3 py-4"
-              : "mx-auto grid w-full max-w-3xl min-w-0 gap-3.5 px-4 py-5 md:px-6"}
+              ? "grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-3 px-3 py-4"
+              : "mx-auto grid w-full max-w-3xl min-w-0 grid-cols-[minmax(0,1fr)] gap-3.5 px-4 py-5 md:px-6"}
             aria-label={t("chatMessagesLabel")}
           >
             {canLoadEarlier && (

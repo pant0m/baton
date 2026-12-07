@@ -182,6 +182,26 @@ async function run(prompt) {
       // The stream redactor holds a suffix until it receives more text.
       delta("Streaming the first reply. I will review the release notes and summarize the important changes for our private conversation.");
       await checkpoint("finish");
+    } else if (prompt.endsWith("Show a wide reply")) {
+      // Every block a reply can hold that is wider than a phone screen.
+      delta(`## Findings
+
+The list shows two rows because the gateway retried the request with an expired token and the service did not reuse the idempotency key.
+
+1. **Gateway**: retried twice.
+2. **Service**: no idempotency key, so it wrote a second row.
+
+\`\`\`go
+func retry(ctx context.Context, key string, attempts int, backoff time.Duration) (Result, error) { return do(ctx, key, attempts, backoff) }
+\`\`\`
+
+| Layer | Cause | Fix | Owner | Follow-up |
+| --- | --- | --- | --- | --- |
+| Gateway | Retried with an expired token | Refresh the token before retrying | Platform team | Add a regression test |
+
+See https://example.test/a/very/long/path/that/keeps/going/without/any/natural/break/points/at/all/release-notes
+
+> Rows written before the fix need a one-off cleanup.`);
     } else if (prompt.endsWith(skillRequest)) {
       if (!brainstormingMounted()) throw new Error("Expected the imported brainstorming skill to be mounted");
       delta("Loaded the imported brainstorming skill for this turn. Its command is /brainstorming.");

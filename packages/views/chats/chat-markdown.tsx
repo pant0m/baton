@@ -61,10 +61,13 @@ function ChatIssueLink({ identifier, label, slug, members, agents, href }: {
   );
 }
 
-export function ChatMarkdown(props: Omit<ComponentProps<typeof Markdown>, "issueLinks">) {
+// Table cells keep their words whole; a table wider than the column scrolls in its own frame.
+const replyBlocks = "[&_td]:wrap-normal [&_th]:wrap-normal";
+
+export function ChatMarkdown(props: Omit<ComponentProps<typeof Markdown>, "issueLinks" | "className">) {
   const api = useApi();
   const apiBase = api.baseUrl ?? "";
-  return <Markdown {...props} apiBase={apiBase} issueLinks={{
+  return <Markdown {...props} apiBase={apiBase} className={replyBlocks} issueLinks={{
     resolveHref: href => workspaceIssueReference(href, props.slug, apiBase),
     render: (identifier, label, href) => <ChatIssueLink identifier={identifier} label={label} href={href}
       slug={props.slug} members={props.members} agents={props.agents} />,
