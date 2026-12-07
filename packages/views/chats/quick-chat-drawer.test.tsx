@@ -188,6 +188,44 @@ test("starting a chat inside the drawer streams the reply in place without leavi
   expect(navigation.push).not.toHaveBeenCalled();
 });
 
+test("after a message is sent focus returns to the input, so Escape closes the drawer and focus goes back to the opener", async () => {
+  const first = wireChat();
+  let release: (() => void) | undefined;
+  mountShell(paths.issues(workspace.slug), {
+    chats: [first],
+    details: { "chat-1": { chat: first, messages: [], active_run: null, queued_runs: [] } },
+    respond: (path, method, body) => {
+      if (path !== "/api/chats/chat-1/messages" || method !== "POST") return undefined;
+      return new Promise<Response>(resolve => {
+        release = () => resolve(Response.json({
+          message: wireMessage({ body: (body as { body: string }).body }), run: wireRun({ status: "queued" }), run_input: null,
+        }, { status: 201 }));
+      }) as unknown as Response;
+    },
+  });
+  await screen.findByText("content");
+  const opener = launcher()!;
+  fireEvent.click(opener);
+  const panel = await findDrawer();
+  const switcher = await within(panel).findByRole("combobox", { name: t("quickChatSwitchLabel") });
+  await within(switcher).findByRole("option", { name: "Release notes" });
+  fireEvent.change(switcher, { target: { value: "chat-1" } });
+  const composer = await within(panel).findByLabelText(t("chatComposerLabel"));
+  composer.focus();
+  // Browsers drop focus to the body when the focused control becomes disabled; jsdom does not.
+  new MutationObserver(() => { if (composer instanceof HTMLTextAreaElement && composer.disabled) composer.blur(); })
+    .observe(composer, { attributes: true, attributeFilter: ["disabled"] });
+  fireEvent.change(composer, { target: { value: "ping" } });
+  fireEvent.keyDown(composer, { key: "Enter" });
+  await waitFor(() => expect(release).toBeDefined());
+  await act(async () => { release!(); });
+  await waitFor(() => expect(within(panel).getByLabelText(t("chatComposerLabel"))).toHaveProperty("disabled", false));
+  expect(document.activeElement).toBe(within(panel).getByLabelText(t("chatComposerLabel")));
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(drawer()).toBeNull();
+  expect(document.activeElement).toBe(launcher());
+});
+
 test("the drawer switches between recent chats and hands off to the full chat page", async () => {
   const first = wireChat();
   const second = wireChat({ id: "chat-2", title: "Weekly sync", agent_id: writer.id });

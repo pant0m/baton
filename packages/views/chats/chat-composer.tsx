@@ -570,12 +570,28 @@ export function ChatComposer({
     applyVoiceChunk(trimmed);
   }
 
+  // The input is disabled while a message goes out, which drops focus to the page; hand it back when sending ends.
+  const refocusAfterSend = useRef(false);
+  const wasSending = useRef(false);
+  useEffect(() => {
+    if (sending) {
+      wasSending.current = true;
+      return;
+    }
+    if (!wasSending.current) return;
+    wasSending.current = false;
+    if (!refocusAfterSend.current) return;
+    refocusAfterSend.current = false;
+    textareaRef.current?.focus({ preventScroll: true });
+  }, [sending]);
+
   async function submit() {
     if (!canSend || sending || uploads.blocked) return;
     if (!draft.trim() && !uploads.ids.length) {
       setValidationError(t("chatBodyRequired"));
       return;
     }
+    refocusAfterSend.current = Boolean(textareaRef.current?.closest("form")?.contains(document.activeElement));
     setValidationError(undefined);
     setTrigger(undefined);
     setProjectMenuOpen(false);
