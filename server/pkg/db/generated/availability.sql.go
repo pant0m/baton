@@ -42,7 +42,29 @@ WITH visible_runs AS (
     LEFT JOIN chats c ON c.workspace_id = r.workspace_id AND c.id = r.chat_id
     WHERE r.workspace_id = $2
         AND (
-            r.chat_id IS NULL
+            (r.chat_id IS NULL AND (
+                NOT $4::boolean
+                OR r.issue_id = $5::uuid
+                OR (NOT EXISTS (SELECT 1 FROM issues i0 WHERE i0.workspace_id = r.workspace_id AND i0.id = r.issue_id)
+                    AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $2 AND gm.user_id = $6::uuid AND gm.role = 'guest'))
+                OR EXISTS (
+                    SELECT 1 FROM issues i
+                    LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+                    WHERE i.workspace_id = r.workspace_id AND i.id = r.issue_id
+                        AND (
+                            ($7::boolean AND i.parent_id = $5::uuid)
+                            OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $2 AND gm.user_id = $6::uuid AND gm.role = 'guest')
+                                AND (i.project_id IS NULL
+                                    OR p.visibility = 'workspace'
+                                    OR (p.creator_type = 'member' AND p.creator_id = $6::uuid)
+                                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $6::uuid, FALSE)))
+                            OR (p.id IS NOT NULL AND EXISTS (
+                                SELECT 1 FROM project_members pm
+                                WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $6::uuid
+                            ))
+                        )
+                )
+            ))
             OR (c.id IS NOT NULL AND (
                 c.owner_user_id = $3::uuid
                 OR ($3::uuid IS NOT NULL AND c.visibility = 'workspace')
@@ -99,9 +121,13 @@ ORDER BY a.id
 `
 
 type ListAgentWorkloadParams struct {
-	OnlineSince time.Time   `json:"online_since"`
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	ChatOwner   pgtype.UUID `json:"chat_owner"`
+	OnlineSince           time.Time   `json:"online_since"`
+	WorkspaceID           uuid.UUID   `json:"workspace_id"`
+	ChatOwner             pgtype.UUID `json:"chat_owner"`
+	FilterViewer          bool        `json:"filter_viewer"`
+	AlwaysVisibleIssueID  pgtype.UUID `json:"always_visible_issue_id"`
+	ViewerUserID          uuid.UUID   `json:"viewer_user_id"`
+	AlwaysVisibleChildren bool        `json:"always_visible_children"`
 }
 
 type ListAgentWorkloadRow struct {
@@ -123,7 +149,15 @@ type ListAgentWorkloadRow struct {
 }
 
 func (q *Queries) ListAgentWorkload(ctx context.Context, arg ListAgentWorkloadParams) ([]ListAgentWorkloadRow, error) {
-	rows, err := q.db.Query(ctx, listAgentWorkload, arg.OnlineSince, arg.WorkspaceID, arg.ChatOwner)
+	rows, err := q.db.Query(ctx, listAgentWorkload,
+		arg.OnlineSince,
+		arg.WorkspaceID,
+		arg.ChatOwner,
+		arg.FilterViewer,
+		arg.AlwaysVisibleIssueID,
+		arg.ViewerUserID,
+		arg.AlwaysVisibleChildren,
+	)
 	if err != nil {
 		return nil, err
 	}

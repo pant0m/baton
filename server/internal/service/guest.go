@@ -230,21 +230,3 @@ func (s *WorkspaceService) SetGuestProjects(ctx context.Context, wsID, actorID, 
 	s.publish(wsID, Actor{}, EventDocAccessChanged, nil)
 	return ids, nil
 }
-
-// guestIssueFilter returns, for a guest viewer, the subset of ids the guest
-// may read; other viewers get nil and see related issues as before.
-func guestIssueFilter(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]bool, error) {
-	viewer, ok := ViewerFromContext(ctx)
-	if !ok || !viewerIsGuest(ctx) {
-		return nil, nil
-	}
-	visible, err := q.FilterMemberVisibleIssueIDs(ctx, db.FilterMemberVisibleIssueIDsParams{WorkspaceID: wsID, UserID: viewer.UserID, IssueIds: ids})
-	if err != nil {
-		return nil, fmt.Errorf("filter guest issues: %w", err)
-	}
-	out := make(map[uuid.UUID]bool, len(visible))
-	for _, id := range visible {
-		out[id] = true
-	}
-	return out, nil
-}

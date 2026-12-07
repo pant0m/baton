@@ -71,7 +71,7 @@ func (s *IssueService) Dependencies(ctx context.Context, ws uuid.UUID, ref strin
 		for _, link := range links {
 			related = append(related, link.IssueID, link.BlockerID)
 		}
-		visible, err := guestIssueFilter(ctx, q, ws, related)
+		visible, err := visibleIssueFilter(ctx, q, ws, related)
 		if err != nil {
 			return err
 		}
