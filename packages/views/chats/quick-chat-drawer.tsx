@@ -102,6 +102,7 @@ export function QuickChatDrawer({ quickChat }: { quickChat: QuickChatValue }) {
   return (
     <section
       ref={panelRef}
+      data-chat-surface=""
       aria-labelledby={titleId}
       tabIndex={-1}
       onKeyDown={onKeyDown}

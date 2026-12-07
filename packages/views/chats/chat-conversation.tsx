@@ -764,7 +764,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
 
   return (
     <>
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div data-chat-transcript="" className="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={scrollRef}
           className={`min-h-0 flex-1 overflow-y-auto ${transcriptEmpty ? "grid items-center" : ""}`}

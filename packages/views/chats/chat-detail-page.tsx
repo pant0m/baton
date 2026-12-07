@@ -125,7 +125,7 @@ export function ChatDetailPage({ id }: { id: string }) {
   const canManageChat = !chat.docThreadId && (chat.ownerUserId === me.user.id || canAdministerWorkspace(workspace.role));
 
   return (
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <section data-chat-surface="" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 min-h-12 shrink-0 items-center justify-between gap-3 border-b border-divider bg-surface px-4">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {backLink}
