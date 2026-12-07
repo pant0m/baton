@@ -19,6 +19,16 @@ const (
 	noFollowDirectoryFlags = syscall.O_NOFOLLOW | syscall.O_DIRECTORY
 )
 
+// syncDirectory makes a rename inside dir durable.
+func syncDirectory(dir string) error {
+	parent, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return parent.Sync()
+}
+
 func directoryIdentity(path string, info os.FileInfo) string {
 	if info != nil && info.IsDir() {
 		if stat, ok := info.Sys().(*syscall.Stat_t); ok {
