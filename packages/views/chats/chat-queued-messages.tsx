@@ -4,6 +4,7 @@ import type { ChatMessage, ChatQueuedAction, Run, Wakeup } from "@baton/core";
 import { Badge, Button, Callout, ConfirmDialog } from "@baton/ui";
 import { useId, useState } from "react";
 import { t } from "../i18n";
+import { chatColumnClass } from "./chat-column";
 import { parseMentionText } from "../shared/mention-text";
 import { wakeupDescription } from "../shared/wakeup-description";
 
@@ -45,7 +46,7 @@ export function ChatQueuedMessages({
     <section
       aria-labelledby={runs.length ? labelId : undefined}
       aria-busy={isStopping || undefined}
-      className={`mx-auto grid w-full min-w-0 max-w-3xl gap-1 pt-2 ${compact ? "px-3" : "px-4 md:px-6"}`}
+      className={`${chatColumnClass(compact)} grid gap-1 pt-2`}
     >
       {runs.length > 0 && (
         <>

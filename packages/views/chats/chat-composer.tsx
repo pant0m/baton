@@ -34,6 +34,7 @@ import { useChatDraftUploads } from "./chat-attachments";
 import { ChatPageContextChip, pageMentionOption } from "./chat-page-context";
 import { appendDraftBlock } from "./chat-draft-text";
 import { useChatDraftStore } from "./chat-draft-store";
+import { chatColumnClass } from "./chat-column";
 import { findById, findMember } from "../shared/actor-directory";
 import { useAgentWorkload } from "../shared/agent-workload";
 import {
@@ -622,9 +623,7 @@ export function ChatComposer({
   }
 
   return (
-    <section className={compact
-      ? "grid w-full min-w-0 gap-2.5 px-3 py-2.5"
-      : "mx-auto grid w-full max-w-3xl min-w-0 gap-3 px-4 py-3 md:px-6"}>
+    <section className={`${chatColumnClass(compact)} grid ${compact ? "gap-2.5 py-2.5" : "gap-3 py-3"}`}>
       {chatArchived && (
         <Callout tone="warning" role="status">
           <div className="flex flex-wrap items-center justify-between gap-3">

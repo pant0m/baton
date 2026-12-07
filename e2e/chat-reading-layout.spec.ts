@@ -73,3 +73,39 @@ test("a reply with wide blocks stays inside its column on a phone and in the qui
   const drawerColumn = drawer.getByRole("region", { name: t("chatMessagesLabel"), exact: true });
   await expectReplyFits(drawerColumn, drawerColumn.getByRole("article").filter({ hasText: "Findings" }));
 });
+
+test("messages, queued messages and the composer share one reading column that widens to 56rem", async ({ page, context }) => {
+  await context.route(url => url.origin !== webUrl, route => route.abort());
+  const owner = await workspace(page);
+  await withDaemon(page, owner.id, async daemon => {
+    const agent = await (await write(page, "POST", "/api/agents", owner.id, {
+      name: "Column reviewer", runtime_id: daemon.runtimeId, instructions: "Explain findings.", max_concurrency: 1,
+    })).json() as { id: string };
+    const { chat } = await (await write(page, "POST", "/api/chats", owner.id, { agent_id: agent.id, title: "Column" })).json() as { chat: { id: string } };
+    // The first reply holds until it is released, so the second message waits in the queue.
+    expect((await write(page, "POST", `/api/chats/${chat.id}/messages`, owner.id, { body: "Start the private conversation" })).ok()).toBeTruthy();
+    expect((await write(page, "POST", `/api/chats/${chat.id}/messages`, owner.id, { body: "Show a wide reply", busy_action: "queue" })).ok()).toBeTruthy();
+
+    const content = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return { left: Math.round(rect.left + parseFloat(style.paddingLeft)), right: Math.round(rect.right - parseFloat(style.paddingRight)) };
+    };
+    for (const width of [1920, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/${owner.slug}/chats/${chat.id}`);
+      const queue = page.getByRole("region", { name: t("chatQueuedCount", { count: 1 }), exact: true });
+      await expect(queue).toBeVisible();
+      const messages = await page.getByRole("region", { name: t("chatMessagesLabel"), exact: true }).evaluate(content);
+      const queued = await queue.getByRole("list").evaluate(element => element.getBoundingClientRect())
+        .then(rect => ({ left: Math.round(rect.left), right: Math.round(rect.right) }));
+      const composer = await page.locator("form").filter({ has: page.getByLabel(t("chatComposerLabel"), { exact: true }) })
+        .evaluate(element => element.getBoundingClientRect()).then(rect => ({ left: Math.round(rect.left), right: Math.round(rect.right) }));
+      expect(queued).toEqual(messages);
+      expect(composer).toEqual(messages);
+      // Wide windows cap the text at 56rem; narrower ones fill the pane.
+      if (width === 1920) expect(messages.right - messages.left).toBe(56 * 16);
+      else expect(messages.right - messages.left).toBeGreaterThan(48 * 16);
+    }
+  });
+});

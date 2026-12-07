@@ -50,6 +50,7 @@ import { appendDraftBlock } from "./chat-draft-text";
 import { ChatStreamTurn } from "./chat-stream-turn";
 import { ChatMarkdown } from "./chat-markdown";
 import { ChatToolSteps } from "./chat-tool-steps";
+import { chatColumnClass } from "./chat-column";
 import { ChatMessageAttachments } from "./chat-attachments";
 import { ChatIssueAction } from "./chat-issue-action";
 import { findById, findMember } from "../shared/actor-directory";
@@ -775,9 +776,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
           <section
             ref={contentRef}
             // A single shrinkable track keeps wide code blocks and tables from stretching the column.
-            className={compact
-              ? "grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-3 px-3 py-4"
-              : "mx-auto grid w-full max-w-3xl min-w-0 grid-cols-[minmax(0,1fr)] gap-3.5 px-4 py-5 md:px-6"}
+            className={`${chatColumnClass(compact)} grid grid-cols-[minmax(0,1fr)] ${compact ? "gap-3 py-4" : "gap-3.5 py-5"}`}
             aria-label={t("chatMessagesLabel")}
           >
             {canLoadEarlier && (
@@ -932,7 +931,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
 
       {!chat.docThreadId && <div className="shrink-0 border-t border-divider bg-surface">
         {(Boolean(wakeups?.length) || Boolean(wakeupsQuery.error) || conversation.schedulingWakeup) && <Suspense fallback={null}>
-          <ChatWaitingBar key={chat.id} agents={allAgents} members={members} chatId={chat.id} archived={chat.archivedAt !== null}
+          <ChatWaitingBar key={chat.id} compact={compact} agents={allAgents} members={members} chatId={chat.id} archived={chat.archivedAt !== null}
             scheduling={conversation.schedulingWakeup} setScheduling={conversation.setSchedulingWakeup}
             wakeups={wakeups} reportedRunIds={reportedRunIds} queryError={wakeupsQuery.error} />
         </Suspense>}
