@@ -1752,6 +1752,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 			AgentID: bundle.Run.AgentID.String(), WorkspaceID: d.cfg.WorkspaceID,
 			IssueID: issueIDStr, ChatID: chatIDStr, WakeupID: wakeupIDStr, Scope: toolScope,
 			IsChiefOfStaff: bundle.Agent.IsChiefOfStaff,
+			IsSquadLeader:  bundle.Squad != nil && bundle.Squad.Role == "leader" && !bundle.Squad.IsGuest,
 		},
 	}
 	if resumed {

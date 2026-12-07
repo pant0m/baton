@@ -348,6 +348,8 @@ baton mcp serve
 
 Use `baton_issue_dependencies` to list prerequisites, `baton_add_issue_dependency` to add one, and `baton_remove_issue_dependency` to remove one. To set prerequisites at creation, pass `depends_on` to `baton_create_issue`.
 
+`baton mcp serve` scopes `tools/list` by caller role: personal logins and Chief of Staff runs receive the full catalog, ordinary issue runs receive only the issue, document, wakeup, and workspace read tools accepted for an issue run token (plus `baton_wakeup_checkin` on wakeup runs and `baton_assign_issue` on squad leader runs), and non-Chief chat runs receive read-only and document tools (plus `baton_create_issue` when issue creation is delegated). Calling a withheld `baton_*` tool returns a role error explaining what to use instead.
+
 ---
 
 ## Auto-Update

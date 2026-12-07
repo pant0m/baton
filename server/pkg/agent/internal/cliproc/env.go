@@ -62,6 +62,9 @@ func Env(overrides map[string]string, baton *agent.BatonRunEnv) ([]string, []str
 		if baton.IsChiefOfStaff {
 			env["BATON_IS_CHIEF"] = "1"
 		}
+		if baton.IsSquadLeader {
+			env["BATON_IS_SQUAD_LEADER"] = "1"
+		}
 		secrets = append(secrets, baton.RunToken)
 	}
 	list := make([]string, 0, len(env))

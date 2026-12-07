@@ -44,7 +44,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_edit_issue_description",
-			Description: "Surgically replace an exact unique substring in an issue description with optional revision check.",
+			Description: "Surgically replace an exact unique substring in an issue description with optional revision check. Non-Chief issue runs may only edit their bound issue.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"issue", "old_text", "new_text"},
@@ -61,7 +61,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_delete_issue",
-			Description: "Delete an issue. Agent run tokens may only delete issues they themselves created.",
+			Description: "Delete an issue. Agent run tokens may only delete issues they themselves created, and cannot delete their own active bound issue.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"issue"},
@@ -88,7 +88,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_resolve_comment",
-			Description: "Resolve or unresolve a comment thread on an issue.",
+			Description: "Resolve or unresolve a comment thread on an issue. Non-Chief issue runs may only resolve comments on their bound issue.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"issue", "comment_id"},
@@ -133,7 +133,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_react_issue",
-			Description: "Toggle or remove an emoji reaction on an issue.",
+			Description: "Toggle or remove an emoji reaction on an issue. Non-Chief issue runs may only react to their bound issue.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"issue", "emoji"},
@@ -1147,7 +1147,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_wakeup_update",
-			Description: "Reschedule, edit prompt, or immediately trigger a pending wakeup.",
+			Description: "Reschedule, edit prompt, or immediately trigger a pending wakeup. Agent runs may only update wakeups created by their own agent on their bound target.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"wakeup_id"},
@@ -1165,15 +1165,6 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 	}
 }
 
-func isChiefOpsMCPTool(name string) bool {
-	for _, t := range chiefOpsMCPTools() {
-		if t.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
 func isChiefOpsReadOnlyMCPTool(name string) bool {
 	switch name {
 	case "baton_chat_history", "baton_wakeup_checkin", "baton_wakeup_update", "baton_list_issue_runs", "baton_get_run", "baton_get_issue_usage",
@@ -1181,6 +1172,26 @@ func isChiefOpsReadOnlyMCPTool(name string) bool {
 		"baton_get_agent", "baton_project_list", "baton_project_get", "baton_project_progress",
 		"baton_project_activities", "baton_project_folder_list",
 		"baton_label_list", "baton_workflow_list", "baton_workflow_get":
+		return true
+	default:
+		return false
+	}
+}
+
+func isChiefOpsIssueRunMCPTool(name string, hasWakeup bool) bool {
+	if name == "baton_wakeup_checkin" {
+		return hasWakeup
+	}
+	switch name {
+	case "baton_edit_issue_description", "baton_delete_issue", "baton_resolve_comment",
+		"baton_list_issue_runs", "baton_get_issue_usage", "baton_react_issue",
+		"baton_get_run", "baton_get_agent",
+		"baton_project_list", "baton_project_get", "baton_project_progress",
+		"baton_project_activities", "baton_project_folder_list",
+		"baton_label_list", "baton_workflow_list", "baton_workflow_get",
+		"baton_list_members", "baton_search",
+		"baton_list_issue_children", "baton_list_issue_pull_requests",
+		"baton_wakeup_update":
 		return true
 	default:
 		return false
