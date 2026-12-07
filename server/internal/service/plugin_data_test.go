@@ -29,7 +29,7 @@ func TestPluginDataAccessAndQuota(t *testing.T) {
 	if err := s.PutData(run, f.ws, p.ID, "report", put); !errors.Is(err, service.ErrPluginNotBound) {
 		t.Fatalf("unbound write: %v", err)
 	}
-	if err := s.DeleteData(run, f.ws, p.ID, "report", nil); !errors.Is(err, service.ErrPluginNotBound) {
+	if _, err := s.DeleteData(run, f.ws, p.ID, "report", nil); !errors.Is(err, service.ErrPluginNotBound) {
 		t.Fatalf("unbound delete: %v", err)
 	}
 	if _, err := s.BindPlugin(owner, f.ws, f.agent, p.ID, true); err != nil {
@@ -55,11 +55,14 @@ func TestPluginDataAccessAndQuota(t *testing.T) {
 	if value, err := s.GetData(member, f.ws, p.ID, "ordered", nil); err != nil || string(value) != `[{"zeta":1,"alpha":2,"mid":3}]` {
 		t.Fatalf("key order: %s %v", value, err)
 	}
-	if err := s.DeleteData(member, f.ws, p.ID, "ordered", nil); !errors.Is(err, service.ErrRunForbidden) {
+	if _, err := s.DeleteData(member, f.ws, p.ID, "ordered", nil); !errors.Is(err, service.ErrRunForbidden) {
 		t.Fatalf("member delete: %v", err)
 	}
-	if err := s.DeleteData(run, f.ws, p.ID, "ordered", nil); err != nil {
-		t.Fatal(err)
+	if removed, err := s.DeleteData(run, f.ws, p.ID, "ordered", nil); err != nil || removed != 1 {
+		t.Fatalf("delete written key: removed=%d err=%v, want 1", removed, err)
+	}
+	if removed, err := s.DeleteData(run, f.ws, p.ID, "ordered", nil); err != nil || removed != 0 {
+		t.Fatalf("delete key that is gone: removed=%d err=%v, want 0", removed, err)
 	}
 	if value, err := s.GetData(member, f.ws, p.ID, "ordered", nil); err != nil || value != nil {
 		t.Fatalf("deleted key: %s %v", value, err)
@@ -97,7 +100,7 @@ func TestPluginDataAccessAndQuota(t *testing.T) {
 	if err := s.PutData(owner, f.ws, p.ID, "one-more", put); err == nil {
 		t.Fatal("key quota exceeded")
 	}
-	if err := s.DeleteData(owner, f.ws, p.ID, "key-127", nil); err != nil {
+	if _, err := s.DeleteData(owner, f.ws, p.ID, "key-127", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.PutData(owner, f.ws, p.ID, "one-more", put); err != nil {

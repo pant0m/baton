@@ -835,7 +835,10 @@ func TestCommandSuccessOutputsReportOutcomes(t *testing.T) {
 	})
 
 	t.Run("plugin data put and delete confirm on stdout", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodDelete {
+				w.Header().Set("X-Baton-Removed", "1")
+			}
 			w.WriteHeader(http.StatusNoContent)
 		}))
 		defer srv.Close()
@@ -876,6 +879,25 @@ func TestCommandSuccessOutputsReportOutcomes(t *testing.T) {
 		var delPayload map[string]any
 		if err := json.Unmarshal([]byte(delJSON), &delPayload); err != nil || delPayload["key"] != "daily-report" || delPayload["deleted"] != true {
 			t.Errorf("plugin data delete --output json = %q (err=%v)", delJSON, err)
+		}
+	})
+
+	t.Run("plugin data delete says when no row was removed", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-Baton-Removed", "0")
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer srv.Close()
+		writeTestConfig(t, testHome(t), Config{ServerURL: srv.URL, Token: testToken, WorkspaceID: workspaceID})
+
+		out, err := runCLI(t.Context(), Deps{}, "", "plugin", "data", "delete", pluginID, "missing-key")
+		if err != nil || !strings.Contains(out, "nothing deleted") || strings.Contains(out, "Deleted plugin data") {
+			t.Errorf("plugin data delete of a missing key = %q (err=%v), want a line saying nothing was deleted", out, err)
+		}
+		jsonOut, err := runCLI(t.Context(), Deps{}, "", "plugin", "data", "delete", pluginID, "missing-key", "--output", "json")
+		var payload map[string]any
+		if err != nil || json.Unmarshal([]byte(jsonOut), &payload) != nil || payload["deleted"] != false || payload["ok"] != true {
+			t.Errorf("plugin data delete --output json = %q (err=%v), want ok true and deleted false", jsonOut, err)
 		}
 	})
 

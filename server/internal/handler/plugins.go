@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -381,10 +382,12 @@ func (h *Handler) deletePluginData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())
-	if err := h.plugins.DeleteData(r.Context(), ws.ID, id, chi.URLParam(r, "key"), project); err != nil {
+	removed, err := h.plugins.DeleteData(r.Context(), ws.ID, id, chi.URLParam(r, "key"), project)
+	if err != nil {
 		h.writePluginError(w, "delete plugin data", err)
 		return
 	}
+	w.Header().Set(removedHeader, strconv.FormatInt(removed, 10))
 	w.WriteHeader(http.StatusNoContent)
 }
 

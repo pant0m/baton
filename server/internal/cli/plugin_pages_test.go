@@ -50,6 +50,8 @@ func TestPluginDataDeleteCommandAndMCP(t *testing.T) {
 			t.Errorf("unexpected delete: %s %s with %d body bytes", r.Method, r.URL, r.ContentLength)
 		}
 		calls++
+		// The second delete finds nothing left to remove.
+		w.Header().Set("X-Baton-Removed", map[int]string{1: "1", 2: "0"}[calls])
 		w.WriteHeader(204)
 	}))
 	defer srv.Close()
@@ -64,8 +66,10 @@ func TestPluginDataDeleteCommandAndMCP(t *testing.T) {
 	}
 	s := mcpStdioServer{deps: Deps{Out: &out, Err: &out}}
 	raw, _ := json.Marshal(map[string]any{"plugin_id": id, "key": "report", "project_id": project})
-	if result := s.callPluginDataDelete(t.Context(), raw); result.IsError || calls != 2 {
-		t.Fatalf("MCP delete: %+v, calls=%d", result, calls)
+	result := s.callPluginDataDelete(t.Context(), raw)
+	var reported map[string]any
+	if result.IsError || calls != 2 || json.Unmarshal([]byte(result.Content[0].Text), &reported) != nil || reported["deleted"] != false {
+		t.Fatalf("MCP delete of a key that is gone: %+v, calls=%d", result, calls)
 	}
 	if !isReadOnlyMCPTool("baton_plugin_data_delete") {
 		t.Fatal("plugin data deletion is missing from run-scoped tools")

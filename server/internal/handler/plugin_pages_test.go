@@ -82,8 +82,11 @@ func TestPluginDataErrorsExplainTheRequirement(t *testing.T) {
 	if resp, body := cookie("GET", path, ""); resp.StatusCode != 200 || strings.TrimSpace(body) != `{"value":{"value":7}}` {
 		t.Fatalf("key after rejected delete: %d %s", resp.StatusCode, body)
 	}
-	if resp, body := f.bearer(t, f.pat, "DELETE", path, "", f.ws.String()); resp.StatusCode != 204 {
-		t.Fatalf("personal token delete: %d %s", resp.StatusCode, body)
+	if resp, body := f.bearer(t, f.pat, "DELETE", path, "", f.ws.String()); resp.StatusCode != 204 || resp.Header.Get("X-Baton-Removed") != "1" {
+		t.Fatalf("personal token delete: %d removed=%q %s", resp.StatusCode, resp.Header.Get("X-Baton-Removed"), body)
+	}
+	if resp, body := f.bearer(t, f.pat, "DELETE", path, "", f.ws.String()); resp.StatusCode != 204 || resp.Header.Get("X-Baton-Removed") != "0" {
+		t.Fatalf("delete of a key that is gone: %d removed=%q %s", resp.StatusCode, resp.Header.Get("X-Baton-Removed"), body)
 	}
 	if resp, body := cookie("GET", path, ""); resp.StatusCode != 200 || strings.TrimSpace(body) != `{"value":null}` {
 		t.Fatalf("deleted key: %d %s", resp.StatusCode, body)
