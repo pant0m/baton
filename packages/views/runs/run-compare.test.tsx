@@ -135,10 +135,15 @@ test("RunComparePage renders KPI table, deltas, outputs, tool sequence diff togg
   );
 
   const table = await screen.findByRole("table", { name: t("runCompareTitle") });
+  expect(t("runCompareRoutePrimary")).not.toContain("Hop");
+  expect(t("runCompareRowVerification")).not.toContain("PreComplete");
+  const rightSelect = screen.getByLabelText(t("runCompareRightLabel"));
+  expect(within(rightSelect).getByRole("option", { name: new RegExp(t("runCompareRouteHopNoReason", { hop: 1 }), "u") })).toBeTruthy();
+  expect(within(rightSelect).queryByRole("option", { name: /Hop 1/u })).toBeNull();
   expect(within(table).getByText("claude · claude-opus-4")).toBeTruthy();
   const evidenceRow = within(table).getByRole("row", { name: new RegExp(t("runCompareRowEvidence")) });
-  expect(within(evidenceRow).getByText(t("runEvidenceCheckFailed"))).toBeTruthy();
-  expect(within(evidenceRow).getByText(t("runEvidenceChecked", { count: 2 }))).toBeTruthy();
+  expect(within(evidenceRow).getByText(t("runEvidenceCheckFailed")).className).toContain("whitespace-normal");
+  expect(within(evidenceRow).getByText(t("runEvidenceChecked", { count: 2 })).className).toContain("whitespace-normal");
   expect(within(table).getByText("codex · gpt-5-codex")).toBeTruthy();
   expect(within(table).getByText(t("runCompareRoutePrimary"))).toBeTruthy();
   expect(within(table).getByText(t("runCompareRouteHop", { hop: 1, reason: "quota_exceeded" }))).toBeTruthy();

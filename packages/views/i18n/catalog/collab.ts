@@ -79,7 +79,7 @@ export const collabMessages = {
   runFailedSecretDetected: "运行失败：改动中检测到疑似密钥，已阻止推送",
   runFailedRateLimited: "运行失败：模型服务暂时限制请求频率或并发数",
   runFailedVerificationChecks: "运行失败：验证检查未通过",
-  runFailedVerificationMissing: "运行失败：改了代码，但没有项目检查命令验证这次改动",
+  runFailedVerificationMissing: "运行失败：改了代码，但没有检查命令（项目的或任务的）验证这次改动",
   runFailedVerificationRepeated: "运行失败：同样的检查失败连续出现了两次",
   runFailedTargetOffline: "运行失败：目标运行时离线",
   runFailedAuth: "运行失败：CLI 凭据无效或已过期，请检查登录状态或 API Key",

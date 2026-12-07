@@ -37,10 +37,30 @@ export function runFailureMessage(message: string) {
     case "run failed (existing issue worktree does not match the selected repository)": return t("runFailedIncompatibleWorktree");
     case "run failed (repository ref does not identify a commit)": return t("runFailedInvalidRef");
     case "run failed (verification checks failed)": return t("runFailedVerificationChecks");
-    case "run failed (code changed but no project verification command checked it)": return t("runFailedVerificationMissing");
+    case "run failed (code changed but no check command (the project's or the issue's) checked it)": return t("runFailedVerificationMissing");
     case "run failed (the same verification failure happened twice)": return t("runFailedVerificationRepeated");
     case "run failed (target runtime offline)": return t("runFailedTargetOffline");
     case "run failed": return t("runEventFailed");
     default: return message;
   }
+}
+
+export function runFailureKind(kind: string) {
+  switch (kind) {
+    case "cancelled": return "";
+    case "transient": return t("runFailureTransient");
+    case "permanent": return t("runFailurePermanent");
+    default: return kind;
+  }
+}
+
+export function runFailureReason(message?: string, kind?: string) {
+  if (!message || message === "run failed") return runFailureKind(kind ?? "");
+  const localized = runFailureMessage(message);
+  const failedPrefix = t("runEventFailed");
+  for (const sep of ["：", ": "]) {
+    const prefix = `${failedPrefix}${sep}`;
+    if (localized.startsWith(prefix)) return localized.slice(prefix.length);
+  }
+  return localized;
 }

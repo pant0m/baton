@@ -80,7 +80,7 @@ export const collabMessagesEn = {
   runFailedSecretDetected: "Run failed: Push blocked because the changes may contain a secret",
   runFailedRateLimited: "Run failed: The provider hit a request or concurrency limit",
   runFailedVerificationChecks: "Run failed: Verification checks didn't pass",
-  runFailedVerificationMissing: "Run failed: Code changed, but no project verification command checked it",
+  runFailedVerificationMissing: "Run failed: Code changed, but no check command (the project's or the issue's) checked it",
   runFailedVerificationRepeated: "Run failed: The same verification failure happened twice",
   runFailedTargetOffline: "Run failed: The target runtime is offline",
   runFailedAuth: "Run failed: CLI credentials are invalid or expired. Check the login or API key.",

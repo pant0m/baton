@@ -1,7 +1,29 @@
-import { summarizePluginHooks } from "@baton/core";
+import { summarizePluginHooks, type Plugin, type PluginTemplate } from "@baton/core";
 import { Badge } from "@baton/ui";
 import { useId } from "react";
 import { t } from "../i18n";
+
+export function templateText(template: Pick<PluginTemplate, "name" | "description" | "localized">, language: string) {
+  const localized = template.localized[language];
+  return { name: localized?.name || template.name, description: localized?.description || template.description };
+}
+
+// Built-in templates show their localized name and description until an administrator changes them.
+export function localizedPluginText(
+  plugin: Pick<Plugin, "name" | "description" | "templateKey">,
+  templates: readonly Pick<PluginTemplate, "key" | "name" | "description" | "localized">[],
+  language: string,
+) {
+  const template = plugin.templateKey ? templates.find(item => item.key === plugin.templateKey) : undefined;
+  if (!template || template.name !== plugin.name) {
+    return { name: plugin.name, description: plugin.description };
+  }
+  const text = templateText(template, language);
+  return {
+    name: text.name,
+    description: template.description === plugin.description ? text.description : plugin.description,
+  };
+}
 
 export function PluginHookSummary({ hooksJson }: { hooksJson: Record<string, unknown> | undefined }) {
   const commandsId = useId();

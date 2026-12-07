@@ -16,9 +16,12 @@ export function runEvidenceLabel(evidence: RunEvidence) {
   }
 }
 
-export function RunEvidenceBadge({ evidence }: { evidence: RunEvidence | null | undefined }) {
+export function RunEvidenceBadge({ evidence, className = "" }: {
+  evidence: RunEvidence | null | undefined;
+  className?: string;
+}) {
   if (!evidence) return null;
-  return <Badge tone={evidenceTones[evidence.level]}>{runEvidenceLabel(evidence)}</Badge>;
+  return <Badge tone={evidenceTones[evidence.level]} className={className}>{runEvidenceLabel(evidence)}</Badge>;
 }
 
 export function runEvidenceReviewNote(evidence: RunEvidence | null | undefined) {

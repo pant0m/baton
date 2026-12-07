@@ -65,6 +65,7 @@ function mountAgents(children: ReactNode,
       case `${agentPath}/private-mcp-servers`: return Response.json({ private_mcp_servers: [] });
       case `/api/runtimes/${runtime.id}/local-skills`: return Response.json({ skills: [] });
       case "/api/skills": return Response.json({ skills: [skill, otherSkill, thirdSkill] });
+      case "/api/plugins/catalog": return Response.json({ templates: [] });
       case "/api/squads": return Response.json({ squads: [] });
       default: return failure("unexpected", 500);
     }
@@ -1669,6 +1670,24 @@ test("AgentSettingsDialog shows unsaved changes indicator across tabs and manage
     created_at: timestamp,
     updated_at: timestamp,
   };
+  const tddPlugin = {
+    id: "plg-tdd",
+    workspace_id: workspace.id,
+    name: "tdd-verification-gate",
+    version: "1.0.0",
+    description: "原始说明",
+    source_kind: "template",
+    template_key: "tdd-verification-gate",
+    enabled: true,
+    auto_bind: false,
+    manifest_json: {},
+    hooks_json: { hooks: { PreComplete: [{ matcher: "*", hooks: [{ type: "check", name: "tests", description: "Run unit tests", when: "on_code_change" }] }] } },
+    mcp_json: {},
+    file_count: 2,
+    created_by: "alice",
+    created_at: timestamp,
+    updated_at: timestamp,
+  };
   let agentPlugins: {
     plugin_id: string;
     name: string;
@@ -1680,7 +1699,26 @@ test("AgentSettingsDialog shows unsaved changes indicator across tabs and manage
 
   const { writes } = mountAgents(<AgentDetailPage id={agent.id} />, (path, method) => {
     if (path === "/api/plugins" && method === "GET") {
-      return Response.json({ plugins: [workspacePlugin] });
+      return Response.json({ plugins: [workspacePlugin, tddPlugin] });
+    }
+    if (path === "/api/plugins/catalog" && method === "GET") {
+      return Response.json({
+        templates: [{
+          key: "tdd-verification-gate",
+          name: "tdd-verification-gate",
+          version: "1.0.0",
+          description: "原始说明",
+          localized: {
+            "zh-CN": { name: "TDD 验证门禁", description: "改了代码的运行必须有检查命令（项目的或任务的）通过。" },
+            en: { name: "TDD verification gate", description: "Runs that change code fail unless a check command (the project's or the issue's) passes." },
+          },
+          manifest_json: {},
+          hooks_json: tddPlugin.hooks_json,
+          mcp_json: {},
+          skill_count: 1,
+          file_count: 2,
+        }],
+      });
     }
     if (path === `${agentPath}/plugins` && method === "GET") {
       return Response.json({ plugins: agentPlugins });
@@ -1719,8 +1757,12 @@ test("AgentSettingsDialog shows unsaved changes indicator across tabs and manage
   fireEvent.click(dialog.getAllByRole("button", { name: t("agentSettingsTabPlugins") })[0]!);
   expect(dialog.getByText(t("agentSettingsUnsavedBanner"))).toBeTruthy();
   expect(await dialog.findByText("code-review-harness")).toBeTruthy();
-  expect(dialog.getByText(t("pluginHooksNoCommands"))).toBeTruthy();
-  expect(within(dialog.getByRole("list", { name: t("pluginHooksInstructions") })).getByText("Review architecture and security.")).toBeTruthy();
+  expect(await dialog.findByText("TDD 验证门禁")).toBeTruthy();
+  expect(dialog.queryByText("tdd-verification-gate")).toBeNull();
+  expect(dialog.getAllByText(t("pluginHooksNoCommands")).length).toBeGreaterThan(0);
+  const instructionLists = dialog.getAllByRole("list", { name: t("pluginHooksInstructions") });
+  expect(within(instructionLists[0]!).getByText("Review architecture and security.")).toBeTruthy();
+  expect(within(instructionLists[1]!).getByText(t("pluginHooksRequiresCheck"))).toBeTruthy();
 
   // Toggle plugin binding on and then unbind.
   const pluginSwitch = dialog.getByRole("switch", { name: t("agentPluginToggleNamed", { name: "code-review-harness" }) });
