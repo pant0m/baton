@@ -222,7 +222,8 @@ func TestDeliveryRequiredErrorIsEnglishAndExplainsReviewSteps(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"workflow requires a review",
+		child.Identifier + " cannot be moved to \"done\" yet",
+		"a member must review the delivery first",
 		"comment",
 		"baton issue status " + child.Identifier + " in_review --review-comment <comment-id>",
 	} {

@@ -174,7 +174,7 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 	fmt.Fprintf(&prompt, "For teammate questions without changing issue ownership, run \"$BATON_CLI\" peer ask %s --to \"@Name\" --body \"<question>\". If you need the reply to proceed, end this turn without closing the issue. Baton queues a continuation when the reply arrives. Waiting or polling inside this run can hold the task worktree that the teammate needs.\n", issue.Identifier)
 	prompt.WriteString("For multi-stage long tasks, run \"$BATON_CLI\" issue checkpoint <issue> --body \"<summary>\" --continue to hand off cleanly at major milestones.\n")
 	// Moving to blocked is the only signal that puts an agent's request in a person's inbox.
-	fmt.Fprintf(&prompt, "If you cannot continue without a person (a decision, a permission or a credential), write exactly what you need in a comment, then move %s to `blocked`. Moving it to blocked is what notifies the people responsible for the issue.\n", issue.Identifier)
+	fmt.Fprintf(&prompt, "If you cannot continue without a person (a decision, a permission or a credential), write exactly what you need in a comment, then move %s to `blocked`. Moving it to blocked is what notifies the people responsible for the issue. If the command answers that this issue's workflow has no `blocked` status, the comment is your request: end the run.\n", issue.Identifier)
 	if issue.DeliveryStatus != "" && (issue.DirectAssignee || bundle.Squad != nil && bundle.Squad.Role == "leader" && !bundle.Squad.IsGuest) {
 		fmt.Fprintf(&prompt, "After posting the delivery comment, move %s to `%s`.\n", issue.Identifier, issue.DeliveryStatus)
 	}

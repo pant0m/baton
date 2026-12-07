@@ -16,17 +16,18 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-var ErrDeliveryRequired = errors.New("this workflow requires a review before completion; post the delivery as a comment, then run \"baton issue status <issue> in_review --review-comment <comment-id>\"")
+var ErrDeliveryRequired = errors.New("a member must review the delivery before this issue can be completed; post the delivery as a comment, then run \"baton issue status <issue> in_review --review-comment <comment-id>\"")
 
 type deliveryRequiredError struct {
-	issue string
+	issue  string
+	status string
 }
 
 func (e deliveryRequiredError) Error() string {
 	if e.issue == "" {
 		return ErrDeliveryRequired.Error()
 	}
-	return fmt.Sprintf("this workflow requires a review before completion; post the delivery as a comment, then run \"baton issue status %s in_review --review-comment <comment-id>\"", e.issue)
+	return fmt.Sprintf("%s cannot be moved to %q yet: a member must review the delivery first; post the delivery as a comment, then run \"baton issue status %s in_review --review-comment <comment-id>\"", e.issue, e.status, e.issue)
 }
 
 func (e deliveryRequiredError) Unwrap() error { return ErrDeliveryRequired }
@@ -825,7 +826,7 @@ func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, acto
 					if wsRow, wsErr := issueWorkspace(ctx, q, after.WorkspaceID); wsErr == nil && wsRow.IssuePrefix != "" && after.Number > 0 {
 						ident = FormatIssueIdentifier(wsRow.IssuePrefix, after.Number)
 					}
-					return out, deliveryRequiredError{issue: ident}
+					return out, deliveryRequiredError{issue: ident, status: target.StatusKey}
 				}
 				target.RequiresReview = true
 				target.Handler = StepHandler{Type: ActorMember, ID: &automatic.ID}
