@@ -112,6 +112,16 @@ func failureMessageForCode(code string) string {
 		return runVerificationRepeated
 	case "runtime_offline":
 		return runRuntimeOffline
+	case agent.FailureCodeModelUnavailable:
+		return runModelUnavailable
+	case agent.FailureCodeThinkingLevelUnsupported:
+		return runThinkingLevelUnsupported
+	case agent.FailureCodeModelUnresponsive:
+		return runModelUnresponsive
+	case agent.FailureCodeContextExhausted:
+		return runContextExhausted
+	case agent.FailureCodeContentFiltered:
+		return runContentFiltered
 	default:
 		return ""
 	}
@@ -133,7 +143,11 @@ func PublicRunFailureMessage(status, kind, stored string) string {
 		runWorktreeNotGitRepo, runWorktreeNoCommits, runWorktreeUntrackedLimit,
 		runWorktreeReplayFailed, runWorktreeUnresolvedMerge, runWorktreeBranchCheckedOut, runWorktreeDeliveryRefused,
 		runBudgetExceeded, runDoomLoopDetected, runDiffUploadFailed, runShipSecretDetected, runShipFailed, runShipLFSUploadFailed,
-		runAuthFailed, runRateLimited, runQuotaExceeded, runVerificationFailed, runVerificationMissing, runVerificationRepeated, "trigger_member_removed", "agent_access_revoked":
+		runAuthFailed, runRateLimited, runQuotaExceeded, runVerificationFailed, runVerificationMissing, runVerificationRepeated, "trigger_member_removed", "agent_access_revoked",
+		runModelUnavailable, runThinkingLevelUnsupported, runModelUnresponsive, runContextExhausted, runContentFiltered:
+		return stored
+	}
+	if isDetailedModelFailure(stored) {
 		return stored
 	}
 	switch kind {
@@ -212,16 +226,22 @@ func (s *RunService) FinishRun(ctx context.Context, wsID, ownerUserID, runID uui
 		if (req.FailureCode == "" || req.FailureCode == agent.FailureCodeAuthFailed) && agent.ClassifyFailureCode(rawFailureMsg) == agent.FailureCodeRateLimited {
 			req.FailureCode = agent.FailureCodeRateLimited
 		}
-		if req.FailureCode == "" && agent.ClassifyFailureCode(rawFailureMsg) == agent.FailureCodeQuotaExceeded {
-			req.FailureCode = agent.FailureCodeQuotaExceeded
+		// An older executor reports these only in the CLI's words.
+		if code := agent.ClassifyFailureCode(rawFailureMsg); req.FailureCode == "" && (code == agent.FailureCodeQuotaExceeded || agent.FailureKindForCode(code) != "") {
+			req.FailureCode = code
 		}
-		if req.FailureCode == agent.FailureCodeRateLimited {
-			req.FailureKind = agent.FailureTransient
-		} else if req.FailureCode == agent.FailureCodeQuotaExceeded {
-			req.FailureKind = agent.FailurePermanent
+		if kind := namedFailureKind(req.FailureCode); kind != "" {
+			req.FailureKind = kind
+		}
+		// The next run starts a fresh session instead of resuming one that no longer fits.
+		if req.FailureCode == agent.FailureCodeContextExhausted {
+			req.SessionID = ""
 		}
 	}
 	req.FailureMessage = failureMessageForCode(req.FailureCode)
+	if req.Outcome == "failed" && (req.FailureCode == agent.FailureCodeModelUnavailable || req.FailureCode == agent.FailureCodeThinkingLevelUnsupported) {
+		req.FailureMessage = s.modelFailureMessage(ctx, wsID, runID, req.FailureCode)
+	}
 	if req.Outcome == "failed" && req.FailureMessage == "" && isQuotaOrRateLimitFailure(req.FailureCode, rawFailureMsg, "") {
 		req.FailureMessage = runQuotaExceeded
 	}

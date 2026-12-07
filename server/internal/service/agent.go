@@ -83,7 +83,7 @@ type FallbackRoute struct {
 
 func isValidFallbackErrorCode(code string) bool {
 	switch code {
-	case "quota_exceeded", "auth_failed", "transient", "runtime_offline", "heartbeat_expired":
+	case "quota_exceeded", "auth_failed", "transient", "runtime_offline", "heartbeat_expired", "model_unavailable", "thinking_level_unsupported":
 		return true
 	default:
 		return false

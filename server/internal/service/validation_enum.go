@@ -18,7 +18,7 @@ var (
 	AllowedProjectStatuses       = []string{"planned", "in_progress", "paused", "completed", "cancelled"}
 	AllowedRunStatuses           = []string{"queued", "claimed", "running", "completed", "failed", "cancelled"}
 	AllowedThinkingLevels        = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
-	AllowedFallbackErrorCodes    = []string{"quota_exceeded", "auth_failed", "transient", "runtime_offline", "heartbeat_expired"}
+	AllowedFallbackErrorCodes    = []string{"quota_exceeded", "auth_failed", "transient", "runtime_offline", "heartbeat_expired", "model_unavailable", "thinking_level_unsupported"}
 	AllowedWakeupConditionTypes  = []string{"issue_status", "issue_assignee", "issue_label", "children_done", "pull_request", "run_finished", "member_comment", "periodic", "review_decided"}
 	AllowedSkillSources          = []string{"manual", "upload", "github", "runtime"}
 	AllowedFilterRuleFields      = []string{"status_key", "priority", "type_key", "project_id", "project_status", "assignee", "assignee_type", "creator", "label_id", "agent_status", "read_state", "subscribed", "self_completed", "relation", "due", "q"}
