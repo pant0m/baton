@@ -67,6 +67,8 @@ type authStatus struct {
 }
 
 func (a Adapter) ProviderStatus(ctx context.Context, opts agent.ProviderStatusOptions) (protocol.ProviderStatusResponse, error) {
+	// The model count stays unknown (0): discovery starts Claude Code, which
+	// does not fit the daemon's short startup readiness probe.
 	status := protocol.RuntimeProviderStatus{Provider: "anthropic", Status: "unknown"}
 	env, _, err := cliproc.Env(nil, nil)
 	if err != nil {
@@ -102,12 +104,6 @@ func (a Adapter) ProviderStatus(ctx context.Context, opts agent.ProviderStatusOp
 		status.Reason = "check_unavailable"
 	default:
 		status.Reason = "invalid_output"
-	}
-	if listed, err := a.listModels(ctx, timeout); err == nil {
-		status.ModelCount = len(modelCatalog(listed).Models)
-	}
-	if err := ctx.Err(); err != nil {
-		return protocol.ProviderStatusResponse{Providers: []protocol.RuntimeProviderStatus{}}, err
 	}
 	return protocol.ProviderStatusResponse{CheckedAt: time.Now().UTC(), Providers: []protocol.RuntimeProviderStatus{status}}, nil
 }

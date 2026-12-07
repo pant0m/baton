@@ -3,7 +3,6 @@
 package claude
 
 import (
-	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -115,24 +114,30 @@ func TestListModelsDiscoveryFailures(t *testing.T) {
 	}
 }
 
-func TestProviderStatusCountsDiscoveredModels(t *testing.T) {
+// Provider status runs within the daemon's short startup probe budget, so it
+// never waits for model discovery and leaves the count unknown.
+func TestProviderStatusDoesNotStartDiscovery(t *testing.T) {
 	dir := t.TempDir()
-	models := strings.ReplaceAll(listedModels, "\n", "")
-	a := fakeClaude(t, `if [ "$1 $2" = "auth status" ]; then
+	a := fakeClaude(t, `printf '%s\n' "$*" >>`+filepath.Join(dir, "calls.txt")+`
+if [ "$1 $2" = "auth status" ]; then
   printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai"}'
   exit 0
 fi
-`+answerScript(dir, `success "$id" '"response":{"models":`+models+`}' #`))
-	out, err := a.ProviderStatus(t.Context(), agent.ProviderStatusOptions{})
+exec sleep 30
+`)
+	started := time.Now()
+	out, err := a.ProviderStatus(t.Context(), agent.ProviderStatusOptions{Timeout: 2 * time.Second})
 	if err != nil || len(out.Providers) != 1 {
 		t.Fatalf("status = %+v, %v", out, err)
 	}
-	if p := out.Providers[0]; p.Status != "ready" || p.ModelCount != 4 {
+	if p := out.Providers[0]; p.Status != "ready" || p.ModelCount != 0 {
 		t.Fatalf("provider = %+v", p)
 	}
-	raw, _ := json.Marshal(out)
-	if strings.Contains(string(raw), "Default (recommended)") {
-		t.Fatalf("status = %s", raw)
+	if calls := readFile(t, dir, "calls.txt"); calls != "auth status\n" {
+		t.Fatalf("calls = %q", calls)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("provider status took %v", elapsed)
 	}
 }
 
