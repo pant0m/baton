@@ -452,6 +452,14 @@ func TestFormatHintErrorsIncludeExampleAndRejectedValue(t *testing.T) {
 			},
 		},
 		{
+			name: "plugin data missing --value flag",
+			args: []string{"plugin", "data", "put", id, "report"},
+			wantSubstr: []string{
+				"--value is required",
+				`--value '{"count":1}'`,
+			},
+		},
+		{
 			name: "plugin data value format",
 			args: []string{"plugin", "data", "put", id, "report", "--value", "{not-json"},
 			wantSubstr: []string{
@@ -830,6 +838,24 @@ func TestCommandSuccessOutputsReportOutcomes(t *testing.T) {
 		}
 		if strings.TrimSpace(delOut) == "" || strings.Count(strings.TrimSpace(delOut), "\n") != 0 || !strings.Contains(delOut, "daily-report") {
 			t.Errorf("plugin data delete output = %q, expected one-line confirmation naming key", delOut)
+		}
+
+		putJSON, err := runCLI(t.Context(), Deps{}, "", "plugin", "data", "put", pluginID, "daily-report", "--value", `{"ok":true}`, "--output", "json")
+		if err != nil {
+			t.Fatalf("plugin data put --output json: %v", err)
+		}
+		var putPayload map[string]any
+		if err := json.Unmarshal([]byte(putJSON), &putPayload); err != nil || putPayload["key"] != "daily-report" || putPayload["plugin_id"] != pluginID {
+			t.Errorf("plugin data put --output json = %q (err=%v)", putJSON, err)
+		}
+
+		delJSON, err := runCLI(t.Context(), Deps{}, "", "plugin", "data", "delete", pluginID, "daily-report", "--output", "json")
+		if err != nil {
+			t.Fatalf("plugin data delete --output json: %v", err)
+		}
+		var delPayload map[string]any
+		if err := json.Unmarshal([]byte(delJSON), &delPayload); err != nil || delPayload["key"] != "daily-report" || delPayload["deleted"] != true {
+			t.Errorf("plugin data delete --output json = %q (err=%v)", delJSON, err)
 		}
 	})
 

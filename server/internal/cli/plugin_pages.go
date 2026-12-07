@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -36,6 +38,9 @@ func putPluginData(ctx context.Context, client *Client, plugin, key string, inpu
 	if err := validatePluginDataKeyFlag(key); err != nil {
 		return err
 	}
+	if len(bytes.TrimSpace(input.Value)) == 0 {
+		return usageError("value is required; pass a JSON object or array of row objects (for example '{\"count\":1}')")
+	}
 	if !json.Valid(input.Value) {
 		return usageErrorf(
 			"invalid plugin data value %q: expected a JSON object or array of row objects (for example '{\"count\":1}' or '[{\"id\":\"1\",\"status\":\"ok\"}]')",
@@ -61,16 +66,34 @@ func deletePluginData(ctx context.Context, client *Client, plugin, key, project 
 
 func pluginCommand(deps Deps) *cobra.Command {
 	root := &cobra.Command{Use: "plugin", Short: "Work with installed plugins"}
+	addOutputFlag(root)
 	data := &cobra.Command{Use: "data", Short: "Manage plugin data"}
 	var project, value string
 	put := &cobra.Command{Use: "put <plugin-id> <key> --value <json>", Short: "Store a JSON object or rows for an installed plugin", Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if id, err := uuid.Parse(args[0]); err != nil || id == uuid.Nil {
+				return usageError("expected a plugin UUID")
+			}
+			if err := validatePluginDataKeyFlag(args[1]); err != nil {
+				return err
+			}
+			if !cmd.Flags().Changed("value") || strings.TrimSpace(value) == "" {
+				return usageError("--value is required; pass a JSON object or array of row objects (for example --value '{\"count\":1}')")
+			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
 				return err
 			}
 			if err := putPluginData(cmd.Context(), client, args[0], args[1], pluginDataWrite{ProjectID: project, Value: json.RawMessage(value)}); err != nil {
 				return err
+			}
+			if jsonOutput(cmd) {
+				out := map[string]any{"ok": true, "plugin_id": args[0], "key": args[1]}
+				if project != "" {
+					out["project_id"] = project
+				}
+				raw, _ := json.Marshal(out)
+				return printJSON(cmd, client, raw)
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Stored plugin data key %q for plugin %s\n", terminalText(args[1]), terminalText(args[0]))
 			return err
@@ -86,6 +109,14 @@ func pluginCommand(deps Deps) *cobra.Command {
 			}
 			if err := deletePluginData(cmd.Context(), client, args[0], args[1], deleteProject); err != nil {
 				return err
+			}
+			if jsonOutput(cmd) {
+				out := map[string]any{"ok": true, "deleted": true, "plugin_id": args[0], "key": args[1]}
+				if deleteProject != "" {
+					out["project_id"] = deleteProject
+				}
+				raw, _ := json.Marshal(out)
+				return printJSON(cmd, client, raw)
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Deleted plugin data key %q for plugin %s\n", terminalText(args[1]), terminalText(args[0]))
 			return err
