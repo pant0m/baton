@@ -94,11 +94,7 @@ func requestDocOperation(ctx context.Context, client *Client, operation string, 
 
 func docOperationCommand(deps Deps, op, use, description string) *cobra.Command {
 	var a docArguments
-	args := cobra.PositionalArgs(cobra.ExactArgs(1))
-	if op != "search" {
-		args = uuidArgs("doc-id")
-	}
-	cmd := &cobra.Command{Use: use, Short: description, Args: args, RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: use, Short: description, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		a.DocID = args[0]
 		a.Query = args[0]
 		var err error
