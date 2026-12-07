@@ -548,7 +548,7 @@ func TestAgentIssueCompletionNoReviewStepRefusesWithGuidance(t *testing.T) {
 		t.Fatalf("move without review step err = %v, want ErrAgentCompletionReviewRequired", err)
 	}
 	msg := err.Error()
-	for _, sub := range []string{"reviewed", f.owner.String(), "comment", "assign"} {
+	for _, sub := range []string{"reviewed", f.owner.String(), "baton comment add", "must complete"} {
 		if !strings.Contains(msg, sub) {
 			t.Fatalf("error %q missing %q", msg, sub)
 		}

@@ -223,36 +223,36 @@ func ValidateIssueFilterRules(field string, rules *IssueFilterRules) error {
 }
 
 type issueFilterParams struct {
-	propertyValues     []byte
-	filterViewer       bool
-	viewerUserID       uuid.UUID
-	currentUserID      pgtype.UUID
-	projectIDs         []uuid.UUID
-	withoutProject     bool
-	statusKeys         []string
-	assigneeRefs       []string
-	withoutAssignee    bool
-	assigneeTypeFilter string
-	priorities         []string
-	typeKey            string
-	parentID           pgtype.UUID
-	excludeSubtasks    bool
-	pattern            string
-	creatorRefs        []string
-	labelIDs           []uuid.UUID
-	createdAfter       pgtype.Timestamptz
-	updatedAfter       pgtype.Timestamptz
-	agentStatus        string
+	propertyValues      []byte
+	filterViewer        bool
+	viewerUserID        uuid.UUID
+	currentUserID       pgtype.UUID
+	projectIDs          []uuid.UUID
+	withoutProject      bool
+	statusKeys          []string
+	assigneeRefs        []string
+	withoutAssignee     bool
+	assigneeTypeFilter  string
+	priorities          []string
+	typeKey             string
+	parentID            pgtype.UUID
+	excludeSubtasks     bool
+	pattern             string
+	creatorRefs         []string
+	labelIDs            []uuid.UUID
+	createdAfter        pgtype.Timestamptz
+	updatedAfter        pgtype.Timestamptz
+	agentStatus         string
 	readState           string
 	subscribedFilter    string
 	selfCompletedFilter string
 	relation            string
-	projectStatuses    []string
-	dueFilter          string
-	todayDate          pgtype.Date
-	weekEndDate        pgtype.Date
-	filterRulesOp      string
-	filterRules        []byte
+	projectStatuses     []string
+	dueFilter           string
+	todayDate           pgtype.Date
+	weekEndDate         pgtype.Date
+	filterRulesOp       string
+	filterRules         []byte
 }
 
 func buildIssueFilterParams(ctx context.Context, now time.Time, in IssueListInput) (issueFilterParams, error) {
@@ -369,36 +369,36 @@ func buildIssueFilterParams(ctx context.Context, now time.Time, in IssueListInpu
 		return issueFilterParams{}, err
 	}
 	return issueFilterParams{
-		propertyValues:     properties,
-		filterViewer:       filterViewer,
-		viewerUserID:       viewerUserID,
-		currentUserID:      currentUserID,
-		projectIDs:         projectIDs,
-		withoutProject:     in.WithoutProject,
-		statusKeys:         in.StatusKeys,
-		assigneeRefs:       assigneeRefs,
-		withoutAssignee:    in.WithoutAssignee,
-		assigneeTypeFilter: in.AssigneeTypeFilter,
-		priorities:         priorities,
-		typeKey:            in.TypeKey,
-		parentID:           in.ParentID,
-		excludeSubtasks:    in.ExcludeSubtasks,
-		pattern:            pattern,
-		creatorRefs:        creatorRefs,
-		labelIDs:           labelIDs,
-		createdAfter:       createdAfter,
-		updatedAfter:       updatedAfter,
-		agentStatus:        in.AgentStatus,
+		propertyValues:      properties,
+		filterViewer:        filterViewer,
+		viewerUserID:        viewerUserID,
+		currentUserID:       currentUserID,
+		projectIDs:          projectIDs,
+		withoutProject:      in.WithoutProject,
+		statusKeys:          in.StatusKeys,
+		assigneeRefs:        assigneeRefs,
+		withoutAssignee:     in.WithoutAssignee,
+		assigneeTypeFilter:  in.AssigneeTypeFilter,
+		priorities:          priorities,
+		typeKey:             in.TypeKey,
+		parentID:            in.ParentID,
+		excludeSubtasks:     in.ExcludeSubtasks,
+		pattern:             pattern,
+		creatorRefs:         creatorRefs,
+		labelIDs:            labelIDs,
+		createdAfter:        createdAfter,
+		updatedAfter:        updatedAfter,
+		agentStatus:         in.AgentStatus,
 		readState:           in.ReadState,
 		subscribedFilter:    in.Subscribed,
 		selfCompletedFilter: in.SelfCompleted,
 		relation:            in.Relation,
-		projectStatuses:    in.ProjectStatuses,
-		dueFilter:          in.Due,
-		todayDate:          pgtype.Date{Time: todayUTC, Valid: true},
-		weekEndDate:        pgtype.Date{Time: weekEndUTC, Valid: true},
-		filterRulesOp:      filterRulesOp,
-		filterRules:        filterRulesJSON,
+		projectStatuses:     in.ProjectStatuses,
+		dueFilter:           in.Due,
+		todayDate:           pgtype.Date{Time: todayUTC, Valid: true},
+		weekEndDate:         pgtype.Date{Time: weekEndUTC, Valid: true},
+		filterRulesOp:       filterRulesOp,
+		filterRules:         filterRulesJSON,
 	}, nil
 }
 
@@ -422,40 +422,40 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 		return nil, nil, err
 	}
 	params := db.ListIssuesParams{
-		WorkspaceID:        wsID,
-		PropertyValues:     fp.propertyValues,
-		FilterViewer:       fp.filterViewer,
-		ViewerUserID:       fp.viewerUserID,
-		CurrentUserID:      fp.currentUserID,
-		ProjectIds:         fp.projectIDs,
-		WithoutProject:     fp.withoutProject,
-		StatusKeys:         fp.statusKeys,
-		AssigneeRefs:       fp.assigneeRefs,
-		WithoutAssignee:    fp.withoutAssignee,
-		AssigneeTypeFilter: fp.assigneeTypeFilter,
-		Priorities:         fp.priorities,
-		TypeKey:            fp.typeKey,
-		ParentID:           fp.parentID,
-		ExcludeSubtasks:    fp.excludeSubtasks,
-		Pattern:            fp.pattern,
-		CreatorRefs:        fp.creatorRefs,
-		LabelIds:           fp.labelIDs,
-		CreatedAfter:       fp.createdAfter,
-		UpdatedAfter:       fp.updatedAfter,
-		AgentStatus:        fp.agentStatus,
+		WorkspaceID:         wsID,
+		PropertyValues:      fp.propertyValues,
+		FilterViewer:        fp.filterViewer,
+		ViewerUserID:        fp.viewerUserID,
+		CurrentUserID:       fp.currentUserID,
+		ProjectIds:          fp.projectIDs,
+		WithoutProject:      fp.withoutProject,
+		StatusKeys:          fp.statusKeys,
+		AssigneeRefs:        fp.assigneeRefs,
+		WithoutAssignee:     fp.withoutAssignee,
+		AssigneeTypeFilter:  fp.assigneeTypeFilter,
+		Priorities:          fp.priorities,
+		TypeKey:             fp.typeKey,
+		ParentID:            fp.parentID,
+		ExcludeSubtasks:     fp.excludeSubtasks,
+		Pattern:             fp.pattern,
+		CreatorRefs:         fp.creatorRefs,
+		LabelIds:            fp.labelIDs,
+		CreatedAfter:        fp.createdAfter,
+		UpdatedAfter:        fp.updatedAfter,
+		AgentStatus:         fp.agentStatus,
 		ReadState:           fp.readState,
 		SubscribedFilter:    fp.subscribedFilter,
 		SelfCompletedFilter: fp.selfCompletedFilter,
 		Relation:            fp.relation,
-		ProjectStatuses:    fp.projectStatuses,
-		DueFilter:          fp.dueFilter,
-		TodayDate:          fp.todayDate,
-		WeekEndDate:        fp.weekEndDate,
-		FilterRulesOp:      fp.filterRulesOp,
-		FilterRules:        fp.filterRules,
-		SortKey:            sortKey,
-		Direction:          direction,
-		PageSize:           in.Limit + 1,
+		ProjectStatuses:     fp.projectStatuses,
+		DueFilter:           fp.dueFilter,
+		TodayDate:           fp.todayDate,
+		WeekEndDate:         fp.weekEndDate,
+		FilterRulesOp:       fp.filterRulesOp,
+		FilterRules:         fp.filterRules,
+		SortKey:             sortKey,
+		Direction:           direction,
+		PageSize:            in.Limit + 1,
 	}
 	if in.Cursor != "" {
 		var cursor issueCursor
@@ -588,38 +588,38 @@ func aggregateIssuesWithTx(ctx context.Context, q *db.Queries, wsID uuid.UUID, p
 	}
 	rows, err := q.AggregateIssues(ctx, db.AggregateIssuesParams{
 		GroupBy: group, PropertyID: propertyID,
-		WorkspaceID:        wsID,
-		PropertyValues:     fp.propertyValues,
-		FilterViewer:       fp.filterViewer,
-		ViewerUserID:       fp.viewerUserID,
-		CurrentUserID:      fp.currentUserID,
-		ProjectIds:         fp.projectIDs,
-		WithoutProject:     fp.withoutProject,
-		StatusKeys:         fp.statusKeys,
-		AssigneeRefs:       fp.assigneeRefs,
-		WithoutAssignee:    fp.withoutAssignee,
-		AssigneeTypeFilter: fp.assigneeTypeFilter,
-		Priorities:         fp.priorities,
-		TypeKey:            fp.typeKey,
-		ParentID:           fp.parentID,
-		ExcludeSubtasks:    fp.excludeSubtasks,
-		ExactNumber:        exactNumber,
-		Pattern:            fp.pattern,
-		CreatorRefs:        fp.creatorRefs,
-		LabelIds:           fp.labelIDs,
-		CreatedAfter:       fp.createdAfter,
-		UpdatedAfter:       fp.updatedAfter,
-		AgentStatus:        fp.agentStatus,
+		WorkspaceID:         wsID,
+		PropertyValues:      fp.propertyValues,
+		FilterViewer:        fp.filterViewer,
+		ViewerUserID:        fp.viewerUserID,
+		CurrentUserID:       fp.currentUserID,
+		ProjectIds:          fp.projectIDs,
+		WithoutProject:      fp.withoutProject,
+		StatusKeys:          fp.statusKeys,
+		AssigneeRefs:        fp.assigneeRefs,
+		WithoutAssignee:     fp.withoutAssignee,
+		AssigneeTypeFilter:  fp.assigneeTypeFilter,
+		Priorities:          fp.priorities,
+		TypeKey:             fp.typeKey,
+		ParentID:            fp.parentID,
+		ExcludeSubtasks:     fp.excludeSubtasks,
+		ExactNumber:         exactNumber,
+		Pattern:             fp.pattern,
+		CreatorRefs:         fp.creatorRefs,
+		LabelIds:            fp.labelIDs,
+		CreatedAfter:        fp.createdAfter,
+		UpdatedAfter:        fp.updatedAfter,
+		AgentStatus:         fp.agentStatus,
 		ReadState:           fp.readState,
 		SubscribedFilter:    fp.subscribedFilter,
 		SelfCompletedFilter: fp.selfCompletedFilter,
 		Relation:            fp.relation,
-		ProjectStatuses:    fp.projectStatuses,
-		DueFilter:          fp.dueFilter,
-		TodayDate:          fp.todayDate,
-		WeekEndDate:        fp.weekEndDate,
-		FilterRulesOp:      fp.filterRulesOp,
-		FilterRules:        fp.filterRules,
+		ProjectStatuses:     fp.projectStatuses,
+		DueFilter:           fp.dueFilter,
+		TodayDate:           fp.todayDate,
+		WeekEndDate:         fp.weekEndDate,
+		FilterRulesOp:       fp.filterRulesOp,
+		FilterRules:         fp.filterRules,
 	})
 	if err != nil {
 		return IssueAggregate{}, fmt.Errorf("aggregate issues: %w", err)

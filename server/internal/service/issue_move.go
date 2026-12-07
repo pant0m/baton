@@ -96,7 +96,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			bound := runBoundIssueIdentifier(ctx, q, workspace, principal)
 			targetIdent := FormatIssueIdentifier(workspace.IssuePrefix, row.Number)
 			if !runManagesChild(principal, row) {
-				return RunForbidden(fmt.Sprintf("run token is bound to issue %s and cannot move sub-issue %s; only a squad leader run on %s may cancel a direct sub-issue, while %s's own assignee run must update or complete %s (target %s instead)", bound, targetIdent, bound, targetIdent, targetIdent, bound))
+				return RunForbidden(fmt.Sprintf("run token is bound to issue %s and cannot move sub-issue %s; only a squad leader run on %s may cancel a direct sub-issue, while %s's own assignee run must update or complete %s", bound, targetIdent, bound, targetIdent, targetIdent))
 			}
 			if in.Delivery.CommentID != nil {
 				return RunForbidden(fmt.Sprintf("run token is bound to issue %s and cannot submit a review delivery on sub-issue %s; a squad leader run on %s may only move a direct sub-issue to a closed status such as cancelled without --review-comment, while %s's own assignee run must deliver %s", bound, targetIdent, bound, targetIdent, targetIdent))
@@ -359,8 +359,8 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 				}
 			}
 			trigger, err := resolveIssueRunTrigger(ctx, q, actor, &previous, &row, step, issueTriggerOptions{
-				setsAssignee: fallback != nil || automaticApproval || in.mergedReviewID != uuid.Nil,
-				checkOwner:   statusChanged || completionPlan != nil,
+				setsAssignee:           fallback != nil || automaticApproval || in.mergedReviewID != uuid.Nil,
+				checkOwner:             statusChanged || completionPlan != nil,
 				clearPendingCompletion: true,
 			}, s.now)
 			if err != nil {

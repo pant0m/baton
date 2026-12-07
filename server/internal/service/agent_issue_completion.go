@@ -30,8 +30,8 @@ func (e *AgentCompletionReviewRequiredError) Error() string {
 		reviewer = fmt.Sprintf("%s (member:%s)", e.ReviewerName, e.ReviewerID)
 	}
 	return fmt.Sprintf(
-		"workspace rule agent_issue_completion=%s requires member review before closing %s, and this workflow has no in_review step; reviewer is %s: post a delivery comment (baton comment add %s --body \"...\" or baton_add_comment) and assign the issue to member:%s (baton issue assign %s --member %s or baton_assign_issue)",
-		e.Rule, e.IssueIdentifier, reviewer, e.IssueIdentifier, e.ReviewerID, e.IssueIdentifier, e.ReviewerID,
+		"workspace rule agent_issue_completion=%s requires member review before closing %s, and this workflow has no in_review step a run can deliver to; post the delivery as a comment (baton comment add %s --body \"...\" or baton_add_comment) and end the run: %s must complete %s",
+		e.Rule, e.IssueIdentifier, e.IssueIdentifier, reviewer, e.IssueIdentifier,
 	)
 }
 

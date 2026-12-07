@@ -30,6 +30,7 @@ func (e deliveryRequiredError) Error() string {
 }
 
 func (e deliveryRequiredError) Unwrap() error { return ErrDeliveryRequired }
+
 var ErrReviewRequired = errors.New("this delivery requires a human review")
 var ErrReviewConflict = errors.New("this review round is no longer pending")
 var ErrReviewForbidden = errors.New("only the designated reviewer can sign this round")

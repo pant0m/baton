@@ -33,9 +33,9 @@ func TestIssueStatusAndMCPReportAgentCompletionReview(t *testing.T) {
 	refusedJSON := fmt.Sprintf(`{
 		"error": {
 			"code": "review_required",
-			"message": "workspace rule agent_issue_completion=reviewed requires member review before closing ALP-12, and this workflow has no in_review step; reviewer is Ada Reviewer (member:%s): post a delivery comment (baton comment add ALP-12 --body \"...\" or baton_add_comment) and assign the issue to member:%s (baton issue assign ALP-12 --member %s or baton_assign_issue)"
+			"message": "workspace rule agent_issue_completion=reviewed requires member review before closing ALP-12, and this workflow has no in_review step a run can deliver to; post the delivery as a comment (baton comment add ALP-12 --body \"...\" or baton_add_comment) and end the run: Ada Reviewer (member:%s) must complete ALP-12"
 		}
-	}`, reviewerID, reviewerID, reviewerID)
+	}`, reviewerID)
 
 	pendingJSON := fmt.Sprintf(`{
 		"id": %q,
@@ -136,7 +136,7 @@ func TestIssueStatusAndMCPReportAgentCompletionReview(t *testing.T) {
 	if !mcpErrRes.IsError || len(mcpErrRes.Content) == 0 {
 		t.Fatalf("expected MCP error result, got %+v", mcpErrRes)
 	}
-	for _, want := range []string{"agent_issue_completion=reviewed", "Ada Reviewer", reviewerID, "baton_add_comment", "baton_assign_issue"} {
+	for _, want := range []string{"agent_issue_completion=reviewed", "Ada Reviewer", reviewerID, "baton_add_comment", "must complete ALP-12"} {
 		if !strings.Contains(mcpErrRes.Content[0].Text, want) {
 			t.Fatalf("MCP refusal %q missing %q", mcpErrRes.Content[0].Text, want)
 		}
