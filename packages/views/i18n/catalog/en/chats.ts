@@ -86,7 +86,6 @@ export const chatMessagesEn = {
   chatConfirmDelete: "Delete this chat?",
   chatDeleteWarning: "This permanently deletes all messages and runs in the chat.",
   chatNotFound: "This chat may have been deleted or you may not have access.",
-  chatMessagesEmpty: "Send a message to start chatting with the agent.",
   chatMessagesLabel: "Chat messages",
   chatSuggestionsLabel: "Conversation starters",
   chatSuggestionOverview: "Walk me through this repository and its main modules.",

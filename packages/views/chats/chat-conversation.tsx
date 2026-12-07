@@ -804,9 +804,9 @@ export function ChatConversationPane({ conversation, compact = false }: {
                   badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
                 <div className="grid max-w-md justify-items-center gap-1">
                   <h2 className="text-heading font-semibold text-ink">{t("chatWelcomeTitle", { agent: agentLabel })}</h2>
-                  <p className="max-w-md text-caption text-muted">{agent?.isChiefOfStaff
-                    ? t("chatChiefOpening", { name: agent.name.trim() || t("chiefDefaultName") })
-                    : agent?.description || t("chatMessagesEmpty")}</p>
+                  {agent?.isChiefOfStaff
+                    ? <p className="max-w-md text-caption text-muted">{t("chatChiefOpening", { name: agent.name.trim() || t("chiefDefaultName") })}</p>
+                    : agent?.description.trim() && <p className="max-w-md text-caption text-muted wrap-anywhere">{agent.description}</p>}
                 </div>
                 {!hasDraft && !chat.docThreadId && !chat.archivedAt && !agent?.archivedAt && executor.canProceed && (
                   <div role="group" aria-label={agent?.isChiefOfStaff

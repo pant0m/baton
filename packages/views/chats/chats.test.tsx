@@ -1337,6 +1337,18 @@ test("the workbench shows the list beside the selected chat and keeps a single p
   expect(screen.getByText(t("chatSelectPrompt")).closest(".max-md\\:hidden")).toBeTruthy();
 });
 
+test("an empty chat greets with the agent's own description and no sentence that repeats the title", async () => {
+  const first = mountChatRoute(<ChatDetailPage id="chat-1" />, paths.chat(workspace.slug, "chat-1"), chatRouteResponder(emptyDetail));
+  const heading = await screen.findByRole("heading", { name: t("chatWelcomeTitle", { agent: "Coder Bot" }) });
+  expect(within(heading.parentElement!).getByText("Handles code reviews")).toBeTruthy();
+  first.unmount();
+
+  mountChatRoute(<ChatDetailPage id="chat-1" />, paths.chat(workspace.slug, "chat-1"),
+    chatRouteResponder(emptyDetail, [{ ...boundAgent, description: "" }]));
+  const bare = await screen.findByRole("heading", { name: t("chatWelcomeTitle", { agent: "Coder Bot" }) });
+  expect(bare.parentElement!.querySelector("p")).toBeNull();
+});
+
 test("welcome starters fill and focus the composer", async () => {
   const { writes } = mountChatRoute(
     <ChatDetailPage id="chat-1" />,

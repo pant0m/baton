@@ -85,7 +85,6 @@ export const chatMessages = {
   chatConfirmDelete: "确认删除对话",
   chatDeleteWarning: "删除后，此对话的所有消息和运行记录都会被永久清除，无法恢复。",
   chatNotFound: "找不到此对话，可能已被删除或你无权访问。",
-  chatMessagesEmpty: "发送第一条消息开始与智能体对话。",
   chatMessagesLabel: "对话消息",
   chatSuggestionsLabel: "开场建议",
   chatSuggestionOverview: "帮我梳理这个仓库的结构和主要模块。",
