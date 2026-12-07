@@ -346,5 +346,25 @@ test("runtime models carry the thinking levels a model accepts, empty when the s
       { id: "odd", provider: "", modelId: "", name: "", thinkingLevels: [] },
       { id: "oldest", provider: "", modelId: "", name: "", thinkingLevels: [] },
     ],
+    unavailable: [],
   });
+});
+
+test("models the CLI cannot run stay apart from the usable ones, and an older executor may omit them", () => {
+  expect(RuntimeModelListSchema.parse({
+    models: [{ id: "opus" }],
+    unavailable: [
+      { id: "claude-fable-5-2", name: "Fable 5.2", reason: "Requires a newer version of Claude Code" },
+      { id: "claude-odd" },
+    ],
+  })).toMatchObject({
+    models: [{ id: "opus" }],
+    unavailable: [
+      { id: "claude-fable-5-2", name: "Fable 5.2", reason: "Requires a newer version of Claude Code" },
+      { id: "claude-odd", name: "", reason: "" },
+    ],
+  });
+  expect(RuntimeModelListSchema.parse({ models: [] }).unavailable).toEqual([]);
+  expect(RuntimeModelListSchema.parse({ models: [], unavailable: null }).unavailable).toEqual([]);
+  expect(RuntimeModelListSchema.parse({ models: [], unavailable: "claude-fable-5-2" }).unavailable).toEqual([]);
 });

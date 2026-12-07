@@ -85,8 +85,8 @@ func TestClassifyFailure(t *testing.T) {
 	if got := ClassifyFailureCode("insufficient credits / billing quota exceeded"); got != FailureCodeQuotaExceeded {
 		t.Errorf("ClassifyFailureCode(quota) = %q, want %q", got, FailureCodeQuotaExceeded)
 	}
-	if got := ClassifyFailureCode("unknown model foo"); got != "" {
-		t.Errorf("ClassifyFailureCode(unknown model) = %q, want empty", got)
+	if got := ClassifyFailureCode("unknown model foo"); got != FailureCodeModelUnavailable {
+		t.Errorf("ClassifyFailureCode(unknown model) = %q, want %q", got, FailureCodeModelUnavailable)
 	}
 }
 

@@ -362,3 +362,16 @@ sys.stdout.flush()
 		t.Fatalf("expected .agents dir cleaned up after run, stat err=%v", err)
 	}
 }
+
+func TestModelCheckFormMatchesTheAntigravityArguments(t *testing.T) {
+	for _, tc := range []struct{ model, level, wantModel, wantLevel string }{
+		{" gemini-3-pro ", "minimal", "gemini-3-pro", "low"},
+		{"gemini-3-pro", "max", "gemini-3-pro", "max"},
+		{"", "off", "", ""},
+	} {
+		model, level, ok := Adapter{}.ModelCheckForm(tc.model, tc.level, nil)
+		if !ok || model != tc.wantModel || level != tc.wantLevel {
+			t.Errorf("ModelCheckForm(%q, %q) = %q, %q, %v", tc.model, tc.level, model, level, ok)
+		}
+	}
+}

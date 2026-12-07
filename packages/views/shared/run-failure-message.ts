@@ -1,6 +1,15 @@
 import { t } from "../i18n";
 
+// The server fills these from its own records: the model, thinking level, CLI and machine of a run
+// that failed the model check.
+const modelUnavailableOn = /^run failed \(model "([^"]+)" is not available in (.+?) on (.+)\)$/u;
+const thinkingUnsupportedOn = /^run failed \(thinking level "([^"]+)" is not available for model "([^"]+)" in (.+?) on (.+)\)$/u;
+
 export function runFailureMessage(message: string) {
+  const model = modelUnavailableOn.exec(message);
+  if (model) return t("runFailedModelUnavailableOn", { model: model[1]!, cli: model[2]!, machine: model[3]! });
+  const thinking = thinkingUnsupportedOn.exec(message);
+  if (thinking) return t("runFailedThinkingLevelUnsupportedOn", { level: thinking[1]!, model: thinking[2]!, cli: thinking[3]!, machine: thinking[4]! });
   switch (message) {
     case "runtime_owner_removed": return t("runRuntimeOwnerRemoved");
     case "agent_access_revoked": return t("runAgentAccessRevoked");
@@ -29,6 +38,11 @@ export function runFailureMessage(message: string) {
     case "run failed (upstream request rate or concurrency limit reached)": return t("runFailedRateLimited");
     case "run failed (CLI authentication failed or expired)": return t("runFailedAuth");
     case "run failed (upstream model quota or billing limit reached)": return t("runFailedQuota");
+    case "run failed (the model is not available in the runtime's CLI)": return t("runFailedModelUnavailable");
+    case "run failed (the thinking level is not available for the model)": return t("runFailedThinkingLevelUnsupported");
+    case "run failed (the model did not respond in time; check the model name and the provider, then retry)": return t("runFailedModelUnresponsive");
+    case "run failed (the conversation no longer fits the model's context window)": return t("runFailedContextExhausted");
+    case "run failed (the model provider refused the content)": return t("runFailedContentFiltered");
     case "run failed (local directory is outside the daemon browse root, unavailable, or changed)": return t("runFailedInvalidPath");
     case "run failed (local directory belongs to another machine)": return t("runFailedMachineMismatch");
     case "run failed (repository LFS checkout failed)": return t("runFailedRepositoryLFS");

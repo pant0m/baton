@@ -17,7 +17,7 @@ export const thinkingLabels = {
 export const thinkingLevels = Object.keys(thinkingLabels) as ThinkingLevel[];
 
 /** Levels the chosen model accepts; an empty model means the runtime's default model. Empty when unknown. */
-export function modelThinkingLevels(list: RuntimeModelList | undefined, model: string): readonly string[] {
+export function modelThinkingLevels(list: Pick<RuntimeModelList, "defaultModel" | "models"> | undefined, model: string): readonly string[] {
   const id = model.trim() || list?.defaultModel || "";
   if (!list || !id) return [];
   const listed = list.models.find(item => item.id === id) ?? list.models.find(item => item.modelId === id);

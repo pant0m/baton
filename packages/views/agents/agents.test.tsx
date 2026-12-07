@@ -1085,6 +1085,39 @@ test("an online runtime without models says so, and switching runtime keeps the 
   expect(modelInput()).toHaveProperty("value", "local/model");
 });
 
+test("models the runtime's CLI cannot run are listed last, cannot be chosen, and a typed one shows the CLI's reason", async () => {
+  mountAgents(<AgentsPage />, path => {
+    if (path === modelsPath) {
+      return Response.json({
+        models: [{ id: "opus", provider: "anthropic", model_id: "claude-opus-5-5", name: "Opus 5.5" }],
+        unavailable: [{ id: "claude-fable-5-2", name: "Fable 5.2", reason: "Requires a newer version of Claude Code" }],
+      });
+    }
+  });
+  await screen.findByText(agent.name);
+  await waitFor(() => expect(screen.getByRole("button", { name: t("agentGenerate") })).toHaveProperty("disabled", false));
+  openCreateDetails();
+  const list = openModels();
+  const fable = within(await list.findByRole("group", { name: t("agentModelUnavailableGroup") }))
+    .getByRole("option", { name: /Fable 5\.2.*Requires a newer version of Claude Code/u });
+  expect(fable.getAttribute("aria-disabled")).toBe("true");
+  const options = list.getAllByRole("option");
+  expect(options.at(-1)).toBe(fable);
+  fireEvent.click(fable);
+  expect(modelInput()).toHaveProperty("value", "");
+  // The keyboard wraps from the first row to the last usable model, never to the unavailable one.
+  fireEvent.keyDown(modelInput(), { key: "ArrowUp" });
+  expect(modelInput().getAttribute("aria-activedescendant")).toBe(list.getByRole("option", { name: /Opus 5\.5/u }).id);
+
+  fireEvent.change(modelInput(), { target: { value: "claude-fable-5-2" } });
+  expect(screen.getByText(t("agentModelUnavailable", { reason: "Requires a newer version of Claude Code" }))).toBeTruthy();
+  // The model ID an alias resolves to is listed too; nothing blocks a typed model.
+  fireEvent.change(modelInput(), { target: { value: "claude-opus-5-5" } });
+  expect(screen.getByText(t("agentModelHint"))).toBeTruthy();
+  fireEvent.change(modelInput(), { target: { value: "my/custom" } });
+  expect(screen.getByText(t("agentModelUnlisted"))).toBeTruthy();
+});
+
 test("editing an unbound agent keeps it unbound even when a runtime is online", async () => {
   const { client } = mountAgents(<AgentDetailPage id={agent.id} />, path => {
     if (path === agentPath) return Response.json({ ...agent, runtime_id: null });

@@ -29,7 +29,7 @@ const candidateView = { candidateId: "opaque", name: "review", description: "", 
 const model = { id: "auto/flash", provider: "auto", model_id: "flash", name: "Flash", reasoning: true, context_window: 1000 };
 const modelView = { id: "auto/flash", provider: "auto", modelId: "flash", name: "Flash", thinkingLevels: [] };
 const models = { default_model: "auto/flash", models: [model] };
-const modelsView = { defaultModel: "auto/flash", models: [modelView] };
+const modelsView = { defaultModel: "auto/flash", models: [modelView], unavailable: [] };
 const agent = {
   id: "agent", workspace_id: "ws", runtime_id: null, name: "Review", description: "", instructions: "Review",
   model: "", thinking_level: "xhigh", env_var_keys: ["TOKEN"], custom_args: [], max_concurrency: 1,
@@ -271,9 +271,9 @@ test("normalizes enum and optional values while discarding write-only data", () 
     .toEqual({ ...runtimeView, cliKind: "another-adapter" });
   expect(BrowseDirsResponseSchema.parse({ ...directory, entries: null })).toEqual({ ...directoryView, entries: [] });
   expect(LocalSkillScanSchema.parse({ skills: null })).toEqual({ skills: [] });
-  expect(RuntimeModelListSchema.parse({ models: null })).toEqual({ defaultModel: "", models: [] });
+  expect(RuntimeModelListSchema.parse({ models: null })).toEqual({ defaultModel: "", models: [], unavailable: [] });
   expect(RuntimeModelListSchema.parse({ models: [{ id: "custom" }] }))
-    .toEqual({ defaultModel: "", models: [{ id: "custom", provider: "", modelId: "", name: "", thinkingLevels: [] }] });
+    .toEqual({ defaultModel: "", models: [{ id: "custom", provider: "", modelId: "", name: "", thinkingLevels: [] }], unavailable: [] });
   expect(GenerateAgentDraftSchema.parse({ ...draft, suggested_skill_ids: null }))
     .toEqual({ ...draftView, suggestedSkillIds: [] });
   expect(GenerateAgentDraftSchema.parse({ ...draft, visibility: "team", conversation_starters: null }))

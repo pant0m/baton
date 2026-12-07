@@ -135,6 +135,8 @@ const FALLBACK_ERROR_LABELS: Record<KnownFallbackRouteError, MessageKey> = {
   transient: "agentFailoverErrorTransient",
   runtime_offline: "agentFailoverErrorRuntimeOffline",
   heartbeat_expired: "agentFailoverErrorHeartbeatExpired",
+  model_unavailable: "agentFailoverErrorModelUnavailable",
+  thinking_level_unsupported: "agentFailoverErrorThinkingLevelUnsupported",
 };
 
 const DEFAULT_FALLBACK_ERRORS: readonly KnownFallbackRouteError[] = [

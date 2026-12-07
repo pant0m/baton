@@ -346,6 +346,14 @@ test("AgentSchema and AgentFallbackRouteSchema parse fallback routes with unknow
   });
 });
 
+test("fallback routes keep the model triggers and read a trigger from a newer server as unknown", () => {
+  const parsed = AgentSchema.parse({
+    ...baseAgent,
+    fallback_routes: [{ runtime_id: "rt-backup", model: "grok-4.7", on_errors: ["model_unavailable", "thinking_level_unsupported", "future_failure"] }],
+  });
+  expect(parsed.fallbackRoutes[0]?.onErrors).toEqual(["model_unavailable", "thinking_level_unsupported", "unknown"]);
+});
+
 test("AgentSchema exposes optional built-in instructions", () => {
   expect(AgentSchema.parse({ ...baseAgent, builtin_instructions: "x" }).builtinInstructions).toBe("x");
   expect(AgentSchema.parse(baseAgent).builtinInstructions).toBeUndefined();

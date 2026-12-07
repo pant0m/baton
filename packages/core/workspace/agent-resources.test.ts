@@ -120,7 +120,7 @@ test("runtime models share the probe policy and a forced refresh replaces an in-
     finishInitial(Response.json({ models: [{ id: "stale" }] }));
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(observer.getCurrentResult().data)
-      .toEqual({ defaultModel: "fresh", models: [{ id: "fresh", provider: "", modelId: "", name: "", thinkingLevels: [] }] });
+      .toEqual({ defaultModel: "fresh", models: [{ id: "fresh", provider: "", modelId: "", name: "", thinkingLevels: [] }], unavailable: [] });
     expect(requests).toEqual([["/api/runtimes/r/models", ws], ["/api/runtimes/r/models?refresh=true", ws]]);
     expect(client.getQueryData(otherModelsKey)).toBe("before");
   } finally {

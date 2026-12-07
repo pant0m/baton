@@ -87,6 +87,11 @@ var chineseRunFailures = map[string]string{
 	runVerificationFailed:          "未通过验证检查。",
 	runVerificationMissing:         "改了代码，但没有检查命令（项目的或任务的）验证这次改动。",
 	runVerificationRepeated:        "同样的检查失败连续出现了两次。",
+	runModelUnavailable:            "运行时的 CLI 无法使用所配置的模型。",
+	runThinkingLevelUnsupported:    "所选模型不支持所配置的思考级别。",
+	runModelUnresponsive:           "模型未能及时响应。请检查模型名称和上游服务，然后手动重试。",
+	runContextExhausted:            "对话已超出模型的上下文窗口。下一次运行会从新会话开始；如果仍然失败，请开启新对话或缩短请求。",
+	runContentFiltered:             "模型服务商拒绝了这些内容。",
 	"trigger_member_removed":       "发起成员已离开工作区。",
 	"run failed (transient error)": "运行失败（暂时性错误）。",
 	"run failed (permanent error)": "运行失败（永久性错误）。",
@@ -98,6 +103,12 @@ func localizedRunFailure(preference, publicMessage string) string {
 	}
 	if translation, ok := chineseRunFailures[publicMessage]; ok {
 		return translation
+	}
+	if m := runModelDetail.FindStringSubmatch(publicMessage); m != nil {
+		return fmt.Sprintf("%s（%s）无法使用模型“%s”。", m[2], m[3], m[1])
+	}
+	if m := runThinkingDetail.FindStringSubmatch(publicMessage); m != nil {
+		return fmt.Sprintf("%s（%s）上的模型“%s”不支持思考级别“%s”。", m[3], m[4], m[2], m[1])
 	}
 	return "运行失败。"
 }

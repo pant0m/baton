@@ -88,3 +88,35 @@ test("Grok registers, discovers models, signs a delivery, shows usage, and cance
     await waitForRun(held.id, "cancelled");
   });
 });
+
+test("a Grok run with a model the CLI does not list fails at once and says why", async ({ page, context }) => {
+  test.setTimeout(60_000);
+  await context.route(url => url.origin !== webUrl, route => route.abort());
+  const owner = await workspace(page);
+  await withGrokDaemon(page, owner.id, async daemon => {
+    const response = await write(page, "POST", "/api/agents", owner.id, {
+      name: "Grok on a missing model", runtime_id: daemon.runtimeId, model: "grok-9-missing", max_concurrency: 1,
+    });
+    expect(response.status()).toBe(201);
+    const { id: agentId } = await response.json() as { id: string };
+
+    await page.goto(paths.issues(owner.slug));
+    const started = Date.now();
+    const issue = await createIssue(page, "Use the missing model", { status: "in_progress", assignee: `agent:${agentId}` });
+    let runs: (Run & { failure_kind?: string })[] = [];
+    await expect.poll(async () => {
+      runs = (await get<{ runs: (Run & { failure_kind?: string })[] }>(page, owner.id, `/api/issues/${issue.id}/runs`)).runs;
+      return runs[0]?.status;
+    }, { timeout: 20_000 }).toBe("failed");
+    expect(Date.now() - started).toBeLessThan(20_000);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      failure_kind: "permanent",
+      failure_message: `run failed (model "grok-9-missing" is not available in Grok on ${daemon.machineName})`,
+    });
+
+    await page.goto(paths.run(owner.slug, runs[0]!.id));
+    await expect(page.getByText(t("runFailedModelUnavailableOn", { model: "grok-9-missing", cli: "Grok", machine: daemon.machineName }), { exact: true }))
+      .toBeVisible();
+  });
+});

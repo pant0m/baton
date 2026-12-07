@@ -17,6 +17,8 @@ export const fallbackRouteErrors = [
   "transient",
   "runtime_offline",
   "heartbeat_expired",
+  "model_unavailable",
+  "thinking_level_unsupported",
 ] as const;
 
 export const FallbackRouteErrorSchema = withUnknown(fallbackRouteErrors);

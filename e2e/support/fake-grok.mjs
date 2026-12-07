@@ -9,6 +9,7 @@ import {
 
 const args = process.argv.slice(2);
 const model = "grok-4.7-build-fast";
+const listed = [model, "grok-4.7"];
 
 if (args[0] === "--version") {
   process.stdout.write("grok 1.0.92\n");
@@ -20,6 +21,8 @@ if (args[0] === "models") {
 }
 
 const flag = name => parseFlag(args, name);
+// Baton checks the model against the list above before it starts a run.
+if (flag("--model") !== undefined && !listed.includes(flag("--model"))) fail("Grok started with a model it does not list");
 if (flag("--output-format") !== "streaming-json" || !args.includes("--no-memory") ||
   !flag("--cwd") || realpathSync(flag("--cwd")) !== process.cwd() || args.includes("-p") || !flag("--prompt-file")) {
   fail("Expected a Grok headless prompt file");

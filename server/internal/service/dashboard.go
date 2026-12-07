@@ -131,13 +131,18 @@ func CategorizeRunFailure(failureKind, failureMessage string) string {
 		return "doom_loop"
 	case runRuntimeOffline, runGenerationReplaced:
 		return "runtime_offline"
-	case runHeartbeatExpired:
+	case runHeartbeatExpired, runModelUnresponsive:
 		return "timeout"
 	case runWorktreeUnsupported, runDockerSandboxUnsupported, runWorktreeNotGitRepo,
 		runWorktreeNoCommits, runWorktreeUntrackedLimit, runWorktreeReplayFailed,
 		runWorktreeUnresolvedMerge, runWorktreeBranchCheckedOut, runWorktreeDeliveryRefused, runIncompatibleWorktree,
 		runInvalidPath, runMachineMismatch, runInvalidRepository, runRepositoryAuthRequired, runInvalidRef:
 		return "worktree_error"
+	case runModelUnavailable, runThinkingLevelUnsupported, runContextExhausted, runContentFiltered:
+		return "other"
+	}
+	if isDetailedModelFailure(failureMessage) {
+		return "other"
 	}
 	lower := strings.ToLower(failureMessage)
 	switch {

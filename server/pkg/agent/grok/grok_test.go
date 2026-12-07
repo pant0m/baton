@@ -361,3 +361,44 @@ JSONL
 		t.Fatalf("thinking text = %q", thinking.String())
 	}
 }
+
+// Grok retries a silent model until its headless deadline and then gives up; another automatic
+// run would wait just as long.
+func TestRetryDeadlineIsAPermanentUnresponsiveModel(t *testing.T) {
+	for name, script := range map[string]string{
+		"stderr": `echo 'The model did not answer within 300s, the headless retry deadline' >&2
+exit 1
+`,
+		"error record": `cat <<'JSONL'
+{"type":"error","error_kind":"retry_deadline","message":"The model did not answer within 300s, the headless retry deadline"}
+JSONL
+exit 1
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			run, err := fake(t, script).Start(t.Context(), agent.RunOptions{WorkDir: t.TempDir(), Prompt: "test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, _, _ := collect(t, run)
+			if result.Outcome != "failed" || result.FailureKind != agent.FailurePermanent ||
+				agent.ClassifyFailureCode(result.FailureMessage) != agent.FailureCodeModelUnresponsive {
+				t.Fatalf("result = %+v, want a permanent model_unresponsive failure", result)
+			}
+		})
+	}
+}
+
+func TestModelCheckFormMatchesTheGrokArguments(t *testing.T) {
+	for _, tc := range []struct{ model, level, wantModel, wantLevel string }{
+		{" grok-4.7 ", "minimal", "grok-4.7", "low"},
+		{"grok-4.7", "max", "grok-4.7", "xhigh"},
+		{"", "off", "", ""},
+		{"grok-4.7", "high", "grok-4.7", "high"},
+	} {
+		model, level, ok := Adapter{}.ModelCheckForm(tc.model, tc.level, nil)
+		if !ok || model != tc.wantModel || level != tc.wantLevel {
+			t.Errorf("ModelCheckForm(%q, %q) = %q, %q, %v", tc.model, tc.level, model, level, ok)
+		}
+	}
+}

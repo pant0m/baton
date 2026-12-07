@@ -1,4 +1,6 @@
-import { ApiError, runtimeModelsQueryOptions, useRefreshRuntimeModelsMutation, type Runtime, type RuntimeModel } from "@baton/core";
+import {
+  ApiError, runtimeModelsQueryOptions, useRefreshRuntimeModelsMutation, type Runtime, type RuntimeModel, type RuntimeUnavailableModel,
+} from "@baton/core";
 import { Button, Combobox, Field, Select, type ComboboxGroup } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { modelThinkingLevels, thinkingLabels, thinkingOptions } from "../shared/agent-display";
@@ -19,6 +21,22 @@ function modelGroups(models: readonly RuntimeModel[]): ComboboxGroup[] {
   }
   return [...groups.values()];
 }
+
+/** Models the CLI names but cannot run, listed after the usable ones and never selectable. */
+function unavailableGroup(models: readonly RuntimeUnavailableModel[]): ComboboxGroup[] {
+  if (models.length === 0) return [];
+  return [{
+    label: t("agentModelUnavailableGroup"),
+    options: models.map(model => ({
+      value: model.id,
+      label: model.name || model.id,
+      description: [model.name && model.name !== model.id ? model.id : "", model.reason].filter(Boolean).join(" · ") || undefined,
+      disabled: true,
+    })),
+  }];
+}
+
+const sameModel = (a: string, b: string) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
 
 function loadErrorHint(error: unknown) {
   if (error instanceof ApiError && error.status === 504) return t("agentModelTimeout");
@@ -41,12 +59,16 @@ export function AgentModelField({ workspaceId, runtime, value, onChange }: {
   const data = online ? models.data : undefined;
   const refreshError = refresh.isError && refresh.variables === runtime?.id ? refresh.error : undefined;
   const loadError = online && models.isError && data === undefined ? models.error : refreshError;
-  const listed = data?.models.some(model => model.id === value.trim()) ?? false;
+  const typed = value.trim();
+  // An alias such as "opus" and the model ID it resolves to both count as listed.
+  const listed = data?.models.some(model => sameModel(model.id, typed) || (model.modelId !== "" && sameModel(model.modelId, typed))) ?? false;
+  const unavailable = listed ? undefined : data?.unavailable.find(model => sameModel(model.id, typed));
 
   const hint = !online ? t("agentModelOfflineHint")
     : loadError ? loadErrorHint(loadError)
-      : data && value.trim() && !listed ? t("agentModelUnlisted")
-        : t("agentModelHint");
+      : unavailable ? (unavailable.reason ? t("agentModelUnavailable", { reason: unavailable.reason }) : t("agentModelUnavailableNoReason"))
+        : data && typed && !listed ? t("agentModelUnlisted")
+          : t("agentModelHint");
 
   return <Field label={t("agentModel")} hint={hint}>
     {control => <Combobox {...control} value={value} onChange={onChange} allowCustom
@@ -56,7 +78,7 @@ export function AgentModelField({ workspaceId, runtime, value, onChange }: {
         value: "",
         label: data?.defaultModel ? t("agentModelDefaultNamed", { model: data.defaultModel }) : t("agentModelDefaultOption"),
       }]}
-      groups={data ? modelGroups(data.models) : []}
+      groups={data ? [...modelGroups(data.models), ...unavailableGroup(data.unavailable)] : []}
       labels={{
         list: t("agentModelList"),
         loading: t("agentModelLoading"),

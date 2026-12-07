@@ -52,6 +52,8 @@ type parser struct {
 	final strings.Builder
 	delta *agent.StreamRedactor
 	ended bool
+	// failure is the last error record Grok printed, which names why a turn stopped.
+	failure string
 }
 
 func (p *parser) Line(e *cliproc.Emitter, line []byte) {
@@ -60,6 +62,9 @@ func (p *parser) Line(e *cliproc.Emitter, line []byte) {
 	}
 	if json.Unmarshal(line, &header) != nil {
 		return
+	}
+	if header.Type == "error" {
+		p.recordFailure(e, line)
 	}
 	switch header.Type {
 	case "available_commands", "usage":
@@ -175,8 +180,31 @@ func (p *parser) Verdict(_ *cliproc.Emitter, waitErr error, stderr string) clipr
 	if p.ended {
 		return cliproc.Verdict{FinalText: p.final.String()}
 	}
-	if failure := cliproc.ExitFailure(waitErr, stderr); failure != "" {
+	failure := cliproc.ExitFailure(waitErr, stderr)
+	if p.failure != "" {
+		failure = strings.TrimSuffix(p.failure+"; "+failure, "; ")
+	}
+	if failure != "" {
 		return cliproc.Verdict{Failure: failure}
 	}
 	return cliproc.Verdict{Failure: "Grok output ended before the turn completed"}
+}
+
+// recordFailure keeps the kind and message of an error record so failure classification sees
+// them; the record still reaches the run log as an event.
+func (p *parser) recordFailure(e *cliproc.Emitter, line []byte) {
+	var record struct {
+		Kind    string `json:"error_kind"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(line, &record) != nil {
+		return
+	}
+	kind, message := strings.TrimSpace(record.Kind), strings.TrimSpace(record.Message)
+	switch {
+	case kind != "" && message != "":
+		p.failure = e.Redact("Grok error (" + kind + "): " + message)
+	case kind != "" || message != "":
+		p.failure = e.Redact("Grok error: " + kind + message)
+	}
 }
