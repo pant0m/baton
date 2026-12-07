@@ -25,6 +25,7 @@ var runEnvOverlayKeys = []string{
 	"BATON_AGENT_ID",
 	"BATON_RUN_SCOPE",
 	"BATON_IS_CHIEF",
+	"BATON_IS_SQUAD_LEADER",
 }
 
 // runEnvOverlay holds effective run-scoped variables after overlaying any

@@ -96,6 +96,7 @@ type BatonRunEnv struct {
 	WakeupID       string
 	Scope          string
 	IsChiefOfStaff bool
+	IsSquadLeader  bool
 }
 
 // CommandSpec describes a bounded shell command executed via cliproc on the

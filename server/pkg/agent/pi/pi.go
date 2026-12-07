@@ -178,6 +178,9 @@ func (a Adapter) startOnce(ctx context.Context, opts agent.RunOptions) (agent.Se
 	if opts.BatonEnv.IsChiefOfStaff {
 		env["BATON_IS_CHIEF"] = "1"
 	}
+	if opts.BatonEnv.IsSquadLeader {
+		env["BATON_IS_SQUAD_LEADER"] = "1"
+	}
 
 	// A resumed run may execute in a fresh worktree, where Pi/OMP cannot discover
 	// the transcript of the previous one unless its directory and header cwd

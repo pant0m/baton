@@ -1065,4 +1065,6 @@ func WriteWarmConfigFingerprint(h hash.Hash, runtimeKind, binary string, opts ag
 	for _, arg := range opts.CustomArgs {
 		writeField(arg)
 	}
+	writeField(fmt.Sprintf("baton_role:%s|chief=%t|leader=%t|wakeup=%t",
+		opts.BatonEnv.Scope, opts.BatonEnv.IsChiefOfStaff, opts.BatonEnv.IsSquadLeader, opts.BatonEnv.WakeupID != ""))
 }

@@ -366,4 +366,12 @@ func TestEnvReservesBatonVariables(t *testing.T) {
 			t.Errorf("override %q accepted", key)
 		}
 	}
+
+	leaderEnv, _, err := Env(nil, &agent.BatonRunEnv{RunToken: "run-token", Scope: "issue", IsSquadLeader: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(leaderEnv, "BATON_IS_SQUAD_LEADER=1") {
+		t.Errorf("squad leader env lacks BATON_IS_SQUAD_LEADER=1: %v", leaderEnv)
+	}
 }

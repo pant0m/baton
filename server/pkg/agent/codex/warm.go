@@ -166,19 +166,24 @@ func buildWarmRunEnvVars(b agent.BatonRunEnv) map[string]string {
 	if b.IsChiefOfStaff {
 		chief = "1"
 	}
+	squadLeader := ""
+	if b.IsSquadLeader {
+		squadLeader = "1"
+	}
 	vars := map[string]string{
-		"BATON_RUN_TOKEN":      b.RunToken,
-		"BATON_ATTACHMENT_DIR": b.AttachmentDir,
-		"BATON_RUN_ID":         b.RunID,
-		"BATON_API_URL":        b.APIURL,
-		"BATON_SERVER_URL":     b.APIURL,
-		"BATON_WORKSPACE_ID":   b.WorkspaceID,
-		"BATON_AGENT_ID":       b.AgentID,
-		"BATON_ISSUE_ID":       b.IssueID,
-		"BATON_CHAT_ID":        b.ChatID,
-		"BATON_WAKEUP_ID":      b.WakeupID,
-		"BATON_RUN_SCOPE":      b.Scope,
-		"BATON_IS_CHIEF":       chief,
+		"BATON_RUN_TOKEN":       b.RunToken,
+		"BATON_ATTACHMENT_DIR":  b.AttachmentDir,
+		"BATON_RUN_ID":          b.RunID,
+		"BATON_API_URL":         b.APIURL,
+		"BATON_SERVER_URL":      b.APIURL,
+		"BATON_WORKSPACE_ID":    b.WorkspaceID,
+		"BATON_AGENT_ID":        b.AgentID,
+		"BATON_ISSUE_ID":        b.IssueID,
+		"BATON_CHAT_ID":         b.ChatID,
+		"BATON_WAKEUP_ID":       b.WakeupID,
+		"BATON_RUN_SCOPE":       b.Scope,
+		"BATON_IS_CHIEF":        chief,
+		"BATON_IS_SQUAD_LEADER": squadLeader,
 	}
 	if b.CLIPath != "" {
 		vars["BATON_CLI"] = b.CLIPath
