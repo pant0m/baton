@@ -614,7 +614,7 @@ test("run detail renders the full context receipt with the executor acknowledgem
   expect(term(execution, "runContextRunMode").textContent).toBe(t("runContextRunModeRpc"));
   expect(term(execution, "runContextSession").textContent).toBe(t("runContextSessionResumed"));
   expect(term(execution, "runContextInstructions").textContent).toBe(t("runContextInjected"));
-  expect(term(execution, "runContextCustomArgs").textContent).toBe(t("runContextItemCount", { count: 2 }));
+  expect(term(execution, "runContextCustomArgs").textContent).toBe(t("runContextArgCount", { count: 2 }));
   const inputs = term(execution, "runContextInputs");
   expect(within(inputs).getByText(t("runContextInputsCount", { count: 4 }))).toBeTruthy();
   expect(within(inputs).getByText(t("runContextInputsTruncated"))).toBeTruthy();

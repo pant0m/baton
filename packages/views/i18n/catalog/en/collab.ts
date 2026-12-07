@@ -155,7 +155,7 @@ export const collabMessagesEn = {
   runContextSessionNew: "New session",
   runContextSessionRequested: "Resume requested",
   runContextCustomArgs: "Custom arguments",
-  runContextItemCount: "{count} [count|issue|issues]",
+  runContextArgCount: "{count} [count|argument|arguments]",
   runContextEnvKeys: "Environment variable names",
   runContextKeysOnly: "Names only",
   runContextInputs: "Bundled inputs",

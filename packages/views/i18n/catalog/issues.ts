@@ -447,7 +447,7 @@ export const issueMessages = {
   subIssueViewList: "列表",
   subIssueViewDag: "DAG 泳道",
   dagSwimlaneLabel: "子任务依赖 DAG 泳道",
-  dagStageLabel: "Stage {stage}",
+  dagStageLabel: "阶段 {stage}",
   dagStatsTotal: "共 {count} 项",
   dagStatsDone: "已完成 {count}",
   dagStatsRunning: "运行中 {count}",
