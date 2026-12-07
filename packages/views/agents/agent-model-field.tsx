@@ -1,6 +1,7 @@
 import { ApiError, runtimeModelsQueryOptions, useRefreshRuntimeModelsMutation, type Runtime, type RuntimeModel } from "@baton/core";
-import { Button, Combobox, Field, type ComboboxGroup } from "@baton/ui";
+import { Button, Combobox, Field, Select, type ComboboxGroup } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
+import { modelThinkingLevels, thinkingLabels, thinkingOptions } from "../shared/agent-display";
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
@@ -10,7 +11,10 @@ function modelGroups(models: readonly RuntimeModel[]): ComboboxGroup[] {
   for (const model of models) {
     const label = model.name || model.modelId || model.id;
     const group = groups.get(model.provider) ?? { label: model.provider || undefined, options: [] };
-    group.options.push({ value: model.id, label, description: label === model.id ? undefined : model.id });
+    // An alias such as "opus" also names the full model ID it resolves to.
+    const resolved = model.modelId && model.modelId !== label && !model.id.includes(model.modelId) ? model.modelId : "";
+    const description = [label === model.id ? "" : model.id, resolved].filter(Boolean).join(" · ");
+    group.options.push({ value: model.id, label, description: description || undefined });
     groups.set(model.provider, group);
   }
   return [...groups.values()];
@@ -65,5 +69,25 @@ export function AgentModelField({ workspaceId, runtime, value, onChange }: {
         onClick={() => refresh.mutate(runtime.id)}>
         {!(refresh.isPending || models.isFetching) && <span aria-hidden="true">↻</span>}
       </Button>} />}
+  </Field>;
+}
+
+/** Thinking level picker limited to the levels the chosen model accepts, when the runtime lists them. */
+export function AgentThinkingField({ workspaceId, runtime, model, value, onChange }: {
+  workspaceId: string;
+  runtime: Runtime | undefined;
+  model: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const api = useApi();
+  const online = runtime?.online === true;
+  const models = useQuery({ ...runtimeModelsQueryOptions(api, workspaceId, runtime?.id ?? ""), enabled: online });
+  const levels = thinkingOptions(modelThinkingLevels(online ? models.data : undefined, model), value);
+  return <Field label={t("agentThinking")}>
+    {control => <Select {...control} value={value} onChange={event => onChange(event.target.value)}>
+      {value === "unknown" && <option value="unknown">{t("agentThinkingUnknown")}</option>}
+      {levels.map(level => <option key={level} value={level}>{t(thinkingLabels[level])}</option>)}
+    </Select>}
   </Field>;
 }

@@ -74,7 +74,7 @@ import { isLocalSkillMatchingCli, LocalSkillSourceBadge } from "../skills/local-
 import {
   AgentToolDetailsVisibilityField, AgentVisibilityField, agentInput, useAgentFields, type AgentFieldValues, type ChangeAgentFields,
 } from "./agent-fields";
-import { AgentModelField } from "./agent-model-field";
+import { AgentModelField, AgentThinkingField } from "./agent-model-field";
 import { AgentPromptHistoryDialog } from "./agent-prompt-history";
 import { useSaveScope } from "./agent-save";
 import { imProviderLabel } from "../shared/im-provider-label";
@@ -788,20 +788,13 @@ function GeneralSettingsSection({
         value={values.model}
         onChange={model => change({ model })}
       />
-      <Field label={t("agentThinking")}>
-        {control => (
-          <Select
-            {...control}
-            value={values.thinking}
-            onChange={event => change({ thinking: event.target.value })}
-          >
-            {values.thinking === "unknown" && <option value="unknown">{t("agentThinkingUnknown")}</option>}
-            {thinkingLevels.map(level => (
-              <option key={level} value={level}>{t(thinkingLabels[level])}</option>
-            ))}
-          </Select>
-        )}
-      </Field>
+      <AgentThinkingField
+        workspaceId={workspaceId}
+        runtime={selectedRuntime}
+        model={values.model}
+        value={values.thinking}
+        onChange={thinking => change({ thinking })}
+      />
       <div className="grid gap-1.5">
         <Field label={t(agent.isChiefOfStaff ? "agentWorkspaceNotesTitle" : "agentInstructions")}>
           {control => (

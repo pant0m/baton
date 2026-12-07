@@ -1,4 +1,4 @@
-import type { Agent, AgentWorkload, Runtime, ThinkingLevel } from "@baton/core";
+import type { Agent, AgentWorkload, Runtime, RuntimeModelList, ThinkingLevel } from "@baton/core";
 import { t, type MessageKey } from "../i18n";
 import { RuntimeCLIBadge, RuntimeStatus } from "./runtime-display";
 import { findById } from "./actor-directory";
@@ -15,6 +15,20 @@ export const thinkingLabels = {
 } as const satisfies Record<ThinkingLevel, MessageKey>;
 
 export const thinkingLevels = Object.keys(thinkingLabels) as ThinkingLevel[];
+
+/** Levels the chosen model accepts; an empty model means the runtime's default model. Empty when unknown. */
+export function modelThinkingLevels(list: RuntimeModelList | undefined, model: string): readonly string[] {
+  const id = model.trim() || list?.defaultModel || "";
+  if (!list || !id) return [];
+  const listed = list.models.find(item => item.id === id) ?? list.models.find(item => item.modelId === id);
+  return listed?.thinkingLevels ?? [];
+}
+
+/** Thinking options for a model: every level when it does not say, and a saved level stays visible. */
+export function thinkingOptions(supported: readonly string[], current: string): ThinkingLevel[] {
+  if (supported.length === 0) return thinkingLevels;
+  return thinkingLevels.filter(level => level === "" || level === current || supported.includes(level));
+}
 
 export function thinkingLabel(value: string) {
   const level = thinkingLevels.find(level => level === value);

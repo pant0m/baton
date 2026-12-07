@@ -2,10 +2,10 @@ import type { Agent, AgentBuilderDraft, AgentConversationStarter, CreateAgentInp
 import { Badge, Button, Checkbox, Field, Input, Select, Textarea } from "@baton/ui";
 import { useRef, useState } from "react";
 import { formatCount, formatUsd, t } from "../i18n";
-import { thinkingLabels, thinkingLevels } from "../shared/agent-display";
+import { thinkingLevels } from "../shared/agent-display";
 import { AgentEnvFields, type EnvRow } from "../shared/agent-env-fields";
 import { AvatarPicker } from "../shared/avatar-picker";
-import { AgentModelField } from "./agent-model-field";
+import { AgentModelField, AgentThinkingField } from "./agent-model-field";
 import { splitConversationStarters } from "./agent-draft-fields";
 import { SharedMemberPicker } from "../shared/shared-member-picker";
 import { useAuth } from "../platform/auth-context";
@@ -250,12 +250,8 @@ export function AgentExecutionFields({ values, change, nextId, workspaceId, runt
   return <>
     <AgentModelField workspaceId={workspaceId} runtime={findById(runtimes, values.runtimeId)}
       value={values.model} onChange={model => change({ model })} />
-    <Field label={t("agentThinking")}>
-      {control => <Select {...control} value={values.thinking} onChange={event => change({ thinking: event.target.value })}>
-        {values.thinking === "unknown" && <option value="unknown">{t("agentThinkingUnknown")}</option>}
-        {thinkingLevels.map(level => <option key={level} value={level}>{t(thinkingLabels[level])}</option>)}
-      </Select>}
-    </Field>
+    <AgentThinkingField workspaceId={workspaceId} runtime={findById(runtimes, values.runtimeId)}
+      model={values.model} value={values.thinking} onChange={thinking => change({ thinking })} />
     <Field label={t("agentConcurrency")}>
       {control => <Input {...control} type="number" min={1} max={50} required value={values.concurrency}
         onChange={event => change({ concurrency: event.target.value })} />}
