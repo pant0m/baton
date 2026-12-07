@@ -129,7 +129,8 @@ func TestRunOriginMemberVisibilityAndDepartureAcrossHops(t *testing.T) {
 	resp, body = f.bearer(t, hop3.RunToken, "GET", "/api/inbox", "")
 	assertStatusError(t, resp, body, http.StatusForbidden, "forbidden", "")
 
-	// Subscriber management on Chief of Staff hop 2 uses origin member (can subscribe Alice on visible issue, cannot see Bob's issue).
+	// A chained run sees what the origin member sees but does not act in that member's name:
+	// managing subscribers stays with a run a member triggered directly.
 	var chiefID string
 	if err := f.server.Pool.QueryRow(t.Context(), `SELECT id::text FROM agents WHERE workspace_id = $1 AND is_chief_of_staff AND archived_at IS NULL`, f.ws).Scan(&chiefID); err != nil {
 		t.Fatal(err)
@@ -140,12 +141,10 @@ func TestRunOriginMemberVisibilityAndDepartureAcrossHops(t *testing.T) {
 	resp, body = f.bearer(t, hop3.RunToken, "POST", "/api/issues/"+chainIssueID+"/comments", fmt.Sprintf(`{"body":"[@Chief](mention://agent/%s) subscribe check"}`, chiefID))
 	projectFields(t, resp, body, http.StatusCreated)
 	chiefHop := f.claim(t)
-	resp, body = f.bearer(t, chiefHop.RunToken, "PUT", "/api/issues/"+chainIssueID+"/subscribers/"+aliceID.String(), "")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("chief hop subscribe origin member = %d %s", resp.StatusCode, body)
+	for _, issueID := range []string{chainIssueID, bobIssueID} {
+		resp, body = f.bearer(t, chiefHop.RunToken, "PUT", "/api/issues/"+issueID+"/subscribers/"+aliceID.String(), "")
+		assertStatusError(t, resp, body, http.StatusForbidden, "forbidden", "")
 	}
-	resp, body = f.bearer(t, chiefHop.RunToken, "PUT", "/api/issues/"+bobIssueID+"/subscribers/"+aliceID.String(), "")
-	assertStatusError(t, resp, body, http.StatusNotFound, "not_found", "")
 	if _, err := f.server.Pool.Exec(t.Context(), `UPDATE runs SET status = 'completed' WHERE workspace_id = $1 AND id = $2`, f.ws, chiefHop.Run.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -198,6 +197,25 @@ func TestRunOriginMemberVisibilityAndDepartureAcrossHops(t *testing.T) {
 	if _, err := f.server.Pool.Exec(t.Context(), `UPDATE runs SET status = 'completed' WHERE workspace_id = $1 AND id = $2`, f.ws, hop4.Run.ID); err != nil {
 		t.Fatal(err)
 	}
+
+	// A chain the workspace owner started does not hand the owner's authority down the chain:
+	// the Chief of Staff may administer only when a workspace admin triggered it directly.
+	adminChainIssueID := fieldID(t, collaborationFields(t, f.projectFixture, "POST", "/api/issues", fmt.Sprintf(`{"title":"OwnerAuthorityTask","status_key":"in_progress","project_id":%q,"assignee":{"type":"agent","id":%q}}`, pubProj, agentA), 201)["id"])
+	adminChainHop := f.claim(t)
+	if adminChainHop.Run.IssueID.String() != adminChainIssueID {
+		t.Fatalf("claimed unexpected run %+v, want issue %s", adminChainHop.Run, adminChainIssueID)
+	}
+	resp, body = f.bearer(t, adminChainHop.RunToken, "POST", "/api/issues/"+adminChainIssueID+"/comments", fmt.Sprintf(`{"body":"[@Chief](mention://agent/%s) add an agent"}`, chiefID))
+	projectFields(t, resp, body, http.StatusCreated)
+	if _, err := f.server.Pool.Exec(t.Context(), `UPDATE runs SET status = 'completed' WHERE workspace_id = $1 AND id = $2`, f.ws, adminChainHop.Run.ID); err != nil {
+		t.Fatal(err)
+	}
+	ownerChiefHop := f.claim(t)
+	if ownerChiefHop.Run.AgentID.String() != chiefID {
+		t.Fatalf("claimed unexpected run %+v, want the Chief of Staff", ownerChiefHop.Run)
+	}
+	resp, body = f.bearer(t, ownerChiefHop.RunToken, "POST", "/api/agents", `{"name":"ChainMadeAgent"}`)
+	assertStatusError(t, resp, body, http.StatusForbidden, "forbidden", "")
 
 	// Owner-originated 2-hop chain remains unfiltered across private projects & issues!
 	ownerIssueFields := collaborationFields(t, f.projectFixture, "POST", "/api/issues", fmt.Sprintf(`{"title":"OwnerChainTask","status_key":"in_progress","project_id":%q,"assignee":{"type":"agent","id":%q}}`, pubProj, agentA), 201)

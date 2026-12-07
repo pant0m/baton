@@ -720,7 +720,7 @@ func requireAdminOrChiefOfStaffAdmin(next http.Handler) http.Handler {
 				writeError(w, http.StatusForbidden, "forbidden", "run token cannot call this endpoint; only a workspace admin or the Chief of Staff agent triggered by an admin may perform this action")
 				return
 			}
-			if !service.CanAdministerWorkspace(run.ActiveOriginUserRole()) {
+			if !service.CanAdministerWorkspace(run.TriggerUserRole) {
 				writeError(w, http.StatusForbidden, "forbidden", "Chief of Staff run cannot perform this admin action because its originating member is not a workspace admin")
 				return
 			}
@@ -738,25 +738,23 @@ func requireAdminOrChiefOfStaffAdmin(next http.Handler) http.Handler {
 
 func actorUserAndRole(ctx context.Context, member db.Member) (uuid.UUID, string) {
 	if run, ok := middleware.RunPrincipalFrom(ctx); ok {
-		originID := run.ActiveOriginUserID()
-		originRole := run.ActiveOriginUserRole()
-		if originID != uuid.Nil {
-			return originID, originRole
+		if run.TriggerUserID != uuid.Nil {
+			return run.TriggerUserID, run.TriggerUserRole
 		}
-		return run.AgentID, originRole
+		return run.AgentID, run.TriggerUserRole
 	}
 	return member.UserID, member.Role
 }
 
-// originatorUserID resolves the human workspace member responsible for a request's visibility and member-attributed actions.
-// For run tokens, it returns the active origin member and fails closed if none exists or they left the workspace.
+// originatorUserID resolves the member a request acts for. A run acts for the member who
+// triggered it directly: the member at the head of a longer chain decides what the run can
+// see, not what it may do in a member's name. It fails closed when there is no such member.
 func originatorUserID(ctx context.Context, member db.Member) (uuid.UUID, bool) {
 	if run, ok := middleware.RunPrincipalFrom(ctx); ok {
-		originID := run.ActiveOriginUserID()
-		if originID == uuid.Nil {
+		if run.TriggerUserID == uuid.Nil {
 			return uuid.Nil, false
 		}
-		return originID, true
+		return run.TriggerUserID, true
 	}
 	if member.UserID == uuid.Nil {
 		return uuid.Nil, false

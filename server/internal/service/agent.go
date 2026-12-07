@@ -597,7 +597,7 @@ func (s *AgentService) Update(ctx context.Context, wsID, id uuid.UUID, in AgentI
 		actor, _ := ActorFromContext(ctx)
 		userID := agentRequester(ctx, actor)
 		if run, ok := RunPrincipalFrom(ctx); ok {
-			if !run.IsChiefOfStaff || !CanAdministerWorkspace(run.ActiveOriginUserRole()) {
+			if !run.IsChiefOfStaff || !CanAdministerWorkspace(run.TriggerUserRole) {
 				return db.Agent{}, RunForbidden("only a workspace admin or the Chief of Staff agent triggered by an admin may modify agents")
 			}
 		}
