@@ -1,7 +1,7 @@
 import { ApiError, type ApiClient } from "@baton/core";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { t } from "../i18n";
+import { activateLanguage, t } from "../i18n";
 import { click, expectFieldError, fill, me, setup } from "../test-support";
 import { LoginPage } from "./login-page";
 
@@ -169,6 +169,18 @@ test.each([
   expect((await screen.findByRole("alert")).textContent).toBe(t(key));
   const retry = await screen.findByRole("link", { name: t("loginWithSso", { name: "Company SSO" }) });
   expect(retry.getAttribute("href")).toBe("/api/auth/oauth/oidc/start?next=%2Facme-inc%2Fissues");
+});
+
+test("a sign-in failure follows the interface language chosen after the page opened", async () => {
+  setup(<LoginPage />, { navigation: { search: "?error=cancelled" } });
+  const chinese = (await screen.findByRole("alert")).textContent;
+  try {
+    await act(() => activateLanguage("en"));
+    expect(screen.getByRole("alert").textContent).toBe(t("loginErrorCancelled"));
+    expect(screen.getByRole("alert").textContent).not.toBe(chinese);
+  } finally {
+    await act(() => activateLanguage("zh-CN"));
+  }
 });
 
 test("requesting an email code clears a sign-in failure shown from the URL", async () => {

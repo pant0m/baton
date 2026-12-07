@@ -40,10 +40,11 @@ const signInFailures: Readonly<Record<string, MessageKey>> = {
   not_configured: "loginErrorNotConfigured",
 };
 
-function signInFailureMessage(search: string): string | undefined {
+// The key, not the text: the interface language may load after this page opens.
+function signInFailureKey(search: string): MessageKey | undefined {
   const code = new URLSearchParams(search).get("error");
   if (!code) return undefined;
-  return t(Object.hasOwn(signInFailures, code) ? signInFailures[code]! : "loginErrorGeneric");
+  return Object.hasOwn(signInFailures, code) ? signInFailures[code]! : "loginErrorGeneric";
 }
 
 function providerLabel(provider: AuthProvider) {
@@ -63,7 +64,7 @@ export function LoginPage() {
   const [code, setCode] = useState("");
   const [sent, setSent] = useState<SendCodeResult | null>(null);
   const [error, setError] = useState<{ message: string; field?: "email" | "code" }>();
-  const [failure, setFailure] = useState(() => signInFailureMessage(search));
+  const [failure, setFailure] = useState(() => signInFailureKey(search));
   const verifying = verifyCode.isPending || verifyCode.isSuccess;
   const busy = sendCode.isPending || verifying;
   const destination = loginDestination(search);
@@ -122,7 +123,7 @@ export function LoginPage() {
           {sent ? t("verifyEmail", { email: email.trim() }) : showEmailForm ? t("loginIntro") : t("loginSsoIntro")}
         </p>
       )}
-      {failure && !sent && <Callout tone="warning" role="alert">{failure}</Callout>}
+      {failure && !sent && <Callout tone="warning" role="alert">{t(failure)}</Callout>}
       {showProviders && (
         <div className="grid gap-2.5">
           {providers.map((provider) => (
