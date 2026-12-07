@@ -35,7 +35,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { t, useLanguage } from "../i18n";
-import { PluginHookSummary } from "../shared/plugin-hook-summary";
+import { localizedPluginText, PluginHookSummary } from "../shared/plugin-hook-summary";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { LoadFeedback } from "../shared/load-feedback";
@@ -111,11 +111,7 @@ export function PluginsSettingsPage() {
 
   const plugins = pluginsQuery.data?.plugins ?? [];
   const templates = catalogQuery.data?.templates ?? [];
-  // Built-in templates show their localized name until an administrator renames them.
-  const displayName = (plugin: Plugin) => {
-    const template = templates.find(item => item.key === plugin.templateKey);
-    return template && template.name === plugin.name ? templateText(template, language).name : plugin.name;
-  };
+  const displayName = (plugin: Plugin) => localizedPluginText(plugin, templates, language).name;
 
   const installedTemplateKeys = new Set(plugins.map(plugin => plugin.templateKey).filter(Boolean));
   const installedNames = new Set(plugins.map(plugin => plugin.name.toLocaleLowerCase()));
@@ -215,11 +211,7 @@ export function PluginsSettingsPage() {
               const busyAutoBind = togglingKey === `${plugin.id}:autoBind`;
               const busySync = syncingId === plugin.id && syncBusy;
               const shortSha = plugin.sourceCommitSha ? plugin.sourceCommitSha.slice(0, 7) : "";
-              const template = templates.find(item => item.key === plugin.templateKey);
-              const name = displayName(plugin);
-              // Built-in templates show their localized description until an administrator changes it.
-              const description = template && template.name === plugin.name && template.description === plugin.description
-                ? templateText(template, language).description : plugin.description;
+              const { name, description } = localizedPluginText(plugin, templates, language);
               return (
                 <li key={plugin.id} className="grid gap-3 py-3.5 first:pt-0 last:pb-0">
                   <div className="flex flex-wrap items-start justify-between gap-3">

@@ -304,11 +304,10 @@ function ReviewActions({
         </Field>
       )}
       {(canSign || canCancel) && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
           {canSign && (
             <>
               <Button onClick={() => void decide("approved")}>{t("reviewApprove")}</Button>
-              {evidenceNote && <span className="text-caption text-muted">{evidenceNote}</span>}
               {hasPR && <Button variant="secondary" onClick={() => void decide("approved",true)}>{t("deliveryApproveOnly")}</Button>}
               <Button variant="secondary" disabled={!canReturn} onClick={() => void decide("returned")}>
                 {lineCommentCount > 0
@@ -327,6 +326,7 @@ function ReviewActions({
               {t("reviewCancel")}
             </Button>
           )}
+          {canSign && evidenceNote && <p className="basis-full text-caption text-muted">{evidenceNote}</p>}
         </div>
       )}
       {confirmCancel && canCancel && (

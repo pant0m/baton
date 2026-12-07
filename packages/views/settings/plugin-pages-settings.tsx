@@ -2,7 +2,7 @@
 
 import {
   ApiError, pluginQueryOptions, pluginText, usePreviewPluginUIMutation, useReplacePluginUIMutation,
-  type Plugin, type PluginPage, type PluginPageWarning, type PluginTemplate, type PluginUIPreview,
+  type Plugin, type PluginPage, type PluginPageWarning, type PluginUIPreview,
 } from "@baton/core";
 import { Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -62,10 +62,7 @@ export function PreviewResult({ revision, children }: { revision: number; childr
 }
 
 /** A built-in template's name and description in the UI language. */
-export function templateText(template: Pick<PluginTemplate, "name" | "description" | "localized">, language: string) {
-  const localized = template.localized[language];
-  return { name: localized?.name || template.name, description: localized?.description || template.description };
-}
+export { templateText } from "../shared/plugin-hook-summary";
 
 export function PagePreview({ pages, removedBy }: { pages?: readonly PluginPage[]; removedBy?: "sync" | "replace" }) {
   const language = useLanguage();

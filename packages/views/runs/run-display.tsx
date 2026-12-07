@@ -77,16 +77,7 @@ export function runTriggerLabel(kind: string) {
   }
 }
 
-export function runFailureKind(kind: string) {
-  switch (kind) {
-    case "cancelled": return "";
-    case "transient": return t("runFailureTransient");
-    case "permanent": return t("runFailurePermanent");
-    default: return kind;
-  }
-}
-
-export { runFailureMessage } from "../shared/run-failure-message";
+export { runFailureKind, runFailureMessage } from "../shared/run-failure-message";
 
 export function isHttpUrl(url: string | null | undefined): url is string {
   if (!url) return false;

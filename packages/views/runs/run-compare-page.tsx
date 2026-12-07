@@ -47,7 +47,7 @@ function formatRunOption(run: Run, agents?: readonly Agent[]): string {
     runTriggerLabel(run.triggerKind),
   ];
   if (run.routeIndex > 0) {
-    parts.push(`Hop ${run.routeIndex}`);
+    parts.push(t("runCompareRouteHopNoReason", { hop: run.routeIndex }));
   }
   return parts.join(" · ");
 }
@@ -307,17 +307,17 @@ export function RunComparePage({ leftRunId, rightRunId }: { leftRunId?: string; 
 
           {view === "metrics" ? (
             <>
-              <DataTable aria-label={t("runCompareTitle")}>
+              <DataTable aria-label={t("runCompareTitle")} className="max-sm:[&_td]:px-2.5 max-sm:[&_th]:px-2.5">
                 <TableHead>
                   <TableHeaderCell>{t("runCompareMetric")}</TableHeaderCell>
-                  <TableHeaderCell>
-                    <span className="inline-flex items-center gap-1.5">
+                  <TableHeaderCell className="whitespace-normal">
+                    <span className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
                       <span>{t("runCompareLeftColumn")}</span>
                       <code className="font-mono text-dense text-ink">{formatShortRunId(compare.left.runId)}</code>
                     </span>
                   </TableHeaderCell>
-                  <TableHeaderCell>
-                    <span className="inline-flex items-center gap-1.5">
+                  <TableHeaderCell className="whitespace-normal">
+                    <span className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
                       <span>{t("runCompareRightColumn")}</span>
                       <code className="font-mono text-dense text-ink">{formatShortRunId(compare.right.runId)}</code>
                     </span>
@@ -333,8 +333,8 @@ export function RunComparePage({ leftRunId, rightRunId }: { leftRunId?: string; 
                   </TableRow>
                   <TableRow>
                     <TableHeaderCell scope="row">{t("runCompareRowEvidence")}</TableHeaderCell>
-                    <TableCell>{compare.left.evidence ? <RunEvidenceBadge evidence={compare.left.evidence} /> : "—"}</TableCell>
-                    <TableCell>{compare.right.evidence ? <RunEvidenceBadge evidence={compare.right.evidence} /> : "—"}</TableCell>
+                    <TableCell>{compare.left.evidence ? <RunEvidenceBadge evidence={compare.left.evidence} className="max-w-full shrink whitespace-normal" /> : "—"}</TableCell>
+                    <TableCell>{compare.right.evidence ? <RunEvidenceBadge evidence={compare.right.evidence} className="max-w-full shrink whitespace-normal" /> : "—"}</TableCell>
                     <TableCell align="end" className="text-muted">—</TableCell>
                   </TableRow>
                   <TableRow>

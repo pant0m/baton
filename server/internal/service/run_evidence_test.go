@@ -48,9 +48,12 @@ func TestTDDGateTemplateSaysWhatItEnforces(t *testing.T) {
 		t.Fatal("template missing")
 	}
 	en, zh := tpl.Localized["en"].Description, tpl.Localized["zh-CN"].Description
-	if !strings.Contains(en, "project verification command") || !strings.Contains(en, "fail") ||
-		!strings.Contains(zh, "检查命令") || !strings.Contains(zh, "失败") || tpl.Description != zh {
+	if !strings.Contains(en, "check command (the project's or the issue's)") || !strings.Contains(en, "fail") ||
+		!strings.Contains(zh, "检查命令（项目的或任务的）") || !strings.Contains(zh, "失败") || tpl.Description != zh {
 		t.Fatalf("descriptions do not state the enforced rule: en=%q zh=%q default=%q", en, zh, tpl.Description)
+	}
+	if !strings.Contains(runVerificationMissing, "check command (the project's or the issue's)") {
+		t.Fatalf("runVerificationMissing = %q, want project or issue check command wording", runVerificationMissing)
 	}
 	if strings.Contains(en, "requires passing tests") {
 		t.Fatalf("english description still promises tests the plugin does not run: %q", en)

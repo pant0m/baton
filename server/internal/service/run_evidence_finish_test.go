@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -109,7 +110,7 @@ func TestFinishRunStoresEvidenceLevel(t *testing.T) {
 			Outcome: "failed", FailureKind: "permanent", FailureCode: "verification_missing",
 			Verification: []protocol.VerificationCheckResult{{Name: "plugin:tdd-verification-gate:tests", ExitCode: -1, Attempt: 1, OutputSnippet: "No command is configured"}},
 		})
-		if row.Status != "failed" || row.Evidence != "" || !strings.Contains(row.FailureMessage, "no project verification command") {
+		if row.Status != "failed" || row.Evidence != "" || !strings.Contains(row.FailureMessage, "check command (the project's or the issue's)") {
 			t.Fatalf("run = %s %q %q", row.Status, row.Evidence, row.FailureMessage)
 		}
 		var retries int
@@ -208,5 +209,135 @@ func TestRepeatedCheckFailureNotifiesWithExpectedAndActual(t *testing.T) {
 	}
 	if !strings.Contains(string(item.Details), `"repeated_failure"`) {
 		t.Fatalf("details = %s", item.Details)
+	}
+}
+
+func TestBaselinePassedDoneCheckDoesNotEarnCheckedAcrossRunsOrCompletionGate(t *testing.T) {
+	f := newRunFixture(t)
+	f.issues.Runs = f.runs
+	f.issues.Inbox = service.NewInboxService(f.pool, f.q, statusClock)
+	f.runs.Inbox = f.issues.Inbox
+	f.runs.Issues = f.issues
+	ctx := service.WithMemberActor(t.Context(), f.owner)
+	if _, err := f.pool.Exec(ctx, `UPDATE workspaces SET agent_issue_completion = 'checked' WHERE id = $1`, f.ws); err != nil {
+		t.Fatal(err)
+	}
+
+	checks := []protocol.VerificationCheck{{Name: "readme", Command: "test -f README.md", TimeoutSeconds: 10}}
+	agentActor := service.Actor{Type: service.ActorAgent, ID: f.agent}
+	issue, err := f.issues.Create(ctx, f.ws, agentActor, service.IssueInput{
+		Title:      new("Baseline-only done check"),
+		StatusKey:  new("in_progress"),
+		DoneChecks: &checks,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.issues.Update(ctx, f.ws, issue.Identifier, service.IssueInput{Assignee: &agentActor, SetAssignee: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	// First run: baseline passes, agent only comments, pre-completion rerun passes -> self_reported.
+	bundle1 := f.claimCollaborationRun(t)
+	run1ID := bundle1.Run.ID
+	if !bundle1.DoneCheckBaseline || len(bundle1.DoneChecks) != 1 || bundle1.DoneChecks[0].PassedAtBaseline {
+		t.Fatalf("first bundle done checks = %+v (baseline=%v)", bundle1.DoneChecks, bundle1.DoneCheckBaseline)
+	}
+	if _, err := f.runs.StartRun(ctx, f.ws, f.owner, run1ID, protocol.StartRunRequest{
+		RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation,
+		ContextAck: &protocol.RunContextAck{WorkspaceStrategy: "repo_worktree"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `
+		INSERT INTO comments (workspace_id, issue_id, author_type, author_id, body, mentions, issue_seq, created_at, updated_at, source_run_id)
+		VALUES ($1, $2, 'agent', $3, 'checked readme', '[]', 1001, now(), now(), $4)`, f.ws, issue.ID, f.agent, run1ID); err != nil {
+		t.Fatal(err)
+	}
+	saved1 := f.finishEvidenceRun(t, run1ID, protocol.FinishRunRequest{
+		Outcome: "completed",
+		Verification: []protocol.VerificationCheckResult{
+			{Name: "readme", Passed: true, Baseline: true, Source: protocol.VerificationSourceIssue, Attempt: 0},
+			{Name: "readme", Passed: true, Source: protocol.VerificationSourceIssue, Attempt: 1},
+		},
+	})
+	if saved1.Evidence != service.RunEvidenceSelfReported || saved1.EvidenceChecks != 0 {
+		t.Fatalf("first run evidence = %q (%d), want self_reported (0)", saved1.Evidence, saved1.EvidenceChecks)
+	}
+
+	// Second run: definition unchanged -> bundle marks PassedAtBaseline, run requests done, settles to in_review instead of self-completing.
+	run2ID := f.seedRun(t, issue.ID)
+	bundle2 := f.mustClaim(t, run2ID)
+	if bundle2.DoneCheckBaseline || len(bundle2.DoneChecks) != 1 || !bundle2.DoneChecks[0].PassedAtBaseline {
+		t.Fatalf("second bundle done checks = %+v (baseline=%v), want PassedAtBaseline=true", bundle2.DoneChecks, bundle2.DoneCheckBaseline)
+	}
+	if _, err := f.runs.StartRun(ctx, f.ws, f.owner, run2ID, protocol.StartRunRequest{
+		RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation,
+		ContextAck: &protocol.RunContextAck{WorkspaceStrategy: "repo_worktree"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	principal, err := f.runs.AuthenticateRunToken(ctx, bundle2.RunToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx := service.WithRunPrincipal(ctx, principal, bundle2.RunToken)
+	moved, err := f.issues.Move(runCtx, f.ws, issue.Identifier, service.IssueMoveInput{StatusKey: "done"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.CompletionReview == nil || !moved.CompletionReview.Pending {
+		t.Fatalf("move completion review = %+v, want pending", moved.CompletionReview)
+	}
+	if _, err := f.pool.Exec(ctx, `
+		INSERT INTO comments (workspace_id, issue_id, author_type, author_id, body, mentions, issue_seq, created_at, updated_at, source_run_id)
+		VALUES ($1, $2, 'agent', $3, 'delivery report', '[]', 1002, now(), now(), $4)`, f.ws, issue.ID, f.agent, run2ID); err != nil {
+		t.Fatal(err)
+	}
+	saved2 := f.finishEvidenceRun(t, run2ID, protocol.FinishRunRequest{
+		Outcome: "completed",
+		Verification: []protocol.VerificationCheckResult{
+			{Name: "readme", Passed: true, Source: protocol.VerificationSourceIssue, Attempt: 1},
+		},
+	})
+	if saved2.Evidence != service.RunEvidenceSelfReported || saved2.EvidenceChecks != 0 {
+		t.Fatalf("second run evidence = %q (%d), want self_reported (0)", saved2.Evidence, saved2.EvidenceChecks)
+	}
+	afterRun2, err := f.issues.Get(ctx, f.ws, issue.Identifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterRun2.StatusKey != "in_review" || afterRun2.SelfCompleted {
+		t.Fatalf("issue after run 2 = status %q self_completed %v, want in_review and false", afterRun2.StatusKey, afterRun2.SelfCompleted)
+	}
+
+	// Third run: member updates the done check command -> no longer marked baseline-passed -> counts as checked (1).
+	later := service.NewIssueService(f.pool, f.q, func() time.Time { return statusNow.Add(time.Hour) }, f.statuses, nil)
+	newChecks := []protocol.VerificationCheck{{Name: "readme", Command: "test -f CHANGELOG.md", TimeoutSeconds: 10}}
+	if _, err := later.Update(ctx, f.ws, issue.Identifier, service.IssueInput{DoneChecks: &newChecks}); err != nil {
+		t.Fatal(err)
+	}
+	run3ID := f.seedRun(t, issue.ID)
+	bundle3 := f.mustClaim(t, run3ID)
+	if len(bundle3.DoneChecks) != 1 || bundle3.DoneChecks[0].PassedAtBaseline {
+		t.Fatalf("third bundle after command edit = %+v, want PassedAtBaseline=false", bundle3.DoneChecks)
+	}
+	if _, err := f.runs.StartRun(ctx, f.ws, f.owner, run3ID, protocol.StartRunRequest{
+		RuntimeID: f.claim.RuntimeID, Generation: f.claim.Generation,
+		ContextAck: &protocol.RunContextAck{WorkspaceStrategy: "repo_worktree"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO run_diffs (run_id, workspace_id, files_json, total_additions) VALUES ($1, $2, '[{"path":"CHANGELOG.md"}]', 1)`, run3ID, f.ws); err != nil {
+		t.Fatal(err)
+	}
+	saved3 := f.finishEvidenceRun(t, run3ID, protocol.FinishRunRequest{
+		Outcome: "completed",
+		Verification: []protocol.VerificationCheckResult{
+			{Name: "readme", Passed: true, Source: protocol.VerificationSourceIssue, Attempt: 1},
+		},
+	})
+	if saved3.Evidence != service.RunEvidenceChecked || saved3.EvidenceChecks != 1 {
+		t.Fatalf("third run evidence = %q (%d), want checked (1)", saved3.Evidence, saved3.EvidenceChecks)
 	}
 }

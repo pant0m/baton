@@ -115,16 +115,66 @@ func encodeIssueDoneChecks(checks []IssueDoneCheck) ([]byte, error) {
 }
 
 // issueDoneCheckBundle returns the checks the executor runs for an issue.
-func issueDoneCheckBundle(raw []byte) []protocol.VerificationCheck {
-	checks := decodeIssueDoneChecks(raw)
+func issueDoneCheckBundle(checks []IssueDoneCheck, baselinePassed map[string]bool) []protocol.VerificationCheck {
 	if len(checks) == 0 {
 		return nil
 	}
 	out := make([]protocol.VerificationCheck, 0, len(checks))
 	for _, check := range checks {
-		out = append(out, protocol.VerificationCheck{Name: check.Name, Command: check.Command, TimeoutSeconds: check.TimeoutSeconds, When: "always"})
+		out = append(out, protocol.VerificationCheck{
+			Name:             check.Name,
+			Command:          check.Command,
+			TimeoutSeconds:   check.TimeoutSeconds,
+			When:             "always",
+			PassedAtBaseline: baselinePassed[check.Name],
+		})
 	}
 	return out
+}
+
+func baselinePassedIssueChecks(checks []IssueDoneCheck, baseline *doneCheckRun) map[string]bool {
+	if baseline == nil || len(checks) == 0 {
+		return nil
+	}
+	var passed map[string]bool
+	for _, check := range checks {
+		if baseline.ClaimedAt.Before(check.SetAt) {
+			continue
+		}
+		for _, result := range baseline.Results {
+			if result.Source == protocol.VerificationSourceIssue && result.Baseline && result.Name == check.Name && result.Passed {
+				if passed == nil {
+					passed = make(map[string]bool)
+				}
+				passed[check.Name] = true
+			}
+		}
+	}
+	return passed
+}
+
+func loadIssueDoneCheckBaselineRun(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID) (*doneCheckRun, error) {
+	b, err := q.GetIssueDoneCheckBaselineRun(ctx, db.GetIssueDoneCheckBaselineRunParams{WorkspaceID: wsID, IssueID: pgconv.UUID(issueID)})
+	switch {
+	case err == nil:
+		return new(newDoneCheckRun(b.ID, b.ClaimedAt.Time, b.VerificationResults)), nil
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("read done check baseline: %w", err)
+	}
+}
+
+func loadBaselinePassedIssueChecks(ctx context.Context, q *db.Queries, issue db.Issue) (map[string]bool, error) {
+	checks := decodeIssueDoneChecks(issue.DoneChecks)
+	if len(checks) == 0 {
+		return nil, nil
+	}
+	baseline, err := loadIssueDoneCheckBaselineRun(ctx, q, issue.WorkspaceID, issue.ID)
+	if err != nil {
+		return nil, err
+	}
+	return baselinePassedIssueChecks(checks, baseline), nil
 }
 
 // checkDoneChecksWriter refuses guests, and runs writing the done checks of the
@@ -148,9 +198,10 @@ type doneCheckRun struct {
 // issueDoneCheckStatuses pairs each check with its latest result. runs are the
 // issue's runs with done check results, newest first.
 func issueDoneCheckStatuses(checks []IssueDoneCheck, runs []doneCheckRun, baseline *doneCheckRun) []IssueDoneCheckStatus {
+	baselinePassed := baselinePassedIssueChecks(checks, baseline)
 	out := make([]IssueDoneCheckStatus, 0, len(checks))
 	for _, check := range checks {
-		status := IssueDoneCheckStatus{IssueDoneCheck: check}
+		status := IssueDoneCheckStatus{IssueDoneCheck: check, PassedAtBaseline: baselinePassed[check.Name]}
 		for _, run := range runs {
 			if run.ClaimedAt.Before(check.SetAt) {
 				continue
@@ -162,13 +213,6 @@ func issueDoneCheckStatuses(checks []IssueDoneCheck, runs []doneCheckRun, baseli
 			}
 			if status.Latest != nil {
 				break
-			}
-		}
-		if baseline != nil && !baseline.ClaimedAt.Before(check.SetAt) {
-			for _, result := range baseline.Results {
-				if result.Source == protocol.VerificationSourceIssue && result.Baseline && result.Name == check.Name && result.Passed {
-					status.PassedAtBaseline = true
-				}
 			}
 		}
 		out = append(out, status)
@@ -190,13 +234,9 @@ func IssueDoneCheckStatuses(ctx context.Context, q *db.Queries, row db.Issue) ([
 	for _, r := range rows {
 		runs = append(runs, newDoneCheckRun(r.ID, r.ClaimedAt.Time, r.VerificationResults))
 	}
-	var baseline *doneCheckRun
-	b, err := q.GetIssueDoneCheckBaselineRun(ctx, db.GetIssueDoneCheckBaselineRunParams{WorkspaceID: row.WorkspaceID, IssueID: pgconv.UUID(row.ID)})
-	switch {
-	case err == nil:
-		baseline = new(newDoneCheckRun(b.ID, b.ClaimedAt.Time, b.VerificationResults))
-	case !errors.Is(err, pgx.ErrNoRows):
-		return nil, fmt.Errorf("read done check baseline: %w", err)
+	baseline, err := loadIssueDoneCheckBaselineRun(ctx, q, row.WorkspaceID, row.ID)
+	if err != nil {
+		return nil, err
 	}
 	return issueDoneCheckStatuses(checks, runs, baseline), nil
 }
@@ -216,14 +256,22 @@ func IssueDoneCheckDefinitions(row db.Issue) []IssueDoneCheckStatus {
 // baseline is taken only before any run of the issue started, because a later
 // worktree may already hold earlier work.
 func attachIssueDoneChecks(ctx context.Context, q *db.Queries, out *protocol.RunExecutionBundle, issue db.Issue, runID uuid.UUID) error {
-	out.DoneChecks = issueDoneCheckBundle(issue.DoneChecks)
-	if len(out.DoneChecks) == 0 {
+	checks := decodeIssueDoneChecks(issue.DoneChecks)
+	if len(checks) == 0 {
 		return nil
 	}
 	started, err := q.IssueHasOtherStartedRun(ctx, db.IssueHasOtherStartedRunParams{WorkspaceID: issue.WorkspaceID, IssueID: pgconv.UUID(issue.ID), RunID: runID})
 	if err != nil {
 		return fmt.Errorf("read earlier issue runs: %w", err)
 	}
+	var baseline *doneCheckRun
+	if started {
+		baseline, err = loadIssueDoneCheckBaselineRun(ctx, q, issue.WorkspaceID, issue.ID)
+		if err != nil {
+			return err
+		}
+	}
+	out.DoneChecks = issueDoneCheckBundle(checks, baselinePassedIssueChecks(checks, baseline))
 	out.DoneCheckBaseline = !started
 	return nil
 }

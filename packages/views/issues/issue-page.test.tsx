@@ -1574,7 +1574,11 @@ test("IssueReviewPanel renders Markdown, localized custom statuses, unsaved crit
   expect(reviewRegion.getByText("v0.7.0").tagName).toBe("CODE");
   expect(await reviewRegion.findByText(t("runEvidenceNoChange"))).toBeTruthy();
   const approve = reviewRegion.getByRole("button", { name: t("reviewApprove") });
+  const returnButton = reviewRegion.getByRole("button", { name: t("reviewReturn") });
+  const reviewNote = reviewRegion.getByText(t("runEvidenceReviewNoChange"));
   expect(approve.parentElement?.textContent).toContain(t("runEvidenceReviewNoChange"));
+  expect(reviewNote.className).toContain("basis-full");
+  expect(Boolean(returnButton.compareDocumentPosition(reviewNote) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
 
   // Custom status localized label in return-target select.
   const backSelect = reviewRegion.getByLabelText(t("reviewBack"));

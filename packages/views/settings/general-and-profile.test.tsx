@@ -69,6 +69,7 @@ test("owners rename the workspace and see a saved confirmation and the fixed ide
 test("members see workspace details read-only with an admin-only hint", async () => {
   const { writes } = mountWith(<GeneralSettingsPage />, "member");
   expect(await screen.findByText(t("generalAdminOnly"))).toBeTruthy();
+  expect(screen.getByText(t("generalAgentCompletionAdminOnly"))).toBeTruthy();
   expect(screen.getByLabelText(t("workspaceName"), { exact: true })).toHaveProperty("disabled", true);
   expect(screen.getByLabelText(t("generalAgentCompletionTitle"), { exact: true })).toHaveProperty("disabled", true);
   expect(screen.getByRole("button", { name: t("save") })).toHaveProperty("disabled", true);
@@ -79,6 +80,7 @@ test("members see workspace details read-only with an admin-only hint", async ()
 test.each(["owner", "admin"] as const)("%s updates the workspace agent issue completion rule", async role => {
   const { writes, client } = mountWith(<GeneralSettingsPage />, role);
   const select = await screen.findByLabelText(t("generalAgentCompletionTitle"), { exact: true });
+  expect(screen.queryByText(t("generalAgentCompletionAdminOnly"))).toBeNull();
   expect(select).toHaveProperty("value", "allowed");
 
   fireEvent.change(select, { target: { value: "checked" } });

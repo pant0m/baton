@@ -1,10 +1,11 @@
 import { agentWorkloadQueryOptions, cliKindLabel, isWorkspaceGuest, paths, type AgentWorkload, type RunStatus } from "@baton/core";
 import { Badge } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { t } from "../i18n";
+import { t, useLanguage } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
+import { runFailureReason } from "./run-failure-message";
 
 export function useAgentWorkload(enabled = true) {
   const api = useApi();
@@ -41,10 +42,11 @@ export function AgentLastRunSummary({ workload, showRunLink = false }: {
   workload?: AgentWorkload;
   showRunLink?: boolean;
 }) {
+  useLanguage();
   const { slug } = useWorkspace();
   const status = workload?.lastRunStatus;
   if (!status) return null;
-  const failure = workload?.lastRunFailureMessage || workload?.lastRunFailureKind;
+  const failure = runFailureReason(workload?.lastRunFailureMessage, workload?.lastRunFailureKind);
   const runHref = workload?.lastRunId
     ? (workload.lastRunChatId
       ? paths.chat(slug, workload.lastRunChatId, { runId: workload.lastRunId })

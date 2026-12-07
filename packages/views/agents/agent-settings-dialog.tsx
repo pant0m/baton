@@ -9,6 +9,7 @@ import {
   localSkillsQueryOptions,
   messagingChannelsQueryOptions,
   paths,
+  pluginCatalogQueryOptions,
   pluginsQueryOptions,
   skillsQueryOptions,
   useBindAgentSkillMutation,
@@ -53,8 +54,8 @@ import {
 } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
-import { formatDateTimeShort, t, type MessageKey } from "../i18n";
-import { PluginHookSummary } from "../shared/plugin-hook-summary";
+import { formatDateTimeShort, t, useLanguage, type MessageKey } from "../i18n";
+import { localizedPluginText, PluginHookSummary } from "../shared/plugin-hook-summary";
 import { AgentMCPPanel } from "../mcp/agent-mcp-panel";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
@@ -1531,6 +1532,7 @@ function PluginsSettingsSection({
   agentId: string;
   canManage: boolean;
 }) {
+  const language = useLanguage();
   const api = useApi();
   const workspace = useWorkspace();
   const pluginsQuery = useQuery(pluginsQueryOptions(api, workspace.id));
@@ -1541,6 +1543,11 @@ function PluginsSettingsSection({
   const pending = setPlugin.isPending || removePlugin.isPending;
   const mutationError = setPlugin.error ?? removePlugin.error;
   const workspacePlugins = pluginsQuery.data?.plugins ?? [];
+  const catalogQuery = useQuery({
+    ...pluginCatalogQueryOptions(api, workspace.id),
+    enabled: workspacePlugins.some(item => Boolean(item.templateKey)),
+  });
+  const templates = catalogQuery.data?.templates ?? [];
   const bindingByPluginId = new Map((bindingsQuery.data?.plugins ?? []).map(item => [item.pluginId, item]));
 
   return (
@@ -1564,18 +1571,19 @@ function PluginsSettingsSection({
             const binding = bindingByPluginId.get(plugin.id);
             const isBound = Boolean(binding);
             const isEnabled = Boolean(binding?.enabled);
+            const { name: pluginLabel, description } = localizedPluginText(plugin, templates, language);
             return (
               <li key={plugin.id} className="flex items-center justify-between gap-3 px-4 py-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-control font-medium text-ink wrap-anywhere">{plugin.name}</span>
+                    <span className="text-control font-medium text-ink wrap-anywhere">{pluginLabel}</span>
                     {plugin.version && <Badge tone="neutral">v{plugin.version}</Badge>}
                     {plugin.autoBind && <Badge tone="info">{t("agentPluginAutoBindBadge")}</Badge>}
                     {!plugin.enabled && <Badge tone="warning">{t("agentPluginWorkspaceDisabledBadge")}</Badge>}
                     {isBound && !isEnabled && <Badge tone="neutral">{t("bindingDisabled")}</Badge>}
                   </div>
-                  {plugin.description && (
-                    <p className="mt-0.5 text-caption text-muted wrap-anywhere">{plugin.description}</p>
+                  {description && (
+                    <p className="mt-0.5 text-caption text-muted wrap-anywhere">{description}</p>
                   )}
                   <div className="mt-1.5"><PluginHookSummary hooksJson={plugin.hooksJson} /></div>
                 </div>
@@ -1584,7 +1592,7 @@ function PluginsSettingsSection({
                     <PillSwitch
                       checked={isEnabled}
                       disabled={pending}
-                      label={t("agentPluginToggleNamed", { name: plugin.name })}
+                      label={t("agentPluginToggleNamed", { name: pluginLabel })}
                       onToggle={() => {
                         removePlugin.reset();
                         setPlugin.mutate({ agentId, pluginId: plugin.id, enabled: !isEnabled });
@@ -1596,7 +1604,7 @@ function PluginsSettingsSection({
                         size="sm"
                         disabled={pending}
                         className="text-danger-ink! hover:bg-danger-surface!"
-                        aria-label={t("agentPluginUnbindNamed", { name: plugin.name })}
+                        aria-label={t("agentPluginUnbindNamed", { name: pluginLabel })}
                         onClick={() => {
                           setPlugin.reset();
                           removePlugin.mutate({ agentId, pluginId: plugin.id });

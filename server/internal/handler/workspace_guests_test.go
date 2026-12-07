@@ -373,8 +373,16 @@ func TestGuestRunsHideMachineDetails(t *testing.T) {
 		WorkspaceID: f.ws, AgentID: uuid.MustParse(f.agent), IssueID: uuid.MustParse(issueID), RuntimeID: runtimeID,
 		Status: "failed", CreatedAt: f.server.Clock.Now().Add(-time.Minute),
 	})
+	checkedRun := testutil.InsertRun(t, f.server.Pool, testutil.SeedRun{
+		WorkspaceID: f.ws, AgentID: uuid.MustParse(f.agent), IssueID: uuid.MustParse(issueID), RuntimeID: runtimeID,
+		Status: "completed", CreatedAt: f.server.Clock.Now().Add(-30 * time.Second),
+	})
 	if _, err := f.server.Pool.Exec(t.Context(), `UPDATE runs SET branch_name = 'baton/abc-1', failure_message = 'git worktree add /Users/alice/work/abc failed',
-		failure_kind = 'workspace_setup', effective_model = 'frontier-x' WHERE id = $1`, run); err != nil {
+		failure_kind = 'workspace_setup', effective_model = 'frontier-x', evidence = 'check_failed', evidence_checks = 0 WHERE id = $1`, run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.server.Pool.Exec(t.Context(), `UPDATE runs SET branch_name = 'baton/abc-2', effective_model = 'frontier-x',
+		evidence = 'checked', evidence_checks = 2 WHERE id = $1`, checkedRun); err != nil {
 		t.Fatal(err)
 	}
 	member := collaborationFields(t, f.projectFixture, "GET", "/api/issues"+issue+"/runs", "", 200)
@@ -383,12 +391,17 @@ func TestGuestRunsHideMachineDetails(t *testing.T) {
 	}
 	guest := collaborationFields(t, f.guest, "GET", "/api/issues"+issue+"/runs", "", 200)
 	rows := attachmentRows(t, guest["runs"])
-	if len(rows) != 1 {
+	if len(rows) != 2 {
 		t.Fatalf("guest runs = %s", guest["runs"])
 	}
-	issueField(t, rows[0], "status", `"failed"`)
-	issueField(t, rows[0], "failure_kind", `"workspace_setup"`)
-	for _, leak := range []string{"/Users/alice", "baton/abc-1", runtimeID.String(), "frontier-x"} {
+	issueField(t, rows[0], "status", `"completed"`)
+	issueField(t, rows[0], "evidence", `"checked"`)
+	issueField(t, rows[0], "evidence_checks", `2`)
+	issueField(t, rows[1], "status", `"failed"`)
+	issueField(t, rows[1], "failure_kind", `"workspace_setup"`)
+	issueField(t, rows[1], "evidence", `"check_failed"`)
+	issueField(t, rows[1], "evidence_checks", `0`)
+	for _, leak := range []string{"/Users/alice", "baton/abc-1", "baton/abc-2", runtimeID.String(), "frontier-x"} {
 		if strings.Contains(string(guest["runs"]), leak) {
 			t.Errorf("guest runs expose %q: %s", leak, guest["runs"])
 		}

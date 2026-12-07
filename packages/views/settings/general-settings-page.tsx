@@ -70,7 +70,11 @@ function AgentIssueCompletionCard({ value, canEdit }: { value: AgentIssueComplet
   }
 
   return (
-    <SettingsCard title={t("generalAgentCompletionTitle")} description={t("generalAgentCompletionHint")}>
+    <SettingsCard
+      title={t("generalAgentCompletionTitle")}
+      description={t("generalAgentCompletionHint")}
+      footer={!canEdit ? <p className="text-caption text-muted">{t("generalAgentCompletionAdminOnly")}</p> : undefined}
+    >
       <div className="max-w-md">
         <Field label={t("generalAgentCompletionTitle")} hideLabel error={error?.field === "agent_issue_completion" ? error.message : undefined}>
           {props => (

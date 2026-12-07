@@ -21,7 +21,14 @@ async function post(page: Page, wsId: string, path: string, data: object) {
 const idOf = (body: Record<string, unknown>, key: string) => ((body[key] as { id?: string } | undefined)?.id ?? body.id) as string;
 
 type VerificationResult = { name: string; passed: boolean; attempt: number; source?: string; baseline?: boolean };
-type RunSummary = { id: string; status: string; failure_message?: string; verification_results?: VerificationResult[] };
+type RunSummary = {
+  id: string;
+  status: string;
+  failure_message?: string;
+  evidence?: string | null;
+  evidence_checks?: number;
+  verification_results?: VerificationResult[];
+};
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -79,7 +86,9 @@ test("issue done checks run with a baseline, fail once, pass after repair and sh
     }, { timeout: 60_000 }).toBe("completed");
     const detail = await (await page.request.get(`/api/runs/${run!.id}`, { headers: { "X-Workspace-ID": owner.id } })).json() as
       RunSummary & { run?: RunSummary };
-    const results = ((detail.run ?? detail).verification_results ?? []).map(r => [r.name, r.passed, r.attempt, r.source ?? "", r.baseline ?? false]);
+    const runDetail = detail.run ?? detail;
+    expect(runDetail).toMatchObject({ evidence: "checked", evidence_checks: 1 });
+    const results = (runDetail.verification_results ?? []).map(r => [r.name, r.passed, r.attempt, r.source ?? "", r.baseline ?? false]);
     expect(results).toEqual([
       ["fixed", false, 0, "issue", true], ["readme", true, 0, "issue", true],
       ["fixed", false, 1, "issue", false], ["readme", true, 1, "issue", false],
@@ -91,5 +100,10 @@ test("issue done checks run with a baseline, fail once, pass after repair and sh
     await expect(fixed.getByText(t("issueDoneCheckPassed"))).toBeVisible({ timeout: 15_000 });
     await expect(fixed.getByText(t("issueDoneCheckPassedAtBaseline"))).toHaveCount(0);
     await expect(readme.getByText(t("issueDoneCheckPassedAtBaseline"))).toBeVisible();
+
+    await page.goto(`/${owner.slug}/runs/${run!.id}`);
+    await expect(page.getByText(t("runEvidenceChecked", { count: 1 }), { exact: true })).toBeVisible();
+    const verificationRegion = page.getByRole("region", { name: t("runVerificationHeading") });
+    await expect(verificationRegion.getByText(t("runVerificationSummary", { passed: 2, total: 2 }), { exact: true })).toBeVisible();
   });
 });

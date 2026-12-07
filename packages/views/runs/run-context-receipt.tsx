@@ -1,7 +1,7 @@
 import type {
-  Run, RunContextDaemonAck, RunContextExecution, RunContextMCPScope, RunContextMCPServer, RunContextReceipt as ContextReceipt,
-  RunContextResourceKind, RunContextResourceMode, RunContextSquadMode, RunContextSquadRole, RunContextWorkspaceStrategy,
-  VerificationCheckResult,
+  PreviousRunFailure, Run, RunContextDaemonAck, RunContextExecution, RunContextMCPScope, RunContextMCPServer,
+  RunContextReceipt as ContextReceipt, RunContextResourceKind, RunContextResourceMode, RunContextSquadMode,
+  RunContextSquadRole, RunContextWorkspaceStrategy, VerificationCheckResult,
 } from "@baton/core";
 import { Badge, Callout, DataTable, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from "@baton/ui";
 import { useId, type ReactNode } from "react";
@@ -219,12 +219,66 @@ function MCPGroup({ receipt }: { receipt: ContextReceipt }) {
   </Group>;
 }
 
+function PreviousFailureGroup({ failure }: { failure: PreviousRunFailure }) {
+  const id = useId();
+  return <section aria-labelledby={id} className="grid min-w-0 content-start gap-3 rounded-control border border-divider p-4">
+    <div className="flex flex-wrap items-center gap-2">
+      <h3 id={id} className="text-body font-semibold">{t("runContextPreviousFailure")}</h3>
+      {failure.repeated && <Badge tone="warning">{t("runContextPreviousFailureRepeated")}</Badge>}
+    </div>
+    <ul className="divide-y divide-divider">
+      {failure.checks.map((check, index) => (
+        <li key={`${check.name}:${index}`} className="grid min-w-0 gap-1.5 py-2 first:pt-0 last:pb-0">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span className="font-medium wrap-anywhere">{check.name}</span>
+            {check.fromIssue && <Badge tone="neutral">{t("runVerificationFromIssue")}</Badge>}
+            <Badge tone="danger" className="font-mono tabular-nums">
+              {t("runContextPreviousFailureExitCode", { code: formatCount(check.exitCode) })}
+            </Badge>
+          </div>
+          {check.outputSnippet && (
+            <details className="text-caption">
+              <summary className="cursor-pointer text-muted hover:text-ink">
+                {t("runVerificationShowOutput")}
+              </summary>
+              <pre className="mt-1.5 max-h-48 overflow-auto rounded-control border border-divider bg-canvas p-2 font-mono text-dense whitespace-pre-wrap wrap-anywhere">
+                {check.outputSnippet}
+              </pre>
+            </details>
+          )}
+        </li>
+      ))}
+    </ul>
+    <dl className="grid gap-2 border-t border-divider pt-3">
+      <Field term={t("runContextPreviousFailureFiles")}>
+        <KeyChips keys={failure.changedFiles} label={t("runContextPreviousFailureFiles")} />
+      </Field>
+    </dl>
+  </section>;
+}
+
+export function summarizeLatestVerificationResults(results: readonly VerificationCheckResult[]) {
+  const latest = new Map<string, VerificationCheckResult>();
+  for (const item of results) {
+    if (item.baseline) continue;
+    const key = `${item.fromIssue ? "issue" : "project"}:${item.name}`;
+    const prev = latest.get(key);
+    if (!prev || item.attempt >= prev.attempt) {
+      latest.set(key, item);
+    }
+  }
+  let passed = 0;
+  for (const item of latest.values()) {
+    if (item.passed) passed++;
+  }
+  return { passed, total: latest.size };
+}
+
 export function RunVerificationResults({ results }: { results: readonly VerificationCheckResult[] }) {
   const headingId = useId();
   if (!results.length) return null;
-  const counted = results.filter(item => !item.baseline);
-  const passedCount = counted.filter(item => item.passed).length;
-  const allPassed = passedCount === counted.length;
+  const { passed: passedCount, total } = summarizeLatestVerificationResults(results);
+  const allPassed = passedCount === total;
 
   return (
     <section
@@ -235,9 +289,11 @@ export function RunVerificationResults({ results }: { results: readonly Verifica
         <h3 id={headingId} className="text-body font-semibold text-ink">
           {t("runVerificationHeading")}
         </h3>
-        <Badge tone={allPassed ? "success" : "danger"}>
-          {t("runVerificationSummary", { passed: passedCount, total: counted.length })}
-        </Badge>
+        {total > 0 && (
+          <Badge tone={allPassed ? "success" : "danger"}>
+            {t("runVerificationSummary", { passed: passedCount, total })}
+          </Badge>
+        )}
       </div>
       <DataTable density="compact">
         <TableHead>
@@ -320,6 +376,9 @@ export function RunContextReceipt({ run }: {
         <SkillsGroup receipt={receipt} />
         <MCPGroup receipt={receipt} />
       </div>
+      {receipt.previousFailure && receipt.previousFailure.checks.length > 0 && (
+        <PreviousFailureGroup failure={receipt.previousFailure} />
+      )}
     </> : <p className="text-muted">{t(run.status === "queued" ? "runContextQueued" : "runContextMissing")}</p>}
     {verificationResults.length > 0 && <RunVerificationResults results={verificationResults} />}
   </section>;

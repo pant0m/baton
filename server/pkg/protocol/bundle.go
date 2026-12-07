@@ -136,6 +136,8 @@ type VerificationCheck struct {
 	Command        string `json:"command"`
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
 	When           string `json:"when,omitempty"`
+	// PassedAtBaseline marks an issue done check that already passed before the first run started.
+	PassedAtBaseline bool `json:"passed_at_baseline,omitempty"`
 }
 
 type VerificationPolicy struct {

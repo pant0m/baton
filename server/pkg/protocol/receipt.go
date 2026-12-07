@@ -23,6 +23,7 @@ type RunContextReceipt struct {
 	BundledInputsCount int                       `json:"bundled_inputs_count"`
 	InputsTruncated    bool                      `json:"inputs_truncated"`
 	DaemonAck          *RunContextDaemonAck      `json:"daemon_ack"`
+	PreviousFailure    *PreviousRunFailure       `json:"previous_failure,omitempty"`
 	Verification       []VerificationCheckResult `json:"verification,omitempty"`
 }
 

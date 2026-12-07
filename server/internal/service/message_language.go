@@ -85,7 +85,7 @@ var chineseRunFailures = map[string]string{
 	runRateLimited:                 "达到上游请求速率或并发上限。",
 	runQuotaExceeded:               "达到上游模型配额或费用上限。",
 	runVerificationFailed:          "未通过验证检查。",
-	runVerificationMissing:         "改了代码，但没有项目检查命令验证这次改动。",
+	runVerificationMissing:         "改了代码，但没有检查命令（项目的或任务的）验证这次改动。",
 	runVerificationRepeated:        "同样的检查失败连续出现了两次。",
 	"trigger_member_removed":       "发起成员已离开工作区。",
 	"run failed (transient error)": "运行失败（暂时性错误）。",
