@@ -350,7 +350,7 @@ func (s *IssueService) ProjectActivities(ctx context.Context, wsID, projectID uu
 		if err != nil {
 			return err
 		}
-		if err := ensureOptionalProjectIDVisible(ctx, q, wsID, pgconv.UUID(projectID), ErrProjectNotFound); err != nil {
+		if _, err := visibleProject(ctx, q, wsID, projectID); err != nil {
 			return err
 		}
 		rows, err := q.ListProjectIssueActivities(ctx, db.ListProjectIssueActivitiesParams{

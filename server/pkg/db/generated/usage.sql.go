@@ -192,6 +192,28 @@ WITH matched AS (
                 SELECT 1 FROM chats c
                 WHERE c.workspace_id = r.workspace_id AND c.id = r.chat_id AND c.owner_user_id = $4::uuid
             ) END
+        AND (
+            $4::uuid IS NOT NULL
+            OR NOT $5::boolean
+            OR (NOT EXISTS (SELECT 1 FROM issues i0 WHERE i0.workspace_id = r.workspace_id AND i0.id = r.issue_id)
+                AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $2 AND gm.user_id = $6::uuid AND gm.role = 'guest'))
+            OR EXISTS (
+                SELECT 1 FROM issues i
+                LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+                WHERE i.workspace_id = r.workspace_id AND i.id = r.issue_id
+                    AND (
+                        (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $2 AND gm.user_id = $6::uuid AND gm.role = 'guest')
+                            AND (i.project_id IS NULL
+                                OR p.visibility = 'workspace'
+                                OR (p.creator_type = 'member' AND p.creator_id = $6::uuid)
+                                OR COALESCE(p.lead_type = 'member' AND p.lead_id = $6::uuid, FALSE)))
+                        OR (p.id IS NOT NULL AND EXISTS (
+                            SELECT 1 FROM project_members pm
+                            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $6::uuid
+                        ))
+                    )
+            )
+        )
 ), usage_by_run AS (
     SELECT
         u.run_id,
@@ -247,10 +269,12 @@ ORDER BY is_total DESC, total_tokens DESC, run_count DESC, agent_id ASC
 `
 
 type UsageByAgentParams struct {
-	IssueID     pgtype.UUID        `json:"issue_id"`
-	WorkspaceID uuid.UUID          `json:"workspace_id"`
-	Since       pgtype.Timestamptz `json:"since"`
-	ChatOwner   pgtype.UUID        `json:"chat_owner"`
+	IssueID      pgtype.UUID        `json:"issue_id"`
+	WorkspaceID  uuid.UUID          `json:"workspace_id"`
+	Since        pgtype.Timestamptz `json:"since"`
+	ChatOwner    pgtype.UUID        `json:"chat_owner"`
+	FilterViewer bool               `json:"filter_viewer"`
+	ViewerUserID uuid.UUID          `json:"viewer_user_id"`
 }
 
 type UsageByAgentRow struct {
@@ -279,6 +303,8 @@ func (q *Queries) UsageByAgent(ctx context.Context, arg UsageByAgentParams) ([]U
 		arg.WorkspaceID,
 		arg.Since,
 		arg.ChatOwner,
+		arg.FilterViewer,
+		arg.ViewerUserID,
 	)
 	if err != nil {
 		return nil, err
@@ -448,6 +474,28 @@ WITH matched AS (
                 SELECT 1 FROM chats c
                 WHERE c.workspace_id = r.workspace_id AND c.id = r.chat_id AND c.owner_user_id = $3::uuid
             ) END
+        AND (
+            $3::uuid IS NOT NULL
+            OR NOT $4::boolean
+            OR (NOT EXISTS (SELECT 1 FROM issues i0 WHERE i0.workspace_id = r.workspace_id AND i0.id = r.issue_id)
+                AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest'))
+            OR EXISTS (
+                SELECT 1 FROM issues i
+                LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+                WHERE i.workspace_id = r.workspace_id AND i.id = r.issue_id
+                    AND (
+                        (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest')
+                            AND (i.project_id IS NULL
+                                OR p.visibility = 'workspace'
+                                OR (p.creator_type = 'member' AND p.creator_id = $5::uuid)
+                                OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)))
+                        OR (p.id IS NOT NULL AND EXISTS (
+                            SELECT 1 FROM project_members pm
+                            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $5::uuid
+                        ))
+                    )
+            )
+        )
 )
 SELECT
     u.provider,
@@ -483,9 +531,11 @@ ORDER BY total_tokens DESC, u.provider ASC, u.model ASC
 `
 
 type UsageByModelParams struct {
-	WorkspaceID uuid.UUID          `json:"workspace_id"`
-	Since       pgtype.Timestamptz `json:"since"`
-	ChatOwner   pgtype.UUID        `json:"chat_owner"`
+	WorkspaceID  uuid.UUID          `json:"workspace_id"`
+	Since        pgtype.Timestamptz `json:"since"`
+	ChatOwner    pgtype.UUID        `json:"chat_owner"`
+	FilterViewer bool               `json:"filter_viewer"`
+	ViewerUserID uuid.UUID          `json:"viewer_user_id"`
 }
 
 type UsageByModelRow struct {
@@ -504,7 +554,13 @@ type UsageByModelRow struct {
 }
 
 func (q *Queries) UsageByModel(ctx context.Context, arg UsageByModelParams) ([]UsageByModelRow, error) {
-	rows, err := q.db.Query(ctx, usageByModel, arg.WorkspaceID, arg.Since, arg.ChatOwner)
+	rows, err := q.db.Query(ctx, usageByModel,
+		arg.WorkspaceID,
+		arg.Since,
+		arg.ChatOwner,
+		arg.FilterViewer,
+		arg.ViewerUserID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -546,6 +602,28 @@ WITH matched AS (
                 SELECT 1 FROM chats c
                 WHERE c.workspace_id = r.workspace_id AND c.id = r.chat_id AND c.owner_user_id = $3::uuid
             ) END
+        AND (
+            $3::uuid IS NOT NULL
+            OR NOT $4::boolean
+            OR (NOT EXISTS (SELECT 1 FROM issues i0 WHERE i0.workspace_id = r.workspace_id AND i0.id = r.issue_id)
+                AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest'))
+            OR EXISTS (
+                SELECT 1 FROM issues i
+                LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+                WHERE i.workspace_id = r.workspace_id AND i.id = r.issue_id
+                    AND (
+                        (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest')
+                            AND (i.project_id IS NULL
+                                OR p.visibility = 'workspace'
+                                OR (p.creator_type = 'member' AND p.creator_id = $5::uuid)
+                                OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)))
+                        OR (p.id IS NOT NULL AND EXISTS (
+                            SELECT 1 FROM project_members pm
+                            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $5::uuid
+                        ))
+                    )
+            )
+        )
 ), usage_by_run AS (
     SELECT
         u.run_id,
@@ -592,9 +670,11 @@ ORDER BY day
 `
 
 type UsageDailyParams struct {
-	WorkspaceID uuid.UUID          `json:"workspace_id"`
-	Since       pgtype.Timestamptz `json:"since"`
-	ChatOwner   pgtype.UUID        `json:"chat_owner"`
+	WorkspaceID  uuid.UUID          `json:"workspace_id"`
+	Since        pgtype.Timestamptz `json:"since"`
+	ChatOwner    pgtype.UUID        `json:"chat_owner"`
+	FilterViewer bool               `json:"filter_viewer"`
+	ViewerUserID uuid.UUID          `json:"viewer_user_id"`
 }
 
 type UsageDailyRow struct {
@@ -611,7 +691,13 @@ type UsageDailyRow struct {
 }
 
 func (q *Queries) UsageDaily(ctx context.Context, arg UsageDailyParams) ([]UsageDailyRow, error) {
-	rows, err := q.db.Query(ctx, usageDaily, arg.WorkspaceID, arg.Since, arg.ChatOwner)
+	rows, err := q.db.Query(ctx, usageDaily,
+		arg.WorkspaceID,
+		arg.Since,
+		arg.ChatOwner,
+		arg.FilterViewer,
+		arg.ViewerUserID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -652,6 +738,28 @@ WITH matched AS (
                 SELECT 1 FROM chats c
                 WHERE c.workspace_id = r.workspace_id AND c.id = r.chat_id AND c.owner_user_id = $3::uuid
             ) END
+        AND (
+            $3::uuid IS NOT NULL
+            OR NOT $4::boolean
+            OR (NOT EXISTS (SELECT 1 FROM issues i0 WHERE i0.workspace_id = r.workspace_id AND i0.id = r.issue_id)
+                AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest'))
+            OR EXISTS (
+                SELECT 1 FROM issues i
+                LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+                WHERE i.workspace_id = r.workspace_id AND i.id = r.issue_id
+                    AND (
+                        (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest')
+                            AND (i.project_id IS NULL
+                                OR p.visibility = 'workspace'
+                                OR (p.creator_type = 'member' AND p.creator_id = $5::uuid)
+                                OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)))
+                        OR (p.id IS NOT NULL AND EXISTS (
+                            SELECT 1 FROM project_members pm
+                            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $5::uuid
+                        ))
+                    )
+            )
+        )
 ), matched_usage AS (
     SELECT
         u.workspace_id, u.run_id, u.provider, u.model, u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens, u.total_tokens, u.cost_usd, u.observation_seq, u.updated_at,
@@ -685,9 +793,11 @@ FROM matched_usage
 `
 
 type UsageTotalsParams struct {
-	WorkspaceID uuid.UUID          `json:"workspace_id"`
-	Since       pgtype.Timestamptz `json:"since"`
-	ChatOwner   pgtype.UUID        `json:"chat_owner"`
+	WorkspaceID  uuid.UUID          `json:"workspace_id"`
+	Since        pgtype.Timestamptz `json:"since"`
+	ChatOwner    pgtype.UUID        `json:"chat_owner"`
+	FilterViewer bool               `json:"filter_viewer"`
+	ViewerUserID uuid.UUID          `json:"viewer_user_id"`
 }
 
 type UsageTotalsRow struct {
@@ -709,8 +819,15 @@ type UsageTotalsRow struct {
 // Usage analytics. Every query matches runs through the same scope predicate:
 // a NULL chat_owner selects issue runs only; a non-NULL chat_owner selects only
 // chat runs whose chat belongs to that user. Private chats never reach issue scope.
+// Issue runs follow the viewer's project visibility, as in ListRuns.
 func (q *Queries) UsageTotals(ctx context.Context, arg UsageTotalsParams) (UsageTotalsRow, error) {
-	row := q.db.QueryRow(ctx, usageTotals, arg.WorkspaceID, arg.Since, arg.ChatOwner)
+	row := q.db.QueryRow(ctx, usageTotals,
+		arg.WorkspaceID,
+		arg.Since,
+		arg.ChatOwner,
+		arg.FilterViewer,
+		arg.ViewerUserID,
+	)
 	var i UsageTotalsRow
 	err := row.Scan(
 		&i.RunCount,

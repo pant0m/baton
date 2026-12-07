@@ -12,7 +12,9 @@ ORDER BY (st.category = 'started') DESC, i.updated_at DESC, i.id;
 SELECT a.id, a.name, a.avatar,
     COALESCE(rt.last_heartbeat_at >= @online_since::timestamptz, false)::boolean AS online,
     (SELECT count(*) FROM runs r WHERE r.workspace_id = a.workspace_id AND r.agent_id = a.id
-        AND r.status IN ('claimed', 'running')) AS active_run_count
+        AND r.status IN ('claimed', 'running')
+        AND (r.issue_id IS NULL OR EXISTS (SELECT 1 FROM member_visible_issues v
+            WHERE v.workspace_id = r.workspace_id AND v.issue_id = r.issue_id AND v.user_id = @viewer_id::uuid))) AS active_run_count
 FROM agents a LEFT JOIN runtimes rt ON rt.workspace_id = a.workspace_id AND rt.id = a.runtime_id
 WHERE a.workspace_id = @workspace_id AND a.archived_at IS NULL
     AND (a.created_by = sqlc.narg(creator_id)::uuid OR a.id = ANY(@agent_ids::uuid[]))

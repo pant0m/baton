@@ -521,6 +521,28 @@ WITH matched AS (
     WHERE r.workspace_id = $1
       AND r.runtime_id = ANY($2::uuid[])
       AND r.created_at >= $3
+      AND (
+          r.issue_id IS NULL
+          OR NOT $4::boolean
+          OR (NOT EXISTS (SELECT 1 FROM issues i0 WHERE i0.workspace_id = r.workspace_id AND i0.id = r.issue_id)
+              AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest'))
+          OR EXISTS (
+              SELECT 1 FROM issues i
+              LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+              WHERE i.workspace_id = r.workspace_id AND i.id = r.issue_id
+                  AND (
+                      (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest')
+                          AND (i.project_id IS NULL
+                              OR p.visibility = 'workspace'
+                              OR (p.creator_type = 'member' AND p.creator_id = $5::uuid)
+                              OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)))
+                      OR (p.id IS NOT NULL AND EXISTS (
+                          SELECT 1 FROM project_members pm
+                          WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $5::uuid
+                      ))
+                  )
+          )
+      )
 ), usage_by_run AS (
     SELECT
         u.run_id,
@@ -554,9 +576,11 @@ ORDER BY day
 `
 
 type RuntimeDailyMetricsParams struct {
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	RuntimeIds  []uuid.UUID `json:"runtime_ids"`
-	Since       time.Time   `json:"since"`
+	WorkspaceID  uuid.UUID   `json:"workspace_id"`
+	RuntimeIds   []uuid.UUID `json:"runtime_ids"`
+	Since        time.Time   `json:"since"`
+	FilterViewer bool        `json:"filter_viewer"`
+	ViewerUserID uuid.UUID   `json:"viewer_user_id"`
 }
 
 type RuntimeDailyMetricsRow struct {
@@ -569,7 +593,13 @@ type RuntimeDailyMetricsRow struct {
 }
 
 func (q *Queries) RuntimeDailyMetrics(ctx context.Context, arg RuntimeDailyMetricsParams) ([]RuntimeDailyMetricsRow, error) {
-	rows, err := q.db.Query(ctx, runtimeDailyMetrics, arg.WorkspaceID, arg.RuntimeIds, arg.Since)
+	rows, err := q.db.Query(ctx, runtimeDailyMetrics,
+		arg.WorkspaceID,
+		arg.RuntimeIds,
+		arg.Since,
+		arg.FilterViewer,
+		arg.ViewerUserID,
+	)
 	if err != nil {
 		return nil, err
 	}

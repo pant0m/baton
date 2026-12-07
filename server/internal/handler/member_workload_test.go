@@ -59,7 +59,7 @@ func TestMemberAndSquadWorkloadRespectViewerAccess(t *testing.T) {
 		switch fieldID(t, row["member_id"]) {
 		case f.bundle.Agent.ID.String():
 			issueField(t, w, "online", "true")
-			issueField(t, w, "active_run_count", "2")
+			issueField(t, w, "active_run_count", "1")
 			issueField(t, w, "issue_count", "1")
 			issues := attachmentRows(t, w["issues"])
 			if len(issues) != 1 || fieldID(t, issues[0]["id"]) != f.bundle.Issue.ID.String() {

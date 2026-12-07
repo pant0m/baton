@@ -13,9 +13,13 @@ import (
 )
 
 func (s *AgentService) Workload(ctx context.Context, wsID, caller uuid.UUID) ([]db.ListAgentWorkloadRow, error) {
+	filterViewer, viewerUserID := viewerProjectFilter(ctx)
+	alwaysVisibleIssueID, alwaysVisibleChildren := runVisibleIssueExemption(ctx)
 	rows, err := s.queries.ListAgentWorkload(ctx, db.ListAgentWorkloadParams{
 		WorkspaceID: wsID, ChatOwner: pgconv.NonNilUUID(caller),
-		OnlineSince: s.now().Add(-runtimeOnlineWindow),
+		OnlineSince:  s.now().Add(-runtimeOnlineWindow),
+		FilterViewer: filterViewer, ViewerUserID: viewerUserID,
+		AlwaysVisibleIssueID: alwaysVisibleIssueID, AlwaysVisibleChildren: alwaysVisibleChildren,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list agent workload: %w", err)

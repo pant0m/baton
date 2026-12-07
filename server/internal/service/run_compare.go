@@ -87,17 +87,22 @@ func (s *RunService) CompareRuns(ctx context.Context, wsID, userID, leftID, righ
 			return runLookupError(err)
 		}
 		for _, r := range []db.Run{leftRow, rightRow} {
-			if !r.ChatID.Valid {
-				continue
-			}
-			_, err := q.GetChat(ctx, db.GetChatParams{WorkspaceID: wsID, OwnerUserID: userID, ID: r.ChatID.Bytes})
-			if errors.Is(err, pgx.ErrNoRows) {
+			switch {
+			case r.IssueID.Valid:
+				if err := checkRunIssueVisible(ctx, q, wsID, r.IssueID.Bytes); err != nil {
+					return err
+				}
+			case r.ChatID.Valid:
+				_, err := q.GetChat(ctx, db.GetChatParams{WorkspaceID: wsID, OwnerUserID: userID, ID: r.ChatID.Bytes})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return ErrRunNotFound
+				}
+				if err != nil {
+					return fmt.Errorf("verify chat run visibility: %w", err)
+				}
+			default:
 				return ErrRunNotFound
 			}
-			if err != nil {
-				return fmt.Errorf("verify chat run visibility: %w", err)
-			}
-
 		}
 
 		ids := []uuid.UUID{leftID}

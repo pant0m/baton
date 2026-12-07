@@ -824,6 +824,11 @@ func (s *IssueDeliverableService) OpenDownload(ctx context.Context, scopedWorksp
 	if err != nil {
 		return DeliverableDownload{}, fmt.Errorf("load deliverable for download: %w", err)
 	}
+	if _, err := visibleIssue(ctx, s.queries, deliverable.WorkspaceID, deliverable.IssueID); errors.Is(err, ErrIssueNotFound) {
+		return DeliverableDownload{}, ErrIssueDeliverableNotFound
+	} else if err != nil {
+		return DeliverableDownload{}, err
+	}
 
 	targetVersion := deliverable.CurrentVersion
 	if requestedVersion != nil {

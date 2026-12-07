@@ -710,6 +710,24 @@ WHERE i.workspace_id = @workspace_id
       SELECT 1 FROM issues c
       WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id
   )
+  AND (
+      NOT @filter_viewer::boolean
+      OR i.id = sqlc.narg(always_visible_issue_id)::uuid
+      OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
+      OR EXISTS (
+          SELECT 1 FROM projects p
+          WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
+              AND (
+                  (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
+                  OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                  OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
+                  OR EXISTS (
+                      SELECT 1 FROM project_members pm
+                      WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                  )
+              )
+      )
+  )
 ORDER BY i.updated_at DESC, i.id DESC
 LIMIT @page_size;
 -- name: ListFinishedChildIssues :many
@@ -728,9 +746,29 @@ WHERE c.workspace_id = @workspace_id
   AND c.assignee_id IS NOT NULL
   AND s.category NOT IN ('done', 'closed');
 
--- name: FilterMemberVisibleIssueIDs :many
-SELECT issue_id FROM member_visible_issues
-WHERE workspace_id = @workspace_id AND user_id = @user_id AND issue_id = ANY(@issue_ids::uuid[]);
+-- name: FilterViewerVisibleIssueIDs :many
+-- An ID with no issue behind it (a deleted issue) stays visible to members, as in ListRuns.
+SELECT ids.id::uuid AS id FROM unnest(@issue_ids::uuid[]) AS ids(id)
+LEFT JOIN issues i ON i.workspace_id = @workspace_id AND i.id = ids.id
+WHERE (i.id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
+    OR (
+        i.id = sqlc.narg(always_visible_issue_id)::uuid
+        OR (@always_visible_children::boolean AND i.parent_id = sqlc.narg(always_visible_issue_id)::uuid)
+        OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
+        OR EXISTS (
+            SELECT 1 FROM projects p
+            WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
+                AND (
+                    (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
+                    OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
+                    OR EXISTS (
+                        SELECT 1 FROM project_members pm
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                    )
+                )
+        )
+    );
 
 -- name: SetIssueDoneChecks :one
 UPDATE issues SET done_checks = sqlc.narg(done_checks)::jsonb, updated_at = @updated_at

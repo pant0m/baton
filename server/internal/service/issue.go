@@ -209,6 +209,28 @@ func checkIssueVisible(ctx context.Context, q *db.Queries, ws uuid.UUID, row db.
 	return ensureOptionalProjectIDVisible(ctx, q, ws, row.ProjectID, ErrIssueNotFound)
 }
 
+// visibleIssueFilter returns the subset of ids the caller may read, or nil when
+// the caller reads every issue in the workspace.
+func visibleIssueFilter(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]bool, error) {
+	filter, viewerUserID := viewerProjectFilter(ctx)
+	if !filter {
+		return nil, nil
+	}
+	alwaysVisibleIssueID, alwaysVisibleChildren := runVisibleIssueExemption(ctx)
+	visible, err := q.FilterViewerVisibleIssueIDs(ctx, db.FilterViewerVisibleIssueIDsParams{
+		WorkspaceID: wsID, IssueIds: ids, ViewerUserID: viewerUserID,
+		AlwaysVisibleIssueID: alwaysVisibleIssueID, AlwaysVisibleChildren: alwaysVisibleChildren,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("filter visible issues: %w", err)
+	}
+	out := make(map[uuid.UUID]bool, len(visible))
+	for _, id := range visible {
+		out[id] = true
+	}
+	return out, nil
+}
+
 func runVisibleIssueExemption(ctx context.Context) (pgtype.UUID, bool) {
 	run, ok := RunPrincipalFrom(ctx)
 	if !ok || run.Scope == "chat" || run.IssueID == uuid.Nil {

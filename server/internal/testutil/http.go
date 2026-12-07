@@ -3,6 +3,7 @@ package testutil
 import (
 	"bytes"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
@@ -46,6 +47,8 @@ type Server struct {
 	StorageDir string
 	// Internal serves the private routes the collaboration sidecar calls.
 	Internal string
+	// Routes is the router behind URL, for tests that enumerate routes.
+	Routes http.Handler
 }
 
 type Option func(*config.Config)
@@ -128,14 +131,15 @@ func newServer(t *testing.T, deps handler.Deps, opts ...Option) *Server {
 	}
 	deps.Realtime = realtime.NewHub()
 	h := handler.New(deps)
-	server := httptest.NewServer(h.Routes())
+	routes := h.Routes()
+	server := httptest.NewServer(routes)
 	t.Cleanup(h.CloseWebhooks)
 	t.Cleanup(h.CloseWeixin)
 	t.Cleanup(server.Close)
 	t.Cleanup(deps.Realtime.Close)
 	internal := httptest.NewServer(h.CollabInternal())
 	t.Cleanup(internal.Close)
-	return &Server{URL: server.URL, Realtime: deps.Realtime, Pool: pool, Clock: clock, Logs: logs, StorageDir: cfg.StorageDir, Internal: internal.URL}
+	return &Server{URL: server.URL, Realtime: deps.Realtime, Pool: pool, Clock: clock, Logs: logs, StorageDir: cfg.StorageDir, Internal: internal.URL, Routes: routes}
 }
 
 type Clock struct {

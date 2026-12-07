@@ -82,7 +82,7 @@ func (s *IssueService) Children(ctx context.Context, wsID uuid.UUID, ref string)
 		for _, row := range rows {
 			ids = append(ids, row.Issue.ID)
 		}
-		visible, err := guestIssueFilter(ctx, q, wsID, ids)
+		visible, err := visibleIssueFilter(ctx, q, wsID, ids)
 		if err != nil {
 			return err
 		}

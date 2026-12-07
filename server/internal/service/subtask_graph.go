@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -176,11 +177,16 @@ func (s *SquadService) ActiveGraph(ctx context.Context, wsID, squadID uuid.UUID)
 			return nil
 		}
 		const maxSquadGraphs = 10
+		filterViewer, viewerUserID := viewerProjectFilter(ctx)
+		alwaysVisibleIssueID, _ := runVisibleIssueExemption(ctx)
 		parents, err := q.ListActiveSquadParentIssues(ctx, db.ListActiveSquadParentIssuesParams{
-			WorkspaceID: wsID,
-			StatusKeys:  activeKeys,
-			SquadID:     pgconv.UUID(squadID),
-			PageSize:    maxSquadGraphs,
+			WorkspaceID:          wsID,
+			StatusKeys:           activeKeys,
+			SquadID:              pgconv.UUID(squadID),
+			PageSize:             maxSquadGraphs,
+			FilterViewer:         filterViewer,
+			ViewerUserID:         viewerUserID,
+			AlwaysVisibleIssueID: alwaysVisibleIssueID,
 		})
 		if err != nil {
 			return fmt.Errorf("list active squad parent issues: %w", err)
@@ -230,6 +236,17 @@ func buildSubtaskGraphTx(ctx context.Context, q *db.Queries, workspace db.Worksp
 	})
 	if err != nil {
 		return SubtaskGraph{}, fmt.Errorf("list subtask graph children: %w", err)
+	}
+	ids := make([]uuid.UUID, 0, len(children))
+	for _, c := range children {
+		ids = append(ids, c.Issue.ID)
+	}
+	visible, err := visibleIssueFilter(ctx, q, wsID, ids)
+	if err != nil {
+		return SubtaskGraph{}, err
+	}
+	if visible != nil {
+		children = slices.DeleteFunc(children, func(c db.ListIssueChildrenRow) bool { return !visible[c.Issue.ID] })
 	}
 	if len(children) == 0 {
 		return graph, nil

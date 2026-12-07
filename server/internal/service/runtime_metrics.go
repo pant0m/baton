@@ -124,10 +124,13 @@ func (s *RuntimeService) GetMetrics(ctx context.Context, wsID, runtimeID uuid.UU
 			}
 		}
 
+		filterViewer, viewerUserID := viewerProjectFilter(ctx)
 		dailyRows, err := q.RuntimeDailyMetrics(ctx, db.RuntimeDailyMetricsParams{
-			WorkspaceID: wsID,
-			RuntimeIds:  runtimeIDs,
-			Since:       start,
+			WorkspaceID:  wsID,
+			RuntimeIds:   runtimeIDs,
+			Since:        start,
+			FilterViewer: filterViewer,
+			ViewerUserID: viewerUserID,
 		})
 		if err != nil {
 			return fmt.Errorf("load runtime daily metrics: %w", err)

@@ -137,8 +137,9 @@ func usageRangeDays(rangeKey string) (int, error) {
 	return 0, ErrValidation{Field: "range", Message: "range must be 7d, 30d, or all"}
 }
 
-// Summary aggregates run usage for one workspace. Issue scope covers only issue runs;
-// my_chats covers only chat runs in chats owned by caller. Other members' chats are never read.
+// Summary aggregates run usage for one workspace. Issue scope covers only runs on issues
+// the caller can see; my_chats covers only chat runs in chats owned by caller. Other members'
+// chats are never read.
 func (s *UsageService) Summary(ctx context.Context, wsID, caller uuid.UUID, rangeKey, scope string) (UsageSummary, error) {
 	if rangeKey == "" {
 		rangeKey = UsageRange30d
@@ -178,19 +179,20 @@ func (s *UsageService) Summary(ctx context.Context, wsID, caller uuid.UUID, rang
 		byAgent []db.UsageByAgentRow
 	)
 	// One snapshot keeps totals, daily buckets, and breakdowns consistent with each other.
+	filter, viewer := viewerProjectFilter(ctx)
 	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		var err error
-		if totals, err = q.UsageTotals(ctx, db.UsageTotalsParams{WorkspaceID: wsID, Since: since, ChatOwner: chatOwner}); err != nil {
+		if totals, err = q.UsageTotals(ctx, db.UsageTotalsParams{WorkspaceID: wsID, Since: since, ChatOwner: chatOwner, FilterViewer: filter, ViewerUserID: viewer}); err != nil {
 			return fmt.Errorf("usage totals: %w", err)
 		}
-		if daily, err = q.UsageDaily(ctx, db.UsageDailyParams{WorkspaceID: wsID, Since: since, ChatOwner: chatOwner}); err != nil {
+		if daily, err = q.UsageDaily(ctx, db.UsageDailyParams{WorkspaceID: wsID, Since: since, ChatOwner: chatOwner, FilterViewer: filter, ViewerUserID: viewer}); err != nil {
 			return fmt.Errorf("usage daily: %w", err)
 		}
-		if byModel, err = q.UsageByModel(ctx, db.UsageByModelParams{WorkspaceID: wsID, Since: since, ChatOwner: chatOwner}); err != nil {
+		if byModel, err = q.UsageByModel(ctx, db.UsageByModelParams{WorkspaceID: wsID, Since: since, ChatOwner: chatOwner, FilterViewer: filter, ViewerUserID: viewer}); err != nil {
 			return fmt.Errorf("usage by model: %w", err)
 		}
-		if byAgent, err = q.UsageByAgent(ctx, db.UsageByAgentParams{WorkspaceID: wsID, Since: since, ChatOwner: chatOwner}); err != nil {
+		if byAgent, err = q.UsageByAgent(ctx, db.UsageByAgentParams{WorkspaceID: wsID, Since: since, ChatOwner: chatOwner, FilterViewer: filter, ViewerUserID: viewer}); err != nil {
 			return fmt.Errorf("usage by agent: %w", err)
 		}
 		return nil

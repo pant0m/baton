@@ -122,6 +122,7 @@ func usageBudgetFromRow(row db.WorkspaceUsageBudget) UsageBudget {
 }
 
 // budgetCurrent sums issue runs only: a NULL chat owner never selects chat runs.
+// The budget governs the whole workspace, so it counts every issue run whoever reads it.
 func (s *UsageService) budgetCurrent(ctx context.Context, q *db.Queries, wsID uuid.UUID, period string) (UsageBudgetCurrent, error) {
 	days, err := usageRangeDays(period)
 	if err != nil || days == 0 {

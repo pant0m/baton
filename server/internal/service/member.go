@@ -281,6 +281,15 @@ func settleDepartureExecution(ctx context.Context, q *db.Queries, userID uuid.UU
 			reason = "agent_archived"
 		} else if row.TriggeredByType == ActorMember && row.TriggeredByID == userID {
 			reason = "trigger_member_removed"
+		} else if row.OriginUserID.Valid && row.OriginUserID.Bytes == userID {
+			// A run of an agent shared with named members needs the member who started its chain.
+			agent, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: row.WorkspaceID, ID: row.AgentID})
+			if err != nil {
+				return fmt.Errorf("read departing member's chained run agent: %w", err)
+			}
+			if agent.Visibility == AgentVisibilityMembers {
+				reason = "trigger_member_removed"
+			}
 		}
 		audience, err := runAudience(ctx, q, row)
 		if err != nil {

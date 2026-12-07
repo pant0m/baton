@@ -25,6 +25,7 @@ SELECT
         LEFT JOIN runtimes rt ON rt.workspace_id = r.workspace_id AND rt.id = r.runtime_id
         WHERE r.workspace_id = m.workspace_id AND r.status IN ('queued', 'claimed', 'running')
           AND ((r.triggered_by_type = 'member' AND r.triggered_by_id = m.user_id)
+            OR (r.origin_user_id = m.user_id AND a.visibility = 'members')
             OR (a.visibility = 'private' AND a.created_by = m.user_id AND a.archived_at IS NULL)
             OR (r.status = 'queued' AND (r.runtime_id IN (SELECT id FROM owned_runtimes)
                 OR (a.runtime_id IN (SELECT id FROM owned_runtimes)
@@ -127,6 +128,9 @@ RETURNING a.workspace_id, a.id, a.visibility, a.created_by, l.archive, l.unbind;
 -- name: LockDepartureRuns :many
 SELECT r.* FROM runs r WHERE r.workspace_id = ANY(@workspace_ids::uuid[]) AND r.status IN ('queued','claimed','running') AND (
     (r.triggered_by_type = 'member' AND r.triggered_by_id = @user_id)
+    OR (r.origin_user_id = @user_id AND EXISTS (
+        SELECT 1 FROM agents a WHERE a.workspace_id = r.workspace_id AND a.id = r.agent_id AND a.visibility = 'members'
+    ))
     OR r.agent_id = ANY(@archived_agents::uuid[])
     OR (r.status = 'queued' AND (r.runtime_id = ANY(@runtime_ids::uuid[]) OR
         (r.agent_id = ANY(@unbound_agents::uuid[]) AND (r.route_index = 0 OR NOT EXISTS (

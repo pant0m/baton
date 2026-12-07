@@ -1,6 +1,7 @@
 -- Usage analytics. Every query matches runs through the same scope predicate:
 -- a NULL chat_owner selects issue runs only; a non-NULL chat_owner selects only
 -- chat runs whose chat belongs to that user. Private chats never reach issue scope.
+-- Issue runs follow the viewer's project visibility, as in ListRuns.
 
 -- name: UsageTotals :one
 WITH matched AS (
@@ -12,6 +13,28 @@ WITH matched AS (
                 SELECT 1 FROM chats c
                 WHERE c.workspace_id = r.workspace_id AND c.id = r.chat_id AND c.owner_user_id = sqlc.narg(chat_owner)::uuid
             ) END
+        AND (
+            sqlc.narg(chat_owner)::uuid IS NOT NULL
+            OR NOT @filter_viewer::boolean
+            OR (NOT EXISTS (SELECT 1 FROM issues i0 WHERE i0.workspace_id = r.workspace_id AND i0.id = r.issue_id)
+                AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
+            OR EXISTS (
+                SELECT 1 FROM issues i
+                LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+                WHERE i.workspace_id = r.workspace_id AND i.id = r.issue_id
+                    AND (
+                        (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest')
+                            AND (i.project_id IS NULL
+                                OR p.visibility = 'workspace'
+                                OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                                OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
+                        OR (p.id IS NOT NULL AND EXISTS (
+                            SELECT 1 FROM project_members pm
+                            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                        ))
+                    )
+            )
+        )
 ), matched_usage AS (
     SELECT
         u.*,
@@ -53,6 +76,28 @@ WITH matched AS (
                 SELECT 1 FROM chats c
                 WHERE c.workspace_id = r.workspace_id AND c.id = r.chat_id AND c.owner_user_id = sqlc.narg(chat_owner)::uuid
             ) END
+        AND (
+            sqlc.narg(chat_owner)::uuid IS NOT NULL
+            OR NOT @filter_viewer::boolean
+            OR (NOT EXISTS (SELECT 1 FROM issues i0 WHERE i0.workspace_id = r.workspace_id AND i0.id = r.issue_id)
+                AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
+            OR EXISTS (
+                SELECT 1 FROM issues i
+                LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+                WHERE i.workspace_id = r.workspace_id AND i.id = r.issue_id
+                    AND (
+                        (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest')
+                            AND (i.project_id IS NULL
+                                OR p.visibility = 'workspace'
+                                OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                                OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
+                        OR (p.id IS NOT NULL AND EXISTS (
+                            SELECT 1 FROM project_members pm
+                            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                        ))
+                    )
+            )
+        )
 ), usage_by_run AS (
     SELECT
         u.run_id,
@@ -107,6 +152,28 @@ WITH matched AS (
                 SELECT 1 FROM chats c
                 WHERE c.workspace_id = r.workspace_id AND c.id = r.chat_id AND c.owner_user_id = sqlc.narg(chat_owner)::uuid
             ) END
+        AND (
+            sqlc.narg(chat_owner)::uuid IS NOT NULL
+            OR NOT @filter_viewer::boolean
+            OR (NOT EXISTS (SELECT 1 FROM issues i0 WHERE i0.workspace_id = r.workspace_id AND i0.id = r.issue_id)
+                AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
+            OR EXISTS (
+                SELECT 1 FROM issues i
+                LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+                WHERE i.workspace_id = r.workspace_id AND i.id = r.issue_id
+                    AND (
+                        (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest')
+                            AND (i.project_id IS NULL
+                                OR p.visibility = 'workspace'
+                                OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                                OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
+                        OR (p.id IS NOT NULL AND EXISTS (
+                            SELECT 1 FROM project_members pm
+                            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                        ))
+                    )
+            )
+        )
 )
 SELECT
     u.provider,
@@ -151,6 +218,28 @@ WITH matched AS (
                 SELECT 1 FROM chats c
                 WHERE c.workspace_id = r.workspace_id AND c.id = r.chat_id AND c.owner_user_id = sqlc.narg(chat_owner)::uuid
             ) END
+        AND (
+            sqlc.narg(chat_owner)::uuid IS NOT NULL
+            OR NOT @filter_viewer::boolean
+            OR (NOT EXISTS (SELECT 1 FROM issues i0 WHERE i0.workspace_id = r.workspace_id AND i0.id = r.issue_id)
+                AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
+            OR EXISTS (
+                SELECT 1 FROM issues i
+                LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+                WHERE i.workspace_id = r.workspace_id AND i.id = r.issue_id
+                    AND (
+                        (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest')
+                            AND (i.project_id IS NULL
+                                OR p.visibility = 'workspace'
+                                OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                                OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
+                        OR (p.id IS NOT NULL AND EXISTS (
+                            SELECT 1 FROM project_members pm
+                            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                        ))
+                    )
+            )
+        )
 ), usage_by_run AS (
     SELECT
         u.run_id,
