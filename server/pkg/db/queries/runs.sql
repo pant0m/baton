@@ -218,11 +218,11 @@ SELECT * FROM agents WHERE workspace_id = $1 AND id = $2 FOR SHARE;
 INSERT INTO runs (
     workspace_id, issue_id, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context,
     run_mode, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status,
-    attempt, retry_of_run_id, created_at, updated_at, delivery_tracking_enabled, wakeup_id, app_user_id, parent_run_id
+    attempt, retry_of_run_id, created_at, updated_at, delivery_tracking_enabled, wakeup_id, app_user_id, parent_run_id, origin_user_id
 ) VALUES (
     @workspace_id, sqlc.narg('issue_id')::uuid, @chat_id, @chat_turn_seq, @squad_id, @is_guest, @workflow_step, @trigger_context,
     @run_mode, @agent_id, @runtime_id, @trigger_kind, @triggered_by_type, @triggered_by_id, 'queued',
-    @attempt, @retry_of_run_id, @created_at, @created_at, sqlc.narg('issue_id')::uuid IS NOT NULL, sqlc.narg(wakeup_id), sqlc.narg(app_user_id), sqlc.narg(parent_run_id)
+    @attempt, @retry_of_run_id, @created_at, @created_at, sqlc.narg('issue_id')::uuid IS NOT NULL, sqlc.narg(wakeup_id), sqlc.narg(app_user_id), sqlc.narg(parent_run_id), sqlc.narg(origin_user_id)
 )
 RETURNING *;
 
@@ -231,12 +231,12 @@ INSERT INTO runs (
     workspace_id, issue_id, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context,
     run_mode, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status,
     attempt, retry_of_run_id, route_index, routed_from_run_id, route_reason,
-    effective_model, effective_thinking_level, created_at, updated_at, delivery_tracking_enabled, wakeup_id, app_user_id, parent_run_id
+    effective_model, effective_thinking_level, created_at, updated_at, delivery_tracking_enabled, wakeup_id, app_user_id, parent_run_id, origin_user_id
 ) VALUES (
     @workspace_id, sqlc.narg('issue_id')::uuid, @chat_id, @chat_turn_seq, @squad_id, @is_guest, @workflow_step, @trigger_context,
     @run_mode, @agent_id, @runtime_id, @trigger_kind, @triggered_by_type, @triggered_by_id, 'queued',
     @attempt, @retry_of_run_id, @route_index, @routed_from_run_id, @route_reason,
-    @effective_model, @effective_thinking_level, @created_at, @created_at, sqlc.narg('issue_id')::uuid IS NOT NULL, sqlc.narg(wakeup_id), sqlc.narg(app_user_id), sqlc.narg(parent_run_id)
+    @effective_model, @effective_thinking_level, @created_at, @created_at, sqlc.narg('issue_id')::uuid IS NOT NULL, sqlc.narg(wakeup_id), sqlc.narg(app_user_id), sqlc.narg(parent_run_id), sqlc.narg(origin_user_id)
 )
 RETURNING *;
 
@@ -308,11 +308,11 @@ RETURNING *;
 INSERT INTO runs (
     workspace_id, issue_id, squad_id, is_guest, workflow_step, trigger_context,
     run_mode, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id,
-    status, attempt, continuation_hop, created_at, updated_at, delivery_tracking_enabled, wakeup_id, app_user_id, parent_run_id
+    status, attempt, continuation_hop, created_at, updated_at, delivery_tracking_enabled, wakeup_id, app_user_id, parent_run_id, origin_user_id
 ) VALUES (
     @workspace_id, @issue_id, @squad_id, @is_guest, @workflow_step, @trigger_context,
     @run_mode, @agent_id, @runtime_id, 'checkpoint_continue', @triggered_by_type, @triggered_by_id,
-    'queued', 1, @continuation_hop, @created_at, @created_at, true, sqlc.narg(wakeup_id), sqlc.narg(app_user_id), sqlc.narg(parent_run_id)
+    'queued', 1, @continuation_hop, @created_at, @created_at, true, sqlc.narg(wakeup_id), sqlc.narg(app_user_id), sqlc.narg(parent_run_id), sqlc.narg(origin_user_id)
 )
 RETURNING *;
 
