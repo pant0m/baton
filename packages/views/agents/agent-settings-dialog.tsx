@@ -72,7 +72,7 @@ import { RuntimeStatus, runtimeStatusLabel, useRuntimes } from "../shared/runtim
 import { WeixinConnectDialog } from "../shared/weixin-connect-dialog";
 import { isLocalSkillMatchingCli, LocalSkillSourceBadge } from "../skills/local-skill-source";
 import {
-  AgentToolDetailsVisibilityField, AgentVisibilityField, agentInput, useAgentFields, type AgentFieldValues, type ChangeAgentFields,
+  AgentConcurrencyField, AgentToolDetailsVisibilityField, AgentVisibilityField, agentInput, useAgentFields, type AgentFieldValues, type ChangeAgentFields,
 } from "./agent-fields";
 import { AgentModelField, AgentThinkingField } from "./agent-model-field";
 import { AgentPromptHistoryDialog } from "./agent-prompt-history";
@@ -616,7 +616,7 @@ export function AgentSettingsDialog({
                   />
                 )}
                 {activeTab === "guardrails" && (
-                  <GuardrailsSettingsSection values={values} change={updateFields} />
+                  <GuardrailsSettingsSection values={values} change={updateFields} runtime={findById(liveRuntimes, values.runtimeId)} />
                 )}
                 {activeTab === "env" && (
                   <AgentEnvFields
@@ -817,25 +817,15 @@ function GeneralSettingsSection({
 function GuardrailsSettingsSection({
   values,
   change,
+  runtime,
 }: {
   values: AgentFieldValues;
   change: ChangeAgentFields;
+  runtime: Runtime | undefined;
 }) {
   return (
     <>
-      <Field label={t("agentConcurrency")}>
-        {control => (
-          <Input
-            {...control}
-            type="number"
-            min={1}
-            max={50}
-            required
-            value={values.concurrency}
-            onChange={event => change({ concurrency: event.target.value })}
-          />
-        )}
-      </Field>
+      <AgentConcurrencyField values={values} change={change} runtime={runtime} />
       <div className="grid gap-3 border-t border-divider pt-4">
         <div className="grid gap-1">
           <h3 className="text-control font-semibold text-ink">{t("agentGuardrails")}</h3>

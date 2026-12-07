@@ -213,6 +213,7 @@ export const agentMessagesEn = {
   agentThinkingUnknown: "Unknown level",
   agentConcurrency: "Concurrency limit",
   agentConcurrencyInvalid: "Enter a whole number from 1 to 50.",
+  agentConcurrencyRuntimeLimit: "This machine runs at most {limit} at once for this CLI, so {limit} applies.",
   agentGuardrails: "Per-run guardrails",
   agentGuardrailsHint: "Limit resources per run to prevent runaway costs. Leave blank for unlimited.",
   agentMaxRunTokens: "Maximum tokens per run",
