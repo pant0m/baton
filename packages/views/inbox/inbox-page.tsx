@@ -35,7 +35,7 @@ import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { TasksShell } from "../shared/tasks-shell";
-import { runFailureMessage } from "../shared/run-failure-message";
+import { runFailureBody } from "../shared/run-failure-message";
 import { isGlobalChordPending, shouldIgnorePageShortcut } from "../shared/shortcut-guard";
 import { stripMarkdownPreview, type MentionNames } from "../shared/markdown-preview";
 import { useInboxActionBarHidden } from "../shared/inbox-action-bar-preference";
@@ -717,6 +717,16 @@ function useMentionNames(items: readonly InboxItem[] | undefined): MentionNames 
   ]), [members.data, agents.data, squads.data]);
 }
 
+// The server appends the failing check's name and expected/actual result on the lines after the reason; the
+// output tail that follows stays on the run page.
+function RunFailureBodyLines({ body }: { body: string }) {
+  const { reason, details } = runFailureBody(body);
+  return <>
+    <p className="truncate text-caption leading-5 text-muted">{reason}</p>
+    {details && <p className="truncate text-caption leading-5 text-muted">{details.split("\n")[0]}</p>}
+  </>;
+}
+
 function InboxRow({
   item,
   actions,
@@ -804,17 +814,15 @@ function InboxRow({
               </span>}
           </div>
 
-          {item.body && (
+          {item.body && (item.kind === "run_failed" && !item.details?.reply_notice ? <RunFailureBodyLines body={item.body} /> : (
             <p className="truncate text-caption leading-5 text-muted">
               {item.details?.reply_notice === "failed"
                 ? t("docReplyFailed")
                 : item.details?.reply_notice === "empty"
                   ? t("docReplyEmpty")
-                  : item.kind === "run_failed"
-                    ? runFailureMessage(item.body)
-                    : stripMarkdownPreview(item.body, mentionNames)}
+                  : stripMarkdownPreview(item.body, mentionNames)}
             </p>
-          )}
+          ))}
 
           {(item.onBehalfOfUserId || item.subscribedByAgent) &&
             <div className="truncate text-caption text-muted [&>span+span]:ml-2">
