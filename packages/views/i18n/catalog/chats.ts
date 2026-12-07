@@ -190,6 +190,7 @@ export const chatMessages = {
   shellBarRunsWaiting: "{count} 个任务在等执行端",
   quickChatHistory: "对话历史",
   quickChatAllChats: "全部对话",
+  quickChatHistoryEmpty: "暂无对话",
   quickChatTabReplying: "正在回复",
   quickChatTabUnread: "有未读回复",
   quickChatTabName: "{title}，{status}",
