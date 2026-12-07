@@ -106,6 +106,7 @@ export const chatMessagesEn = {
   chatMessageAutopilot: "Autopilot",
   chatStreamRunning: "Typing",
   chatStreamClaimed: "Thinking",
+  chatStreamStarting: "Starting",
   chatStreamProcessing: "Working · {name}",
   chatStreamThinking: "Thinking",
   chatStreamTool: "Tool call",

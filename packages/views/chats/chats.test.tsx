@@ -1478,7 +1478,8 @@ test("only the in-progress turn shows elapsed time; past turns offer their time 
     }),
   );
   const elapsed = await screen.findByText(formatRunDuration(5_000));
-  expect(elapsed.closest("article")?.textContent).toContain("思考中");
+  // The run has sent no event yet.
+  expect(elapsed.closest("article")?.textContent).toContain(t("chatStreamStarting"));
   expect(screen.getAllByText(formatRunDuration(5_000))).toHaveLength(1);
 
   const reply = screen.getByText("历史回复").closest("article")!;
@@ -1527,6 +1528,33 @@ test("a running reply is one quiet line under its streamed text: the CLI mark, t
   expect(text.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(line.nextElementSibling).toBeNull();
   expect(within(turn).getByText(t("chatStreamThinking")).closest("details")?.open).toBe(false);
+});
+
+test("a running reply says it is starting until the CLI sends its first event, then that it is thinking", async () => {
+  let events: unknown[] = [];
+  const respond = chatRouteResponder({
+    ...emptyDetail,
+    messages: [wireMessage({ id: "m1", body: "第一条问题" })],
+    active_run: wireRun({ id: "run-live", started_at: "2026-11-27T01:00:00Z" }),
+  });
+  const { client } = mountChatRoute(<ChatDetailPage id="chat-1" />, paths.chat(workspace.slug, "chat-1"), (path, method, search) => {
+    if (path === "/api/chats/chat-1/runs/run-live/events") {
+      const after = Number(search.get("after_seq") ?? "0");
+      return Response.json({
+        events: events.slice(after).map((entry, idx) => ({ ...(entry as object), seq: after + idx + 1 })),
+        has_more: false,
+        next_after_seq: events.length,
+      });
+    }
+    return respond(path, method);
+  });
+
+  const status = await screen.findByText(t("chatStreamStarting"));
+  expect(status.getAttribute("role")).toBe("status");
+
+  events = [makeDeltaEvent("thinking", "先读日志")];
+  await client.invalidateQueries();
+  await waitFor(() => expect(status.textContent).toBe(t("chatStreamClaimed")));
 });
 
 test("a preselected agent missing from a stale agent list is not swapped for another agent", async () => {

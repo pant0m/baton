@@ -105,6 +105,7 @@ export const chatMessages = {
   chatMessageAutopilot: "自动化触发",
   chatStreamRunning: "输入中",
   chatStreamClaimed: "思考中",
+  chatStreamStarting: "启动中",
   chatStreamProcessing: "处理中 · {name}",
   chatStreamThinking: "思考过程",
   chatStreamTool: "工具调用",

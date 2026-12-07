@@ -55,9 +55,11 @@ export function ChatStreamTurn({
     [eventsQuery.data?.events],
   );
   const currentTool = stream.phase === "tool" ? stream.tools.filter(tool => !tool.end && !tool.isError).at(-1) : undefined;
+  // Until the CLI sends its first event there is no thinking to report, only a process starting.
+  const started = (eventsQuery.data?.events.length ?? 0) > 0;
   const statusLabel = currentTool
     ? t("chatStreamProcessing", { name: currentTool.name || t("chatStreamTool") })
-    : t(stream.phase === "typing" && stream.text ? "chatStreamRunning" : "chatStreamClaimed");
+    : t(!started ? "chatStreamStarting" : stream.phase === "typing" && stream.text ? "chatStreamRunning" : "chatStreamClaimed");
 
   return (
     <article className="group grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 py-1 text-ink">
