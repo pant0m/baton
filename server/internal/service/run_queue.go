@@ -108,7 +108,9 @@ func enqueueRun(ctx context.Context, q *db.Queries, params db.EnqueueRunParams) 
 	} else if params.TriggeredByType == ActorMember {
 		params.AppUserID = pgconv.UUID(params.TriggeredByID)
 	}
-	// An agent-authored handoff to a named agent retains the member who authorized the work.
+	// A run may lead to a run of an agent shared with named members only when the
+	// member who started the chain may use that agent. The new run stays triggered
+	// by the agent: acting in a member's name depends on the direct trigger only.
 	if source, ok := RunPrincipalFrom(ctx); ok && params.TriggeredByType == ActorAgent && params.TriggeredByID == source.AgentID {
 		target, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: params.WorkspaceID, ID: params.AgentID})
 		if err != nil {
@@ -118,7 +120,6 @@ func enqueueRun(ctx context.Context, q *db.Queries, params db.EnqueueRunParams) 
 			if err := requireAgentAccess(ctx, q, target, source.ActiveOriginUserID(), ErrRunForbidden); err != nil {
 				return db.Run{}, err
 			}
-			params.TriggeredByType, params.TriggeredByID = ActorMember, source.ActiveOriginUserID()
 		}
 	}
 	row, err := q.EnqueueRun(ctx, params)

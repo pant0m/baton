@@ -165,9 +165,10 @@ func TestNamedAgentGrantsAndRevocation(t *testing.T) {
 	if len(attachmentRows(t, fields["triggered_runs"])) != 1 {
 		t.Fatalf("named agent run mention: %s", body)
 	}
-	var triggerType, triggerID string
-	if err := f.server.Pool.QueryRow(t.Context(), `SELECT triggered_by_type, triggered_by_id FROM runs WHERE workspace_id = $1 AND agent_id = $2 AND issue_id = $3`, f.ws, agent, f.bundle.Issue.ID).Scan(&triggerType, &triggerID); err != nil || triggerType != "member" || triggerID != listedID.String() {
-		t.Fatalf("delegated initiator: %s %s %v", triggerType, triggerID, err)
+	var triggerType, triggerID, origin string
+	if err := f.server.Pool.QueryRow(t.Context(), `SELECT triggered_by_type, triggered_by_id, origin_user_id FROM runs WHERE workspace_id = $1 AND agent_id = $2 AND issue_id = $3`, f.ws, agent, f.bundle.Issue.ID).Scan(&triggerType, &triggerID, &origin); err != nil ||
+		triggerType != "agent" || triggerID != f.bundle.Run.AgentID.String() || origin != listedID.String() {
+		t.Fatalf("delegated run: trigger %s %s, origin %s, %v", triggerType, triggerID, origin, err)
 	}
 
 	chat := collaborationFields(t, listed, "POST", "/api/chats", pin, 201)
