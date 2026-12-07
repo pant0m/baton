@@ -1,10 +1,31 @@
 import { RunContextReceiptSchema, VerificationCheckResultSchema } from "@baton/core";
 import { render, screen, within } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { RunContextReceipt, RunVerificationResults } from "./run-context-receipt";
 
-test("verification results mark done checks, leave baselines out, and summarize by each check's latest attempt", () => {
+afterEach(() => vi.unstubAllGlobals());
+
+test("narrow screens list each check as one stacked block instead of a table", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
+  const results = [
+    { name: "unit", passed: true, exit_code: 0, attempt: 0, source: "issue", baseline: true },
+    { name: "unit", passed: true, exit_code: 0, attempt: 1, source: "issue" },
+    { name: "lint", passed: false, exit_code: 1, attempt: 1, output_snippet: "bad style" },
+  ].map(row => VerificationCheckResultSchema.parse(row));
+  const { unmount } = render(<RunVerificationResults results={results} />);
+  const region = within(screen.getByRole("region", { name: t("runVerificationHeading") }));
+  expect(region.queryByRole("table")).toBeNull();
+  expect(region.getByText(t("runVerificationSummary", { passed: 0, total: 1 }))).toBeTruthy();
+  const items = region.getAllByRole("listitem");
+  expect(items).toHaveLength(3);
+  expect(within(items[0]!).getByText(t("runVerificationBaseline"))).toBeTruthy();
+  expect(within(items[1]!).getByText(t("issueDoneCheckPassedAtBaseline"))).toBeTruthy();
+  expect(within(items[2]!).getByText(t("runVerificationShowOutput"))).toBeTruthy();
+  unmount();
+});
+
+test("verification results mark done checks, leave checks that passed before the work out of the count, and summarize by each check's latest attempt", () => {
   const results = [
     { name: "readme-exists", passed: true, exit_code: 0, attempt: 0, source: "issue", baseline: true },
     { name: "status-fixed", passed: false, exit_code: 2, attempt: 0, source: "issue", baseline: true },
@@ -15,12 +36,15 @@ test("verification results mark done checks, leave baselines out, and summarize 
   ].map(row => VerificationCheckResultSchema.parse(row));
   const { unmount } = render(<RunVerificationResults results={results} />);
   const region = within(screen.getByRole("region", { name: t("runVerificationHeading") }));
-  const summaryBadge = region.getByText(t("runVerificationSummary", { passed: 2, total: 2 }));
+  const summaryBadge = region.getByText(t("runVerificationSummary", { passed: 1, total: 1 }));
   expect(summaryBadge.className).toContain("bg-success-surface");
   const rows = region.getAllByRole("row").slice(1);
   expect(rows).toHaveLength(6);
   expect(within(rows[0]!).getByText(t("runVerificationFromIssue"))).toBeTruthy();
   expect(within(rows[0]!).getByText(t("runVerificationBaseline"))).toBeTruthy();
+  expect(within(rows[0]!).queryByText(t("issueDoneCheckPassedAtBaseline"))).toBeNull();
+  expect(within(rows[2]!).getByText(t("issueDoneCheckPassedAtBaseline"))).toBeTruthy();
+  expect(within(rows[3]!).queryByText(t("issueDoneCheckPassedAtBaseline"))).toBeNull();
   unmount();
 
   const failingLatest = [

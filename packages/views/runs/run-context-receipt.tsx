@@ -4,7 +4,7 @@ import type {
   RunContextSquadRole, RunContextWorkspaceStrategy, VerificationCheckResult,
 } from "@baton/core";
 import { Badge, Callout, DataTable, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from "@baton/ui";
-import { useId, type ReactNode } from "react";
+import { useId, useSyncExternalStore, type ReactNode } from "react";
 import { thinkingLabel } from "../shared/agent-display";
 import { formatCount, t, type MessageKey } from "../i18n";
 import { RuntimeTimestamp } from "../shared/runtime-display";
@@ -117,7 +117,7 @@ function ExecutionGroup({ receipt }: { receipt: ContextReceipt }) {
       <Field term={t("runContextRunMode")}>{runModeLabel(execution.runMode)}</Field>
       <Field term={t("runContextSession")}>{sessionLabel(execution, receipt.daemonAck)}</Field>
       <Field term={t("runContextInstructions")}>{injected(execution.hasInstructions)}</Field>
-      <Field term={t("runContextCustomArgs")}>{t("runContextItemCount", { count: execution.customArgsCount })}</Field>
+      <Field term={t("runContextCustomArgs")}>{t("runContextArgCount", { count: execution.customArgsCount })}</Field>
       <Field term={t("runContextInputs")}>
         <span>{t("runContextInputsCount", { count: receipt.bundledInputsCount })}</span>
         {receipt.inputsTruncated && <Badge tone="warning">{t("runContextInputsTruncated")}</Badge>}
@@ -257,11 +257,24 @@ function PreviousFailureGroup({ failure }: { failure: PreviousRunFailure }) {
   </section>;
 }
 
-export function summarizeLatestVerificationResults(results: readonly VerificationCheckResult[]) {
-  const latest = new Map<string, VerificationCheckResult>();
+type CheckKey = string;
+const checkKey = (item: VerificationCheckResult): CheckKey => `${item.fromIssue ? "issue" : "project"}:${item.name}`;
+
+// A check that already passed before the work started proves nothing about the work, so it is not counted.
+function checksPassedBeforeWork(results: readonly VerificationCheckResult[]) {
+  const keys = new Set<CheckKey>();
   for (const item of results) {
-    if (item.baseline) continue;
-    const key = `${item.fromIssue ? "issue" : "project"}:${item.name}`;
+    if (item.baseline && item.passed) keys.add(checkKey(item));
+  }
+  return keys;
+}
+
+export function summarizeLatestVerificationResults(results: readonly VerificationCheckResult[]) {
+  const passedBefore = checksPassedBeforeWork(results);
+  const latest = new Map<CheckKey, VerificationCheckResult>();
+  for (const item of results) {
+    const key = checkKey(item);
+    if (item.baseline || passedBefore.has(key)) continue;
     const prev = latest.get(key);
     if (!prev || item.attempt >= prev.attempt) {
       latest.set(key, item);
@@ -274,11 +287,118 @@ export function summarizeLatestVerificationResults(results: readonly Verificatio
   return { passed, total: latest.size };
 }
 
+// The stacked layout only exists on narrow screens, so the table stays the single copy in the DOM elsewhere.
+const tableQuery = "(min-width: 40rem)";
+function subscribeTable(onChange: () => void) {
+  const media = window.matchMedia?.(tableQuery);
+  media?.addEventListener("change", onChange);
+  return () => media?.removeEventListener("change", onChange);
+}
+const fitsTable = () => window.matchMedia?.(tableQuery).matches ?? true;
+const tableOnServer = () => true;
+
+function VerificationOutput({ check }: { check: VerificationCheckResult }) {
+  return check.outputSnippet ? (
+    <details className="text-caption">
+      <summary className="cursor-pointer text-muted hover:text-ink">
+        {t("runVerificationShowOutput")}
+      </summary>
+      <pre className="mt-1.5 max-h-48 overflow-auto rounded-control border border-divider bg-canvas p-2 font-mono text-dense whitespace-pre-wrap wrap-anywhere">
+        {check.outputSnippet}
+      </pre>
+    </details>
+  ) : (
+    <span className="text-caption text-muted">{t("runContextNone")}</span>
+  );
+}
+
+function VerificationAttempt({ check }: { check: VerificationCheckResult }) {
+  return check.baseline ? t("runVerificationBaseline") : t("runVerificationAttemptValue", { count: check.attempt });
+}
+
+function VerificationStatusBadge({ check }: { check: VerificationCheckResult }) {
+  return <Badge tone={check.passed ? "success" : "danger"}>
+    {t(check.passed ? "runVerificationPassed" : "runVerificationFailed")}
+  </Badge>;
+}
+
+function VerificationTable({ results, passedBefore }: {
+  results: readonly VerificationCheckResult[];
+  passedBefore: ReadonlySet<CheckKey>;
+}) {
+  return (
+    <DataTable density="compact">
+      <TableHead>
+        <TableHeaderCell>{t("runVerificationCheck")}</TableHeaderCell>
+        <TableHeaderCell>{t("runVerificationStatus")}</TableHeaderCell>
+        <TableHeaderCell align="end">{t("runVerificationExitCode")}</TableHeaderCell>
+        <TableHeaderCell align="end">{t("runVerificationDuration")}</TableHeaderCell>
+        <TableHeaderCell align="end">{t("runVerificationAttempt")}</TableHeaderCell>
+        <TableHeaderCell>{t("runVerificationOutput")}</TableHeaderCell>
+      </TableHead>
+      <TableBody>
+        {results.map((check, index) => (
+          <TableRow key={`${check.name}:${check.attempt}:${index}`}>
+            <TableHeaderCell scope="row" className="font-medium wrap-anywhere">
+              {check.name}
+              {check.fromIssue && <Badge tone="neutral" className="ms-1.5">{t("runVerificationFromIssue")}</Badge>}
+              {!check.baseline && passedBefore.has(checkKey(check)) && (
+                <p className="text-caption font-normal text-muted">{t("issueDoneCheckPassedAtBaseline")}</p>
+              )}
+            </TableHeaderCell>
+            <TableCell className="whitespace-nowrap"><VerificationStatusBadge check={check} /></TableCell>
+            <TableCell numeric>
+              <code className="font-mono text-caption">{formatCount(check.exitCode)}</code>
+            </TableCell>
+            <TableCell numeric className="whitespace-nowrap">
+              {formatCompactDuration(check.durationMs)}
+            </TableCell>
+            <TableCell numeric className="whitespace-nowrap"><VerificationAttempt check={check} /></TableCell>
+            <TableCell className="min-w-44"><VerificationOutput check={check} /></TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </DataTable>
+  );
+}
+
+function VerificationList({ results, passedBefore }: {
+  results: readonly VerificationCheckResult[];
+  passedBefore: ReadonlySet<CheckKey>;
+}) {
+  return (
+    <ul className="divide-y divide-divider rounded-control border border-divider">
+      {results.map((check, index) => (
+        <li key={`${check.name}:${check.attempt}:${index}`} className="grid min-w-0 gap-1.5 p-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span className="font-medium wrap-anywhere">{check.name}</span>
+            {check.fromIssue && <Badge tone="neutral">{t("runVerificationFromIssue")}</Badge>}
+          </div>
+          {!check.baseline && passedBefore.has(checkKey(check)) && (
+            <p className="text-caption text-muted">{t("issueDoneCheckPassedAtBaseline")}</p>
+          )}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted">
+            <VerificationStatusBadge check={check} />
+            <span><VerificationAttempt check={check} /></span>
+            <span className="tabular-nums">
+              {t("runVerificationExitCode")} <code className="font-mono">{formatCount(check.exitCode)}</code>
+            </span>
+            <span className="tabular-nums">{formatCompactDuration(check.durationMs)}</span>
+          </div>
+          <VerificationOutput check={check} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function RunVerificationResults({ results }: { results: readonly VerificationCheckResult[] }) {
   const headingId = useId();
+  const table = useSyncExternalStore(subscribeTable, fitsTable, tableOnServer);
   if (!results.length) return null;
   const { passed: passedCount, total } = summarizeLatestVerificationResults(results);
   const allPassed = passedCount === total;
+  const passedBefore = checksPassedBeforeWork(results);
 
   return (
     <section
@@ -295,54 +415,9 @@ export function RunVerificationResults({ results }: { results: readonly Verifica
           </Badge>
         )}
       </div>
-      <DataTable density="compact">
-        <TableHead>
-          <TableHeaderCell>{t("runVerificationCheck")}</TableHeaderCell>
-          <TableHeaderCell>{t("runVerificationStatus")}</TableHeaderCell>
-          <TableHeaderCell align="end">{t("runVerificationExitCode")}</TableHeaderCell>
-          <TableHeaderCell align="end">{t("runVerificationDuration")}</TableHeaderCell>
-          <TableHeaderCell align="end">{t("runVerificationAttempt")}</TableHeaderCell>
-          <TableHeaderCell>{t("runVerificationOutput")}</TableHeaderCell>
-        </TableHead>
-        <TableBody>
-          {results.map((check, index) => (
-            <TableRow key={`${check.name}:${check.attempt}:${index}`}>
-              <TableHeaderCell scope="row" className="font-medium wrap-anywhere">
-                {check.name}
-                {check.fromIssue && <Badge tone="neutral" className="ms-1.5">{t("runVerificationFromIssue")}</Badge>}
-              </TableHeaderCell>
-              <TableCell className="whitespace-nowrap">
-                <Badge tone={check.passed ? "success" : "danger"}>
-                  {t(check.passed ? "runVerificationPassed" : "runVerificationFailed")}
-                </Badge>
-              </TableCell>
-              <TableCell numeric>
-                <code className="font-mono text-caption">{formatCount(check.exitCode)}</code>
-              </TableCell>
-              <TableCell numeric className="whitespace-nowrap">
-                {formatCompactDuration(check.durationMs)}
-              </TableCell>
-              <TableCell numeric className="whitespace-nowrap">
-                {check.baseline ? t("runVerificationBaseline") : t("runVerificationAttemptValue", { count: check.attempt })}
-              </TableCell>
-              <TableCell className="min-w-44">
-                {check.outputSnippet ? (
-                  <details className="text-caption">
-                    <summary className="cursor-pointer text-muted hover:text-ink">
-                      {t("runVerificationShowOutput")}
-                    </summary>
-                    <pre className="mt-1.5 max-h-48 overflow-auto rounded-control border border-divider bg-canvas p-2 font-mono text-dense whitespace-pre-wrap wrap-anywhere">
-                      {check.outputSnippet}
-                    </pre>
-                  </details>
-                ) : (
-                  <span className="text-caption text-muted">{t("runContextNone")}</span>
-                )}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </DataTable>
+      {table
+        ? <VerificationTable results={results} passedBefore={passedBefore} />
+        : <VerificationList results={results} passedBefore={passedBefore} />}
     </section>
   );
 }
