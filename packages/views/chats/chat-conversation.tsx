@@ -50,6 +50,8 @@ import { appendDraftBlock } from "./chat-draft-text";
 import { ChatStreamTurn } from "./chat-stream-turn";
 import { ChatMarkdown } from "./chat-markdown";
 import { ChatToolSteps } from "./chat-tool-steps";
+import { chatColumnClass } from "./chat-column";
+import { transcriptMessages } from "./chat-transcript";
 import { ChatMessageAttachments } from "./chat-attachments";
 import { ChatIssueAction } from "./chat-issue-action";
 import { findById, findMember } from "../shared/actor-directory";
@@ -219,7 +221,8 @@ export function ChatMessageCard({
   const replyTime = runSummary?.finishedAt ?? message.createdAt;
 
   return (
-    <article className={isUser && !isAutopilot ? "group ml-auto grid w-fit min-w-0 max-w-[82%] gap-1" : "group grid min-w-0 gap-1.5 py-1 text-ink"}>
+    <article className={isUser && !isAutopilot ? "group ml-auto grid w-fit min-w-0 max-w-[82%] grid-cols-[minmax(0,1fr)] gap-1"
+      : "group grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 py-1 text-ink"}>
       {isAutopilot && (
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone="info">{t("chatMessageAutopilot")}</Badge>
@@ -666,9 +669,13 @@ export function ChatConversationPane({ conversation, compact = false }: {
   const queuedStopError = stopRun.isError && stopRun.variables?.queuedAction ? chatErrorMessage(stopRun.error) : undefined;
   const hasTextDraft = useChatDraftStore(draftScope, state => Boolean(state.draft));
   const hasDraft = hasTextDraft || Boolean(detail?.draftAttachments.length);
+  // An agent without a runtime never starts its queue, so its waiting messages stay in the conversation where
+  // they can still be published as issues.
+  const queueRuns = Boolean(agent?.runtimeId);
+  const shownMessages = useMemo(() => transcriptMessages(orderedMessages, queueRuns ? queuedRuns : []), [orderedMessages, queuedRuns, queueRuns]);
   const transcriptEmpty = orderedMessages.length === 0 && !activeRun && queuedRuns.length === 0;
-  const lastMessageId = orderedMessages[orderedMessages.length - 1]?.id;
-  const latestTurnMessage = orderedMessages.filter(message => !message.steeredRunId || message.runId).at(-1);
+  const lastMessageId = shownMessages[shownMessages.length - 1]?.id;
+  const latestTurnMessage = shownMessages.filter(message => !message.steeredRunId || message.runId).at(-1);
   const unreadMessageId = detail?.unreadMessageId;
   const showingUnreadReply = Boolean(unreadMessageId && orderedMessages.some(message => message.id === unreadMessageId));
   const { mutateAsync: markChatRead } = useMarkChatRead(api, workspace.id);
@@ -760,7 +767,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
 
   return (
     <>
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div data-chat-transcript="" className="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={scrollRef}
           className={`min-h-0 flex-1 overflow-y-auto ${transcriptEmpty ? "grid items-center" : ""}`}
@@ -773,9 +780,8 @@ export function ChatConversationPane({ conversation, compact = false }: {
         >
           <section
             ref={contentRef}
-            className={compact
-              ? "grid w-full min-w-0 gap-3 px-3 py-4"
-              : "mx-auto grid w-full max-w-3xl min-w-0 gap-3.5 px-4 py-5 md:px-6"}
+            // A single shrinkable track keeps wide code blocks and tables from stretching the column.
+            className={`${chatColumnClass(compact)} grid grid-cols-[minmax(0,1fr)] ${compact ? "gap-3 py-4" : "gap-3.5 py-5"}`}
             aria-label={t("chatMessagesLabel")}
           >
             {canLoadEarlier && (
@@ -801,9 +807,9 @@ export function ChatConversationPane({ conversation, compact = false }: {
                   badge={dotTone ? <StatusDot tone={dotTone} /> : undefined} />
                 <div className="grid max-w-md justify-items-center gap-1">
                   <h2 className="text-heading font-semibold text-ink">{t("chatWelcomeTitle", { agent: agentLabel })}</h2>
-                  <p className="max-w-md text-caption text-muted">{agent?.isChiefOfStaff
-                    ? t("chatChiefOpening", { name: agent.name.trim() || t("chiefDefaultName") })
-                    : agent?.description || t("chatMessagesEmpty")}</p>
+                  {agent?.isChiefOfStaff
+                    ? <p className="max-w-md text-caption text-muted">{t("chatChiefOpening", { name: agent.name.trim() || t("chiefDefaultName") })}</p>
+                    : agent?.description.trim() && <p className="max-w-md text-caption text-muted wrap-anywhere">{agent.description}</p>}
                 </div>
                 {!hasDraft && !chat.docThreadId && !chat.archivedAt && !agent?.archivedAt && executor.canProceed && (
                   <div role="group" aria-label={agent?.isChiefOfStaff
@@ -825,9 +831,8 @@ export function ChatConversationPane({ conversation, compact = false }: {
               </div>
             )}
 
-            {orderedMessages.map((message, index) => {
+            {shownMessages.map((message, index) => {
               if (message.wakeupId) {
-                if (queuedRuns.some(run => run.id === message.runId)) return null;
                 return <ChatWakeupDivider key={message.id} body={message.body}
                   wakeup={wakeups?.find(wakeup => wakeup.id === message.wakeupId)} />;
               }
@@ -837,7 +842,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
                 <div key={message.id} className="contents">
                   <ChatMessageCard
                     message={message}
-                    previous={orderedMessages[index - 1]?.wakeupId ? undefined : orderedMessages[index - 1]}
+                    previous={shownMessages[index - 1]?.wakeupId ? undefined : shownMessages[index - 1]}
                     agentId={chat.agentId}
                     canManageAgent={canAdministerWorkspace(workspace.role)}
                     slug={workspace.slug}
@@ -930,7 +935,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
 
       {!chat.docThreadId && <div className="shrink-0 border-t border-divider bg-surface">
         {(Boolean(wakeups?.length) || Boolean(wakeupsQuery.error) || conversation.schedulingWakeup) && <Suspense fallback={null}>
-          <ChatWaitingBar key={chat.id} agents={allAgents} members={members} chatId={chat.id} archived={chat.archivedAt !== null}
+          <ChatWaitingBar key={chat.id} compact={compact} agents={allAgents} members={members} chatId={chat.id} archived={chat.archivedAt !== null}
             scheduling={conversation.schedulingWakeup} setScheduling={conversation.setSchedulingWakeup}
             wakeups={wakeups} reportedRunIds={reportedRunIds} queryError={wakeupsQuery.error} />
         </Suspense>}

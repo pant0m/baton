@@ -23,3 +23,4 @@ export * from "./components/combobox";
 export * from "./components/bar-chart";
 export * from "./components/copy-button";
 export * from "./components/table";
+export * from "./components/tooltip";

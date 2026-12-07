@@ -67,11 +67,12 @@ export function buildComboboxRows({ query, pinned = [], groups, allowCustom = fa
  * choosing a suggestion replaces it with the option's value.
  *
  * The list renders in flow below the input rather than as an overlay: inside a scrolling dialog body an
- * absolute panel is clipped, and a panel portaled to <body> sits under the modal dialog's backdrop.
+ * absolute panel is clipped, and a panel portaled to <body> sits under the modal dialog's backdrop. Outside
+ * dialogs, `floating` lays the list over the content below instead of pushing it down.
  */
 export function Combobox({
   id, "aria-describedby": describedBy, "aria-invalid": invalid, value, onChange, groups, pinned, allowCustom = false,
-  loading = false, disabled = false, placeholder, labels, trailing, className,
+  loading = false, disabled = false, placeholder, labels, trailing, floating = false, className,
 }: {
   id?: string;
   "aria-describedby"?: string;
@@ -87,6 +88,7 @@ export function Combobox({
   labels: ComboboxLabels;
   /** Rendered beside the input, e.g. a refresh button. */
   trailing?: ReactNode;
+  floating?: boolean;
   className?: string;
 }) {
   const listId = useId();
@@ -179,7 +181,7 @@ export function Combobox({
     : !rows.hasOptions ? labels.empty
       : rows.groups.length === 0 && !rows.custom ? labels.noMatches : undefined;
 
-  return <div ref={root} className={`grid gap-1 ${className ?? ""}`} onBlur={event => {
+  return <div ref={root} className={`grid gap-1 ${floating ? "relative" : ""} ${className ?? ""}`} onBlur={event => {
     if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
   }}>
     <div className="flex items-center gap-2">
@@ -199,7 +201,8 @@ export function Combobox({
         onKeyDown={keyDown} />
       {trailing}
     </div>
-    {expanded && <div ref={panel} className="max-h-64 overflow-auto rounded-panel border border-divider bg-surface p-1 shadow-(--shadow-popover)">
+    {expanded && <div ref={panel} className={`max-h-64 overflow-auto rounded-panel border border-divider bg-surface p-1 shadow-(--shadow-popover) ${
+      floating ? "absolute inset-x-0 top-full z-30 mt-1" : ""}`}>
       <ul id={listId} role="listbox" aria-label={labels.list} className="grid gap-0.5">
         {rows.pinned.map(renderRow)}
         {rows.groups.map((group, groupIndex) => group.label === undefined

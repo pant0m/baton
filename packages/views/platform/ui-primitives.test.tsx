@@ -1,8 +1,9 @@
 import {
   CloseIcon, ConfirmDialog, DataTable, Dialog, IconButton, IconPicker, PanelDialog, PropertyChip, TableBody, TableCell, TableHead,
-  TableHeaderCell, TableRow,
+  TableHeaderCell, TableRow, Tooltip,
 } from "@baton/ui";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act } from "react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 
 // @baton/ui has no test runner of its own; its dialog, table and icon-button primitives are covered here.
@@ -151,4 +152,30 @@ test("PropertyChip opens a single-select menu and reports selection", () => {
   fireEvent.click(button);
   fireEvent.click(within(screen.getByRole("menu", { name: "Priority" })).getByRole("menuitemradio", { name: "High" }));
   expect(onSelect).toHaveBeenCalledWith("high");
+});
+
+test("Tooltip describes its trigger after a hover delay or at once on focus, and Escape hides it", () => {
+  vi.useFakeTimers();
+  try {
+    render(<Tooltip content="Enter to send"><button type="button" aria-label="Send">↑</button></Tooltip>);
+    const send = screen.getByRole("button", { name: "Send" });
+    fireEvent.pointerEnter(send.parentElement!, { pointerType: "mouse" });
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(screen.getByRole("tooltip").textContent).toBe("Enter to send");
+    expect(send.getAttribute("aria-describedby")).toBe(screen.getByRole("tooltip").id);
+    fireEvent.pointerLeave(send.parentElement!, { pointerType: "mouse" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(send.getAttribute("aria-describedby")).toBeNull();
+
+    fireEvent.focus(send);
+    expect(screen.getByRole("tooltip")).toBeTruthy();
+    fireEvent.keyDown(send, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    // The accessible name stays the trigger's own.
+    expect(screen.getByRole("button", { name: "Send" })).toBe(send);
+  } finally {
+    vi.useRealTimers();
+  }
 });

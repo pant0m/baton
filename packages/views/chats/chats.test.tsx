@@ -360,12 +360,15 @@ test("Stop merges recovered draft with newer composer draft and calls ackChatDra
     pending_draft_recovery: null as { run_id: string; body: string } | null,
   };
 
-  const { writes } = mountSettings(<ChatDetailPage id="chat-1" />, (path, method) => {
+  let releaseStop = () => {};
+  const stopReleased = new Promise<void>(resolve => { releaseStop = resolve; });
+  const { writes } = mountSettings(<ChatDetailPage id="chat-1" />, async (path, method) => {
     if (path === "/api/chats/chat-1" && method === "GET") return Response.json(detailState);
     if (path === "/api/chats/chat-1/runs/run-stop/events") {
       return Response.json({ events: [], has_more: false, next_after_seq: 0 });
     }
     if (path === "/api/chats/chat-1/runs/run-stop/stop" && method === "POST") {
+      await stopReleased;
       detailState = {
         ...detailState,
         messages: [],
@@ -388,9 +391,10 @@ test("Stop merges recovered draft with newer composer draft and calls ackChatDra
   });
 
   const composer = await screen.findByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
-  fireEvent.change(composer, { target: { value: "我新补充的想法" } });
-
   click(t("chatStop"));
+  // A draft typed while the stop is on its way is kept after the recovered one.
+  fireEvent.change(composer, { target: { value: "我新补充的想法" } });
+  releaseStop();
 
   await waitFor(() => {
     expect(composer.value).toBe("原始未开始的问题\n\n我新补充的想法");
@@ -403,6 +407,47 @@ test("Stop merges recovered draft with newer composer draft and calls ackChatDra
       { path: "/api/chats/chat-1/draft-recovery/ack", method: "POST", body: { run_id: "run-stop" } },
     ]);
   });
+});
+
+test("one round button stops a running reply while the composer is empty and sends once it holds a draft", async () => {
+  const { writes } = mountSettings(<ChatDetailPage id="chat-1" />, (path, method) => {
+    if (path === "/api/chats/chat-1" && method === "GET") {
+      return Response.json({
+        chat: wireChat(), messages: [wireMessage()], queued_runs: [], pending_draft_recovery: null,
+        active_run: wireRun({ id: "run-busy", status: "running", steerable: true }),
+      });
+    }
+    if (path.endsWith("/events")) return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+    if (path === "/api/chats/chat-1/runs/run-busy/stop" && method === "POST") {
+      return Response.json({ run: wireRun({ id: "run-busy", status: "cancelled" }), restored_draft: null });
+    }
+    if (path === "/api/agents") return Response.json({ agents: [boundAgent] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  });
+
+  const composer = await screen.findByLabelText(t("chatComposerLabel"));
+  const form = composer.closest("form")!;
+  const stop = within(form).getByRole("button", { name: t("chatStop") });
+  expect(within(form).queryByRole("button", { name: t("chatSend") })).toBeNull();
+  expect(stop.getAttribute("aria-keyshortcuts")).toBeNull();
+
+  fireEvent.change(composer, { target: { value: "顺便看看测试" } });
+  const send = within(form).getByRole("button", { name: t("chatSend") });
+  expect(send).toBe(stop);
+  expect(within(form).queryByRole("button", { name: t("chatStop") })).toBeNull();
+  expect(send.getAttribute("type")).toBe("submit");
+  // The steer or queue choice stays beside the button.
+  expect(within(form).getByRole("radio", { name: t("chatBusySteer") })).toBeTruthy();
+  fireEvent.focus(send);
+  expect(within(form).getByRole("tooltip").textContent).toBe(t("chatSendShortcutHint"));
+  expect(send.getAttribute("aria-describedby")).toBe(within(form).getByRole("tooltip").id);
+  fireEvent.blur(send);
+
+  fireEvent.change(composer, { target: { value: "" } });
+  click(t("chatStop"));
+  await waitFor(() => expect(writes.map(write => write.path)).toEqual(["/api/chats/chat-1/runs/run-busy/stop"]));
 });
 
 test("ChatDetailPage busy send defaults to steer when steerable, allows switching to queue, and queues when not steerable", async () => {
@@ -611,10 +656,13 @@ test("recovered draft persists before ACK, survives remount reload, and skips AC
     pending_draft_recovery: null as { run_id: string; body: string } | null,
   };
 
-  const responder = (path: string, method: string) => {
+  let releaseStop = () => {};
+  const stopReleased = new Promise<void>(resolve => { releaseStop = resolve; });
+  const responder = async (path: string, method: string) => {
     if (path === "/api/chats/chat-1" && method === "GET") return Response.json(detailState);
     if (path.endsWith("/events")) return Response.json({ events: [], has_more: false, next_after_seq: 0 });
     if (path === "/api/chats/chat-1/runs/run-reload/stop" && method === "POST") {
+      await stopReleased;
       detailState = {
         ...detailState,
         messages: [],
@@ -640,8 +688,9 @@ test("recovered draft persists before ACK, survives remount reload, and skips AC
     chatDraftStorage: sharedStorage,
   });
   const composer = await screen.findByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
-  fireEvent.change(composer, { target: { value: "新写的补充" } });
   click(t("chatStop"));
+  fireEvent.change(composer, { target: { value: "新写的补充" } });
+  releaseStop();
 
   await waitFor(() => expect(composer.value).toBe("已停止的原消息\n\n新写的补充"));
   await waitFor(() => {
@@ -836,6 +885,70 @@ test("ChatsPage loads older chats with nextCursor and ChatDetailPage loads earli
   expect(screen.getByText("消息 #104")).toBeTruthy();
   expect(screen.queryByRole("button", { name: t("chatLoadEarlier") })).toBeNull();
   expect(fetch.mock.calls.some(([url]) => new URL(String(url)).searchParams.get("before_turn_seq") === "5")).toBe(true);
+});
+
+test("a queued message shows only in the queued bar until its turn starts, then in the conversation after the reply before it", async () => {
+  let detailState = {
+    chat: wireChat({ next_turn_seq: 3 }),
+    messages: [
+      wireMessage({ id: "m-live", turn_seq: 1, run_id: "run-live", body: "先检查构建" }),
+      wireMessage({ id: "m-queued", turn_seq: 2, run_id: "run-q1", body: "然后补上测试" }),
+    ],
+    active_run: wireRun({ id: "run-live" }) as ReturnType<typeof wireRun> | null,
+    queued_runs: [wireRun({ id: "run-q1", status: "queued", steerable: false })],
+    pending_draft_recovery: null,
+  };
+  const { client } = mountSettings(<ChatDetailPage id="chat-1" />, (path, method) => {
+    if (path === "/api/chats/chat-1" && method === "GET") return Response.json(detailState);
+    if (path.endsWith("/events")) return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+    if (path === "/api/agents") return Response.json({ agents: [boundAgent] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  });
+
+  const transcript = await screen.findByRole("region", { name: t("chatMessagesLabel") });
+  const queue = await screen.findByRole("region", { name: t("chatQueuedCount", { count: 1 }) });
+  expect(within(queue).getByText("然后补上测试")).toBeTruthy();
+  expect(within(transcript).getByText("先检查构建")).toBeTruthy();
+  expect(within(transcript).queryByText("然后补上测试")).toBeNull();
+
+  detailState = {
+    ...detailState,
+    messages: [
+      ...detailState.messages,
+      wireMessage({ id: "m-reply", turn_seq: 1, role: "assistant", author_type: "agent", author_id: boundAgent.id, run_id: "run-live", body: "构建已修好" }),
+    ],
+    active_run: wireRun({ id: "run-q1" }),
+    queued_runs: [],
+  };
+  await act(async () => { await client.invalidateQueries({ queryKey: workKeys.chat(workspace.id, "chat-1") }); });
+  const sent = await within(transcript).findByText("然后补上测试");
+  expect(screen.queryByRole("region", { name: t("chatQueuedCount", { count: 1 }) })).toBeNull();
+  const reply = within(transcript).getByText("构建已修好");
+  expect(reply.compareDocumentPosition(sent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test("a chat whose agent has no runtime keeps its waiting messages in the conversation", async () => {
+  mountSettings(<ChatDetailPage id="chat-1" />, (path, method) => {
+    if (path === "/api/chats/chat-1" && method === "GET") {
+      return Response.json({
+        chat: wireChat({ agent_id: activeAgent.id }),
+        messages: [wireMessage({ id: "m-waiting", run_id: "run-q1", body: "整理一下发布条件" })],
+        active_run: null,
+        queued_runs: [wireRun({ id: "run-q1", status: "queued", runtime_id: null, steerable: false })],
+        pending_draft_recovery: null,
+      });
+    }
+    if (path === "/api/agents") return Response.json({ agents: [activeAgent] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  });
+
+  const transcript = await screen.findByRole("region", { name: t("chatMessagesLabel") });
+  expect(await within(transcript).findByText("整理一下发布条件")).toBeTruthy();
+  expect(within(transcript).getByRole("button", { name: t("chatIssueCreate") })).toBeTruthy();
 });
 
 test("queued chat turns render individual edit buttons that recover draft even when activeRun is null", async () => {
@@ -1244,6 +1357,18 @@ test("the workbench shows the list beside the selected chat and keeps a single p
   expect(await within(fullList).findByRole("link", { name: "排查构建失败" })).toBeTruthy();
   expect(fullList.className).not.toContain("max-md:hidden");
   expect(screen.getByText(t("chatSelectPrompt")).closest(".max-md\\:hidden")).toBeTruthy();
+});
+
+test("an empty chat greets with the agent's own description and no sentence that repeats the title", async () => {
+  const first = mountChatRoute(<ChatDetailPage id="chat-1" />, paths.chat(workspace.slug, "chat-1"), chatRouteResponder(emptyDetail));
+  const heading = await screen.findByRole("heading", { name: t("chatWelcomeTitle", { agent: "Coder Bot" }) });
+  expect(within(heading.parentElement!).getByText("Handles code reviews")).toBeTruthy();
+  first.unmount();
+
+  mountChatRoute(<ChatDetailPage id="chat-1" />, paths.chat(workspace.slug, "chat-1"),
+    chatRouteResponder(emptyDetail, [{ ...boundAgent, description: "" }]));
+  const bare = await screen.findByRole("heading", { name: t("chatWelcomeTitle", { agent: "Coder Bot" }) });
+  expect(bare.parentElement!.querySelector("p")).toBeNull();
 });
 
 test("welcome starters fill and focus the composer", async () => {

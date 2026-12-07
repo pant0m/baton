@@ -12,10 +12,12 @@ import {
 import { WakeupForm } from "../shared/wakeup-form";
 import { wakeupDescription } from "../shared/wakeup-description";
 import { chatErrorMessage } from "./chat-composer";
+import { chatColumnClass } from "./chat-column";
 import { chatWakeupReported, ChatWakeupStatus, ChatWakeupTime } from "./chat-wakeup-status";
 
-export function ChatWaitingBar({ chatId, archived, scheduling, setScheduling, agents, members, wakeups = [], reportedRunIds, queryError }: {
+export function ChatWaitingBar({ chatId, archived, compact, scheduling, setScheduling, agents, members, wakeups = [], reportedRunIds, queryError }: {
   chatId: string;
+  compact: boolean;
   agents?: readonly Agent[];
   members: readonly Member[];
   archived: boolean;
@@ -51,9 +53,9 @@ export function ChatWaitingBar({ chatId, archived, scheduling, setScheduling, ag
       role="region"
       aria-label={t("chatWakeupsBannerLabel")}
       data-chat-wakeups={chatId}
-      className="shrink-0 border-b border-divider/80 bg-surface-subtle/40 px-4 py-1.5 text-caption"
+      className="shrink-0 border-b border-divider/80 bg-surface-subtle/40 py-1.5 text-caption"
     >
-      <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2">
+      <div className={`${chatColumnClass(compact)} flex flex-wrap items-center justify-between gap-2`}>
         {wakeups.length > 0 && (
           <Button variant="ghost" size="sm" className="h-auto min-h-6 min-w-0 max-w-full justify-start flex-wrap gap-x-2 gap-y-1 whitespace-normal px-2 py-1 text-start text-caption"
             aria-expanded={expanded} aria-controls={expanded ? panelId : undefined}
@@ -89,9 +91,9 @@ export function ChatWaitingBar({ chatId, archived, scheduling, setScheduling, ag
         </div>
       </div>
 
-      {queryError && <Callout tone="warning" role="alert">{chatErrorMessage(queryError)}</Callout>}
+      {queryError && <div className={chatColumnClass(compact)}><Callout tone="warning" role="alert">{chatErrorMessage(queryError)}</Callout></div>}
       {expanded && (
-        <div id={panelId} className="mx-auto mt-2 grid max-h-[40dvh] max-w-3xl gap-2.5 overflow-y-auto pb-1.5">
+        <div id={panelId} className={`${chatColumnClass(compact)} mt-2 grid max-h-[40dvh] gap-2.5 overflow-y-auto pb-1.5`}>
           {scheduling && !archived && supported && (
             <WakeupForm agents={agents} members={members} busy={createWakeup.isPending}
               onCreate={input => createWakeup.mutateAsync({ chatId, input })}

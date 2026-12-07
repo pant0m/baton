@@ -20,9 +20,9 @@ import {
   type Runtime,
   type SendChatMessageInput,
 } from "@baton/core";
-import { Badge, Button, Callout, CloseIcon, PlusIcon } from "@baton/ui";
+import { ArrowUpIcon, Badge, Button, Callout, CloseIcon, PlusIcon, StopIcon, Tooltip } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { errorDescriber } from "../shared/error-message";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
@@ -34,6 +34,8 @@ import { useChatDraftUploads } from "./chat-attachments";
 import { ChatPageContextChip, pageMentionOption } from "./chat-page-context";
 import { appendDraftBlock } from "./chat-draft-text";
 import { useChatDraftStore } from "./chat-draft-store";
+import { chatColumnClass } from "./chat-column";
+import { composerInputLimit } from "./chat-composer-height";
 import { findById, findMember } from "../shared/actor-directory";
 import { useAgentWorkload } from "../shared/agent-workload";
 import {
@@ -334,12 +336,23 @@ export function ChatComposer({
     setTrigger(undefined);
   }, [draftScope.workspaceId, draftScope.chatId]);
 
-  useEffect(() => {
+  // The chat surfaces mark their whole area and their messages, which the input's limit depends on.
+  const fitInput = useCallback(() => {
     const element = textareaRef.current;
     if (!element) return;
+    const surface = element.closest<HTMLElement>("[data-chat-surface]");
+    const transcript = surface?.querySelector<HTMLElement>("[data-chat-transcript]");
+    const limit = composerInputLimit({
+      surface: surface?.offsetHeight ?? 0, transcript: transcript?.offsetHeight ?? 0, input: element.offsetHeight, compact,
+    });
     element.style.height = "auto";
-    element.style.height = `${Math.min(element.scrollHeight, 220)}px`;
-  }, [draft]);
+    element.style.height = `${Math.min(element.scrollHeight, limit)}px`;
+  }, [compact]);
+  useEffect(() => fitInput(), [draft, fitInput]);
+  useEffect(() => {
+    window.addEventListener("resize", fitInput);
+    return () => window.removeEventListener("resize", fitInput);
+  }, [fitInput]);
 
   useLayoutEffect(() => {
     if (!restoreCaretRef.current) return;
@@ -356,6 +369,7 @@ export function ChatComposer({
     ? t(selectedMode === "steer" ? "chatSteerPlaceholder" : "chatQueuePlaceholder")
     : agentLabel ? t("chatAgentPlaceholder", { agent: agentLabel }) : t("chatComposerPlaceholder");
   const busyDescriptionId = isBusy ? `${composerId}-busy` : undefined;
+  const stopsReply = activeRun !== null && onStop !== undefined && !draft.trim() && uploads.files.length === 0;
 
   const mentionActive = !readOnly && !sending && trigger?.kind === "mention";
   const skillActive = !readOnly && !sending && trigger?.kind === "skill";
@@ -622,9 +636,7 @@ export function ChatComposer({
   }
 
   return (
-    <section className={compact
-      ? "grid w-full min-w-0 gap-2.5 px-3 py-2.5"
-      : "mx-auto grid w-full max-w-3xl min-w-0 gap-3 px-4 py-3 md:px-6"}>
+    <section className={`${chatColumnClass(compact)} grid ${compact ? "gap-2.5 py-2.5" : "gap-3 py-3"}`}>
       {chatArchived && (
         <Callout tone="warning" role="status">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -687,12 +699,12 @@ export function ChatComposer({
           void submit();
         }}
       >
-        <div className={`relative grid min-w-0 gap-2 rounded-2xl border px-3.5 py-2.5 shadow-xs transition-colors ${
+        <div className={`relative grid min-w-0 gap-2 rounded-panel border px-3.5 py-2.5 shadow-xs transition-[border-color,box-shadow] motion-reduce:transition-none ${
           readOnly
             ? "border-divider bg-surface-subtle/60 opacity-80"
             : displayError
-              ? "border-error bg-surface ring-1 ring-error/20"
-              : "border-divider bg-surface focus-within:border-action"
+              ? "border-error bg-surface ring-3 ring-error/15"
+              : "border-divider bg-surface focus-within:border-action focus-within:ring-3 focus-within:ring-action/12"
         }`}>
           {mentionActive && (
             <UnifiedComposerPopover
@@ -771,7 +783,7 @@ export function ChatComposer({
               aria-activedescendant={popoverOpen && popoverCount > 0 ? `${listId}-${activeIndex}` : undefined}
               placeholder={placeholder}
               enterKeyHint="send"
-              className="max-h-56 min-h-[3.25rem] w-full resize-none bg-transparent px-1.5 py-1 text-body text-ink placeholder:text-muted focus:outline-none disabled:cursor-not-allowed"
+              className="max-h-96 min-h-[3.25rem] w-full resize-none bg-transparent px-1.5 py-1 text-body text-ink placeholder:text-muted focus:outline-none disabled:cursor-not-allowed"
               onCompositionStart={() => {
                 composingRef.current = true;
               }}
@@ -949,11 +961,16 @@ export function ChatComposer({
                   </p>
                 )
               ) : null}
-              {activeRun && onStop && <Button variant="ghost" loading={stopping} aria-label={t("chatStop")} className="size-7 min-h-0! rounded-full p-0!" onClick={onStop}>■</Button>}
-              {(!activeRun || draft.trim() || uploads.files.length > 0 || !onStop) && <Button type="submit" loading={sending}
-                disabled={!canSend || uploads.blocked || (!draft.trim() && !uploads.ids.length)} title={t("chatSendShortcutHint")} aria-label={t("chatSend")}
-                aria-keyshortcuts="Enter Meta+Enter Control+Enter"
-                    className="size-7 min-h-0! rounded-full p-0!">↑</Button>}
+              {/* One button, so its place never moves under the pointer: it sends what the composer holds and stops a reply otherwise. */}
+              <Tooltip align="end" content={stopsReply ? t("chatStop") : t("chatSendShortcutHint")}>
+                {stopsReply
+                  ? <Button key="action" type="button" loading={stopping} aria-label={t("chatStop")}
+                    className="size-8 min-h-0! rounded-full p-0!" onClick={onStop}>{!stopping && <StopIcon />}</Button>
+                  : <Button key="action" type="submit" loading={sending}
+                    disabled={!canSend || uploads.blocked || (!draft.trim() && !uploads.ids.length)} aria-label={t("chatSend")}
+                    aria-keyshortcuts="Enter Meta+Enter Control+Enter"
+                    className="size-8 min-h-0! rounded-full p-0!">{!sending && <ArrowUpIcon />}</Button>}
+              </Tooltip>
             </div>
           </div>
         </div>

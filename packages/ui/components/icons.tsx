@@ -149,6 +149,14 @@ export function ArrowDownIcon() {
   return <Icon className="size-3.5 shrink-0"><path d="M12 5v14m-6-6 6 6 6-6" /></Icon>;
 }
 
+export function ArrowUpIcon() {
+  return <Icon className="size-3.5 shrink-0"><path d="M12 19V5m-6 6 6-6 6 6" /></Icon>;
+}
+
+export function StopIcon() {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" className="size-3 shrink-0" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2.5" /></svg>;
+}
+
 export function EyeIcon() {
   return <Icon className="size-3.5 shrink-0">
     <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />

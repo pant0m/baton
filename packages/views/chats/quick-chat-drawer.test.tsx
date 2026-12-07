@@ -95,6 +95,14 @@ const launcher = () => screen.queryByRole("button", { name: t("quickChatLauncher
 const drawer = () => screen.queryByRole("region", { name: t("quickChatTitle") });
 const findDrawer = () => screen.findByRole("region", { name: t("quickChatTitle") });
 
+/** Opens the drawer's chat switcher and picks a chat by its title. */
+async function switchChat(panel: HTMLElement, title: string) {
+  const switcher = await within(panel).findByRole("combobox", { name: t("quickChatSwitchLabel") });
+  fireEvent.click(switcher);
+  const list = within(panel).getByRole("listbox", { name: t("quickChatSwitchLabel") });
+  fireEvent.click(await within(list).findByRole("option", { name: new RegExp(`^${title}`, "u") }));
+}
+
 test("the floating launcher, ⌘J and Ctrl+J toggle the drawer, Escape closes it, and /chats keeps them out of the way", async () => {
   const { fetch, unmount } = mountShell(paths.issues(workspace.slug));
   await screen.findByText("content");
@@ -207,9 +215,7 @@ test("after a message is sent focus returns to the input, so Escape closes the d
   const opener = launcher()!;
   fireEvent.click(opener);
   const panel = await findDrawer();
-  const switcher = await within(panel).findByRole("combobox", { name: t("quickChatSwitchLabel") });
-  await within(switcher).findByRole("option", { name: "Release notes" });
-  fireEvent.change(switcher, { target: { value: "chat-1" } });
+  await switchChat(panel, "Release notes");
   const composer = await within(panel).findByLabelText(t("chatComposerLabel"));
   composer.focus();
   // Browsers drop focus to the body when the focused control becomes disabled; jsdom does not.
@@ -239,17 +245,24 @@ test("the drawer switches between recent chats and hands off to the full chat pa
   await screen.findByText("content");
   fireEvent.click(launcher()!);
   const panel = await findDrawer();
-  const switcher = await within(panel).findByRole("combobox", { name: t("quickChatSwitchLabel") });
-  await within(switcher).findByRole("option", { name: "Weekly sync" });
-  fireEvent.change(switcher, { target: { value: "chat-1" } });
+  await switchChat(panel, "Release notes");
   expect(await within(panel).findByText("First transcript")).toBeTruthy();
-  fireEvent.change(switcher, { target: { value: "chat-2" } });
+  const switcher = within(panel).getByRole("combobox", { name: t("quickChatSwitchLabel") });
+  expect((switcher as HTMLInputElement).value).toBe("Release notes");
+  // Typing narrows the list to matching chats.
+  fireEvent.change(switcher, { target: { value: "weekly" } });
+  expect(within(within(panel).getByRole("listbox")).getAllByRole("option").map(option => option.textContent)).toEqual([
+    expect.stringMatching(/^Weekly sync/u),
+  ]);
+  fireEvent.keyDown(switcher, { key: "Escape" });
+  await switchChat(panel, "Weekly sync");
   expect(await within(panel).findByText("Second transcript")).toBeTruthy();
   expect(within(panel).queryByText("First transcript")).toBeNull();
+  expect((switcher as HTMLInputElement).value).toBe("Weekly sync");
 
   fireEvent.click(within(panel).getByRole("button", { name: t("quickChatNew") }));
   expect(await within(panel).findByText(t("quickChatPickerHeading"))).toBeTruthy();
-  fireEvent.change(switcher, { target: { value: "chat-2" } });
+  await switchChat(panel, "Weekly sync");
   const full = await within(panel).findByRole("link", { name: t("quickChatOpenFull") });
   expect(full.getAttribute("href")).toBe(paths.chat(workspace.slug, "chat-2"));
   fireEvent.click(full);
@@ -274,9 +287,7 @@ test("Shift+⌘J and Shift+Ctrl+J start a new chat in the drawer, and close it w
   // An open drawer showing a chat switches to a new one instead of closing.
   fireEvent.keyDown(window, { key: "j", metaKey: true });
   const reopened = await findDrawer();
-  const switcher = await within(reopened).findByRole("combobox", { name: t("quickChatSwitchLabel") });
-  await within(switcher).findByRole("option", { name: "Release notes" });
-  fireEvent.change(switcher, { target: { value: "chat-1" } });
+  await switchChat(reopened, "Release notes");
   expect(await within(reopened).findByText("First transcript")).toBeTruthy();
   fireEvent.keyDown(window, { key: "J", metaKey: true, shiftKey: true });
   expect(await within(reopened).findByText(t("quickChatPickerHeading"))).toBeTruthy();
@@ -339,8 +350,7 @@ test("QuickChatDrawer omits redundant agent subline when chat title is empty", a
   await screen.findByText("content");
   fireEvent.click(launcher()!);
   const panel = await findDrawer();
-  const switcher = await within(panel).findByRole("combobox", { name: t("quickChatSwitchLabel") });
-  fireEvent.change(switcher, { target: { value: "chat-untitled" } });
+  await switchChat(panel, coder.name);
   const heading = await within(panel).findByRole("heading", { name: coder.name });
   const subheader = heading.closest("div.border-b")!;
   expect(within(subheader as HTMLElement).getAllByText(coder.name)).toHaveLength(1);
