@@ -345,7 +345,8 @@ test("private chat streams and steers, resumes its session, recovers a stopped d
 
   const draft = "Save my unfinished draft";
   await send(draft);
-  await expect(page.getByText(t("chatStreamClaimed"), { exact: true })).toBeVisible();
+  // The held run has sent no event yet.
+  await expect(page.getByText(t("chatStreamStarting"), { exact: true })).toBeVisible();
   const run = (await detail()).active_run!;
   const ack = `**${path}/draft-recovery/ack`;
   // Preserve the server recovery record until the browser reloads with an empty local draft.
