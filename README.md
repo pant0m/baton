@@ -307,7 +307,7 @@ You can point agents at any local `Ollama`, `vLLM`, or `LM Studio` OpenAI-compat
 ### 3. Manage `baton daemon` & System Autostart
 
 ```sh
-baton daemon start -d --machine-name "dev-macbook" --browse-root "$HOME/projects" --max-concurrency 2
+baton daemon start -d --machine-name "dev-macbook" --browse-root "$HOME/projects" --max-concurrency 6
 baton daemon status
 baton daemon logs -f
 baton daemon stop
@@ -324,7 +324,7 @@ Key flags for `baton daemon start`:
 - `-d`, `--background`: Run detached in the background.
 - `--machine-name`: Display name in the **Runtimes** UI (defaults to OS hostname). A name set on the **Runtimes** page or with `baton runtime rename` takes precedence.
 - `--browse-root`: Root directory allowed for web folder browsing and local project resource binding.
-- `--max-concurrency`: Concurrent agent runs on this machine (`1`–`16`, default `2`).
+- `--max-concurrency`: Concurrent runs for each agent CLI on this machine (`1`–`16`, default `6`). The daemon registers one runtime per CLI and gives each this limit, so five CLIs at `2` can run ten at once. An agent runs at most the smaller of this value and its own concurrency limit.
 - `--clis`: Comma-separated subset of `pi,claude,codex,grok,praisonai` (probes all installed engines by default).
 - `--pi-binary`, `--claude-binary`, `--codex-binary`, `--grok-binary`, `--praisonai-binary`: Explicit CLI binary paths (or `BATON_<ENGINE>_BINARY`).
 - `--auto-update`: Override background self-update (`true`/`false`, or `BATON_AUTO_UPDATE=0`).

@@ -239,6 +239,24 @@ export function AgentToolDetailsVisibilityField({ value, change }: {
   </Field>;
 }
 
+/** Names the machine's per-CLI limit when it is lower than the agent's, since that is the number that applies. */
+export function runtimeConcurrencyNote(value: string, runtime: Runtime | undefined): string | undefined {
+  const agentLimit = Number(value);
+  if (!runtime || !value.trim() || !Number.isInteger(agentLimit) || runtime.maxConcurrency >= agentLimit) return undefined;
+  return t("agentConcurrencyRuntimeLimit", { limit: runtime.maxConcurrency });
+}
+
+export function AgentConcurrencyField({ values, change, runtime }: {
+  values: AgentFieldValues;
+  change: ChangeAgentFields;
+  runtime: Runtime | undefined;
+}) {
+  return <Field label={t("agentConcurrency")} hint={runtimeConcurrencyNote(values.concurrency, runtime)}>
+    {control => <Input {...control} type="number" min={1} max={50} required value={values.concurrency}
+      onChange={event => change({ concurrency: event.target.value })} />}
+  </Field>;
+}
+
 export function AgentExecutionFields({ values, change, nextId, workspaceId, runtimes }: {
   values: AgentFieldValues;
   change: ChangeAgentFields;
@@ -252,10 +270,7 @@ export function AgentExecutionFields({ values, change, nextId, workspaceId, runt
       value={values.model} onChange={model => change({ model })} />
     <AgentThinkingField workspaceId={workspaceId} runtime={findById(runtimes, values.runtimeId)}
       model={values.model} value={values.thinking} onChange={thinking => change({ thinking })} />
-    <Field label={t("agentConcurrency")}>
-      {control => <Input {...control} type="number" min={1} max={50} required value={values.concurrency}
-        onChange={event => change({ concurrency: event.target.value })} />}
-    </Field>
+    <AgentConcurrencyField values={values} change={change} runtime={findById(runtimes, values.runtimeId)} />
     <fieldset className="grid gap-3 border-t border-divider pt-3">
       <legend className="pr-2 font-medium">{t("agentGuardrails")}</legend>
       <p className="text-caption text-muted">{t("agentGuardrailsHint")}</p>

@@ -374,7 +374,7 @@ func restartRunningBackgroundDaemon(cmd *cobra.Command, deps Deps) error {
 	}
 	maxConc := state.MaxConcurrency
 	if maxConc < 1 || maxConc > 16 {
-		maxConc = 2
+		maxConc = defaultDaemonMaxConcurrency
 	}
 	browseRoot := state.BrowseRoot
 	if browseRoot == "" {

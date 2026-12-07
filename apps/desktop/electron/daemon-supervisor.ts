@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { hostname as osHostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { normalizeServerUrl } from "./bridge-server.ts";
+import { clampConcurrency } from "./desktop-config.ts";
 import { buildChildProcessEnv } from "./shell-env.ts";
 import type { BridgeAuthContext, DesktopDaemonState, DesktopDaemonStatus } from "./types.ts";
 
@@ -128,11 +129,6 @@ export function resolveBatonBinary(options: {
     }
   }
   return null;
-}
-
-function clampConcurrency(value: number): number {
-  if (!Number.isFinite(value)) return 2;
-  return Math.max(1, Math.min(16, Math.round(value)));
 }
 
 function writePrivateJson(filePath: string, payload: unknown): void {

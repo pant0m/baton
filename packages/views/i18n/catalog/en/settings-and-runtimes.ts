@@ -618,7 +618,7 @@ export const settingsMessagesEn = {
   desktopLaunchAtLogin: "Launch Desktop when I sign in",
   desktopMachineName: "Machine display name",
   desktopMachineNameRequired: "Enter a display name for this machine.",
-  desktopMaxConcurrency: "Maximum concurrency (1–16)",
+  desktopMaxConcurrency: "Maximum concurrency per agent CLI on this machine (1–16)",
   desktopMaxConcurrencyInvalid: "Enter a whole number from 1 to 16.",
   desktopBrowseRoot: "Allowed project root",
   desktopPickDirectory: "Choose folder…",

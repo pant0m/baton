@@ -2411,3 +2411,26 @@ test("a named agent's creator can remove a grant in General after becoming an or
   fireEvent.click(dialog.getByRole("button", { name: t("save") }));
   await waitFor(() => expect(writes).toContainEqual({ method: "PATCH", path: agentPath, body: { shared_user_ids: [] } }));
 });
+
+test("the create form and the settings dialog say when the runtime's per-CLI limit is lower than the agent's", async () => {
+  const limited = { ...runtime, max_concurrency: 2 };
+  const note = t("agentConcurrencyRuntimeLimit", { limit: 2 });
+
+  const created = mountAgents(<AgentsPage />, undefined, { runtimes: [limited] });
+  await screen.findByText(agent.name);
+  openCreateDetails();
+  expect(screen.getByLabelText(t("agentConcurrency"))).toHaveProperty("value", "6");
+  expect(screen.getByText(note)).toBeTruthy();
+  fill(t("agentConcurrency"), "2");
+  expect(screen.queryByText(note)).toBeNull();
+  created.unmount();
+
+  mountAgents(<AgentDetailPage id={agent.id} />, undefined, { runtimes: [limited] });
+  await screen.findByRole("heading", { name: agent.name });
+  selectAgentAction(t("agentRuntimeSettings"));
+  const dialog = within(screen.getByRole("dialog", { name: t("agentSettingsDialogLabel") }));
+  fireEvent.click(dialog.getAllByRole("button", { name: t("agentSettingsTabGuardrails") })[0]!);
+  expect(await dialog.findByText(note)).toBeTruthy();
+  fireEvent.change(dialog.getByLabelText(t("agentConcurrency")), { target: { value: "1" } });
+  expect(dialog.queryByText(note)).toBeNull();
+});
