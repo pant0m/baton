@@ -280,7 +280,7 @@ function SquadActiveDagSection({
                   className="inline-flex min-w-0 items-center gap-2 text-control font-semibold"
                 >
                   {graph.parent.identifier && (
-                    <span className="rounded-control bg-surface-subtle px-2 py-0.5 font-mono text-caption font-medium text-muted ring-1 ring-inset ring-divider tabular-nums">
+                    <span className="shrink-0 rounded-control bg-surface-subtle px-2 py-0.5 font-mono text-caption font-medium whitespace-nowrap text-muted ring-1 ring-inset ring-divider tabular-nums">
                       {graph.parent.identifier}
                     </span>
                   )}
