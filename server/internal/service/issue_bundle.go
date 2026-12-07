@@ -197,8 +197,8 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 				}
 				return fmt.Errorf("read project for issue bundle: %w", err)
 			}
-			if project.ArchivedAt.Valid {
-				return archivedProjectRefusal(ctx, q, project)
+			if err := projectAcceptsIssuesFrom(ctx, q, project, ErrValidation{Field: "project_id", Message: "project must belong to this workspace"}); err != nil {
+				return err
 			}
 		}
 		parentRow := db.Issue{

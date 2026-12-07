@@ -113,12 +113,12 @@ func TestRunTokenRefusalReasonsAndUnknownRoute(t *testing.T) {
 			mustHave: []string{"assignee", "allowed fields", "title", "status_key"},
 		},
 		{
-			name:     "patch issue disallowed status_key names field, allowed fields, and move hint",
+			name:     "patch issue disallowed status_key names field, allowed fields, and how to change status",
 			token:    f.bundle.RunToken,
 			method:   http.MethodPatch,
 			path:     f.issuePath,
 			body:     `{"status_key":"done"}`,
-			mustHave: []string{"status_key", "allowed fields", "title", "description", "move"},
+			mustHave: []string{"status_key", "allowed fields", "title", "description", "baton issue status"},
 		},
 		{
 			name:     "move issue disallowed review_summary names field and allowed fields",

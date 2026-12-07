@@ -25,15 +25,16 @@ func projectArchivedError(project db.Project) error {
 	return wrapSentinelReason(ErrProjectArchived, fmt.Sprintf("project %q (%s) is archived; restore it with \"baton project restore %s\" or choose another active project", project.Name, project.ID, project.ID))
 }
 
-// archivedProjectRefusal names the project only to a caller who can see it; anyone else gets the bare refusal.
-func archivedProjectRefusal(ctx context.Context, q *db.Queries, project db.Project) error {
-	if err := ensureProjectVisible(ctx, q, project, ErrProjectNotFound); err != nil {
-		if errors.Is(err, ErrProjectNotFound) {
-			return ErrProjectArchived
-		}
+// projectAcceptsIssuesFrom answers a caller who cannot see the project with notFound, the answer a
+// project that does not exist gets, and tells everyone else when it is archived.
+func projectAcceptsIssuesFrom(ctx context.Context, q *db.Queries, project db.Project, notFound error) error {
+	if err := ensureProjectVisible(ctx, q, project, notFound); err != nil {
 		return err
 	}
-	return projectArchivedError(project)
+	if project.ArchivedAt.Valid {
+		return projectArchivedError(project)
+	}
+	return nil
 }
 
 const (
@@ -64,15 +65,11 @@ func ensureProjectAcceptsIssues(ctx context.Context, q *db.Queries, wsID uuid.UU
 	if err != nil {
 		return fmt.Errorf("load issue project: %w", err)
 	}
-	if guest {
-		if err := ensureProjectVisible(ctx, q, project, ErrValidation{Field: "project_id", Message: "project must exist in this workspace"}); err != nil {
-			return err
-		}
+	// A project the caller cannot see is answered like one that does not exist.
+	if err := ensureProjectVisible(ctx, q, project, ErrValidation{Field: "project_id", Message: "project must exist in this workspace"}); err != nil {
+		return err
 	}
 	if project.ArchivedAt.Valid {
-		if err := ensureProjectVisible(ctx, q, project, ErrValidation{Field: "project_id", Message: "project must exist in this workspace"}); err != nil {
-			return err
-		}
 		return projectArchivedError(project)
 	}
 	return nil

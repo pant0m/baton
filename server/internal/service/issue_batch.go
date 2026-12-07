@@ -311,8 +311,8 @@ func (s *IssueService) validateBatchUpdateInput(ctx context.Context, wsID uuid.U
 			}
 			return IssueInput{}, nil, fmt.Errorf("read batch project: %w", err)
 		}
-		if project.ArchivedAt.Valid {
-			return IssueInput{}, nil, archivedProjectRefusal(ctx, s.queries, project)
+		if err := projectAcceptsIssuesFrom(ctx, s.queries, project, ErrValidation{Field: "project_id", Message: "project must belong to this workspace"}); err != nil {
+			return IssueInput{}, nil, err
 		}
 		val := pgconv.UUID(*in.ProjectID)
 		spec.ProjectID = &val
