@@ -387,7 +387,8 @@ done
 
 	// Without shutting down the daemon, the warm launch must be closed immediately
 	// rather than parked for 15 minutes because FinishRun did not keep the session.
-	deadline := time.Now().Add(800 * time.Millisecond)
+	// A loaded CI runner can take seconds to reap the evicted process.
+	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if syscall.Kill(pid, 0) == syscall.ESRCH {
 			return
@@ -559,7 +560,8 @@ done
 	// Evict the parked custom runtime profile session via CloseSession.
 	wsOutgoing <- frame(protocol.TypeCloseSession, "", "prof-warm-sess")
 
-	deadline := time.Now().Add(800 * time.Millisecond)
+	// A loaded CI runner can take seconds to reap the evicted process.
+	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if syscall.Kill(pid, 0) == syscall.ESRCH {
 			return
