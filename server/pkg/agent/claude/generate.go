@@ -58,27 +58,6 @@ func (a Adapter) GenerateDraft(ctx context.Context, opts agent.GenerateOptions) 
 	return cliproc.ParseDraft(runName, result.FinalText)
 }
 
-// Claude CLI has no command to list models, so this catalog is maintained manually.
-var curatedModels = []protocol.RuntimeModel{
-	{ID: "opus", ModelID: "opus", Name: "Opus (latest)"},
-	{ID: "sonnet", ModelID: "sonnet", Name: "Sonnet (latest)"},
-	{ID: "haiku", ModelID: "haiku", Name: "Haiku (latest)"},
-	{ID: "claude-opus-5-5", ModelID: "claude-opus-5-5", Name: "Claude Opus 5.5"},
-	{ID: "claude-sonnet-5-5", ModelID: "claude-sonnet-5-5", Name: "Claude Sonnet 5.5"},
-	{ID: "claude-haiku-5-5", ModelID: "claude-haiku-5-5", Name: "Claude Haiku 5.5"},
-	{ID: "claude-fable-5-2", ModelID: "claude-fable-5-2", Name: "Claude Fable 5.2"},
-}
-
-// ListModels returns a curated catalog; an empty default keeps Claude's own choice.
-func (a Adapter) ListModels(context.Context, agent.ListModelsOptions) (protocol.ListModelsResponse, error) {
-	models := make([]protocol.RuntimeModel, len(curatedModels))
-	for i, model := range curatedModels {
-		model.Provider, model.Reasoning = "anthropic", true
-		models[i] = model
-	}
-	return protocol.ListModelsResponse{Models: models}, nil
-}
-
 // authStatus holds the only fields read from "claude auth status". Account
 // identity fields are deliberately absent so they can never be decoded.
 type authStatus struct {
@@ -88,7 +67,7 @@ type authStatus struct {
 }
 
 func (a Adapter) ProviderStatus(ctx context.Context, opts agent.ProviderStatusOptions) (protocol.ProviderStatusResponse, error) {
-	status := protocol.RuntimeProviderStatus{Provider: "anthropic", Status: "unknown", ModelCount: len(curatedModels)}
+	status := protocol.RuntimeProviderStatus{Provider: "anthropic", Status: "unknown"}
 	env, _, err := cliproc.Env(nil, nil)
 	if err != nil {
 		return protocol.ProviderStatusResponse{Providers: []protocol.RuntimeProviderStatus{}}, err
@@ -123,6 +102,12 @@ func (a Adapter) ProviderStatus(ctx context.Context, opts agent.ProviderStatusOp
 		status.Reason = "check_unavailable"
 	default:
 		status.Reason = "invalid_output"
+	}
+	if listed, err := a.listModels(ctx, timeout); err == nil {
+		status.ModelCount = len(modelCatalog(listed).Models)
+	}
+	if err := ctx.Err(); err != nil {
+		return protocol.ProviderStatusResponse{Providers: []protocol.RuntimeProviderStatus{}}, err
 	}
 	return protocol.ProviderStatusResponse{CheckedAt: time.Now().UTC(), Providers: []protocol.RuntimeProviderStatus{status}}, nil
 }

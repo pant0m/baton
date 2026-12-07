@@ -66,12 +66,17 @@ var effort = map[string]string{
 }
 
 // cliModel removes a Baton provider prefix so aliases and full IDs pass through unchanged.
+// "default" becomes empty: an empty model already leaves the choice to the CLI.
 func cliModel(model string) string {
 	model = strings.TrimSpace(model)
 	for _, prefix := range []string{"claude/", "anthropic/"} {
 		if rest, ok := strings.CutPrefix(model, prefix); ok {
-			return rest
+			model = rest
+			break
 		}
+	}
+	if model == "default" {
+		return ""
 	}
 	return model
 }

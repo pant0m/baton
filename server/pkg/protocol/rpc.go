@@ -150,6 +150,9 @@ type RuntimeModel struct {
 	Reasoning     bool   `json:"reasoning"`
 	ContextWindow int    `json:"context_window,omitempty"`
 	MaxTokens     int    `json:"max_tokens,omitempty"`
+	// ThinkingLevels lists the Baton thinking levels the model accepts. Empty
+	// means the CLI did not say, so every level stays selectable.
+	ThinkingLevels []string `json:"thinking_levels,omitempty"`
 }
 
 type ListModelsResponse struct {
