@@ -51,6 +51,7 @@ import { ChatStreamTurn } from "./chat-stream-turn";
 import { ChatMarkdown } from "./chat-markdown";
 import { ChatToolSteps } from "./chat-tool-steps";
 import { chatColumnClass } from "./chat-column";
+import { transcriptMessages } from "./chat-transcript";
 import { ChatMessageAttachments } from "./chat-attachments";
 import { ChatIssueAction } from "./chat-issue-action";
 import { findById, findMember } from "../shared/actor-directory";
@@ -668,9 +669,10 @@ export function ChatConversationPane({ conversation, compact = false }: {
   const queuedStopError = stopRun.isError && stopRun.variables?.queuedAction ? chatErrorMessage(stopRun.error) : undefined;
   const hasTextDraft = useChatDraftStore(draftScope, state => Boolean(state.draft));
   const hasDraft = hasTextDraft || Boolean(detail?.draftAttachments.length);
+  const shownMessages = useMemo(() => transcriptMessages(orderedMessages, queuedRuns), [orderedMessages, queuedRuns]);
   const transcriptEmpty = orderedMessages.length === 0 && !activeRun && queuedRuns.length === 0;
-  const lastMessageId = orderedMessages[orderedMessages.length - 1]?.id;
-  const latestTurnMessage = orderedMessages.filter(message => !message.steeredRunId || message.runId).at(-1);
+  const lastMessageId = shownMessages[shownMessages.length - 1]?.id;
+  const latestTurnMessage = shownMessages.filter(message => !message.steeredRunId || message.runId).at(-1);
   const unreadMessageId = detail?.unreadMessageId;
   const showingUnreadReply = Boolean(unreadMessageId && orderedMessages.some(message => message.id === unreadMessageId));
   const { mutateAsync: markChatRead } = useMarkChatRead(api, workspace.id);
@@ -826,9 +828,8 @@ export function ChatConversationPane({ conversation, compact = false }: {
               </div>
             )}
 
-            {orderedMessages.map((message, index) => {
+            {shownMessages.map((message, index) => {
               if (message.wakeupId) {
-                if (queuedRuns.some(run => run.id === message.runId)) return null;
                 return <ChatWakeupDivider key={message.id} body={message.body}
                   wakeup={wakeups?.find(wakeup => wakeup.id === message.wakeupId)} />;
               }
@@ -838,7 +839,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
                 <div key={message.id} className="contents">
                   <ChatMessageCard
                     message={message}
-                    previous={orderedMessages[index - 1]?.wakeupId ? undefined : orderedMessages[index - 1]}
+                    previous={shownMessages[index - 1]?.wakeupId ? undefined : shownMessages[index - 1]}
                     agentId={chat.agentId}
                     canManageAgent={canAdministerWorkspace(workspace.role)}
                     slug={workspace.slug}

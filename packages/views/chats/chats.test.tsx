@@ -887,6 +887,48 @@ test("ChatsPage loads older chats with nextCursor and ChatDetailPage loads earli
   expect(fetch.mock.calls.some(([url]) => new URL(String(url)).searchParams.get("before_turn_seq") === "5")).toBe(true);
 });
 
+test("a queued message shows only in the queued bar until its turn starts, then in the conversation after the reply before it", async () => {
+  let detailState = {
+    chat: wireChat({ next_turn_seq: 3 }),
+    messages: [
+      wireMessage({ id: "m-live", turn_seq: 1, run_id: "run-live", body: "先检查构建" }),
+      wireMessage({ id: "m-queued", turn_seq: 2, run_id: "run-q1", body: "然后补上测试" }),
+    ],
+    active_run: wireRun({ id: "run-live" }) as ReturnType<typeof wireRun> | null,
+    queued_runs: [wireRun({ id: "run-q1", status: "queued", steerable: false })],
+    pending_draft_recovery: null,
+  };
+  const { client } = mountSettings(<ChatDetailPage id="chat-1" />, (path, method) => {
+    if (path === "/api/chats/chat-1" && method === "GET") return Response.json(detailState);
+    if (path.endsWith("/events")) return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+    if (path === "/api/agents") return Response.json({ agents: [boundAgent] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  });
+
+  const transcript = await screen.findByRole("region", { name: t("chatMessagesLabel") });
+  const queue = await screen.findByRole("region", { name: t("chatQueuedCount", { count: 1 }) });
+  expect(within(queue).getByText("然后补上测试")).toBeTruthy();
+  expect(within(transcript).getByText("先检查构建")).toBeTruthy();
+  expect(within(transcript).queryByText("然后补上测试")).toBeNull();
+
+  detailState = {
+    ...detailState,
+    messages: [
+      ...detailState.messages,
+      wireMessage({ id: "m-reply", turn_seq: 1, role: "assistant", author_type: "agent", author_id: boundAgent.id, run_id: "run-live", body: "构建已修好" }),
+    ],
+    active_run: wireRun({ id: "run-q1" }),
+    queued_runs: [],
+  };
+  await act(async () => { await client.invalidateQueries({ queryKey: workKeys.chat(workspace.id, "chat-1") }); });
+  const sent = await within(transcript).findByText("然后补上测试");
+  expect(screen.queryByRole("region", { name: t("chatQueuedCount", { count: 1 }) })).toBeNull();
+  const reply = within(transcript).getByText("构建已修好");
+  expect(reply.compareDocumentPosition(sent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 test("queued chat turns render individual edit buttons that recover draft even when activeRun is null", async () => {
   let detailState = {
     chat: wireChat(),
