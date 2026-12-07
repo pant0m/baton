@@ -176,3 +176,80 @@ func TestProjectRoutesAnswerHiddenLikeMissing(t *testing.T) {
 		assertLooksMissing(t, p, query, hidden, absent, hiddenBody, absentBody)
 	}
 }
+
+func TestRuntimeMetricsCountOnlyVisibleRuns(t *testing.T) {
+	p := newPrivateProjectFixture(t)
+	if _, err := p.server.Pool.Exec(t.Context(), `UPDATE runtimes SET sharing_mode = 'workspace' WHERE workspace_id = $1 AND id = $2`, p.ws, p.runtimeID); err != nil {
+		t.Fatal(err)
+	}
+	runCount := func(f projectFixture) int64 {
+		resp, body := collaborationRequest(t, f, "GET", "/api/runtimes/"+p.runtimeID+"/metrics?days=7", "")
+		var out struct {
+			Daily []struct {
+				RunCount int64 `json:"run_count"`
+			} `json:"daily"`
+		}
+		if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &out) != nil {
+			t.Fatalf("runtime metrics = %d %s", resp.StatusCode, body)
+		}
+		var total int64
+		for _, day := range out.Daily {
+			total += day.RunCount
+		}
+		return total
+	}
+	if outsider, insider := runCount(p.outsider), runCount(p.insider); outsider >= insider {
+		t.Errorf("outsider counts %d runs on the runtime, project member %d", outsider, insider)
+	}
+}
+
+func TestAutopilotRunsShowOnlyVisibleIssues(t *testing.T) {
+	p := newPrivateProjectFixture(t)
+	autopilot := fieldID(t, collaborationFields(t, p.projectFixture, "POST", "/api/autopilots", fmt.Sprintf(
+		`{"name":"Private report","trigger_kind":"webhook","project_id":%q,"issue_title_template":"Report","assignee_type":"agent","assignee_id":%q}`, p.project, p.agent), http.StatusCreated)["id"])
+	run := collaborationFields(t, p.projectFixture, "POST", "/api/autopilots/"+autopilot+"/trigger", `{}`, http.StatusCreated)
+	issue := fieldID(t, run["issue_id"])
+	p.markers = append(p.markers, issue)
+	resp, body := collaborationRequest(t, p.outsider, "GET", "/api/autopilots/"+autopilot+"/runs", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("outsider autopilot runs = %d %s", resp.StatusCode, body)
+	}
+	assertNoPrivateData(t, p, "autopilot runs", body)
+	resp, body = collaborationRequest(t, p.insider, "GET", "/api/autopilots/"+autopilot+"/runs", "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, issue) {
+		t.Fatalf("project member autopilot runs = %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestMemberOverviewCountsOnlyVisibleActiveRuns(t *testing.T) {
+	p := newPrivateProjectFixture(t)
+	if _, err := p.server.Pool.Exec(t.Context(), `UPDATE runs SET status = 'running', finished_at = NULL WHERE workspace_id = $1 AND id = $2`, p.ws, p.run); err != nil {
+		t.Fatal(err)
+	}
+	var creator string
+	if err := p.server.Pool.QueryRow(t.Context(), `SELECT created_by::text FROM agents WHERE workspace_id = $1 AND id = $2`, p.ws, p.agent).Scan(&creator); err != nil {
+		t.Fatal(err)
+	}
+	activeRuns := func(f projectFixture) string {
+		resp, body := collaborationRequest(t, f, "GET", "/api/members/"+creator+"/overview", "")
+		var out struct {
+			Agents []map[string]json.RawMessage `json:"agents"`
+		}
+		if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &out) != nil {
+			t.Fatalf("member overview = %d %s", resp.StatusCode, body)
+		}
+		for _, agent := range out.Agents {
+			if strings.Trim(string(agent["id"]), `"`) == p.agent {
+				return string(agent["active_run_count"])
+			}
+		}
+		t.Fatalf("member overview has no row for the agent: %s", body)
+		return ""
+	}
+	if got := activeRuns(p.outsider); got != "0" {
+		t.Errorf("outsider sees %s active runs", got)
+	}
+	if got := activeRuns(p.insider); got != "1" {
+		t.Errorf("project member sees %s active runs", got)
+	}
+}

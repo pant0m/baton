@@ -131,20 +131,22 @@ const listWorkloadAgents = `-- name: ListWorkloadAgents :many
 SELECT a.id, a.name, a.avatar,
     COALESCE(rt.last_heartbeat_at >= $1::timestamptz, false)::boolean AS online,
     (SELECT count(*) FROM runs r WHERE r.workspace_id = a.workspace_id AND r.agent_id = a.id
-        AND r.status IN ('claimed', 'running')) AS active_run_count
+        AND r.status IN ('claimed', 'running')
+        AND (r.issue_id IS NULL OR EXISTS (SELECT 1 FROM member_visible_issues v
+            WHERE v.workspace_id = r.workspace_id AND v.issue_id = r.issue_id AND v.user_id = $2::uuid))) AS active_run_count
 FROM agents a LEFT JOIN runtimes rt ON rt.workspace_id = a.workspace_id AND rt.id = a.runtime_id
-WHERE a.workspace_id = $2 AND a.archived_at IS NULL
-    AND (a.created_by = $3::uuid OR a.id = ANY($4::uuid[]))
-    AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, $5::uuid)
+WHERE a.workspace_id = $3 AND a.archived_at IS NULL
+    AND (a.created_by = $4::uuid OR a.id = ANY($5::uuid[]))
+    AND agent_visible_to(a.workspace_id, a.id, a.visibility, a.created_by, $2::uuid)
 ORDER BY lower(a.name), a.id
 `
 
 type ListWorkloadAgentsParams struct {
 	OnlineSince time.Time   `json:"online_since"`
+	ViewerID    uuid.UUID   `json:"viewer_id"`
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
 	CreatorID   pgtype.UUID `json:"creator_id"`
 	AgentIds    []uuid.UUID `json:"agent_ids"`
-	ViewerID    uuid.UUID   `json:"viewer_id"`
 }
 
 type ListWorkloadAgentsRow struct {
@@ -158,10 +160,10 @@ type ListWorkloadAgentsRow struct {
 func (q *Queries) ListWorkloadAgents(ctx context.Context, arg ListWorkloadAgentsParams) ([]ListWorkloadAgentsRow, error) {
 	rows, err := q.db.Query(ctx, listWorkloadAgents,
 		arg.OnlineSince,
+		arg.ViewerID,
 		arg.WorkspaceID,
 		arg.CreatorID,
 		arg.AgentIds,
-		arg.ViewerID,
 	)
 	if err != nil {
 		return nil, err

@@ -246,6 +246,28 @@ WITH matched AS (
     WHERE r.workspace_id = @workspace_id
       AND r.runtime_id = ANY(@runtime_ids::uuid[])
       AND r.created_at >= @since
+      AND (
+          r.issue_id IS NULL
+          OR NOT @filter_viewer::boolean
+          OR (NOT EXISTS (SELECT 1 FROM issues i0 WHERE i0.workspace_id = r.workspace_id AND i0.id = r.issue_id)
+              AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
+          OR EXISTS (
+              SELECT 1 FROM issues i
+              LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+              WHERE i.workspace_id = r.workspace_id AND i.id = r.issue_id
+                  AND (
+                      (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest')
+                          AND (i.project_id IS NULL
+                              OR p.visibility = 'workspace'
+                              OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                              OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
+                      OR (p.id IS NOT NULL AND EXISTS (
+                          SELECT 1 FROM project_members pm
+                          WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                      ))
+                  )
+          )
+      )
 ), usage_by_run AS (
     SELECT
         u.run_id,

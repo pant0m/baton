@@ -1008,8 +1008,23 @@ func (s *AutopilotService) ListRuns(ctx context.Context, wsID, autopilotID uuid.
 	if err != nil {
 		return nil, fmt.Errorf("list autopilot runs: %w", err)
 	}
+	var issueIDs []uuid.UUID
+	for _, r := range rows {
+		for _, id := range []pgtype.UUID{r.IssueID, r.SourceIssueID} {
+			if id.Valid {
+				issueIDs = append(issueIDs, id.Bytes)
+			}
+		}
+	}
+	visible, err := visibleIssueFilter(ctx, s.q, wsID, issueIDs)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]AutopilotRunView, 0, len(rows))
 	for _, r := range rows {
+		if visible != nil && (r.IssueID.Valid && !visible[r.IssueID.Bytes] || r.SourceIssueID.Valid && !visible[r.SourceIssueID.Bytes]) {
+			continue
+		}
 		out = append(out, toAutopilotRunView(r))
 	}
 	return out, nil

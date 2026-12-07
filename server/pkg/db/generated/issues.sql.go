@@ -749,22 +749,23 @@ func (q *Queries) DetachProjectIssues(ctx context.Context, arg DetachProjectIssu
 }
 
 const filterViewerVisibleIssueIDs = `-- name: FilterViewerVisibleIssueIDs :many
-SELECT i.id FROM issues i
-WHERE i.workspace_id = $1 AND i.id = ANY($2::uuid[])
-    AND (
-        i.id = $3::uuid
-        OR ($4::boolean AND i.parent_id = $3::uuid)
-        OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest'))
+SELECT ids.id::uuid AS id FROM unnest($1::uuid[]) AS ids(id)
+LEFT JOIN issues i ON i.workspace_id = $2 AND i.id = ids.id
+WHERE (i.id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $2 AND gm.user_id = $3::uuid AND gm.role = 'guest'))
+    OR (
+        i.id = $4::uuid
+        OR ($5::boolean AND i.parent_id = $4::uuid)
+        OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $2 AND gm.user_id = $3::uuid AND gm.role = 'guest'))
         OR EXISTS (
             SELECT 1 FROM projects p
             WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
                 AND (
-                    (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
-                    OR (p.creator_type = 'member' AND p.creator_id = $5::uuid)
-                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)))
+                    (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $2 AND gm.user_id = $3::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
+                    OR (p.creator_type = 'member' AND p.creator_id = $3::uuid)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $3::uuid, FALSE)))
                     OR EXISTS (
                         SELECT 1 FROM project_members pm
-                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $5::uuid
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $3::uuid
                     )
                 )
         )
@@ -772,20 +773,21 @@ WHERE i.workspace_id = $1 AND i.id = ANY($2::uuid[])
 `
 
 type FilterViewerVisibleIssueIDsParams struct {
-	WorkspaceID           uuid.UUID   `json:"workspace_id"`
 	IssueIds              []uuid.UUID `json:"issue_ids"`
+	WorkspaceID           uuid.UUID   `json:"workspace_id"`
+	ViewerUserID          uuid.UUID   `json:"viewer_user_id"`
 	AlwaysVisibleIssueID  pgtype.UUID `json:"always_visible_issue_id"`
 	AlwaysVisibleChildren bool        `json:"always_visible_children"`
-	ViewerUserID          uuid.UUID   `json:"viewer_user_id"`
 }
 
+// An ID with no issue behind it (a deleted issue) stays visible to members, as in ListRuns.
 func (q *Queries) FilterViewerVisibleIssueIDs(ctx context.Context, arg FilterViewerVisibleIssueIDsParams) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, filterViewerVisibleIssueIDs,
-		arg.WorkspaceID,
 		arg.IssueIds,
+		arg.WorkspaceID,
+		arg.ViewerUserID,
 		arg.AlwaysVisibleIssueID,
 		arg.AlwaysVisibleChildren,
-		arg.ViewerUserID,
 	)
 	if err != nil {
 		return nil, err
