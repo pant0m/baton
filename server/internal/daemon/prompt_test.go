@@ -160,7 +160,7 @@ func TestBuildIssuePromptWorkflowSquadAndGuest(t *testing.T) {
 		"Next status: in_review",
 		"Back status: todo",
 		"Implement and run unit tests before moving.",
-		"baton_issue_status",
+		"issue status <issue> <status-key>",
 		"## Squad Collaboration",
 		"Squad: Backend Squad",
 		"Mode: leader_dispatch",
@@ -933,15 +933,15 @@ func TestV110IssuePromptResumedDeltaPeerContextAndCheckpoints(t *testing.T) {
 	resumedGot := buildRunPromptWithWorktree(bundle, true, wt)
 	for _, want := range []string{
 		"Baton issue ENG-200: Cross-harness handoff\nPriority: urgent\nStatus: in_progress\nProject: Orchestrator\n",
-		"baton_peer_ask / baton_peer_reply",
-		"baton_issue_checkpoint",
+		"peer ask ENG-200 --to",
+		"issue checkpoint <issue> --body",
 		"Assignment: this issue is assigned directly to you.",
 		"Sub-issue completion: this is a sub-issue.",
 		"## Workflow Step",
 		"## All Sub-Issues Completed",
 		"## Since Your Last Run\nStatus changed: todo -> in_progress\n\n[Alice (member) | #4]\nMoved to in_progress; please check schema.\n\n[SecurityBot (agent) | #5]\nConfirmed workspace scoping.\n",
 		"## Peer Reply Received\nAsk ID: " + askID.String() + "\nTeammate: @SecurityBot\nStatus: answered (agent_reply)\nYour original question:\nDoes lock rank 15 allow locking peer_asks after run_inputs?\n\nReply:\nYes, peer_asks is rank 15 strictly after run_inputs (rank 14).\n\nContinue your work on this issue using the reply above.",
-		"## Milestone Checkpoint Handoff (Continuation #2)\nPrevious leg checkpoint summary:\nCompleted migration 054 and sqlc queries; CLI and MCP wiring remain.\n\nInspect recent git commits and working tree state on this branch, then continue with the remaining acceptance criteria. If another clean context handoff is needed after completing a major milestone, use baton_issue_checkpoint or \"$BATON_CLI\" issue checkpoint ENG-200 --body \"<summary>\" --continue.",
+		"## Milestone Checkpoint Handoff (Continuation #2)\nPrevious leg checkpoint summary:\nCompleted migration 054 and sqlc queries; CLI and MCP wiring remain.\n\nInspect recent git commits and working tree state on this branch, then continue with the remaining acceptance criteria. If another clean context handoff is needed after completing a major milestone, run \"$BATON_CLI\" issue checkpoint ENG-200 --body \"<summary>\" --continue.",
 		"## Triggering Comments",
 		"## Task Branch & Delivery Rules",
 	} {
@@ -976,7 +976,7 @@ func TestV110IssuePromptResumedDeltaPeerContextAndCheckpoints(t *testing.T) {
 		"## Updated Issue Specification\nDescription:\nFull long specification that is already in turn 1.",
 		"Acceptance criteria:\n1. Zero regressions.\n2. Deterministic tests.",
 		"Reviewer requested changes:\nAddress edge cases.",
-		"## Peer Question\nAsk ID: " + askID.String() + "\nFrom: @BuilderBot\nQuestion:\nShould baton peer ask accept case-insensitive agent names?\n\nAnswer this teammate question using baton_peer_reply or \"$BATON_CLI\" peer reply ENG-200 " + askID.String() + " --body \"<answer>\" (or provide your answer clearly in your final response).",
+		"## Peer Question\nAsk ID: " + askID.String() + "\nFrom: @BuilderBot\nQuestion:\nShould baton peer ask accept case-insensitive agent names?\n\nAnswer this teammate question with \"$BATON_CLI\" peer reply ENG-200 " + askID.String() + " --body \"<answer>\" (or provide your answer clearly in your final response).",
 	} {
 		if !strings.Contains(changedSpecGot, want) {
 			t.Errorf("resumed changed-spec prompt missing %q\n--- prompt ---\n%s", want, changedSpecGot)
@@ -1073,7 +1073,7 @@ func TestPeerInstructionsReleaseTaskForReply(t *testing.T) {
 	for _, resumed := range []bool{false, true} {
 		b.Issue.SessionSynced = resumed
 		p := buildIssuePrompt(b, resumed, nil)
-		for _, want := range []string{"[Name](mention://agent/<uuid>)", "peer ask BAT-7 --to", "end this turn", "baton_add_comment"} {
+		for _, want := range []string{"[Name](mention://agent/<uuid>)", "peer ask BAT-7 --to", "end this turn", "issue comment add BAT-7 --body-file"} {
 			if !strings.Contains(p, want) {
 				t.Errorf("prompt missing %q", want)
 			}

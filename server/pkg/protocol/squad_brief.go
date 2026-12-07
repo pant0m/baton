@@ -42,7 +42,7 @@ func FormatSquadDeliveryBrief(sq *SquadBriefingSnapshot, triggerKind string, int
 			prompt.WriteString("Rules (direct_handoff): You are the squad leader. Dispatch tasks to active squad members by @-mentioning their exact mention token in a comment. Members may hand off directly to other squad members (subject to caps: 3 back-and-forth rounds per pair and 20 direct handoffs per 24 hours on this issue) and will escalate back to you if blocked or when caps are reached.\n")
 		case "parallel_review":
 			if triggerKind == "squad_synthesis" {
-				prompt.WriteString("Rules (parallel_review synthesis): All parallel reviewers have completed their turns. Read their review comments on this issue (using baton_issue_comments or issue comment list), synthesize their findings, resolve any conflicting recommendations, post a consolidated synthesis report comment, and move the issue forward if ready.\n")
+				prompt.WriteString("Rules (parallel_review synthesis): All parallel reviewers have completed their turns. Read their review comments on this issue (run \"$BATON_CLI\" issue comment list <issue>), synthesize their findings, resolve any conflicting recommendations, post a consolidated synthesis report comment, and move the issue forward if ready.\n")
 			} else {
 				prompt.WriteString("Rules (parallel_review): You are the synthesizer and leader of this parallel review squad. Synthesize parallel reviewer findings into a unified decision and coordinate next steps.\n")
 			}

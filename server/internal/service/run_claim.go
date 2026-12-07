@@ -1008,7 +1008,7 @@ func loadIssueRunContext(ctx context.Context, q *db.Queries, run db.Run, out *pr
 		return nil, err
 	}
 	const budget = 64 * 1024
-	const notice = "[Earlier comments truncated — use baton_issue_get / baton_issue_comments to read full thread]"
+	const notice = "[Earlier comments truncated — read the full thread with: baton issue comment list <issue>]"
 	remaining := budget
 	total := 0
 	for _, input := range rows {

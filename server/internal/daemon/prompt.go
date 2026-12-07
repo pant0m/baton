@@ -22,7 +22,7 @@ const (
 	maxPromptInputsBytes = 64 << 10
 	maxFinalTextBytes    = 256 << 10
 
-	issueCommentsTruncatedNotice = "[Earlier comments truncated — use baton_issue_get / baton_issue_comments to read full thread]"
+	issueCommentsTruncatedNotice = "[Earlier comments truncated — read the full thread with: baton issue comment list <issue>]"
 	chatHistoryTruncatedNotice   = "[Earlier chat history truncated]"
 )
 
@@ -168,18 +168,18 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 	if tz := strings.TrimSpace(bundle.UserTimezone); tz != "" {
 		fmt.Fprintf(&prompt, "Member timezone: %s\n", tz)
 	}
-	prompt.WriteString("\nUse the baton_* tools or the baton CLI to read the issue, post progress comments, or update its status.\n")
-	fmt.Fprintf(&prompt, "For a signed delivery, use baton_add_comment or run the CLI at BATON_CLI: \"$BATON_CLI\" issue comment add %s --body-file <report>. Use the run's environment. A harness task list cannot publish a Baton issue or delivery.\n", issue.Identifier)
+	prompt.WriteString("\nUse the baton CLI at \"$BATON_CLI\" (or the baton tools in your tool list, when it has the one you need) to read the issue, post progress comments, or update its status. Before guessing a command or flag, run \"$BATON_CLI\" <command> --help.\n")
+	fmt.Fprintf(&prompt, "For a signed delivery, post a comment: \"$BATON_CLI\" issue comment add %s --body-file <report>. Use the run's environment. A harness task list cannot publish a Baton issue or delivery.\n", issue.Identifier)
 	prompt.WriteString("In comments, copy the teammate's Markdown mention link from the roster: [Name](mention://agent/<uuid>). Plain @Name is ordinary text.\n")
-	fmt.Fprintf(&prompt, "For teammate questions without changing issue ownership, use baton_peer_ask / baton_peer_reply or \"$BATON_CLI\" peer ask %s --to \"@Name\" --body \"<question>\". If you need the reply to proceed, end this turn without closing the issue. Baton queues a continuation when the reply arrives. Waiting or polling inside this run can hold the task worktree that the teammate needs.\n", issue.Identifier)
-	prompt.WriteString("For multi-stage long tasks, use baton_issue_checkpoint or \"$BATON_CLI\" issue checkpoint <issue> --body \"<summary>\" --continue to hand off cleanly at major milestones.\n")
+	fmt.Fprintf(&prompt, "For teammate questions without changing issue ownership, run \"$BATON_CLI\" peer ask %s --to \"@Name\" --body \"<question>\". If you need the reply to proceed, end this turn without closing the issue. Baton queues a continuation when the reply arrives. Waiting or polling inside this run can hold the task worktree that the teammate needs.\n", issue.Identifier)
+	prompt.WriteString("For multi-stage long tasks, run \"$BATON_CLI\" issue checkpoint <issue> --body \"<summary>\" --continue to hand off cleanly at major milestones.\n")
 	// Moving to blocked is the only signal that puts an agent's request in a person's inbox.
 	fmt.Fprintf(&prompt, "If you cannot continue without a person (a decision, a permission or a credential), write exactly what you need in a comment, then move %s to `blocked`. Moving it to blocked is what notifies the people responsible for the issue.\n", issue.Identifier)
 	if issue.DeliveryStatus != "" && (issue.DirectAssignee || bundle.Squad != nil && bundle.Squad.Role == "leader" && !bundle.Squad.IsGuest) {
 		fmt.Fprintf(&prompt, "After posting the delivery comment, move %s to `%s`.\n", issue.Identifier, issue.DeliveryStatus)
 	}
 	if issue.DirectAssignee && bundle.Squad == nil {
-		fmt.Fprintf(&prompt, "Assignment: this issue is assigned directly to you. You own the delivery and the requested handoff. After posting the report, use baton_issue_status or \"$BATON_CLI\" issue status %s <status-key> for the requested next step.\n", issue.Identifier)
+		fmt.Fprintf(&prompt, "Assignment: this issue is assigned directly to you. You own the delivery and the requested handoff. After posting the report, run \"$BATON_CLI\" issue status %s <status-key> for the requested next step.\n", issue.Identifier)
 		if issue.DeliveryStatus == "" && issue.ParentID != nil && *issue.ParentID != uuid.Nil {
 			fmt.Fprintf(&prompt, "Sub-issue completion: this is a sub-issue. Once you complete your part and post your report comment, move %s to `done` (unless your workflow step requires review first) so the parent issue automatically wakes up for synthesis.\n", issue.Identifier)
 		}
@@ -221,7 +221,7 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 		if step.Instructions != "" {
 			fmt.Fprintf(&prompt, "Instructions:\n%s\n", step.Instructions)
 		}
-		prompt.WriteString("You decide when this step is complete and when to move the issue using baton_issue_status or the baton CLI.\n")
+		prompt.WriteString("You decide when this step is complete and when to move the issue with \"$BATON_CLI\" issue status <issue> <status-key>.\n")
 	}
 
 	if bundle.Run.TriggerKind == "ci_fix" {
@@ -292,7 +292,7 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 			fmt.Fprintf(&prompt, "Ask ID: %s\n", p.AskID)
 			fmt.Fprintf(&prompt, "From: @%s\n", asker)
 			fmt.Fprintf(&prompt, "Question:\n%s\n\n", p.QuestionBody)
-			fmt.Fprintf(&prompt, "Answer this teammate question using baton_peer_reply or \"$BATON_CLI\" peer reply %s %s --body \"<answer>\" (or provide your answer clearly in your final response).\n", issue.Identifier, p.AskID)
+			fmt.Fprintf(&prompt, "Answer this teammate question with \"$BATON_CLI\" peer reply %s %s --body \"<answer>\" (or provide your answer clearly in your final response).\n", issue.Identifier, p.AskID)
 		case "reply":
 			target := strings.TrimPrefix(strings.TrimSpace(p.TargetAgentName), "@")
 			prompt.WriteString("\n## Peer Reply Received\n")
@@ -316,7 +316,7 @@ func buildIssuePrompt(bundle *protocol.RunExecutionBundle, resumed bool, worktre
 		}
 		fmt.Fprintf(&prompt, "\n## Milestone Checkpoint Handoff (Continuation #%d)\n", hop)
 		fmt.Fprintf(&prompt, "Previous leg checkpoint summary:\n%s\n\n", summary)
-		fmt.Fprintf(&prompt, "Inspect recent git commits and working tree state on this branch, then continue with the remaining acceptance criteria. If another clean context handoff is needed after completing a major milestone, use baton_issue_checkpoint or \"$BATON_CLI\" issue checkpoint %s --body \"<summary>\" --continue.\n", issue.Identifier)
+		fmt.Fprintf(&prompt, "Inspect recent git commits and working tree state on this branch, then continue with the remaining acceptance criteria. If another clean context handoff is needed after completing a major milestone, run \"$BATON_CLI\" issue checkpoint %s --body \"<summary>\" --continue.\n", issue.Identifier)
 	}
 
 	if len(bundle.Inputs) > 0 {

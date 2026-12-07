@@ -338,7 +338,7 @@ printf '%s\n' '{"type":"session","id":"fake-session"}'
 					t.Fatal("did not retry transient errors and low acknowledgements")
 				}
 				for file, expected := range map[string][]string{
-					"prompt.txt": {"TEST-2", "task description", "high", "in_progress", "Test project", "baton_*"},
+					"prompt.txt": {"TEST-2", "task description", "high", "in_progress", "Test project", "BATON_CLI"},
 					"args.txt":   {"--session-id\nresume", "--session-dir", "--no-approve", "--skill"},
 				} {
 					data, err := os.ReadFile(filepath.Join(work, file))
