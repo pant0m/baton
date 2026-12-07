@@ -47,7 +47,11 @@ func (e *APIError) Error() string {
 		message += " (" + e.Field + ")"
 	}
 	if e.Message != "" {
-		message += ": " + e.Message
+		msg := e.Message
+		if e.Detail != "" {
+			msg = strings.TrimRight(msg, ".")
+		}
+		message += ": " + msg
 	}
 	if e.Detail != "" {
 		message += "; " + e.Detail
@@ -263,19 +267,19 @@ func (c *Client) populateAPIError(apiErr *APIError, reqPath string, env errorEnv
 		if doc != nil && doc.Revision != nil {
 			revText = fmt.Sprintf(" in current revision %d", *doc.Revision)
 		}
-		parts = append(parts, fmt.Sprintf(
-			"reason: not_found (the quoted text does not occur%s; run 'baton doc get %s' or baton_doc_get and copy the exact passage to retry)",
+		apiErr.Message = fmt.Sprintf(
+			"the quoted text does not occur%s (not_found), so run 'baton doc get %s' or baton_doc_get and copy the exact passage before retrying",
 			revText, docID,
-		))
+		)
 	case "ambiguous":
 		revText := ""
 		if doc != nil && doc.Revision != nil {
 			revText = fmt.Sprintf(" in current revision %d", *doc.Revision)
 		}
-		parts = append(parts, fmt.Sprintf(
-			"reason: ambiguous (the quoted text matches multiple places%s; quote more surrounding context or pass --replace-all / replace_all: true after reading 'baton doc get %s' or baton_doc_get)",
+		apiErr.Message = fmt.Sprintf(
+			"the quoted text matches multiple places%s (ambiguous), so run 'baton doc get %s' or baton_doc_get and quote more context or pass --replace-all (replace_all: true) before retrying",
 			revText, docID,
-		))
+		)
 	default:
 		if apiErr.Reason != "" {
 			parts = append(parts, "reason: "+apiErr.Reason)

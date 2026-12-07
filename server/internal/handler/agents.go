@@ -170,7 +170,7 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 
 func (h *Handler) requireVisibleAgent(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
+		id, ok := readResourceID(w, r, "id")
 		if !ok {
 			return
 		}
@@ -267,7 +267,7 @@ func (h *Handler) listAgents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) getAgent(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -329,7 +329,7 @@ func (h *Handler) createAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) updateAgent(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -349,7 +349,7 @@ func (h *Handler) updateAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listAgentPromptRevisions(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -364,7 +364,7 @@ func (h *Handler) listAgentPromptRevisions(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *Handler) getAgentPromptRevision(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -383,7 +383,7 @@ func (h *Handler) getAgentPromptRevision(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *Handler) rollbackAgentPrompt(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -409,7 +409,7 @@ func (h *Handler) restoreAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) setAgentArchived(w http.ResponseWriter, r *http.Request, archived bool) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrAgentNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}

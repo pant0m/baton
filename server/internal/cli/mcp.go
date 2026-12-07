@@ -2026,7 +2026,7 @@ func resolveListAssigneeFilter(ctx context.Context, client *Client, assigneeID, 
 		case "member", "agent", "squad":
 			return kind + ":" + id.String(), nil
 		default:
-			return "", usageError("assignee_type must be member, agent, or squad")
+			return "", usageErrorf("invalid assignee_type %q; allowed values: member, agent, squad", truncateRejected(kind))
 		}
 	}
 	for _, probeKind := range []string{"agent", "squad", "member"} {
@@ -2044,7 +2044,7 @@ func resolveMCPAssignee(ctx context.Context, client *Client, assigneeType, assig
 	rawID := strings.TrimSpace(assigneeID)
 	if kind == "none" {
 		if !allowNone {
-			return nil, usageError("assignee_type must be member, agent, or squad")
+			return nil, usageErrorf("invalid assignee_type %q; allowed values: member, agent, squad", truncateRejected(kind))
 		}
 		if rawID != "" && rawID != "none" {
 			return nil, usageError("assignee_id must be omitted when assignee_type is 'none'")
@@ -2058,9 +2058,9 @@ func resolveMCPAssignee(ctx context.Context, client *Client, assigneeType, assig
 	case "member", "agent", "squad":
 	default:
 		if allowNone {
-			return nil, usageError("assignee_type must be member, agent, squad, or none")
+			return nil, usageErrorf("invalid assignee_type %q; allowed values: member, agent, squad, none", truncateRejected(kind))
 		}
-		return nil, usageError("assignee_type must be member, agent, or squad")
+		return nil, usageErrorf("invalid assignee_type %q; allowed values: member, agent, squad", truncateRejected(kind))
 	}
 	if rawID == "" {
 		return nil, usageErrorf("assignee_id is required when assignee_type is %q", kind)

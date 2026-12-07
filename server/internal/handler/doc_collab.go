@@ -23,7 +23,7 @@ import (
 )
 
 func (h *Handler) docTicket(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -64,7 +64,7 @@ func (h *Handler) writeCollabTicket(w http.ResponseWriter, claims map[string]any
 }
 
 func (h *Handler) recoveredDraft(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}

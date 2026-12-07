@@ -275,7 +275,7 @@ func (h *Handler) claimRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) resolveRunSkills(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -297,7 +297,7 @@ func daemonRunAction[Request, Response any](h *Handler, action string, limit int
 	do func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, Request) (Response, error),
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
+		id, ok := readResourceID(w, r, "id")
 		if !ok {
 			return
 		}
@@ -316,7 +316,7 @@ func daemonRunAction[Request, Response any](h *Handler, action string, limit int
 }
 
 func (h *Handler) getRun(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -336,7 +336,7 @@ func (h *Handler) getRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) retryRun(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -386,7 +386,7 @@ func (h *Handler) exportRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) purgeRunTranscript(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -400,7 +400,7 @@ func (h *Handler) purgeRunTranscript(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) cancelRun(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -548,7 +548,7 @@ func (h *Handler) heartbeatDaemonRun(ctx context.Context, ws, owner, id uuid.UUI
 }
 
 func (h *Handler) listRunInputs(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -564,7 +564,7 @@ func (h *Handler) listRunInputs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) fallbackRunInput(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -585,7 +585,7 @@ func (h *Handler) fallbackRunInput(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ackRunInput(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrRunNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}

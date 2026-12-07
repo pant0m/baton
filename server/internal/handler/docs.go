@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -96,7 +97,7 @@ func (h *Handler) docRoutes(actor chi.Router) {
 }
 
 func (h *Handler) listDocDiscussionRuns(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -134,7 +135,20 @@ func (h *Handler) writeDocError(w http.ResponseWriter, action string, err error)
 		}
 		message := revConflict.Error()
 		if code == "doc_edit_failed" {
-			message = "Read the document again and quote more context before retrying."
+			switch revConflict.Reason {
+			case "not_found":
+				message = fmt.Sprintf(
+					"the quoted text does not occur in current revision %d (not_found), so run 'baton doc get %s' or baton_doc_get and copy the exact passage before retrying",
+					revConflict.CurrentDoc.Revision, revConflict.CurrentDoc.ID,
+				)
+			case "ambiguous":
+				message = fmt.Sprintf(
+					"the quoted text matches multiple places in current revision %d (ambiguous), so run 'baton doc get %s' or baton_doc_get and quote more context or pass --replace-all (replace_all: true) before retrying",
+					revConflict.CurrentDoc.Revision, revConflict.CurrentDoc.ID,
+				)
+			default:
+				message = "Read the document again before retrying."
+			}
 		}
 		fields := map[string]string{"code": code, "message": message, "reason": revConflict.Reason}
 		if code == "doc_merge_conflict" {
@@ -229,7 +243,7 @@ func (h *Handler) createDoc(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) getDoc(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -246,7 +260,7 @@ func (h *Handler) getDoc(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) updateDoc(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -298,7 +312,7 @@ func (h *Handler) updateDoc(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) moveDoc(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -333,7 +347,7 @@ func (h *Handler) deleteDoc(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
-	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -353,7 +367,7 @@ func (h *Handler) deleteDoc(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listDocRevisions(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -369,7 +383,7 @@ func (h *Handler) listDocRevisions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) rollbackDoc(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -400,7 +414,7 @@ func (h *Handler) rollbackDoc(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listDocComments(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -430,7 +444,7 @@ func (h *Handler) listDocComments(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) createDocComment(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -467,11 +481,11 @@ func (h *Handler) createDocComment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) updateDocComment(w http.ResponseWriter, r *http.Request) {
-	docID, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	docID, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
-	commentID, ok := readResourceIDWith(w, r, "commentId", service.ErrDocCommentNotFound)
+	commentID, ok := readResourceID(w, r, "commentId")
 	if !ok {
 		return
 	}
@@ -500,11 +514,11 @@ func (h *Handler) updateDocComment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) deleteDocComment(w http.ResponseWriter, r *http.Request) {
-	docID, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	docID, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
-	commentID, ok := readResourceIDWith(w, r, "commentId", service.ErrDocCommentNotFound)
+	commentID, ok := readResourceID(w, r, "commentId")
 	if !ok {
 		return
 	}
@@ -524,7 +538,7 @@ func (h *Handler) deleteDocComment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) editDoc(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -557,7 +571,7 @@ func (h *Handler) editDoc(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, d)
 }
 func (h *Handler) docRevision(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -576,7 +590,7 @@ func (h *Handler) docRevision(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) docReference(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrDocNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -635,7 +649,7 @@ func (h *Handler) createDocFolder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) updateDocFolder(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrDocFolderNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -664,7 +678,7 @@ func (h *Handler) updateDocFolder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) moveDocFolder(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrDocFolderNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -697,7 +711,7 @@ func (h *Handler) deleteDocFolder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 		return
 	}
-	id, ok := readResourceIDWith(w, r, "id", service.ErrDocFolderNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}

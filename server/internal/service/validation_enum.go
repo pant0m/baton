@@ -21,7 +21,7 @@ var (
 	AllowedFallbackErrorCodes    = []string{"quota_exceeded", "auth_failed", "transient", "runtime_offline", "heartbeat_expired"}
 	AllowedWakeupConditionTypes  = []string{"issue_status", "issue_assignee", "issue_label", "children_done", "pull_request", "run_finished", "member_comment", "periodic", "review_decided"}
 	AllowedSkillSources          = []string{"manual", "upload", "github", "runtime"}
-	AllowedFilterRuleFields      = []string{"status_key", "priority", "type_key", "project_id", "project_status", "assignee", "assignee_type", "creator", "label_id", "agent_status", "read_state", "subscribed", "relation", "due", "q"}
+	AllowedFilterRuleFields      = []string{"status_key", "priority", "type_key", "project_id", "project_status", "assignee", "assignee_type", "creator", "label_id", "agent_status", "read_state", "subscribed", "self_completed", "relation", "due", "q"}
 	AllowedAssigneeTypeFilters   = []string{"member", "agent", "squad", "unassigned"}
 	AllowedAgentStatusFilters    = []string{"running", "waiting", "failed", "idle"}
 	AllowedReadStateFilters      = []string{"unread", "read"}

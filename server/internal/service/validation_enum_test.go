@@ -118,7 +118,18 @@ func TestEnumValidationSites(t *testing.T) {
 				})
 			},
 			wantField: "filter_rules",
-			mustHave:  []string{"bogus_field", "status_key", "priority", "assignee"},
+			mustHave:  []string{"bogus_field", "status_key", "priority", "assignee", "self_completed"},
+		},
+		{
+			name: "filter_rules invalid self_completed enum",
+			call: func() error {
+				return service.ValidateIssueFilterRules("filter_rules", &service.IssueFilterRules{
+					Op:         "and",
+					Conditions: []service.IssueFilterRule{{Field: "self_completed", Op: "is", Value: "maybe"}},
+				})
+			},
+			wantField: "filter_rules",
+			mustHave:  []string{"maybe", "true", "false"},
 		},
 		{
 			name: "filter_rules invalid due enum",
