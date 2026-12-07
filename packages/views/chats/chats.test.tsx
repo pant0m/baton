@@ -929,6 +929,28 @@ test("a queued message shows only in the queued bar until its turn starts, then 
   expect(reply.compareDocumentPosition(sent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
+test("a chat whose agent has no runtime keeps its waiting messages in the conversation", async () => {
+  mountSettings(<ChatDetailPage id="chat-1" />, (path, method) => {
+    if (path === "/api/chats/chat-1" && method === "GET") {
+      return Response.json({
+        chat: wireChat({ agent_id: activeAgent.id }),
+        messages: [wireMessage({ id: "m-waiting", run_id: "run-q1", body: "整理一下发布条件" })],
+        active_run: null,
+        queued_runs: [wireRun({ id: "run-q1", status: "queued", runtime_id: null, steerable: false })],
+        pending_draft_recovery: null,
+      });
+    }
+    if (path === "/api/agents") return Response.json({ agents: [activeAgent] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  });
+
+  const transcript = await screen.findByRole("region", { name: t("chatMessagesLabel") });
+  expect(await within(transcript).findByText("整理一下发布条件")).toBeTruthy();
+  expect(within(transcript).getByRole("button", { name: t("chatIssueCreate") })).toBeTruthy();
+});
+
 test("queued chat turns render individual edit buttons that recover draft even when activeRun is null", async () => {
   let detailState = {
     chat: wireChat(),

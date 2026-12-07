@@ -97,10 +97,12 @@ test("run-only autopilot runs in a dedicated chat, queues overlapping fires, not
   await page.waitForURL(new RegExp(`/${owner.slug}/chats/${chatId}$`), { timeout: 15_000 });
 
   await expect(page.getByRole("heading", { name: "Daily Ops Digest" }).first()).toBeVisible();
-  // Before the daemon claims, the queued-turn preview repeats the badge and prompt above the composer.
+  // Before the daemon claims, the turn waits in the queue above the composer and not yet in the conversation.
   const transcript = page.getByRole("region", { name: t("chatMessagesLabel") });
-  await expect(transcript.getByText(t("chatMessageAutopilot"), { exact: true })).toBeVisible();
-  await expect(transcript.getByText("Summarize open blockers for Daily Ops Digest")).toBeVisible();
+  const firstQueue = page.getByRole("region", { name: t("chatQueuedCount", { count: 1 }) });
+  await expect(firstQueue.getByText(t("chatQueuedAutopilot"), { exact: true })).toBeVisible();
+  await expect(firstQueue.getByText(/Summarize open blockers for Daily Ops Digest/u)).toBeVisible();
+  await expect(transcript.getByText("Summarize open blockers for Daily Ops Digest")).toHaveCount(0);
 
   // 4. Daemon claims and starts turn 1; overlapping fire queues in the same chat instead of running in parallel.
   const claim1Res = await page.request.post("/api/daemon/runs/claim", { headers: daemonHeaders, data: daemon });
@@ -115,6 +117,9 @@ test("run-only autopilot runs in a dedicated chat, queues overlapping fires, not
     data: daemon,
   });
   expect(start1Res.ok(), await start1Res.text()).toBe(true);
+  // Once its turn starts the message joins the conversation with its automated attribution.
+  await expect(transcript.getByText(t("chatMessageAutopilot"), { exact: true })).toBeVisible();
+  await expect(transcript.getByText("Summarize open blockers for Daily Ops Digest")).toBeVisible();
 
   const secondFireRes = await write(page, "POST", `/api/autopilots/${createdAp.id}/trigger`, owner.id, {});
   expect(secondFireRes.status(), await secondFireRes.text()).toBe(201);

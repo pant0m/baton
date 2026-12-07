@@ -669,7 +669,10 @@ export function ChatConversationPane({ conversation, compact = false }: {
   const queuedStopError = stopRun.isError && stopRun.variables?.queuedAction ? chatErrorMessage(stopRun.error) : undefined;
   const hasTextDraft = useChatDraftStore(draftScope, state => Boolean(state.draft));
   const hasDraft = hasTextDraft || Boolean(detail?.draftAttachments.length);
-  const shownMessages = useMemo(() => transcriptMessages(orderedMessages, queuedRuns), [orderedMessages, queuedRuns]);
+  // An agent without a runtime never starts its queue, so its waiting messages stay in the conversation where
+  // they can still be published as issues.
+  const queueRuns = Boolean(agent?.runtimeId);
+  const shownMessages = useMemo(() => transcriptMessages(orderedMessages, queueRuns ? queuedRuns : []), [orderedMessages, queuedRuns, queueRuns]);
   const transcriptEmpty = orderedMessages.length === 0 && !activeRun && queuedRuns.length === 0;
   const lastMessageId = shownMessages[shownMessages.length - 1]?.id;
   const latestTurnMessage = shownMessages.filter(message => !message.steeredRunId || message.runId).at(-1);
