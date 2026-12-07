@@ -1350,6 +1350,9 @@ test("the workbench shows the list beside the selected chat and keeps a single p
   const back = screen.getByRole("link", { name: t("chatBackToList") });
   expect(back.getAttribute("href")).toBe(paths.chats(workspace.slug));
   expect(back.closest(".md\\:hidden")).toBeTruthy();
+  // A back arrow stands in for the words, which stay its accessible name.
+  expect(back.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+  expect(within(back).getByText(t("chatBackToList")).className).toContain("sr-only");
   selected.unmount();
 
   mountChatRoute(<ChatsWorkbench><ChatsPage /></ChatsWorkbench>, paths.chats(workspace.slug), chatRouteResponder(emptyDetail));
