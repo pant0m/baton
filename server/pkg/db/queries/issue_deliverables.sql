@@ -29,9 +29,9 @@ SELECT d.* FROM issue_deliverables d
 JOIN members m ON m.workspace_id = d.workspace_id AND m.user_id = @user_id
 JOIN workspaces w ON w.id = d.workspace_id AND w.deleted_at IS NULL
 WHERE d.id = @id
-    -- A guest downloads the deliverables of the issues they may read.
-    AND (m.role <> 'guest' OR EXISTS (SELECT 1 FROM member_visible_issues v
-        WHERE v.workspace_id = d.workspace_id AND v.issue_id = d.issue_id AND v.user_id = m.user_id));
+    -- A member downloads the deliverables of the issues they may read.
+    AND EXISTS (SELECT 1 FROM member_visible_issues v
+        WHERE v.workspace_id = d.workspace_id AND v.issue_id = d.issue_id AND v.user_id = m.user_id);
 
 -- name: GetIssueDeliverableBySlot :one
 SELECT * FROM issue_deliverables

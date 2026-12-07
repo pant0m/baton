@@ -253,3 +253,33 @@ func TestMemberOverviewCountsOnlyVisibleActiveRuns(t *testing.T) {
 		t.Errorf("project member sees %s active runs", got)
 	}
 }
+
+func TestDeliverableDownloadFollowsIssueVisibility(t *testing.T) {
+	p := newPrivateProjectFixture(t)
+	token := p.chainedOutsiderRun(t)
+	delivery := fieldID(t, collaborationFields(t, p.insider, "POST", "/api/issues/"+p.issue+"/deliverables",
+		`{"title":"Lapis","external_url":"https://example.test/LapisDeliverableMarker"}`, http.StatusCreated)["id"])
+	download := func(client *http.Client, id string, headers map[string]string) (int, string) {
+		resp, body := rawAuthedGetNoRedirect(t, client, p.server.URL+"/api/deliverables/"+id+"/download", headers)
+		return resp.StatusCode, resp.Header.Get("Location") + string(body)
+	}
+	missing := uuid.NewString()
+	for _, c := range []struct {
+		label   string
+		client  *http.Client
+		headers map[string]string
+	}{
+		{"member", p.outsider.client, nil},
+		{"member in workspace", p.outsider.client, map[string]string{"X-Workspace-ID": p.ws.String()}},
+		{"chained run", http.DefaultClient, map[string]string{"Authorization": "Bearer " + token}},
+	} {
+		status, body := download(c.client, delivery, c.headers)
+		missingStatus, missingBody := download(c.client, missing, c.headers)
+		if status != missingStatus || strings.Contains(body, "Lapis") {
+			t.Errorf("%s: hidden deliverable answered %d %s, a missing one %d %s", c.label, status, body, missingStatus, missingBody)
+		}
+	}
+	if status, body := download(p.insider.client, delivery, nil); status != http.StatusFound {
+		t.Errorf("project member download = %d %s", status, body)
+	}
+}

@@ -206,7 +206,8 @@ func (h *Handler) downloadDeliverable(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, "workspace_required", "a valid X-Workspace-ID header is required")
 				return
 			}
-			if _, _, err := h.workspaces.GetForMember(r.Context(), parsedWS, user.ID); err != nil {
+			_, member, err := h.workspaces.GetForMember(r.Context(), parsedWS, user.ID)
+			if err != nil {
 				if errors.Is(err, service.ErrNotMember) {
 					writeError(w, http.StatusForbidden, "forbidden", "forbidden")
 					return
@@ -214,6 +215,7 @@ func (h *Handler) downloadDeliverable(w http.ResponseWriter, r *http.Request) {
 				h.internalError(w, "verify workspace membership for deliverable download", err)
 				return
 			}
+			r = r.WithContext(service.WithViewer(r.Context(), member.UserID, member.Role))
 			scopedWS = &parsedWS
 		}
 	}
