@@ -2475,20 +2475,22 @@ WHERE r.workspace_id = $1 AND r.issue_id IS NOT NULL
     AND (
         NOT $5::boolean
         OR r.issue_id = $6::uuid
+        OR (NOT EXISTS (SELECT 1 FROM issues i0 WHERE i0.workspace_id = r.workspace_id AND i0.id = r.issue_id)
+            AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $7::uuid AND gm.role = 'guest'))
         OR EXISTS (
             SELECT 1 FROM issues i
             LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
             WHERE i.workspace_id = r.workspace_id AND i.id = r.issue_id
                 AND (
-                    ($7::boolean AND i.parent_id = $6::uuid)
-                    OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $8::uuid AND gm.role = 'guest')
+                    ($8::boolean AND i.parent_id = $6::uuid)
+                    OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $7::uuid AND gm.role = 'guest')
                         AND (i.project_id IS NULL
                             OR p.visibility = 'workspace'
-                            OR (p.creator_type = 'member' AND p.creator_id = $8::uuid)
-                            OR COALESCE(p.lead_type = 'member' AND p.lead_id = $8::uuid, FALSE)))
+                            OR (p.creator_type = 'member' AND p.creator_id = $7::uuid)
+                            OR COALESCE(p.lead_type = 'member' AND p.lead_id = $7::uuid, FALSE)))
                     OR (p.id IS NOT NULL AND EXISTS (
                         SELECT 1 FROM project_members pm
-                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $8::uuid
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $7::uuid
                     ))
                 )
         )
@@ -2505,8 +2507,8 @@ type ListRunsParams struct {
 	FilterStatus          string      `json:"filter_status"`
 	FilterViewer          bool        `json:"filter_viewer"`
 	AlwaysVisibleIssueID  pgtype.UUID `json:"always_visible_issue_id"`
-	AlwaysVisibleChildren bool        `json:"always_visible_children"`
 	ViewerUserID          uuid.UUID   `json:"viewer_user_id"`
+	AlwaysVisibleChildren bool        `json:"always_visible_children"`
 	HasCursor             bool        `json:"has_cursor"`
 	AfterCreatedAt        time.Time   `json:"after_created_at"`
 	AfterID               uuid.UUID   `json:"after_id"`
@@ -2521,8 +2523,8 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]Run, erro
 		arg.FilterStatus,
 		arg.FilterViewer,
 		arg.AlwaysVisibleIssueID,
-		arg.AlwaysVisibleChildren,
 		arg.ViewerUserID,
+		arg.AlwaysVisibleChildren,
 		arg.HasCursor,
 		arg.AfterCreatedAt,
 		arg.AfterID,

@@ -157,16 +157,33 @@ type runCursor struct {
 	ID          uuid.UUID `json:"id"`
 }
 
+func checkRunIssueVisible(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID) error {
+	issue, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: issueID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		if viewerIsGuest(ctx) {
+			return ErrRunNotFound
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load run issue for visibility check: %w", err)
+	}
+	if err := checkIssueVisible(ctx, q, wsID, issue); err != nil {
+		if errors.Is(err, ErrIssueNotFound) {
+			return ErrRunNotFound
+		}
+		return err
+	}
+	return nil
+}
+
 func (s *RunService) Get(ctx context.Context, wsID, id uuid.UUID) (db.Run, error) {
 	row, err := s.queries.GetRun(ctx, db.GetRunParams{WorkspaceID: wsID, ID: id})
 	if err != nil {
 		return db.Run{}, runLookupError(err)
 	}
 	if row.IssueID.Valid {
-		if _, err := visibleIssue(ctx, s.queries, wsID, row.IssueID.Bytes); err != nil {
-			if errors.Is(err, ErrIssueNotFound) {
-				return db.Run{}, ErrRunNotFound
-			}
+		if err := checkRunIssueVisible(ctx, s.queries, wsID, row.IssueID.Bytes); err != nil {
 			return db.Run{}, err
 		}
 	}

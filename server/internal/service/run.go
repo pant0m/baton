@@ -310,10 +310,7 @@ func (s *RunService) CancelRun(ctx context.Context, wsID, runID uuid.UUID) (db.R
 			return runLookupError(sErr)
 		}
 		if scope.IssueID.Valid {
-			if _, vErr := visibleIssue(ctx, q, wsID, scope.IssueID.Bytes); vErr != nil {
-				if errors.Is(vErr, ErrIssueNotFound) {
-					return ErrRunNotFound
-				}
+			if vErr := checkRunIssueVisible(ctx, q, wsID, scope.IssueID.Bytes); vErr != nil {
 				return vErr
 			}
 		}

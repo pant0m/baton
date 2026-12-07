@@ -801,7 +801,7 @@ func TestSquadLeaderSubIssueDecompositionEndToEnd(t *testing.T) {
 
 func TestMemberlessRunDocumentFilesAndDeliverables(t *testing.T) {
 	f := newRunAuthFixture(t)
-	if _, err := f.server.Pool.Exec(t.Context(), "update runs set triggered_by_type='agent',triggered_by_id=agent_id where id=$1", f.bundle.Run.ID); err != nil {
+	if _, err := f.server.Pool.Exec(t.Context(), "update runs set triggered_by_type='agent',triggered_by_id=agent_id,origin_user_id=null where id=$1", f.bundle.Run.ID); err != nil {
 		t.Fatal(err)
 	}
 	private, _ := f.projectFixture.create(t, `{"name":"Private","visibility":"private"}`)

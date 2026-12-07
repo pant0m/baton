@@ -350,6 +350,8 @@ WHERE r.workspace_id = $1 AND r.issue_id IS NOT NULL
     AND (
         NOT sqlc.arg(filter_viewer)::boolean
         OR r.issue_id = sqlc.narg(always_visible_issue_id)::uuid
+        OR (NOT EXISTS (SELECT 1 FROM issues i0 WHERE i0.workspace_id = r.workspace_id AND i0.id = r.issue_id)
+            AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = sqlc.arg(viewer_user_id)::uuid AND gm.role = 'guest'))
         OR EXISTS (
             SELECT 1 FROM issues i
             LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
