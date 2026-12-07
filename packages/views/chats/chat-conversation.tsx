@@ -618,7 +618,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
   const navigation = useNavigation();
   const {
     id, workspace, currentUserId, currentUserTimezone, draftScope, draftStore, detail, chat, agent, agentLabel, executor,
-    agentsQuery, membersQuery,
+    agentsQuery, runtimesQuery, membersQuery,
     orderedMessages, runSummaryById, activeEarlier, canLoadEarlier, loadEarlier, activeRun, queuedRuns, sendMessage, stopRun,
     restoreChat, updateChat, send, stop,
   } = conversation;
@@ -734,11 +734,6 @@ export function ChatConversationPane({ conversation, compact = false }: {
   const dotTone = executor.runtimeOnline === true ? "online" : executor.runtimeOnline === false ? "offline" : undefined;
 
   const streamAgent = activeRun ? findById(allAgents, activeRun.agentId) : undefined;
-  const streamAgentLabel = activeRun
-    ? (streamAgent
-      ? (streamAgent.archivedAt !== null ? t("agentArchivedName", { name: streamAgent.name }) : streamAgent.name)
-      : (activeRun.agentId === chat?.agentId ? agentLabel : agentName(activeRun.agentId, allAgents)))
-    : agentLabel;
 
   const conversationVoiceTerms = useMemo(() => {
     const terms: string[] = [];
@@ -905,8 +900,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
                   key={activeRun.id}
                   chatId={chat.id}
                   activeRun={activeRun}
-                  agentLabel={streamAgentLabel}
-                  agent={streamAgent ?? agent}
+                  cli={findById(runtimesQuery.data?.runtimes, activeRun.runtimeId ?? streamAgent?.runtimeId)?.cliKind}
                   members={members}
                   membersReady={membersReady}
                   membersTruncated={membersTruncated}

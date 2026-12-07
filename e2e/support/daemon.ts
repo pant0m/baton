@@ -169,6 +169,6 @@ export async function withMultiCLIDaemon(page: Page, workspaceId: string, use: (
   }, (runtimes, dirs) => use({ runtimes, machineName, ...dirs }));
 }
 
-export function releasePi(daemon: TestDaemon, runId: string, checkpoint: "stream" | "finish") {
+export function releasePi(daemon: TestDaemon, runId: string, checkpoint: "stream" | "tool" | "finish") {
   return writeFile(join(daemon.markers, `${runId}-${checkpoint}`), "");
 }
