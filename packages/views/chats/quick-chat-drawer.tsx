@@ -1,7 +1,7 @@
 "use client";
 
 import { paths, useChat, useChatPinnedAgents, useCreateChat, useInfiniteChats, type Chat } from "@baton/core";
-import { Avatar, Badge, Button, Callout, CloseIcon, IconButton, Input, Menu, PlusIcon, Select, SpeechIcon, StatusDot } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, CloseIcon, Combobox, IconButton, Input, Menu, PlusIcon, SpeechIcon, StatusDot } from "@baton/ui";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { agentName } from "../shared/actor-options";
 import { t } from "../i18n";
@@ -26,7 +26,10 @@ export function QuickChatDrawer({ quickChat }: { quickChat: QuickChatValue }) {
   const workspace = useWorkspace();
   const api = useApi();
   const titleId = useId();
+  const switcherId = useId();
   const panelRef = useRef<HTMLElement>(null);
+  // What the reader types to find a chat; until then the switcher shows the open chat's title.
+  const [switchQuery, setSwitchQuery] = useState<string>();
   const {
     chatId, preselectedAgentId, targetChief, pendingPrefill, closeDrawer, selectChat, clearTargetChief, consumePrefill,
   } = quickChat;
@@ -50,6 +53,9 @@ export function QuickChatDrawer({ quickChat }: { quickChat: QuickChatValue }) {
   const switchable = chatId && activeChat && !recentChats.some(chat => chat.id === chatId)
     ? [activeChat, ...recentChats]
     : recentChats;
+  useEffect(() => setSwitchQuery(undefined), [chatId]);
+  const chatTitle = (chat: Chat) => chat.title.trim() || agentName(chat.agentId, agents);
+  const openChat = switchable.find(chat => chat.id === chatId);
 
   useEffect(() => {
     if (!targetChief) {
@@ -141,17 +147,26 @@ export function QuickChatDrawer({ quickChat }: { quickChat: QuickChatValue }) {
           </IconButton>
         </div>
         {switchable.length > 0 && (
-          <Select
-            aria-label={t("quickChatSwitchLabel")}
-            className="h-8 text-caption"
-            value={chatId ?? ""}
-            onChange={event => selectChat(event.target.value || undefined)}
-          >
-            <option value="">{chatId ? t("quickChatNew") : t("quickChatSwitchPlaceholder")}</option>
-            {switchable.map(chat => (
-              <option key={chat.id} value={chat.id}>{chat.title.trim() || agentName(chat.agentId, agents)}</option>
-            ))}
-          </Select>
+          <>
+            <label htmlFor={switcherId} className="sr-only">{t("quickChatSwitchLabel")}</label>
+            <Combobox
+              id={switcherId}
+              floating
+              className="[&_input]:h-8 [&_input]:text-caption"
+              value={switchQuery ?? (openChat ? chatTitle(openChat) : "")}
+              placeholder={t("quickChatSwitchPlaceholder")}
+              groups={[{ options: switchable.map(chat => ({ value: chat.id, label: chatTitle(chat), description: agentName(chat.agentId, agents) })) }]}
+              labels={{ list: t("quickChatSwitchLabel"), loading: t("loading"), noMatches: t("chatSearchEmpty"), custom: () => "" }}
+              onChange={value => {
+                if (switchable.some(chat => chat.id === value)) {
+                  setSwitchQuery(undefined);
+                  selectChat(value);
+                } else {
+                  setSwitchQuery(value);
+                }
+              }}
+            />
+          </>
         )}
       </header>
 

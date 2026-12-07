@@ -84,6 +84,14 @@ test("a reply with wide blocks stays inside its column on a phone and in the qui
   const drawer = page.getByRole("region", { name: t("quickChatTitle"), exact: true });
   const drawerColumn = drawer.getByRole("region", { name: t("chatMessagesLabel"), exact: true });
   await expectReplyFits(drawerColumn, drawerColumn.getByRole("article").filter({ hasText: "Findings" }));
+  // The messages keep at least half of the window (to the pixel), also with a long draft.
+  const messagesShare = () => drawerColumn.evaluate(column => (column.parentElement!.getBoundingClientRect().height + 1)
+    / column.closest("section[aria-labelledby]")!.getBoundingClientRect().height);
+  expect(await messagesShare()).toBeGreaterThanOrEqual(0.5);
+  await drawer.getByLabel(t("chatComposerLabel"), { exact: true })
+    .fill(Array.from({ length: 30 }, (_, index) => `Line ${index + 1}`).join("\n"));
+  expect(await messagesShare()).toBeGreaterThanOrEqual(0.5);
+  await expect(drawer.getByRole("button", { name: t("chatSend"), exact: true })).toBeInViewport();
 });
 
 test("messages, queued messages and the composer share one reading column that widens to 56rem", async ({ page, context }) => {

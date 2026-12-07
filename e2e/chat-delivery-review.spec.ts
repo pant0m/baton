@@ -99,7 +99,8 @@ test("a private draft survives switching surfaces and current-page context is re
   await page.goto(detail);
   await page.getByRole("region", { name: t("shellBarLabel") }).getByRole("button", { name: t("quickChatNew"), exact: true }).click();
   const drawer = page.getByRole("region", { name: t("quickChatTitle") });
-  await drawer.getByLabel(t("quickChatSwitchLabel")).selectOption(id);
+  await drawer.getByRole("combobox", { name: t("quickChatSwitchLabel"), exact: true }).click();
+  await drawer.getByRole("option", { name: /^Private draft/u }).click();
   const editor = drawer.getByLabel(t("chatComposerLabel"), { exact: true });
   await editor.fill("@");
   const picker = drawer.getByRole("listbox", { name: t("mentionActors") });
@@ -132,7 +133,8 @@ test("a private draft survives switching surfaces and current-page context is re
   const receiptText = await receipt.innerText();
   await page.goto(detail);
   await page.getByRole("region", { name: t("shellBarLabel") }).getByRole("button", { name: t("quickChatNew"), exact: true }).click();
-  await drawer.getByLabel(t("quickChatSwitchLabel")).selectOption(id);
+  await drawer.getByRole("combobox", { name: t("quickChatSwitchLabel"), exact: true }).click();
+  await drawer.getByRole("option", { name: /^Private draft/u }).click();
   await expect(drawer.getByRole("link", { name: receiptText })).toBeVisible();
 });
 
