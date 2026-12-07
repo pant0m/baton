@@ -331,7 +331,7 @@ func (s *PeerAskService) Ask(ctx context.Context, wsID uuid.UUID, ref string, in
 		if err != nil {
 			return fmt.Errorf("read target agent for peer ask: %w", err)
 		}
-		if err := requireAgentAccess(ctx, q, targetPreview, principal.TriggerUserID, ErrValidation{Field: "target_agent_id", Message: "target agent must belong to this workspace"}); err != nil {
+		if err := requireAgentAccess(ctx, q, targetPreview, principal.ActiveOriginUserID(), ErrValidation{Field: "target_agent_id", Message: "target agent must belong to this workspace"}); err != nil {
 			return err
 		}
 		if targetPreview.ArchivedAt.Valid {
@@ -430,7 +430,7 @@ func (s *PeerAskService) Ask(ctx context.Context, wsID uuid.UUID, ref string, in
 				if aErr != nil {
 					return fmt.Errorf("lock target agent: %w", aErr)
 				}
-				if err := requireAgentAccess(ctx, q, a, principal.TriggerUserID, ErrValidation{Field: "target_agent_id", Message: "target agent must belong to this workspace"}); err != nil {
+				if err := requireAgentAccess(ctx, q, a, principal.ActiveOriginUserID(), ErrValidation{Field: "target_agent_id", Message: "target agent must belong to this workspace"}); err != nil {
 					return err
 				}
 				if a.ArchivedAt.Valid {
@@ -499,7 +499,11 @@ func (s *PeerAskService) Ask(ctx context.Context, wsID uuid.UUID, ref string, in
 			if mErr != nil {
 				return mErr
 			}
-			targetRun, err = enqueueRun(ctx, q, db.EnqueueRunParams{
+			askerOrigin := runRowOriginUserID(askerRun)
+			if !askerOrigin.Valid {
+				askerOrigin = pgconv.NonNilUUID(principal.ChainOriginUserID())
+			}
+			targetRun, err = enqueueRun(withExplicitRunOrigin(ctx, askerOrigin), q, db.EnqueueRunParams{
 				WorkspaceID:     wsID,
 				IssueID:         pgconv.UUID(issue.ID),
 				SquadID:         targetSquadID,
@@ -509,6 +513,8 @@ func (s *PeerAskService) Ask(ctx context.Context, wsID uuid.UUID, ref string, in
 				TriggerKind:     "peer_ask",
 				TriggeredByType: ActorAgent,
 				TriggeredByID:   principal.AgentID,
+				ParentRunID:     pgconv.UUID(principal.RunID),
+				OriginUserID:    askerOrigin,
 				TriggerContext:  triggerCtx,
 				RunMode:         "rpc",
 				Attempt:         1,
@@ -1421,19 +1427,21 @@ func (s *RunService) WakePeerAskers(ctx context.Context, wsID, issueID uuid.UUID
 			}
 
 			asker, hasAsker := lockedAgents[ask.AskerAgentID]
+			askerRun, askerRunErr := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: ask.AskerRunID})
+			if askerRunErr != nil && !errors.Is(askerRunErr, pgx.ErrNoRows) {
+				return fmt.Errorf("read peer ask initiator: %w", askerRunErr)
+			}
+			askerOrigin := runRowOriginUserID(askerRun)
 			var origin Actor
 			if hasAsker && asker.Visibility == AgentVisibilityMembers {
-				source, err := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: ask.AskerRunID})
-				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					return fmt.Errorf("read peer ask initiator: %w", err)
-				}
-				origin = Actor{Type: source.TriggeredByType, ID: source.TriggeredByID}
-				hasAsker = origin.Type == ActorMember
+				originID := askerOrigin.Bytes
+				hasAsker = originID != uuid.Nil
 				if hasAsker {
-					hasAsker, err = canAccessAgent(ctx, q, asker, origin.ID)
+					hasAsker, err = canAccessAgent(ctx, q, asker, originID)
 					if err != nil {
 						return err
 					}
+					origin = Actor{Type: ActorMember, ID: originID}
 				}
 			}
 			if !hasAsker || asker.ArchivedAt.Valid || !asker.RuntimeID.Valid {
@@ -1478,7 +1486,7 @@ func (s *RunService) WakePeerAskers(ctx context.Context, wsID, issueID uuid.UUID
 				if issueSquad.LeaderAgentID == asker.ID {
 					squadRole = SquadRoleLeader
 				}
-			} else if askerRun, arErr := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: ask.AskerRunID}); arErr == nil && askerRun.SquadID.Valid {
+			} else if askerRunErr == nil && askerRun.SquadID.Valid {
 				if sq, sqErr := q.GetSquad(ctx, db.GetSquadParams{WorkspaceID: wsID, ID: askerRun.SquadID.Bytes}); sqErr == nil && !sq.ArchivedAt.Valid {
 					squadID = askerRun.SquadID
 					isGuest = askerRun.IsGuest
@@ -1499,7 +1507,8 @@ func (s *RunService) WakePeerAskers(ctx context.Context, wsID, issueID uuid.UUID
 				if mErr != nil {
 					return mErr
 				}
-				resumeRun, err = enqueueRun(withAppActor(ctx, actor), q, db.EnqueueRunParams{
+				resumeCtx := withExplicitRunOrigin(withAppActor(ctx, actor), askerOrigin)
+				resumeRun, err = enqueueRun(resumeCtx, q, db.EnqueueRunParams{
 					WorkspaceID:     wsID,
 					IssueID:         pgconv.UUID(issue.ID),
 					SquadID:         squadID,
@@ -1509,6 +1518,8 @@ func (s *RunService) WakePeerAskers(ctx context.Context, wsID, issueID uuid.UUID
 					TriggerKind:     "peer_reply",
 					TriggeredByType: origin.Type,
 					TriggeredByID:   origin.ID,
+					ParentRunID:     pgconv.UUID(ask.AskerRunID),
+					OriginUserID:    askerOrigin,
 					TriggerContext:  triggerCtx,
 					RunMode:         "rpc",
 					Attempt:         1,

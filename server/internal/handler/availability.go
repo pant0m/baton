@@ -35,7 +35,7 @@ func (h *Handler) listAgentWorkload(w http.ResponseWriter, r *http.Request) {
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
 	userID := member.UserID
 	if run, ok := middleware.RunPrincipalFrom(r.Context()); ok {
-		userID = run.TriggerUserID
+		userID = run.ActiveOriginUserID()
 	}
 	rows, err := h.agents.Workload(r.Context(), ws.ID, userID)
 	if err != nil {

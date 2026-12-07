@@ -405,10 +405,11 @@ func (s *RunService) releaseHeldIssue(ctx context.Context, ws, id uuid.UUID, act
 			trigger = Actor{Type: ActorMember, ID: agent.CreatedBy}
 		}
 		now := s.now()
+		ctx = withExplicitRunOrigin(ctx, issue.DependencyStartUserID)
 		base := db.EnqueueRunParams{WorkspaceID: ws, IssueID: pgconv.UUID(id), AgentID: agentID,
 			SquadID: squadID, RuntimeID: agents[agentID].RuntimeID, TriggerKind: "dependency",
-			TriggeredByType: trigger.Type, TriggeredByID: trigger.ID, CreatedAt: now, Attempt: 1,
-			RunMode: "rpc", TriggerContext: []byte("{}")}
+			TriggeredByType: trigger.Type, TriggeredByID: trigger.ID, OriginUserID: issue.DependencyStartUserID,
+			CreatedAt: now, Attempt: 1, RunMode: "rpc", TriggerContext: []byte("{}")}
 		hasWorkflow, err := issueHasScopedWorkflow(ctx, q, issue)
 		if err != nil {
 			return err

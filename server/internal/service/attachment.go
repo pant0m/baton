@@ -176,7 +176,7 @@ func sanitiseFilename(name string) string {
 func readableAttachment(ctx context.Context, q *db.Queries, userID, id uuid.UUID) (db.Attachment, error) {
 	params := db.GetDownloadableAttachmentParams{UserID: userID, ID: id}
 	if run, ok := RunPrincipalFrom(ctx); ok {
-		params.UserID = run.TriggerUserID
+		params.UserID = run.ActiveOriginUserID()
 		params.RunWorkspaceID = pgconv.UUID(run.WorkspaceID)
 		params.RunIssueID = pgconv.UUID(run.IssueID)
 		params.RunAgentID = pgconv.UUID(run.AgentID)

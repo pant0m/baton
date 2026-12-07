@@ -67,8 +67,8 @@ func (s *WorkflowService) SwitchProjectWorkflow(ctx context.Context, wsID, proje
 		return ProjectWorkflowSwitchResult{}, err
 	}
 	permissionActorID := actor.ID
-	if run, ok := RunPrincipalFrom(ctx); ok && run.TriggerUserID != uuid.Nil {
-		permissionActorID = run.TriggerUserID
+	if run, ok := RunPrincipalFrom(ctx); ok && run.ActiveOriginUserID() != uuid.Nil {
+		permissionActorID = run.ActiveOriginUserID()
 	}
 	var result ProjectWorkflowSwitchResult
 	var moves workflowIssueMoves

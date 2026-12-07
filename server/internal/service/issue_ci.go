@@ -242,7 +242,22 @@ func (s *IssueService) ReportCIStatus(ctx context.Context, wsID uuid.UUID, ref s
 			out.LimitReached = true
 			return nil
 		}
-		visible, err := canAccessAgent(ctx, q, targetAgent, agentRequester(ctx, actor))
+		priorRuns, err := q.ListLatestRunsForIssues(ctx, db.ListLatestRunsForIssuesParams{
+			WorkspaceID: wsID,
+			IssueIds:    []uuid.UUID{issue.ID},
+		})
+		if err != nil {
+			return fmt.Errorf("read latest run for CI fix: %w", err)
+		}
+		requester := agentRequester(ctx, actor)
+		if len(priorRuns) > 0 {
+			if priorOrigin := runRowOriginUserID(priorRuns[0]); priorOrigin.Valid {
+				requester = priorOrigin.Bytes
+			} else {
+				requester = uuid.Nil
+			}
+		}
+		visible, err := canAccessAgent(ctx, q, targetAgent, requester)
 		if err != nil {
 			return err
 		}
@@ -264,6 +279,13 @@ func (s *IssueService) ReportCIStatus(ctx context.Context, wsID uuid.UUID, ref s
 			RunMode:         "rpc",
 			TriggerContext:  []byte("{}"),
 		}
+		enqueueCtx := ctx
+		if len(priorRuns) > 0 {
+			priorOrigin := runRowOriginUserID(priorRuns[0])
+			params.ParentRunID = pgconv.UUID(priorRuns[0].ID)
+			params.OriginUserID = priorOrigin
+			enqueueCtx = withExplicitRunOrigin(ctx, priorOrigin)
+		}
 		hasWorkflow, err := issueHasScopedWorkflow(ctx, q, issue)
 		if err != nil {
 			return err
@@ -279,7 +301,7 @@ func (s *IssueService) ReportCIStatus(ctx context.Context, wsID uuid.UUID, ref s
 				}
 			}
 		}
-		triggeredRun, err = enqueueRun(ctx, q, params)
+		triggeredRun, err = enqueueRun(enqueueCtx, q, params)
 		if err != nil {
 			return err
 		}

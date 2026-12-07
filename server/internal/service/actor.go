@@ -23,15 +23,52 @@ type RunPrincipal struct {
 	WorkflowStep                                                    string
 	RunID, AgentID, IssueID, ChatID, WorkspaceID, SquadID, WakeupID uuid.UUID
 	DocID, DocThreadID                                              uuid.UUID
-	Scope                                                 string
-	IsGuest                                               bool
-	IsChiefOfStaff                                        bool
-	IsDocDiscussion                                       bool
-	IsSquadLeader                                         bool
-	IssueCreation                                         bool
-	IssueCreationProjectID                                uuid.UUID
-	TriggerUserID                                         uuid.UUID
-	TriggerUserRole                                       string
+	Scope                                                           string
+	IsGuest                                                         bool
+	IsChiefOfStaff                                                  bool
+	IsDocDiscussion                                                 bool
+	IsSquadLeader                                                   bool
+	IssueCreation                                                   bool
+	IssueCreationProjectID                                          uuid.UUID
+	BoundProjectID                                                  uuid.UUID
+	TriggerUserID                                                   uuid.UUID
+	TriggerUserRole                                                 string
+	OriginUserID                                                    uuid.UUID
+	OriginUserRole                                                  string
+	OriginDeparted                                                  bool
+}
+
+func (p RunPrincipal) ChainOriginUserID() uuid.UUID {
+	if p.OriginUserID != uuid.Nil {
+		return p.OriginUserID
+	}
+	if !p.OriginDeparted && p.TriggerUserID != uuid.Nil {
+		return p.TriggerUserID
+	}
+	return uuid.Nil
+}
+
+func (p RunPrincipal) OriginViewer() (bool, uuid.UUID, string) {
+	if p.OriginDeparted {
+		return true, uuid.Nil, ""
+	}
+	if p.OriginUserID != uuid.Nil || p.OriginUserRole != "" {
+		return true, p.OriginUserID, p.OriginUserRole
+	}
+	if p.TriggerUserID != uuid.Nil || p.TriggerUserRole != "" {
+		return true, p.TriggerUserID, p.TriggerUserRole
+	}
+	return false, uuid.Nil, ""
+}
+
+func (p RunPrincipal) ActiveOriginUserID() uuid.UUID {
+	_, id, _ := p.OriginViewer()
+	return id
+}
+
+func (p RunPrincipal) ActiveOriginUserRole() string {
+	_, _, role := p.OriginViewer()
+	return role
 }
 
 type actorContextKey struct{}

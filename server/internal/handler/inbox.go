@@ -10,7 +10,23 @@ import (
 
 	"baton/server/internal/middleware"
 	"baton/server/internal/service"
+	db "baton/server/pkg/db/generated"
 )
+
+func requireInboxUserID(w http.ResponseWriter, r *http.Request, member db.Member) (uuid.UUID, bool) {
+	if run, ok := middleware.RunPrincipalFrom(r.Context()); ok {
+		if run.TriggerUserID == uuid.Nil {
+			writeError(w, http.StatusForbidden, "forbidden", "this run has no originating workspace member and cannot access a member inbox; use a member-initiated run or a personal login")
+			return uuid.Nil, false
+		}
+		return run.TriggerUserID, true
+	}
+	if member.UserID == uuid.Nil {
+		writeError(w, http.StatusForbidden, "forbidden", "this run has no originating workspace member and cannot access a member inbox; use a member-initiated run or a personal login")
+		return uuid.Nil, false
+	}
+	return member.UserID, true
+}
 
 func (h *Handler) inboxRoutes(scoped chi.Router) {
 	scoped.Get("/api/inbox", h.listInbox)
@@ -27,7 +43,7 @@ func (h *Handler) inboxRoutes(scoped chi.Router) {
 
 func (h *Handler) getInboxCount(w http.ResponseWriter, r *http.Request) {
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	userID, ok := requireOriginatorUserID(w, r, member, "access a member inbox")
+	userID, ok := requireInboxUserID(w, r, member)
 	if !ok {
 		return
 	}
@@ -59,7 +75,7 @@ func (h *Handler) listInbox(w http.ResponseWriter, r *http.Request) {
 		limit = int32(parsed)
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	userID, ok := requireOriginatorUserID(w, r, member, "access a member inbox")
+	userID, ok := requireInboxUserID(w, r, member)
 	if !ok {
 		return
 	}
@@ -77,7 +93,7 @@ func (h *Handler) markInboxRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	userID, ok := requireOriginatorUserID(w, r, member, "access a member inbox")
+	userID, ok := requireInboxUserID(w, r, member)
 	if !ok {
 		return
 	}
@@ -95,7 +111,7 @@ func (h *Handler) markInboxUnread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	userID, ok := requireOriginatorUserID(w, r, member, "access a member inbox")
+	userID, ok := requireInboxUserID(w, r, member)
 	if !ok {
 		return
 	}
@@ -113,7 +129,7 @@ func (h *Handler) archiveInboxItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	userID, ok := requireOriginatorUserID(w, r, member, "access a member inbox")
+	userID, ok := requireInboxUserID(w, r, member)
 	if !ok {
 		return
 	}
@@ -131,7 +147,7 @@ func (h *Handler) unarchiveInboxItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	userID, ok := requireOriginatorUserID(w, r, member, "access a member inbox")
+	userID, ok := requireInboxUserID(w, r, member)
 	if !ok {
 		return
 	}
@@ -160,7 +176,7 @@ func (h *Handler) snoozeInboxItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	userID, ok := requireOriginatorUserID(w, r, member, "access a member inbox")
+	userID, ok := requireInboxUserID(w, r, member)
 	if !ok {
 		return
 	}
@@ -178,7 +194,7 @@ func (h *Handler) unsnoozeInboxItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	userID, ok := requireOriginatorUserID(w, r, member, "access a member inbox")
+	userID, ok := requireInboxUserID(w, r, member)
 	if !ok {
 		return
 	}
@@ -192,7 +208,7 @@ func (h *Handler) unsnoozeInboxItem(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) markAllInboxRead(w http.ResponseWriter, r *http.Request) {
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	userID, ok := requireOriginatorUserID(w, r, member, "access a member inbox")
+	userID, ok := requireInboxUserID(w, r, member)
 	if !ok {
 		return
 	}
@@ -224,7 +240,7 @@ func (h *Handler) archiveAllInbox(w http.ResponseWriter, r *http.Request) {
 		ids = append(ids, id)
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	userID, ok := requireOriginatorUserID(w, r, member, "access a member inbox")
+	userID, ok := requireInboxUserID(w, r, member)
 	if !ok {
 		return
 	}

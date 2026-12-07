@@ -305,6 +305,15 @@ func (s *RunService) CancelRun(ctx context.Context, wsID, runID uuid.UUID) (db.R
 	var wakePeerAskers bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		scope, sErr := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: runID})
+		if sErr != nil {
+			return runLookupError(sErr)
+		}
+		if scope.IssueID.Valid {
+			if vErr := checkRunIssueVisible(ctx, q, wsID, scope.IssueID.Bytes); vErr != nil {
+				return vErr
+			}
+		}
 		var err error
 		row, err = q.LockIssueRun(ctx, db.LockIssueRunParams{WorkspaceID: wsID, ID: runID})
 		if err != nil {

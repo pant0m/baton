@@ -98,9 +98,46 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 		}
 		triggerUserRole = member.Role
 	}
+	var originUserID uuid.UUID
+	var originUserRole string
+	var originDeparted bool
+	switch {
+	case run.OriginUserID.Valid && run.OriginUserID.Bytes != uuid.Nil:
+		originUserID = run.OriginUserID.Bytes
+		if originUserID == triggerUserID {
+			originUserRole = triggerUserRole
+		} else {
+			member, err := s.queries.GetMember(ctx, db.GetMemberParams{WorkspaceID: row.WorkspaceID, UserID: originUserID})
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				originDeparted = true
+			case err != nil:
+				return RunPrincipal{}, fmt.Errorf("verify run token origin member: %w", err)
+			default:
+				originUserRole = member.Role
+			}
+		}
+	case !run.ParentRunID.Valid && !run.RetryOfRunID.Valid && !run.RoutedFromRunID.Valid && triggerUserID != uuid.Nil:
+		originUserID = triggerUserID
+		originUserRole = triggerUserRole
+	}
+	activeOriginUserID := originUserID
+	if originDeparted {
+		activeOriginUserID = uuid.Nil
+	}
 	if agent.Visibility == AgentVisibilityMembers {
-		if err := requireAgentAccess(ctx, s.queries, agent, triggerUserID, ErrInvalidRunToken); err != nil {
+		if err := requireAgentAccess(ctx, s.queries, agent, activeOriginUserID, ErrInvalidRunToken); err != nil {
 			return RunPrincipal{}, err
+		}
+	}
+	var boundProjectID uuid.UUID
+	if row.Scope == "issue" && row.IssueID.Valid {
+		boundIssue, err := s.queries.GetIssue(ctx, db.GetIssueParams{WorkspaceID: row.WorkspaceID, ID: row.IssueID.Bytes})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return RunPrincipal{}, fmt.Errorf("verify run token bound issue: %w", err)
+		}
+		if err == nil && boundIssue.ProjectID.Valid {
+			boundProjectID = boundIssue.ProjectID.Bytes
 		}
 	}
 	var squadID uuid.UUID
@@ -149,8 +186,10 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 	return RunPrincipal{
 		WorkflowStep: run.WorkflowStep, RunID: row.RunID, AgentID: row.AgentID, IssueID: row.IssueID.Bytes, ChatID: row.ChatID.Bytes,
 		WorkspaceID: row.WorkspaceID, SquadID: squadID, WakeupID: run.WakeupID.Bytes, DocID: docID, DocThreadID: docThreadID, Scope: row.Scope, IsGuest: run.IsGuest,
-		IsChiefOfStaff: agent.IsChiefOfStaff && !delegatedChat && !isDocDiscussion, IsDocDiscussion: isDocDiscussion, IsSquadLeader: isSquadLeader, TriggerUserID: triggerUserID, TriggerUserRole: triggerUserRole,
-		IssueCreation: issueCreation, IssueCreationProjectID: issueCreationProjectID,
+		IsChiefOfStaff: agent.IsChiefOfStaff && !delegatedChat && !isDocDiscussion, IsDocDiscussion: isDocDiscussion, IsSquadLeader: isSquadLeader,
+		TriggerUserID: triggerUserID, TriggerUserRole: triggerUserRole,
+		OriginUserID: originUserID, OriginUserRole: originUserRole, OriginDeparted: originDeparted,
+		BoundProjectID: boundProjectID, IssueCreation: issueCreation, IssueCreationProjectID: issueCreationProjectID,
 	}, nil
 }
 
@@ -293,7 +332,7 @@ func fenceLockedRunWrite(ctx context.Context, q *db.Queries, locked db.Run, now 
 func checkRunWriteToken(ctx context.Context, q *db.Queries, run RunPrincipal, hash string, now func() time.Time) error {
 	// Read the token in a fresh statement after acquiring the run lock.
 	valid, err := q.CheckRunTokenForWrite(ctx, db.CheckRunTokenForWriteParams{
-		WorkspaceID: run.WorkspaceID, RunID: run.RunID, TokenHash: hash, ViewerID: run.TriggerUserID, Now: now(),
+		WorkspaceID: run.WorkspaceID, RunID: run.RunID, TokenHash: hash, ViewerID: run.ActiveOriginUserID(), Now: now(),
 	})
 	if err != nil {
 		return fmt.Errorf("recheck run token: %w", err)

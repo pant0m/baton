@@ -434,7 +434,7 @@ func (s *MCPService) assignScope(ctx context.Context, wsID, agentID, id uuid.UUI
 			}
 		}
 		if run, ok := RunPrincipalFrom(ctx); ok {
-			if !run.IsChiefOfStaff || !CanAdministerWorkspace(run.TriggerUserRole) || row.Transport == "stdio" {
+			if !run.IsChiefOfStaff || !CanAdministerWorkspace(run.ActiveOriginUserRole()) || row.Transport == "stdio" {
 				return ErrMCPOAuthForbidden
 			}
 			if err := fenceRunTokenWrite(ctx, q, wsID, s.clock); err != nil {

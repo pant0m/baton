@@ -569,7 +569,8 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				}
 			}
 			if willRetry {
-				retry, err = enqueueRunRetry(context.WithValue(ctx, appTriggerMemberKey{}, uuid.UUID(row.AppUserID.Bytes)), q, row, agent, Actor{Type: row.TriggeredByType, ID: row.TriggeredByID}, now)
+				retryCtx := withExplicitRunOrigin(context.WithValue(ctx, appTriggerMemberKey{}, uuid.UUID(row.AppUserID.Bytes)), runRowOriginUserID(row))
+				retry, err = enqueueRunRetry(retryCtx, q, row, agent, Actor{Type: row.TriggeredByType, ID: row.TriggeredByID}, now)
 				if err != nil {
 					return err
 				}
@@ -720,6 +721,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 						RouteIndex:             nextIdx,
 						RoutedFromRunID:        pgconv.UUID(row.ID),
 						ParentRunID:            pgconv.UUID(row.ID),
+						OriginUserID:           runRowOriginUserID(row),
 						RouteReason:            reason,
 						EffectiveModel:         hop.Model,
 						EffectiveThinkingLevel: hop.ThinkingLevel,
@@ -738,7 +740,8 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 				}
 			}
 			if req.FailureKind == "transient" && row.Attempt < 2 && agent.ID != uuid.Nil {
-				retry, err = enqueueRunRetry(context.WithValue(ctx, appTriggerMemberKey{}, uuid.UUID(row.AppUserID.Bytes)), q, row, agent, Actor{Type: row.TriggeredByType, ID: row.TriggeredByID}, now)
+				retryCtx := withExplicitRunOrigin(context.WithValue(ctx, appTriggerMemberKey{}, uuid.UUID(row.AppUserID.Bytes)), runRowOriginUserID(row))
+				retry, err = enqueueRunRetry(retryCtx, q, row, agent, Actor{Type: row.TriggeredByType, ID: row.TriggeredByID}, now)
 				if err != nil {
 					return err
 				}
@@ -1099,6 +1102,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 						RouteIndex:             nextIdx,
 						RoutedFromRunID:        pgconv.UUID(row.ID),
 						ParentRunID:            pgconv.UUID(row.ID),
+						OriginUserID:           runRowOriginUserID(row),
 						RouteReason:            reason,
 						EffectiveModel:         hop.Model,
 						EffectiveThinkingLevel: hop.ThinkingLevel,
@@ -1484,7 +1488,7 @@ func enqueueChildFailure(ctx context.Context, q *db.Queries, root, child db.Issu
 	if err != nil {
 		return db.Run{}, err
 	}
-	return enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: root.WorkspaceID, IssueID: pgconv.UUID(root.ID), AgentID: leader.ID, SquadID: pgconv.UUID(squad.ID), RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation", TriggeredByType: ActorAgent, TriggeredByID: failed.AgentID, ParentRunID: pgconv.UUID(failed.ID), TriggerContext: payload, RunMode: "rpc", Attempt: 1, CreatedAt: now})
+	return enqueueRun(withExplicitRunOrigin(ctx, runRowOriginUserID(failed)), q, db.EnqueueRunParams{WorkspaceID: root.WorkspaceID, IssueID: pgconv.UUID(root.ID), AgentID: leader.ID, SquadID: pgconv.UUID(squad.ID), RuntimeID: leader.RuntimeID, TriggerKind: "squad_escalation", TriggeredByType: ActorAgent, TriggeredByID: failed.AgentID, ParentRunID: pgconv.UUID(failed.ID), OriginUserID: runRowOriginUserID(failed), TriggerContext: payload, RunMode: "rpc", Attempt: 1, CreatedAt: now})
 }
 
 func enqueueRunRetry(ctx context.Context, q *db.Queries, row db.Run, agent db.Agent, actor Actor, now time.Time) (db.Run, error) {
@@ -1531,12 +1535,12 @@ func maybeEnqueueSquadSynthesis(ctx context.Context, q *db.Queries, wsID uuid.UU
 	if hasSynthesis {
 		return db.Run{}, nil
 	}
-	synth, err := enqueueRun(ctx, q, db.EnqueueRunParams{
+	synth, err := enqueueRun(withExplicitRunOrigin(ctx, runRowOriginUserID(row)), q, db.EnqueueRunParams{
 		WorkspaceID: wsID, IssueID: row.IssueID, SquadID: row.SquadID, IsGuest: row.IsGuest,
 		WorkflowStep: row.WorkflowStep, TriggerContext: row.TriggerContext,
 		AgentID: leader.ID, RuntimeID: leader.RuntimeID,
 		TriggerKind: "squad_synthesis", TriggeredByType: ActorAgent, TriggeredByID: row.AgentID,
-		ParentRunID: pgconv.UUID(row.ID), Attempt: 1, CreatedAt: now, RunMode: "rpc",
+		ParentRunID: pgconv.UUID(row.ID), OriginUserID: runRowOriginUserID(row), Attempt: 1, CreatedAt: now, RunMode: "rpc",
 	})
 	if err != nil {
 		return db.Run{}, err
@@ -1577,12 +1581,12 @@ func maybeEnqueueMakerCheckerReview(ctx context.Context, q *db.Queries, wsID uui
 	if unfinished {
 		return db.Run{}, nil
 	}
-	review, err := enqueueRun(ctx, q, db.EnqueueRunParams{
+	review, err := enqueueRun(withExplicitRunOrigin(ctx, runRowOriginUserID(row)), q, db.EnqueueRunParams{
 		WorkspaceID: wsID, IssueID: row.IssueID, SquadID: row.SquadID, IsGuest: row.IsGuest,
 		WorkflowStep: row.WorkflowStep, TriggerContext: row.TriggerContext,
 		AgentID: leader.ID, RuntimeID: leader.RuntimeID,
 		TriggerKind: "squad_review", TriggeredByType: ActorAgent, TriggeredByID: row.AgentID,
-		ParentRunID: pgconv.UUID(row.ID), Attempt: 1, CreatedAt: now, RunMode: "rpc",
+		ParentRunID: pgconv.UUID(row.ID), OriginUserID: runRowOriginUserID(row), Attempt: 1, CreatedAt: now, RunMode: "rpc",
 	})
 	if err != nil {
 		return db.Run{}, err
@@ -1669,6 +1673,7 @@ func maybeEnqueueContinuationRun(ctx context.Context, q *db.Queries, wsID uuid.U
 		WakeupID:        row.WakeupID,
 		AppUserID:       row.AppUserID,
 		ParentRunID:     pgconv.UUID(row.ID),
+		OriginUserID:    runRowOriginUserID(row),
 		CreatedAt:       now,
 	})
 	if err != nil {

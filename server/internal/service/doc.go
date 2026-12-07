@@ -402,7 +402,7 @@ func validateDocTreePlacement(rows []db.ListWorkspaceDocParentsRow, movingID uui
 
 func docViewer(ctx context.Context) (bool, uuid.UUID) {
 	if run, ok := RunPrincipalFrom(ctx); ok {
-		return true, run.TriggerUserID
+		return true, run.ActiveOriginUserID()
 	}
 	if viewer, ok := ViewerFromContext(ctx); ok {
 		return true, viewer.UserID

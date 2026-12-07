@@ -69,7 +69,7 @@ func prepareWakeup(ctx context.Context, q *db.Queries, p *db.CreateWakeupParams,
 	p.Kind = "time"
 	if run, ok := RunPrincipalFrom(ctx); ok {
 		p.CreatedRunID = pgconv.NonNilUUID(run.RunID)
-		p.CreatorUserID = pgconv.NonNilUUID(run.TriggerUserID)
+		p.CreatorUserID = pgconv.NonNilUUID(run.ChainOriginUserID())
 	} else if p.CreatedByType == ActorMember {
 		p.CreatorUserID = pgconv.UUID(p.CreatedByID)
 	}
@@ -328,10 +328,29 @@ func wakeupCreatorContext(ctx context.Context, q *db.Queries, w db.Wakeup) (cont
 		if err != nil {
 			return ctx, fmt.Errorf("read wakeup creator agent: %w", err)
 		}
+		originID := userID
+		if rOrigin := runRowOriginUserID(run); rOrigin.Valid {
+			originID = rOrigin.Bytes
+		}
+		var boundProjectID uuid.UUID
+		if run.IssueID.Valid {
+			if boundIssue, bErr := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: run.IssueID.Bytes}); bErr == nil && boundIssue.ProjectID.Valid {
+				boundProjectID = boundIssue.ProjectID.Bytes
+			}
+		}
+		var triggerID uuid.UUID
+		var triggerRole string
+		if run.TriggeredByType == ActorMember {
+			triggerID = run.TriggeredByID
+			if triggerID == userID {
+				triggerRole = role
+			}
+		}
 		ctx = WithRunPrincipal(ctx, RunPrincipal{
 			RunID: run.ID, AgentID: agent.ID, WorkspaceID: wsID,
-			Scope: runScope(run), IssueID: run.IssueID.Bytes, ChatID: run.ChatID.Bytes,
-			IsChiefOfStaff: agent.IsChiefOfStaff, TriggerUserID: userID, TriggerUserRole: role,
+			Scope: runScope(run), IssueID: run.IssueID.Bytes, ChatID: run.ChatID.Bytes, BoundProjectID: boundProjectID,
+			IsChiefOfStaff: agent.IsChiefOfStaff, TriggerUserID: triggerID, TriggerUserRole: triggerRole,
+			OriginUserID: originID, OriginUserRole: role,
 		}, "")
 	} else if userID != uuid.Nil {
 		ctx = WithMemberActor(ctx, userID)

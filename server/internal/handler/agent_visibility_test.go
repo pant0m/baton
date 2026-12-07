@@ -147,7 +147,7 @@ func TestNamedAgentGrantsAndRevocation(t *testing.T) {
 
 	setRunInitiator := func(id string) {
 		t.Helper()
-		if _, err := f.server.Pool.Exec(t.Context(), `UPDATE runs SET triggered_by_type = 'member', triggered_by_id = $3 WHERE workspace_id = $1 AND id = $2`, f.ws, f.bundle.Run.ID, id); err != nil {
+		if _, err := f.server.Pool.Exec(t.Context(), `UPDATE runs SET triggered_by_type = 'member', triggered_by_id = $3, origin_user_id = $3 WHERE workspace_id = $1 AND id = $2`, f.ws, f.bundle.Run.ID, id); err != nil {
 			t.Fatal(err)
 		}
 	}

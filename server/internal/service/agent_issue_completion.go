@@ -162,76 +162,8 @@ func latestFinishedIssueRunEvidence(ctx context.Context, q *db.Queries, wsID, is
 	return row.Evidence, nil
 }
 
-const maxRunChainHops = 32
-
-func resolveRunChainTriggerMember(ctx context.Context, q *db.Queries, wsID, startRunID uuid.UUID) (uuid.UUID, error) {
-	if startRunID == uuid.Nil {
-		return uuid.Nil, nil
-	}
-	visited := make(map[uuid.UUID]bool, 8)
-	curID := startRunID
-	for range maxRunChainHops {
-		if curID == uuid.Nil || visited[curID] {
-			break
-		}
-		visited[curID] = true
-		r, err := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: curID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return uuid.Nil, nil
-		}
-		if err != nil {
-			return uuid.Nil, fmt.Errorf("read run chain step: %w", err)
-		}
-		if r.TriggeredByType == ActorMember && r.TriggeredByID != uuid.Nil {
-			return r.TriggeredByID, nil
-		}
-		switch {
-		case r.ParentRunID.Valid && !visited[r.ParentRunID.Bytes]:
-			curID = r.ParentRunID.Bytes
-			continue
-		case r.RetryOfRunID.Valid && !visited[r.RetryOfRunID.Bytes]:
-			curID = r.RetryOfRunID.Bytes
-			continue
-		case r.RoutedFromRunID.Valid && !visited[r.RoutedFromRunID.Bytes]:
-			curID = r.RoutedFromRunID.Bytes
-			continue
-		}
-		if r.WakeupID.Valid {
-			w, wErr := q.GetWakeup(ctx, db.GetWakeupParams{WorkspaceID: wsID, ID: r.WakeupID.Bytes})
-			if wErr != nil && !errors.Is(wErr, pgx.ErrNoRows) {
-				return uuid.Nil, fmt.Errorf("read wakeup in run chain: %w", wErr)
-			}
-			if wErr == nil {
-				if w.CreatorUserID.Valid && w.CreatorUserID.Bytes != uuid.Nil {
-					return w.CreatorUserID.Bytes, nil
-				}
-				if w.CreatedByType == ActorMember && w.CreatedByID != uuid.Nil {
-					return w.CreatedByID, nil
-				}
-				if w.CreatedRunID.Valid && !visited[w.CreatedRunID.Bytes] {
-					curID = w.CreatedRunID.Bytes
-					continue
-				}
-			}
-		}
-		srcRunID, sErr := q.GetRunInitialSourceRunID(ctx, db.GetRunInitialSourceRunIDParams{WorkspaceID: wsID, RunID: r.ID})
-		if sErr != nil && !errors.Is(sErr, pgx.ErrNoRows) {
-			return uuid.Nil, fmt.Errorf("read run input source run: %w", sErr)
-		}
-		if sErr == nil && srcRunID.Valid && !visited[srcRunID.Bytes] {
-			curID = srcRunID.Bytes
-			continue
-		}
-		if r.AppUserID.Valid && r.AppUserID.Bytes != uuid.Nil {
-			return r.AppUserID.Bytes, nil
-		}
-		break
-	}
-	return uuid.Nil, nil
-}
-
 // resolveAgentCompletionReviewer selects a member reviewer in fallback order:
-// issue owner -> member creator -> run-chain triggering member -> project lead -> workspace owner.
+// issue owner -> member creator -> run origin member -> project lead -> workspace owner.
 // Every candidate must be able to open the issue.
 func resolveAgentCompletionReviewer(ctx context.Context, q *db.Queries, issue db.Issue) (uuid.UUID, string, error) {
 	checked := make(map[uuid.UUID]bool, 6)
@@ -264,13 +196,10 @@ func resolveAgentCompletionReviewer(ctx context.Context, q *db.Queries, issue db
 			return issue.CreatorID, name, err
 		}
 	}
-	if principal, fromRun := RunPrincipalFrom(ctx); fromRun && principal.RunID != uuid.Nil {
-		triggerMember, err := resolveRunChainTriggerMember(ctx, q, issue.WorkspaceID, principal.RunID)
-		if err != nil {
-			return uuid.Nil, "", err
-		}
-		if ok, name, err := tryCandidate(triggerMember); err != nil || ok {
-			return triggerMember, name, err
+	if principal, fromRun := RunPrincipalFrom(ctx); fromRun {
+		originMember := principal.ChainOriginUserID()
+		if ok, name, err := tryCandidate(originMember); err != nil || ok {
+			return originMember, name, err
 		}
 	}
 	if issue.ProjectID.Valid {
@@ -501,14 +430,15 @@ func fenceSettlingRunWrite(ctx context.Context, q *db.Queries, settling settling
 		if !member {
 			return ErrRunForbidden
 		}
-		if agent.Visibility == AgentVisibilityMembers {
-			allowed, err := canAccessAgent(ctx, q, agent, locked.TriggeredByID)
-			if err != nil {
-				return err
-			}
-			if !allowed {
-				return ErrRunForbidden
-			}
+	}
+	if agent.Visibility == AgentVisibilityMembers {
+		origin := runRowOriginUserID(locked)
+		allowed, err := canAccessAgent(ctx, q, agent, origin.Bytes)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return ErrRunForbidden
 		}
 	}
 	return nil
@@ -663,13 +593,43 @@ func (s *RunService) settlePendingCompletion(ctx context.Context, wsID, runID uu
 		}
 		triggerUserRole = member.Role
 	}
+	var originUserID uuid.UUID
+	var originUserRole string
+	var originDeparted bool
+	if rOrigin := runRowOriginUserID(runRow); rOrigin.Valid {
+		originUserID = rOrigin.Bytes
+		if originUserID == triggerUserID {
+			originUserRole = triggerUserRole
+		} else {
+			member, mErr := s.queries.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: originUserID})
+			switch {
+			case errors.Is(mErr, pgx.ErrNoRows):
+				originDeparted = true
+			case mErr != nil:
+				if s.logger != nil && ctx.Err() == nil {
+					s.logger.WarnContext(ctx, "read origin member for pending completion", "workspace_id", wsID, "run_id", runID, "error", mErr)
+				}
+				return
+			default:
+				originUserRole = member.Role
+			}
+		}
+	}
+	activeOriginID := originUserID
+	if originDeparted {
+		activeOriginID = uuid.Nil
+	}
 	if agentRow.Visibility == AgentVisibilityMembers {
-		if aErr := requireAgentAccess(ctx, s.queries, agentRow, triggerUserID, ErrInvalidRunToken); aErr != nil {
+		if aErr := requireAgentAccess(ctx, s.queries, agentRow, activeOriginID, ErrInvalidRunToken); aErr != nil {
 			if errors.Is(aErr, ErrInvalidRunToken) {
 				s.clearPendingCompletionBestEffort(ctx, wsID, runID, expectedKey)
 			}
 			return
 		}
+	}
+	var boundProjectID uuid.UUID
+	if boundIssue, bErr := s.queries.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: runRow.IssueID.Bytes}); bErr == nil && boundIssue.ProjectID.Valid {
+		boundProjectID = boundIssue.ProjectID.Bytes
 	}
 	var squadID uuid.UUID
 	var isSquadLeader bool
@@ -689,6 +649,7 @@ func (s *RunService) settlePendingCompletion(ctx context.Context, wsID, runID uu
 		RunID:           runRow.ID,
 		AgentID:         runRow.AgentID,
 		IssueID:         runRow.IssueID.Bytes,
+		BoundProjectID:  boundProjectID,
 		WorkspaceID:     wsID,
 		SquadID:         squadID,
 		WakeupID:        runRow.WakeupID.Bytes,
@@ -698,6 +659,9 @@ func (s *RunService) settlePendingCompletion(ctx context.Context, wsID, runID uu
 		IsSquadLeader:   isSquadLeader,
 		TriggerUserID:   triggerUserID,
 		TriggerUserRole: triggerUserRole,
+		OriginUserID:    originUserID,
+		OriginUserRole:  originUserRole,
+		OriginDeparted:  originDeparted,
 	}
 	settling := settlingCompletionRun{
 		runID:              runRow.ID,
@@ -780,10 +744,8 @@ func (s *RunService) settleNoReviewStepPendingCompletion(ctx context.Context, ws
 		if issue.CreatorType == ActorMember && issue.CreatorID != uuid.Nil {
 			addRecipient(issue.CreatorID)
 		}
-		if runRow.TriggeredByType == ActorMember && runRow.TriggeredByID != uuid.Nil {
-			addRecipient(runRow.TriggeredByID)
-		} else if chainMember, cErr := resolveRunChainTriggerMember(ctx, q, wsID, runRow.ID); cErr == nil && chainMember != uuid.Nil {
-			addRecipient(chainMember)
+		if rOrigin := runRowOriginUserID(runRow); rOrigin.Valid {
+			addRecipient(rOrigin.Bytes)
 		}
 		if len(recipientSet) == 0 && reqErr.ReviewerID != uuid.Nil {
 			addRecipient(reqErr.ReviewerID)

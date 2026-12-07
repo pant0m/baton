@@ -502,6 +502,10 @@ func (s *SecurityService) RotateDEK(ctx context.Context, wsID uuid.UUID, role st
 }
 
 func shouldRedactRunForViewer(ctx context.Context) bool {
+	if run, ok := RunPrincipalFrom(ctx); ok {
+		hasOrigin, _, role := run.OriginViewer()
+		return hasOrigin && role != RoleOwner
+	}
 	viewer, ok := ViewerFromContext(ctx)
 	return ok && viewer.Role != RoleOwner
 }

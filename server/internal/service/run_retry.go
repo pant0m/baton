@@ -36,8 +36,15 @@ func (s *RunService) RetryRun(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
 			return err
 		}
-		if _, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: initial.IssueID.Bytes}); err != nil {
+		lockedIssue, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: initial.IssueID.Bytes})
+		if err != nil {
 			return issueLookupError("lock issue for retry", err)
+		}
+		if err := checkIssueVisible(ctx, q, wsID, lockedIssue); err != nil {
+			if errors.Is(err, ErrIssueNotFound) {
+				return ErrRunNotFound
+			}
+			return err
 		}
 		if initial.SquadID.Valid {
 			if _, err := q.LockSquadsForWrite(ctx, db.LockSquadsForWriteParams{WorkspaceID: wsID, Ids: []uuid.UUID{initial.SquadID.Bytes}}); err != nil {

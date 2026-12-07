@@ -1160,6 +1160,7 @@ type Run struct {
 	FailedChangedFiles         []byte             `json:"failed_changed_files"`
 	ParentRunID                pgtype.UUID        `json:"parent_run_id"`
 	PendingCompletionStatusKey string             `json:"pending_completion_status_key"`
+	OriginUserID               pgtype.UUID        `json:"origin_user_id"`
 }
 
 type RunDiff struct {

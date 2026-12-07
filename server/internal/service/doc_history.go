@@ -323,7 +323,7 @@ func visibleRevision(ctx context.Context, q *db.Queries, r db.DocRevision, reada
 			if _, ok := ViewerFromContext(ctx); !ok {
 				role := RoleMember
 				if run, ok := RunPrincipalFrom(ctx); ok {
-					role = run.TriggerUserRole
+					role = run.ActiveOriginUserRole()
 				}
 				ctx = WithViewer(ctx, user, role)
 			}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -156,10 +157,35 @@ type runCursor struct {
 	ID          uuid.UUID `json:"id"`
 }
 
+func checkRunIssueVisible(ctx context.Context, q *db.Queries, wsID, issueID uuid.UUID) error {
+	issue, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: issueID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		if viewerIsGuest(ctx) {
+			return ErrRunNotFound
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load run issue for visibility check: %w", err)
+	}
+	if err := checkIssueVisible(ctx, q, wsID, issue); err != nil {
+		if errors.Is(err, ErrIssueNotFound) {
+			return ErrRunNotFound
+		}
+		return err
+	}
+	return nil
+}
+
 func (s *RunService) Get(ctx context.Context, wsID, id uuid.UUID) (db.Run, error) {
 	row, err := s.queries.GetRun(ctx, db.GetRunParams{WorkspaceID: wsID, ID: id})
 	if err != nil {
 		return db.Run{}, runLookupError(err)
+	}
+	if row.IssueID.Valid {
+		if err := checkRunIssueVisible(ctx, s.queries, wsID, row.IssueID.Bytes); err != nil {
+			return db.Run{}, err
+		}
 	}
 	return row, nil
 }
@@ -185,7 +211,19 @@ func (s *RunService) List(ctx context.Context, wsID uuid.UUID, in RunListInput) 
 	if in.Status != "" && in.Status != "queued" && !activeRun(in.Status) && !terminalRun(in.Status) {
 		return nil, nil, InvalidEnumError("status", in.Status, AllowedRunStatuses...)
 	}
-	params := db.ListRunsParams{WorkspaceID: wsID, IssueID: in.IssueID, AgentID: in.AgentID, FilterStatus: in.Status, PageSize: in.Limit + 1}
+	filterViewer, viewerUserID := viewerProjectFilter(ctx)
+	alwaysVisibleIssueID, alwaysVisibleChildren := runVisibleIssueExemption(ctx)
+	params := db.ListRunsParams{
+		WorkspaceID:           wsID,
+		IssueID:               in.IssueID,
+		AgentID:               in.AgentID,
+		FilterStatus:          in.Status,
+		FilterViewer:          filterViewer,
+		ViewerUserID:          viewerUserID,
+		AlwaysVisibleIssueID:  alwaysVisibleIssueID,
+		AlwaysVisibleChildren: alwaysVisibleChildren,
+		PageSize:              in.Limit + 1,
+	}
 	if in.Cursor != "" {
 		var cursor runCursor
 		raw, err := base64.RawURLEncoding.DecodeString(in.Cursor)

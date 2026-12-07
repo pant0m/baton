@@ -203,10 +203,18 @@ func NewIssueService(pool *pgxpool.Pool, queries *db.Queries, now func() time.Ti
 }
 
 func checkIssueVisible(ctx context.Context, q *db.Queries, ws uuid.UUID, row db.Issue) error {
-	if run, isRun := RunPrincipalFrom(ctx); !isRun || run.IssueID != row.ID {
-		return ensureOptionalProjectIDVisible(ctx, q, ws, row.ProjectID, ErrIssueNotFound)
+	if run, isRun := RunPrincipalFrom(ctx); isRun && (run.IssueID == row.ID || runManagesChild(run, row)) {
+		return nil
 	}
-	return nil
+	return ensureOptionalProjectIDVisible(ctx, q, ws, row.ProjectID, ErrIssueNotFound)
+}
+
+func runVisibleIssueExemption(ctx context.Context) (pgtype.UUID, bool) {
+	run, ok := RunPrincipalFrom(ctx)
+	if !ok || run.Scope == "chat" || run.IssueID == uuid.Nil {
+		return pgtype.UUID{}, false
+	}
+	return pgconv.UUID(run.IssueID), run.IsSquadLeader && !run.IsGuest
 }
 
 func visibleIssue(ctx context.Context, q *db.Queries, ws, id uuid.UUID) (db.Issue, error) {
@@ -383,8 +391,8 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		return Issue{}, err
 	}
 	row := db.Issue{WorkspaceID: wsID, StatusKey: "todo", Priority: PriorityNone, CreatorType: actor.Type, CreatorID: actor.ID}
-	if fromRun && actor.Type == ActorAgent && actor.ID == principal.AgentID && principal.TriggerUserRole != "" {
-		row.OnBehalfOfUserID = pgconv.NonNilUUID(principal.TriggerUserID)
+	if fromRun && actor.Type == ActorAgent && actor.ID == principal.AgentID && principal.ActiveOriginUserRole() != "" {
+		row.OnBehalfOfUserID = pgconv.NonNilUUID(principal.ActiveOriginUserID())
 	}
 	applyIssueInput(&row, in)
 	if err := validateIssueDates(row.StartDate, row.DueDate); err != nil {
@@ -492,8 +500,8 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if err := ensureProjectAcceptsIssues(ctx, q, wsID, row.ProjectID); err != nil {
 			return err
 		}
-		if run, ok := RunPrincipalFrom(ctx); ok && in.OwnerID == nil && run.TriggerUserID != uuid.Nil && run.TriggerUserRole != "" {
-			owner := pgconv.UUID(run.TriggerUserID)
+		if run, ok := RunPrincipalFrom(ctx); ok && in.OwnerID == nil && run.ActiveOriginUserID() != uuid.Nil && run.ActiveOriginUserRole() != "" {
+			owner := pgconv.UUID(run.ActiveOriginUserID())
 			in.OwnerID = &owner
 		}
 		if err := applyIssueOwner(ctx, q, &row, in.OwnerID); err != nil {

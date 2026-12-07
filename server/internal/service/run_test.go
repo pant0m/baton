@@ -170,6 +170,7 @@ func TestCompetingRunClaimsAndTokenLifecycle(t *testing.T) {
 	if err != nil || token != (service.RunTokenIdentity{
 		RunID: id, AgentID: f.agent, IssueID: issue.ID, WorkspaceID: f.ws, Scope: "issue",
 		TriggerUserID: f.owner, TriggerUserRole: service.RoleOwner,
+		OriginUserID: f.owner, OriginUserRole: service.RoleOwner,
 	}) {
 		t.Fatalf("token identity = %+v, %v", token, err)
 	}
