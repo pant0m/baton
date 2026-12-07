@@ -360,12 +360,15 @@ test("Stop merges recovered draft with newer composer draft and calls ackChatDra
     pending_draft_recovery: null as { run_id: string; body: string } | null,
   };
 
-  const { writes } = mountSettings(<ChatDetailPage id="chat-1" />, (path, method) => {
+  let releaseStop = () => {};
+  const stopReleased = new Promise<void>(resolve => { releaseStop = resolve; });
+  const { writes } = mountSettings(<ChatDetailPage id="chat-1" />, async (path, method) => {
     if (path === "/api/chats/chat-1" && method === "GET") return Response.json(detailState);
     if (path === "/api/chats/chat-1/runs/run-stop/events") {
       return Response.json({ events: [], has_more: false, next_after_seq: 0 });
     }
     if (path === "/api/chats/chat-1/runs/run-stop/stop" && method === "POST") {
+      await stopReleased;
       detailState = {
         ...detailState,
         messages: [],
@@ -388,9 +391,10 @@ test("Stop merges recovered draft with newer composer draft and calls ackChatDra
   });
 
   const composer = await screen.findByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
-  fireEvent.change(composer, { target: { value: "我新补充的想法" } });
-
   click(t("chatStop"));
+  // A draft typed while the stop is on its way is kept after the recovered one.
+  fireEvent.change(composer, { target: { value: "我新补充的想法" } });
+  releaseStop();
 
   await waitFor(() => {
     expect(composer.value).toBe("原始未开始的问题\n\n我新补充的想法");
@@ -403,6 +407,47 @@ test("Stop merges recovered draft with newer composer draft and calls ackChatDra
       { path: "/api/chats/chat-1/draft-recovery/ack", method: "POST", body: { run_id: "run-stop" } },
     ]);
   });
+});
+
+test("one round button stops a running reply while the composer is empty and sends once it holds a draft", async () => {
+  const { writes } = mountSettings(<ChatDetailPage id="chat-1" />, (path, method) => {
+    if (path === "/api/chats/chat-1" && method === "GET") {
+      return Response.json({
+        chat: wireChat(), messages: [wireMessage()], queued_runs: [], pending_draft_recovery: null,
+        active_run: wireRun({ id: "run-busy", status: "running", steerable: true }),
+      });
+    }
+    if (path.endsWith("/events")) return Response.json({ events: [], has_more: false, next_after_seq: 0 });
+    if (path === "/api/chats/chat-1/runs/run-busy/stop" && method === "POST") {
+      return Response.json({ run: wireRun({ id: "run-busy", status: "cancelled" }), restored_draft: null });
+    }
+    if (path === "/api/agents") return Response.json({ agents: [boundAgent] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  });
+
+  const composer = await screen.findByLabelText(t("chatComposerLabel"));
+  const form = composer.closest("form")!;
+  const stop = within(form).getByRole("button", { name: t("chatStop") });
+  expect(within(form).queryByRole("button", { name: t("chatSend") })).toBeNull();
+  expect(stop.getAttribute("aria-keyshortcuts")).toBeNull();
+
+  fireEvent.change(composer, { target: { value: "顺便看看测试" } });
+  const send = within(form).getByRole("button", { name: t("chatSend") });
+  expect(send).toBe(stop);
+  expect(within(form).queryByRole("button", { name: t("chatStop") })).toBeNull();
+  expect(send.getAttribute("type")).toBe("submit");
+  // The steer or queue choice stays beside the button.
+  expect(within(form).getByRole("radio", { name: t("chatBusySteer") })).toBeTruthy();
+  fireEvent.focus(send);
+  expect(within(form).getByRole("tooltip").textContent).toBe(t("chatSendShortcutHint"));
+  expect(send.getAttribute("aria-describedby")).toBe(within(form).getByRole("tooltip").id);
+  fireEvent.blur(send);
+
+  fireEvent.change(composer, { target: { value: "" } });
+  click(t("chatStop"));
+  await waitFor(() => expect(writes.map(write => write.path)).toEqual(["/api/chats/chat-1/runs/run-busy/stop"]));
 });
 
 test("ChatDetailPage busy send defaults to steer when steerable, allows switching to queue, and queues when not steerable", async () => {
@@ -611,10 +656,13 @@ test("recovered draft persists before ACK, survives remount reload, and skips AC
     pending_draft_recovery: null as { run_id: string; body: string } | null,
   };
 
-  const responder = (path: string, method: string) => {
+  let releaseStop = () => {};
+  const stopReleased = new Promise<void>(resolve => { releaseStop = resolve; });
+  const responder = async (path: string, method: string) => {
     if (path === "/api/chats/chat-1" && method === "GET") return Response.json(detailState);
     if (path.endsWith("/events")) return Response.json({ events: [], has_more: false, next_after_seq: 0 });
     if (path === "/api/chats/chat-1/runs/run-reload/stop" && method === "POST") {
+      await stopReleased;
       detailState = {
         ...detailState,
         messages: [],
@@ -640,8 +688,9 @@ test("recovered draft persists before ACK, survives remount reload, and skips AC
     chatDraftStorage: sharedStorage,
   });
   const composer = await screen.findByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
-  fireEvent.change(composer, { target: { value: "新写的补充" } });
   click(t("chatStop"));
+  fireEvent.change(composer, { target: { value: "新写的补充" } });
+  releaseStop();
 
   await waitFor(() => expect(composer.value).toBe("已停止的原消息\n\n新写的补充"));
   await waitFor(() => {

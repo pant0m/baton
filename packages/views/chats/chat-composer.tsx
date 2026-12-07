@@ -20,7 +20,7 @@ import {
   type Runtime,
   type SendChatMessageInput,
 } from "@baton/core";
-import { Badge, Button, Callout, CloseIcon, PlusIcon } from "@baton/ui";
+import { ArrowUpIcon, Badge, Button, Callout, CloseIcon, PlusIcon, StopIcon, Tooltip } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { errorDescriber } from "../shared/error-message";
@@ -357,6 +357,7 @@ export function ChatComposer({
     ? t(selectedMode === "steer" ? "chatSteerPlaceholder" : "chatQueuePlaceholder")
     : agentLabel ? t("chatAgentPlaceholder", { agent: agentLabel }) : t("chatComposerPlaceholder");
   const busyDescriptionId = isBusy ? `${composerId}-busy` : undefined;
+  const stopsReply = activeRun !== null && onStop !== undefined && !draft.trim() && uploads.files.length === 0;
 
   const mentionActive = !readOnly && !sending && trigger?.kind === "mention";
   const skillActive = !readOnly && !sending && trigger?.kind === "skill";
@@ -948,11 +949,16 @@ export function ChatComposer({
                   </p>
                 )
               ) : null}
-              {activeRun && onStop && <Button variant="ghost" loading={stopping} aria-label={t("chatStop")} className="size-7 min-h-0! rounded-full p-0!" onClick={onStop}>■</Button>}
-              {(!activeRun || draft.trim() || uploads.files.length > 0 || !onStop) && <Button type="submit" loading={sending}
-                disabled={!canSend || uploads.blocked || (!draft.trim() && !uploads.ids.length)} title={t("chatSendShortcutHint")} aria-label={t("chatSend")}
-                aria-keyshortcuts="Enter Meta+Enter Control+Enter"
-                    className="size-7 min-h-0! rounded-full p-0!">↑</Button>}
+              {/* One button, so its place never moves under the pointer: it sends what the composer holds and stops a reply otherwise. */}
+              <Tooltip align="end" content={stopsReply ? t("chatStop") : t("chatSendShortcutHint")}>
+                {stopsReply
+                  ? <Button key="action" type="button" loading={stopping} aria-label={t("chatStop")}
+                    className="size-8 min-h-0! rounded-full p-0!" onClick={onStop}>{!stopping && <StopIcon />}</Button>
+                  : <Button key="action" type="submit" loading={sending}
+                    disabled={!canSend || uploads.blocked || (!draft.trim() && !uploads.ids.length)} aria-label={t("chatSend")}
+                    aria-keyshortcuts="Enter Meta+Enter Control+Enter"
+                    className="size-8 min-h-0! rounded-full p-0!">{!sending && <ArrowUpIcon />}</Button>}
+              </Tooltip>
             </div>
           </div>
         </div>
