@@ -130,14 +130,14 @@ func TestOAuthProvidersGitHubAndOIDCFlowsWithSignupEnforcement(t *testing.T) {
 		t.Fatal("missing OAuth state parameter")
 	}
 
-	// Tampered state must fail with 400.
+	// A tampered state lands on the sign-in page.
 	badResp, err := ghClient.Get(srv.URL + "/api/auth/oauth/github/callback?code=gh-code-ok&state=tampered")
 	if err != nil {
 		t.Fatal(err)
 	}
 	badResp.Body.Close()
-	if badResp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("tampered state status = %d, want 400", badResp.StatusCode)
+	if badResp.StatusCode != http.StatusFound || badResp.Header.Get("Location") != "http://127.0.0.1:3000/login?error=state_invalid" {
+		t.Fatalf("tampered state = %d %q", badResp.StatusCode, badResp.Header.Get("Location"))
 	}
 
 	// Re-start to get fresh state cookie and complete callback.
@@ -169,7 +169,7 @@ func TestOAuthProvidersGitHubAndOIDCFlowsWithSignupEnforcement(t *testing.T) {
 		t.Fatalf("GET /api/sessions after GitHub login = %d %s", sessResp.StatusCode, sessBody)
 	}
 
-	// 4. OIDC flow: disallowed email domain gets 403 signup_not_allowed; allowed domain succeeds.
+	// 4. OIDC flow: a disallowed email domain is refused; an allowed domain succeeds.
 	oidcEmail = "outsider@other.org"
 	oidcJar, _ := cookiejar.New(nil)
 	oidcClient := noRedirectClient(oidcJar)
@@ -180,8 +180,8 @@ func TestOAuthProvidersGitHubAndOIDCFlowsWithSignupEnforcement(t *testing.T) {
 
 	deniedResp, _ := oidcClient.Get(srv.URL + "/api/auth/oauth/oidc/callback?code=oidc-code-ok&state=" + url.QueryEscape(oState))
 	deniedResp.Body.Close()
-	if deniedResp.StatusCode != http.StatusForbidden {
-		t.Fatalf("disallowed OIDC signup status = %d, want 403", deniedResp.StatusCode)
+	if deniedResp.Header.Get("Location") != "http://127.0.0.1:3000/login?error=signup_not_allowed" {
+		t.Fatalf("disallowed OIDC signup = %d %q", deniedResp.StatusCode, deniedResp.Header.Get("Location"))
 	}
 
 	// An email the provider does not say it verified does not sign anyone in: neither a false claim nor a missing one.
@@ -193,8 +193,8 @@ func TestOAuthProvidersGitHubAndOIDCFlowsWithSignupEnforcement(t *testing.T) {
 		oLoc, _ = url.Parse(sResp.Header.Get("Location"))
 		unverifiedResp, _ := oidcClient.Get(srv.URL + "/api/auth/oauth/oidc/callback?code=oidc-code-ok&state=" + url.QueryEscape(oLoc.Query().Get("state")))
 		unverifiedResp.Body.Close()
-		if unverifiedResp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("OIDC callback with an unverified email (claim omitted: %v) = %d, want 401", oidcOmitVerified, unverifiedResp.StatusCode)
+		if unverifiedResp.Header.Get("Location") != "http://127.0.0.1:3000/login?error=email_not_verified" {
+			t.Fatalf("OIDC callback with an unverified email (claim omitted: %v) = %d %q", oidcOmitVerified, unverifiedResp.StatusCode, unverifiedResp.Header.Get("Location"))
 		}
 		oidcVerified, oidcOmitVerified = true, false
 	}
