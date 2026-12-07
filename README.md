@@ -567,6 +567,7 @@ pnpm test:e2e       # Run Playwright E2E suite standalone
 
 - [System & Product Design Specification (中文)](docs/architecture/design.md)
 - [Architecture Governance Ledger & ADRs](docs/architecture/governance-ledger.md)
+- [Single sign-on with OIDC (Keycloak example)](docs/guides/sso-keycloak.md)
 - [Repository Engineering Rules (`AGENTS.md`)](AGENTS.md)
 - [简体中文文档 (`README.zh-CN.md`)](README.zh-CN.md)
 - [Contributing Guide](CONTRIBUTING.md)

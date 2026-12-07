@@ -128,7 +128,14 @@ flowchart LR
 - **生产级认证与单点登录（Auth & SSO）**：
   - 支持可插拔邮件验证码网关（`log` 本地日志、`smtp` 标准邮件中继、`resend` HTTP API）；
   - 原生内置 **GitHub OAuth** 与 **通用 OpenID Connect（OIDC）** 单点登录（适配 Okta、Google Workspace、Keycloak、Azure Entra ID 等身份源）及邮箱/域名白名单准入控制。
+  - 账号按身份提供商确认已验证的邮箱匹配。提供商没有明确声明邮箱已验证（`email_verified`）时拒绝登录。之后在提供商里改邮箱不会改 Baton 账号的邮箱。OIDC 授权码交换使用 PKCE（S256），校验值由服务端用签名状态中的随机数派生，只发往令牌端点，不出现在任何 URL 中。
+  - 登录失败（发起或回调阶段）一律跳回 `/login?error=<code>` 并保留安全的 `next`。错误码是固定集合：`cancelled`、`state_invalid`、`email_not_verified`、`signup_not_allowed`、`provider_error`、`provider_unavailable`、`not_configured`、`server_error`，登录页按中英文解释，不认识的错误码显示通用说明，身份提供商按钮即重试。URL 和页面不包含上游错误文本、主机名或地址。服务端日志记录提供商、错误码和上游 HTTP 状态，不记录授权码、令牌、客户端密钥和状态值。
+  - `BATON_EMAIL_CODE_LOGIN=false` 关闭邮箱验证码登录：`/api/auth/providers` 返回 `email_code: false`，服务端拒绝发送和校验登录验证码（`403 email_code_disabled`，开发验证码同样拒绝），未配置完整的 GitHub 或 OIDC 时拒绝启动。命令行登录经浏览器页面完成，不受影响；注销账号的确认验证码照常发送。桌面端暂不支持单点登录，登录页不显示身份提供商按钮，只允许单点登录时提示改用浏览器。
+  - 管理员配置指南见 `docs/guides/sso-keycloak.zh-CN.md`。
 - **服务端可撤销设备会话（`user_sessions`）**：浏览器登录会话在服务端持久化设备元数据（IP、User-Agent、创建时间与最近活跃时间），支持用户随时查看活跃设备并单点或全局撤销会话；撤销后立即拒绝后续请求并主动断开该会话对应的实时 WebSocket 连接。
+  - 经 OIDC 创建的会话保存令牌响应中的 ID 令牌（`oidc_id_token`），只用于退出身份提供商，任何接口都不返回、日志不记录，会话被撤销时清空。退出登录时，若提供商的发现文档有 `end_session_endpoint`，`POST /api/auth/logout` 返回 `200 {"end_session_url": ...}`（带 `id_token_hint`、`client_id` 和指向 `/login` 的 `post_logout_redirect_uri`），网页端随即跳转；其他会话和没有该端点的提供商仍返回 `204`，忽略响应体的旧客户端照常在本地退出。
+  - 会话和个人访问令牌属于账号而不属于工作区。成员被移除或自行退出后，若账号不再属于任何活跃工作区，同一事务撤销其全部会话和个人访问令牌并删除未使用的执行端配置令牌；仍属于其他工作区时保留，本工作区的访问已由成员身份校验切断。
+  - 所有者和管理员可在「设置 → 成员与邀请」让成员退出所有设备（`POST /api/members/{user_id}/sign-out`），撤销该账号的全部会话、个人访问令牌和未使用的执行端配置令牌，其命令行和执行端在本人重新登录前停止工作，成员身份不变。操作者必须是目标所属每个工作区的所有者或管理员，且目标在其中任何一个的角色都不高于操作者；不能对自己使用。拒绝时返回 `403`：`sign_out_self`、`forbidden`、`member_outranks_actor` 或 `member_in_unmanaged_workspace`。成功后在目标所属的每个工作区发布 `member:changed`，并关闭其网页和执行端连接。
 - **自助注销账号**：只能在已登录的网页端或桌面端会话中注销（`GET /api/me/deletion/preflight`、`POST /api/me/deletion/code`、`POST /api/me/deletion`），个人访问令牌与运行令牌一律拒绝。账号是仍有其他成员的工作区的唯一所有者时拒绝注销。只有该账号一名成员的工作区随账号软删除并交给后台清理；其余工作区按成员离开的流程结算，注销账号还会删除该账号创建的共享保存视图。注销验证码单独存放在 `account_deletion_codes`，摘要以服务端密钥和账号 ID 计算，与登录验证码互不通用，10 分钟有效，最多尝试 5 次，60 秒内不能重发。`users` 行保留为墓碑（`deleted_at`、匿名邮箱和名称），历史任务、评论和文档的作者保持有效，原邮箱可以重新注册；会话、访问令牌和单点登录绑定在同一事务中删除，认证中间件和各登录方式都拒绝已注销账号。
 - **团队通知与双向 Webhook**：工作区支持配置 **Slack、飞书（Feishu）、Telegram** 及 **HMAC-SHA256 签名通用 Webhook**，推送运行终态与人工待审事件，并支持通过签名校验的入站 Webhook 动作直接批准或退回人工验收门禁。
 

@@ -541,6 +541,7 @@ make check
 
 - [系统设计文档](docs/architecture/design.md)
 - [架构治理与 ADR](docs/architecture/governance-ledger.md)
+- [用 OIDC 单点登录（以 Keycloak 为例）](docs/guides/sso-keycloak.zh-CN.md)
 - [仓库开发规范](AGENTS.md)
 - [贡献指南](CONTRIBUTING.md)
 - [安全策略](SECURITY.md)
