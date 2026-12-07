@@ -521,6 +521,8 @@ Scripts and coding agents can branch reliably on `baton` exit codes:
 | `3` | `ExitAuth` | Not logged in, malformed/rejected token, personal login required, or HTTP `401` / `403`. |
 | `4` | `ExitNotFound` | HTTP `404` (`"not_found"`) or unknown workspace slug. |
 
+An argument that names a resource only by UUID (a project, agent, squad, skill, document, run, view, workflow, label, autopilot, inbox item or runtime) is checked before any request, and anything else exits with `2` and says the argument must be a UUID. Issue arguments also take an identifier such as `ENG-12` and are sent to the server as given.
+
 ---
 
 ## Architecture & Verification
