@@ -212,7 +212,7 @@ export const agentMessages = {
   agentThinkingUnknown: "未知级别",
   agentConcurrency: "并发上限",
   agentConcurrencyInvalid: "并发上限必须是 1 至 50 之间的整数。",
-  agentConcurrencyRuntimeLimit: "这台机器上该 CLI 最多同时运行 {limit} 个，实际按 {limit} 生效。",
+  agentConcurrencyRuntimeLimit: "实际生效的是这台机器对该 CLI 的上限：同时最多 {limit} 个。",
   agentGuardrails: "单次运行护栏",
   agentGuardrailsHint: "限制单次运行的资源消耗，防止异常调用持续扣费。留空表示不限制。",
   agentMaxRunTokens: "单次运行最大 Token 数",
