@@ -167,6 +167,21 @@ func (q *Queries) RevokeAccessToken(ctx context.Context, arg RevokeAccessTokenPa
 	return result.RowsAffected(), nil
 }
 
+const revokeAllAccessTokensForUser = `-- name: RevokeAllAccessTokensForUser :execrows
+UPDATE access_tokens
+SET revoked_at = now()
+WHERE user_id = $1
+  AND revoked_at IS NULL
+`
+
+func (q *Queries) RevokeAllAccessTokensForUser(ctx context.Context, userID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeAllAccessTokensForUser, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const touchAccessToken = `-- name: TouchAccessToken :exec
 UPDATE access_tokens
 SET last_used_at = now()

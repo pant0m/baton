@@ -104,7 +104,9 @@ type WorkspaceService struct {
 	Runs                  *RunService
 	OnMemberRemoved       func(workspaceID, userID uuid.UUID)
 	// OnMemberAccessChanged runs after a guest becomes a regular member.
-	OnMemberAccessChanged  func(workspaceID, userID uuid.UUID)
+	OnMemberAccessChanged func(workspaceID, userID uuid.UUID)
+	// OnAccountSignedOut runs after every session and token of an account was revoked.
+	OnAccountSignedOut     func(userID uuid.UUID)
 	OnWorkspaceDeleted     func(workspaceID uuid.UUID)
 	OnWorkspaceFilesQueued func()
 

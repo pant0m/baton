@@ -501,6 +501,11 @@ func TestRemovedGuestLosesProjectAccess(t *testing.T) {
 	if err := f.server.Pool.QueryRow(t.Context(), "SELECT count(*) FROM project_members WHERE workspace_id = $1 AND user_id = $2", f.ws, f.guestID).Scan(&rows); err != nil || rows != 0 {
 		t.Fatalf("project access rows after removal = %d, %v", rows, err)
 	}
+	// Leaving the only workspace signed the guest out; they sign in again to accept.
+	if resp, _ := authRequest(t, f.guest.client, f.server, "GET", "/api/me", "", ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("removed guest GET /api/me = %d, want 401", resp.StatusCode)
+	}
+	f.guest.client, f.guest.csrf = loginClientForEmail(t, f.server, "guest@example.com")
 	token := f.guestInvite(t, f.hidden)
 	resp, body = authRequest(t, f.guest.client, f.server, "POST", "/api/invites/"+token+"/accept", "", f.guest.csrf)
 	projectFields(t, resp, body, 200)

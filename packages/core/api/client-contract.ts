@@ -205,6 +205,7 @@ export interface ApiClient {
   listMembers(scope?: RequestScope, search?: string, group?: "members" | "guests"): Promise<MemberList>;
   updateMemberRole(userId: string, role: WorkspaceRole, scope?: WriteScope): Promise<Member>;
   removeMember(userId: string, scope?: WriteScope): Promise<void>;
+  signOutMember(userId: string, scope?: WriteScope): Promise<void>;
   getDepartureImpact(userId: string, scope?: RequestScope): Promise<DepartureImpact>;
   getGuestProjects(userId: string, scope?: RequestScope): Promise<GuestProjects>;
   setGuestProjects(userId: string, projectIds: readonly string[], scope?: WriteScope): Promise<GuestProjects>;

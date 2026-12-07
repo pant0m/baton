@@ -303,6 +303,10 @@ func New(deps Deps) *Handler {
 		h.deps.Realtime.DisconnectWorkspaceUser(wsID, userID)
 		h.DaemonHub.DisconnectWorkspaceUser(wsID, userID)
 	}
+	h.workspaces.OnAccountSignedOut = func(userID uuid.UUID) {
+		h.deps.Realtime.DisconnectUser(userID)
+		h.DaemonHub.DisconnectUser(userID)
+	}
 	h.workspaces.OnMemberAccessChanged = func(wsID, userID uuid.UUID) {
 		// The socket reconnects with the member's new realtime audience.
 		h.deps.Realtime.DisconnectWorkspaceUser(wsID, userID)
@@ -578,6 +582,7 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Get("/api/workspace/repositories", h.listWorkspaceRepositories)
 			scoped.Get("/api/members/{user_id}/departure-impact", h.memberDepartureImpact)
 			scoped.Delete("/api/members/{user_id}", h.removeWorkspaceMember)
+			scoped.Post("/api/members/{user_id}/sign-out", h.signOutWorkspaceMember)
 			scoped.With(middleware.RequireSession("creating a daemon setup token requires a signed-in session")).
 				Post("/api/daemon/setup-tokens", h.createDaemonSetupToken)
 			scoped.Get("/api/dashboard/summary", h.getDashboardSummary)

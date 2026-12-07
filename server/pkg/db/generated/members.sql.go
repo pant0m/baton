@@ -157,6 +157,33 @@ func (q *Queries) GetWorkspaceInterfaceLanguage(ctx context.Context, workspaceID
 	return interface_language, err
 }
 
+const listActiveMembershipWorkspaces = `-- name: ListActiveMembershipWorkspaces :many
+SELECT m.workspace_id FROM members m
+JOIN workspaces w ON w.id = m.workspace_id AND w.deleted_at IS NULL
+WHERE m.user_id = $1
+ORDER BY m.workspace_id
+`
+
+func (q *Queries) ListActiveMembershipWorkspaces(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listActiveMembershipWorkspaces, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var workspace_id uuid.UUID
+		if err := rows.Scan(&workspace_id); err != nil {
+			return nil, err
+		}
+		items = append(items, workspace_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listShareableMemberUserIDs = `-- name: ListShareableMemberUserIDs :many
 SELECT user_id FROM members
 WHERE workspace_id = $1 AND role <> 'guest' AND user_id = ANY($2::uuid[])
@@ -378,6 +405,60 @@ func (q *Queries) LockPinMember(ctx context.Context, arg LockPinMemberParams) (u
 	var user_id uuid.UUID
 	err := row.Scan(&user_id)
 	return user_id, err
+}
+
+const lockSignOutMemberships = `-- name: LockSignOutMemberships :many
+SELECT m.workspace_id, m.user_id, m.role FROM members m
+JOIN workspaces w ON w.id = m.workspace_id AND w.deleted_at IS NULL
+WHERE m.user_id IN ($1::uuid, $2::uuid)
+  AND m.workspace_id IN (SELECT t.workspace_id FROM members t WHERE t.user_id = $1::uuid)
+ORDER BY m.id
+FOR NO KEY UPDATE OF m
+`
+
+type LockSignOutMembershipsParams struct {
+	TargetID uuid.UUID `json:"target_id"`
+	ActorID  uuid.UUID `json:"actor_id"`
+}
+
+type LockSignOutMembershipsRow struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	Role        string    `json:"role"`
+}
+
+// The target's and the actor's rows in every active workspace of the target.
+func (q *Queries) LockSignOutMemberships(ctx context.Context, arg LockSignOutMembershipsParams) ([]LockSignOutMembershipsRow, error) {
+	rows, err := q.db.Query(ctx, lockSignOutMemberships, arg.TargetID, arg.ActorID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockSignOutMembershipsRow{}
+	for rows.Next() {
+		var i LockSignOutMembershipsRow
+		if err := rows.Scan(&i.WorkspaceID, &i.UserID, &i.Role); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockUserForMembershipEnd = `-- name: LockUserForMembershipEnd :one
+SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// Ending a membership locks the account first, so two departures of one
+// account agree on whether any membership is left.
+func (q *Queries) LockUserForMembershipEnd(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockUserForMembershipEnd, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
 }
 
 const lockWorkspaceMemberForUpdate = `-- name: LockWorkspaceMemberForUpdate :one

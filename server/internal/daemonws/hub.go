@@ -121,6 +121,11 @@ func (h *Hub) DisconnectWorkspaceUser(workspaceID, userID uuid.UUID) {
 	})
 }
 
+// DisconnectUser closes every executor connection that authenticated as userID.
+func (h *Hub) DisconnectUser(userID uuid.UUID) {
+	h.disconnect(func(c *Connection) bool { return c.target.OwnerUserID == userID })
+}
+
 func (h *Hub) DisconnectToken(userID, tokenID uuid.UUID) {
 	h.disconnect(func(c *Connection) bool { return c.target.OwnerUserID == userID && c.tokenID == tokenID })
 }

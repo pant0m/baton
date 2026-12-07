@@ -321,6 +321,9 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
     removeMember(userId, scope = {}) {
       return request(() => `/api/members/${encodeURIComponent(userId)}`, { ...scope, method: "DELETE" });
     },
+    signOutMember(userId, scope = {}) {
+      return request(() => `/api/members/${encodeURIComponent(userId)}/sign-out`, { ...scope, method: "POST" });
+    },
     getDepartureImpact(userId, scope = {}) {
       return request(() => `/api/members/${encodeURIComponent(userId)}/departure-impact`, scope, data => DepartureImpactSchema.parse(data));
     },

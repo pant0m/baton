@@ -99,6 +99,13 @@ export function useRemoveMemberMutation(api: ApiClient, wsId: string) {
   });
 }
 
+/** Revokes every session and personal token of the member's account; membership is unchanged. */
+export function useSignOutMemberMutation(api: ApiClient, wsId: string) {
+  return useMutation({
+    mutationFn: (userId: string) => api.signOutMember(userId, { workspaceId: wsId }),
+  });
+}
+
 export function useSetGuestProjectsMutation(api: ApiClient, wsId: string) {
   const client = useQueryClient();
   return useMutation({

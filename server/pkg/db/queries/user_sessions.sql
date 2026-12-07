@@ -42,3 +42,9 @@ WHERE user_id = @user_id
   AND (@keep_id::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR id <> @keep_id)
   AND revoked_at IS NULL
   AND expires_at > @now;
+
+-- name: RevokeAllUserSessions :execrows
+UPDATE user_sessions
+SET revoked_at = @revoked_at
+WHERE user_id = @user_id
+  AND revoked_at IS NULL;

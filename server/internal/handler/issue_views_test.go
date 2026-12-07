@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"baton/server/internal/testutil"
 )
 
 func (f projectFixture) viewRequest(t *testing.T, method, suffix, input string) (*http.Response, string) {
@@ -183,6 +185,8 @@ func TestIssueViewVisibility(t *testing.T) {
 func TestSharedIssueViewRemainsAvailableAfterMemberDeparture(t *testing.T) {
 	f := newProjectFixture(t)
 	author, authorID := f.member(t, f.ws, "view-author@x.com", "member")
+	// Another membership keeps the author signed in, so the view's own checks answer.
+	testutil.AddWorkspaceMember(t, f.server.Pool, f.otherWorkspace(t), authorID, "member")
 	id, _ := author.createView(t, `{"name":"Handover","layout":"board","shared":true,"filters":{}}`)
 	resp, body := f.viewRequest(t, "GET", "/"+id, "")
 	projectFields(t, resp, body, 200)
