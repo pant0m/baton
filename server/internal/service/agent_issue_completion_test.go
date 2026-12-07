@@ -539,6 +539,9 @@ func TestAgentIssueCompletionNoReviewStepRefusesWithGuidance(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := f.claimCollaborationRun(t)
+	if !b.Issue.NoBlockedStatus {
+		t.Fatal("the run was not told that its workflow has no blocked status")
+	}
 	p, err := f.runs.AuthenticateRunToken(ctx, b.RunToken)
 	if err != nil {
 		t.Fatal(err)

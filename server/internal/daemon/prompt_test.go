@@ -215,6 +215,18 @@ func TestBuildIssuePromptWorkflowSquadAndGuest(t *testing.T) {
 	}
 }
 
+func TestIssuePromptAsksForBlockedOnlyWhenTheWorkflowHasIt(t *testing.T) {
+	bundle := protocol.RunExecutionBundle{Issue: protocol.IssueSnapshot{Identifier: "ENG-42"}}
+	if prompt := buildRunPrompt(&bundle, false); !strings.Contains(prompt, "move ENG-42 to `blocked`") {
+		t.Fatalf("prompt does not ask for blocked: %s", prompt)
+	}
+	bundle.Issue.NoBlockedStatus = true
+	prompt := buildRunPrompt(&bundle, false)
+	if strings.Contains(prompt, "to `blocked`") || !strings.Contains(prompt, "write exactly what you need in a comment and end the run") {
+		t.Fatalf("prompt for a workflow without blocked: %s", prompt)
+	}
+}
+
 func TestIssuePromptIdentifiesDirectHandoffForASquadMember(t *testing.T) {
 	bundle := protocol.RunExecutionBundle{Issue: protocol.IssueSnapshot{Identifier: "ENG-42", DirectAssignee: true}}
 	prompt := buildRunPrompt(&bundle, false)

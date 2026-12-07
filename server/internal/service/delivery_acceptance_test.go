@@ -562,6 +562,9 @@ func TestUnownedAutomatedIssueCompletesWithoutReview(t *testing.T) {
 	if bundle.Issue.DeliveryStatus != "done" {
 		t.Fatal(bundle.Issue.DeliveryStatus)
 	}
+	if bundle.Issue.NoBlockedStatus {
+		t.Fatal("the default workflow has a blocked status")
+	}
 	f.startSteerable(t, bundle.Run.ID)
 	principal, err := f.runs.AuthenticateRunToken(ctx, bundle.RunToken)
 	if err != nil {

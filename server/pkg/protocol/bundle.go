@@ -332,8 +332,11 @@ type PeerExecutionContext struct {
 }
 
 type IssueSnapshot struct {
-	Documents            []ChatContextItem     `json:"documents,omitempty"`
-	DeliveryStatus       string                `json:"delivery_status,omitempty"`
+	Documents      []ChatContextItem `json:"documents,omitempty"`
+	DeliveryStatus string            `json:"delivery_status,omitempty"`
+	// NoBlockedStatus is set when the issue's workflow has no `blocked` step. It is the
+	// negative so that a bundle from a server that does not send it reads as before.
+	NoBlockedStatus      bool                  `json:"no_blocked_status,omitempty"`
 	DirectAssignee       bool                  `json:"direct_assignee,omitempty"`
 	AcceptanceCriteria   string                `json:"acceptance_criteria,omitempty"`
 	ReviewFeedbackSynced bool                  `json:"review_feedback_synced,omitempty"`

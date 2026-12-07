@@ -584,6 +584,9 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			if err != nil {
 				return err
 			}
+			if _, ok := findIssueStep(steps, "blocked"); !ok {
+				out.Issue.NoBlockedStatus = true
+			}
 			reviewer, err := deliveryReviewer(ctx, q, issue, steps)
 			if err != nil {
 				return err
