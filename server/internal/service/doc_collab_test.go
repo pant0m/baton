@@ -87,31 +87,26 @@ func TestCollabHeadTracksEpochAndUTF8Bytes(t *testing.T) {
 	}
 }
 
-func TestTitleUpdateHonoursExpectedRevision(t *testing.T) {
+func TestTitleUpdateAcrossLiveBodySave(t *testing.T) {
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
 	actor := service.Actor{Type: service.ActorMember, ID: f.owner}
-	d, err := docs.Create(ctx, f.ws, actor, service.CreateDocInput{Title: "Before", Content: "first\n\nmiddle\n\nlast"})
+	d, err := docs.Create(ctx, f.ws, actor, service.CreateDocInput{Title: "Before", Content: "original"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = docs.Update(ctx, f.ws, d.ID, actor, service.UpdateDocInput{ExpectedRevision: 1, Content: new("first changed\n\nmiddle\n\nlast")})
+	_, err = docs.Update(ctx, f.ws, d.ID, actor, service.UpdateDocInput{ExpectedRevision: 1, Content: new("typed")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var conflict *service.DocRevisionConflictError
-	if _, err = docs.Update(ctx, f.ws, d.ID, actor, service.UpdateDocInput{ExpectedRevision: 1, Title: new("Stale title")}); !errors.As(err, &conflict) || conflict.CurrentDoc.Revision != 2 || conflict.CurrentDoc.Title != "Before" {
-		t.Fatalf("stale title-only update = %v (conflict=%+v), want DocRevisionConflictError at rev 2", err, conflict)
+	renamed, err := docs.Update(ctx, f.ws, d.ID, actor, service.UpdateDocInput{ExpectedRevision: 1, Title: new("After")})
+	if err != nil || renamed.Title != "After" || renamed.Content != "typed" {
+		t.Fatalf("title-only update: %v %v", renamed, err)
 	}
-	if _, err = docs.Update(ctx, f.ws, d.ID, actor, service.UpdateDocInput{
-		ExpectedRevision: 1, Title: new("Stale title with mergeable body"), Content: new("first\n\nmiddle\n\nlast changed"),
-	}); !errors.As(err, &conflict) || conflict.CurrentDoc.Revision != 2 || conflict.CurrentDoc.Title != "Before" {
-		t.Fatalf("stale title+content update = %v (conflict=%+v), want DocRevisionConflictError at rev 2", err, conflict)
-	}
-	renamed, err := docs.Update(ctx, f.ws, d.ID, actor, service.UpdateDocInput{ExpectedRevision: 2, Title: new("After")})
-	if err != nil || renamed.Title != "After" || renamed.Revision != 3 || renamed.Content != "first changed\n\nmiddle\n\nlast" {
-		t.Fatalf("title update at current revision = %+v, %v", renamed, err)
+	_, err = docs.Update(ctx, f.ws, d.ID, actor, service.UpdateDocInput{ExpectedRevision: 1, Title: new("Concurrent")})
+	if !errors.As(err, new(*service.DocRevisionConflictError)) {
+		t.Fatalf("concurrent rename: %v", err)
 	}
 }
 

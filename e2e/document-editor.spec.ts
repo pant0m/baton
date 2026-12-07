@@ -384,15 +384,13 @@ test("move dialog can immediately return a document to the root", async ({ page 
   }
 });
 
-test("solo rename sends one title change and surfaces conflict on stale revision", async ({ page }) => {
+test("solo rename sends one title change across a concurrent body save", async ({ page }) => {
   const { doc, ws, body } = await openDoc(page, "initial");
   const writes: unknown[] = [];
   page.on("request", r => { if (r.method() === "PATCH" && r.url().endsWith(doc.id)) writes.push(r.postDataJSON()); });
   await page.getByLabel(t("docTitleLabel"), {exact:true}).fill("Renamed");
   expect((await write(page, "PATCH", "/api/docs/" + doc.id, ws.id, {expected_revision: 1, content: "peer body"})).ok()).toBe(true);
-  await expect(page.getByRole("button", { name: t("docConflictReloadLatest") })).toBeVisible();
-  expect(writes).toEqual([{expected_revision: 1, title: "Renamed"}]);
-  await page.getByRole("button", { name: t("docConflictReloadLatest") }).click();
   await expect(body).toHaveText("peer body");
-  await expect(page.getByText("Renamed", { exact: true })).toBeVisible();
+  expect(writes).toEqual([{expected_revision: 1, title: "Renamed"}]);
+  await expect(page.locator("article").getByRole("alert")).toHaveCount(0);
 });
