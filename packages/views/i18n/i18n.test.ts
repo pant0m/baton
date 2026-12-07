@@ -54,6 +54,12 @@ describe("zh-CN catalog", () => {
     expect(t("runTriggerRetry")).toBe("重试");
   });
 
+  it("names every pull request state in Chinese", () => {
+    for (const key of ["issuePrStateOpen", "issuePrStateDraft", "issuePrStateMerged", "issuePrStateClosed", "issuePrStateUnknown"] as const) {
+      expect(t(key), key).toMatch(/\p{Script=Han}/u);
+    }
+  });
+
   it("interpolates placeholders", () => {
     expect(t("squadMemberBreakdown", { agents: 2, members: 3 })).toBe("2 智能体 · 3 成员");
     expect(t("viewMenuActive", { name: "本周" })).toBe("视图：本周");
