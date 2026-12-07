@@ -5,6 +5,7 @@ import {
   membersQueryOptions,
   useCreateWorkspaceInviteMutation,
   useRevokeWorkspaceInviteMutation,
+  useSignOutMemberMutation,
   useUpdateMemberRoleMutation,
   workspaceInvitesQueryOptions,
   type CreateWorkspaceInviteResponse,
@@ -48,6 +49,9 @@ const memberErrorMessage = errorDescriber({
   last_owner: "errorLastOwner",
   already_member: "inviteAlreadyMemberError",
   invite_already_pending: "inviteAlreadyPendingError",
+  member_outranks_actor: "errorMemberOutranksActor",
+  member_in_unmanaged_workspace: "errorMemberInUnmanagedWorkspace",
+  sign_out_self: "errorSignOutSelf",
 });
 
 export function MembersSettingsPage() {
@@ -65,10 +69,13 @@ export function MembersSettingsPage() {
 
   const updateRole = useUpdateMemberRoleMutation(api, workspace.id);
   const revokeInvite = useRevokeWorkspaceInviteMutation(api, workspace.id);
+  const signOut = useSignOutMemberMutation(api, workspace.id);
 
   const [inviteOpen, setInviteOpen] = useState(false);
   const [removing, setRemoving] = useState<Member>();
   const [revoking, setRevoking] = useState<WorkspaceInvite>();
+  const [signingOut, setSigningOut] = useState<Member>();
+  const [signedOut, setSignedOut] = useState<string>();
   const [roleError, setRoleError] = useState<string>();
   const [createdUrls, setCreatedUrls] = useState<Readonly<Record<string, string>>>({});
   function rememberInvite(created: CreateWorkspaceInviteResponse) {
@@ -98,6 +105,21 @@ export function MembersSettingsPage() {
     if (!canManage) return false;
     if (!isOwner && target.role === "owner") return false;
     return true;
+  }
+
+  // The server also refuses when the account belongs to a workspace this person does not administer.
+  function canSignOutMember(target: Member): boolean {
+    return canManage && target.userId !== me.user.id && (isOwner || target.role !== "owner");
+  }
+
+  async function confirmSignOut(target: Member) {
+    try {
+      await signOut.mutateAsync(target.userId);
+      setSigningOut(undefined);
+      setSignedOut(target.name);
+    } catch {
+      // Shown in the dialog from signOut.error.
+    }
   }
 
   const showActionsColumn = canManage || members.some(canLeaveWorkspace);
@@ -135,6 +157,7 @@ export function MembersSettingsPage() {
         <Callout tone="info">{t("membersReadOnly")}</Callout>
       )}
       {roleError && <Callout tone="warning" role="alert">{roleError}</Callout>}
+      {signedOut && <Callout tone="success" role="status">{t("memberSignOutDone", { name: signedOut })}</Callout>}
 
       <SettingsCard title={t("membersListTitle")}>
         {members.length > 0 && (
@@ -194,7 +217,17 @@ export function MembersSettingsPage() {
                       ) : "—"}
                     </TableCell>
                     {showActionsColumn && (
-                      <TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {canSignOutMember(member) && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={t("memberSignOutNamed", { name: member.name })}
+                            onClick={() => { signOut.reset(); setSignedOut(undefined); setSigningOut(member); }}
+                          >
+                            {t("memberSignOut")}
+                          </Button>
+                        )}
                         {removable && (
                           <Button
                             variant="ghost"
@@ -232,6 +265,23 @@ export function MembersSettingsPage() {
       )}
 
       {removing && <MemberDepartureDialog member={removing} onClose={() => setRemoving(undefined)} />}
+
+      {signingOut && (
+        <ConfirmDialog
+          title={t("memberConfirmSignOut")}
+          confirmLabel={t("memberSignOut")}
+          cancelLabel={t("cancel")}
+          pending={signOut.isPending}
+          error={signOut.isError ? memberErrorMessage(signOut.error) : undefined}
+          onClose={() => {
+            signOut.reset();
+            setSigningOut(undefined);
+          }}
+          onConfirm={() => { void confirmSignOut(signingOut); }}
+        >
+          <p className="text-muted">{t("memberSignOutWarning", { name: signingOut.name })}</p>
+        </ConfirmDialog>
+      )}
 
       {revoking && (
         <ConfirmDialog

@@ -88,3 +88,23 @@ ORDER BY id FOR SHARE;
 SELECT m.user_id, u.name, u.email, u.avatar, m.role, m.created_at
 FROM members m JOIN users u ON u.id = m.user_id
 WHERE m.workspace_id = @workspace_id AND m.user_id = @user_id;
+
+-- Ending a membership locks the account first, so two departures of one
+-- account agree on whether any membership is left.
+-- name: LockUserForMembershipEnd :one
+SELECT id FROM users WHERE id = @id FOR NO KEY UPDATE;
+
+-- name: ListActiveMembershipWorkspaces :many
+SELECT m.workspace_id FROM members m
+JOIN workspaces w ON w.id = m.workspace_id AND w.deleted_at IS NULL
+WHERE m.user_id = @user_id
+ORDER BY m.workspace_id;
+
+-- The target's and the actor's rows in every active workspace of the target.
+-- name: LockSignOutMemberships :many
+SELECT m.workspace_id, m.user_id, m.role FROM members m
+JOIN workspaces w ON w.id = m.workspace_id AND w.deleted_at IS NULL
+WHERE m.user_id IN (@target_id::uuid, @actor_id::uuid)
+  AND m.workspace_id IN (SELECT t.workspace_id FROM members t WHERE t.user_id = @target_id::uuid)
+ORDER BY m.id
+FOR NO KEY UPDATE OF m;

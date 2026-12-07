@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +23,52 @@ var (
 	ErrOAuthProviderNotConfigured = errors.New("OAuth provider is not configured")
 	ErrOAuthExchangeFailed        = errors.New("OAuth authentication failed")
 )
+
+// Reasons an exchange with the identity provider fails, as the sign-in page
+// names them.
+const (
+	OAuthReasonProviderError       = "provider_error"
+	OAuthReasonProviderUnavailable = "provider_unavailable"
+	OAuthReasonEmailNotVerified    = "email_not_verified"
+)
+
+// OAuthError is a failed exchange with the identity provider. Detail is for
+// server logs only: it never holds the authorization code, tokens or the
+// client secret.
+type OAuthError struct {
+	Reason string
+	// UpstreamStatus is the provider's HTTP status, or 0 when it gave none.
+	UpstreamStatus int
+	Detail         string
+}
+
+func (e *OAuthError) Error() string {
+	if e.UpstreamStatus != 0 {
+		return fmt.Sprintf("%s: %s (HTTP %d)", ErrOAuthExchangeFailed, e.Detail, e.UpstreamStatus)
+	}
+	return fmt.Sprintf("%s: %s", ErrOAuthExchangeFailed, e.Detail)
+}
+
+func (e *OAuthError) Is(target error) bool { return target == ErrOAuthExchangeFailed }
+
+func oauthFailure(reason, detail string) error {
+	return &OAuthError{Reason: reason, Detail: detail}
+}
+
+// oauthTransportFailure is a request that got no answer from the provider.
+func oauthTransportFailure(step string, err error) error {
+	return &OAuthError{Reason: OAuthReasonProviderUnavailable, Detail: fmt.Sprintf("%s: %v", step, err)}
+}
+
+// oauthStatusFailure is an answer other than 200: the provider is down or
+// overloaded, or it refused what Baton sent (client secret, redirect URI, code).
+func oauthStatusFailure(step string, status int) error {
+	reason := OAuthReasonProviderError
+	if status >= 500 || status == http.StatusTooManyRequests {
+		reason = OAuthReasonProviderUnavailable
+	}
+	return &OAuthError{Reason: reason, UpstreamStatus: status, Detail: step + " returned an error"}
+}
 
 const oauthHTTPTimeout = 10 * time.Second
 
@@ -47,20 +95,14 @@ func (s *AccountService) AuthProviders() AuthProviders {
 		providers = append(providers, AuthProviderInfo{ID: "oidc", Name: name})
 	}
 	return AuthProviders{
-		EmailCode: true,
+		EmailCode: !s.config.DisableEmailCodeLogin,
 		Providers: providers,
 	}
 }
 
-func (s *AccountService) githubConfigured() bool {
-	return strings.TrimSpace(s.config.GitHubClientID) != "" && strings.TrimSpace(s.config.GitHubClientSecret) != ""
-}
+func (s *AccountService) githubConfigured() bool { return s.config.GitHubConfigured() }
 
-func (s *AccountService) oidcConfigured() bool {
-	return strings.TrimSpace(s.config.OIDCIssuerURL) != "" &&
-		strings.TrimSpace(s.config.OIDCClientID) != "" &&
-		strings.TrimSpace(s.config.OIDCClientSecret) != ""
-}
+func (s *AccountService) oidcConfigured() bool { return s.config.OIDCConfigured() }
 
 func (s *AccountService) oauthClient() *http.Client {
 	if s.OAuthHTTPClient != nil {
@@ -73,6 +115,15 @@ type oidcDiscoveryDoc struct {
 	AuthorizationEndpoint string `json:"authorization_endpoint"`
 	TokenEndpoint         string `json:"token_endpoint"`
 	UserinfoEndpoint      string `json:"userinfo_endpoint"`
+	EndSessionEndpoint    string `json:"end_session_endpoint"`
+}
+
+// OAuthLogin is a completed provider sign-in.
+type OAuthLogin struct {
+	User db.User
+	// IDToken is the OIDC ID token, kept for the session only to sign the
+	// person out of the provider. It is never returned or logged.
+	IDToken string
 }
 
 func (s *AccountService) discoverOIDC(ctx context.Context) (oidcDiscoveryDoc, error) {
@@ -84,32 +135,34 @@ func (s *AccountService) discoverOIDC(ctx context.Context) (oidcDiscoveryDoc, er
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, issuer+"/.well-known/openid-configuration", nil)
 	if err != nil {
-		return oidcDiscoveryDoc{}, fmt.Errorf("%w: invalid OIDC issuer URL", ErrOAuthExchangeFailed)
+		return oidcDiscoveryDoc{}, oauthFailure(OAuthReasonProviderError, "invalid OIDC issuer URL")
 	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := s.oauthClient().Do(req)
 	if err != nil {
-		return oidcDiscoveryDoc{}, fmt.Errorf("%w: fetch OIDC discovery: %v", ErrOAuthExchangeFailed, err)
+		return oidcDiscoveryDoc{}, oauthTransportFailure("fetch OIDC discovery", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return oidcDiscoveryDoc{}, fmt.Errorf("%w: OIDC discovery returned HTTP %d", ErrOAuthExchangeFailed, resp.StatusCode)
+		return oidcDiscoveryDoc{}, oauthStatusFailure("OIDC discovery", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
 	if err != nil {
-		return oidcDiscoveryDoc{}, fmt.Errorf("%w: read OIDC discovery: %v", ErrOAuthExchangeFailed, err)
+		return oidcDiscoveryDoc{}, oauthTransportFailure("read OIDC discovery", err)
 	}
 	var doc oidcDiscoveryDoc
 	if err := json.Unmarshal(body, &doc); err != nil ||
 		strings.TrimSpace(doc.AuthorizationEndpoint) == "" ||
 		strings.TrimSpace(doc.TokenEndpoint) == "" ||
 		strings.TrimSpace(doc.UserinfoEndpoint) == "" {
-		return oidcDiscoveryDoc{}, fmt.Errorf("%w: incomplete OIDC discovery metadata", ErrOAuthExchangeFailed)
+		return oidcDiscoveryDoc{}, oauthFailure(OAuthReasonProviderError, "incomplete OIDC discovery metadata")
 	}
 	return doc, nil
 }
 
-func (s *AccountService) StartOAuthURL(ctx context.Context, provider, redirectURI, stateToken string) (string, error) {
+// StartOAuthURL returns the provider's authorization URL. OIDC carries the S256
+// challenge of pkceVerifier; the verifier itself goes only to the token endpoint.
+func (s *AccountService) StartOAuthURL(ctx context.Context, provider, redirectURI, stateToken, pkceVerifier string) (string, error) {
 	switch provider {
 	case "github":
 		if !s.githubConfigured() {
@@ -141,14 +194,17 @@ func (s *AccountService) StartOAuthURL(ctx context.Context, provider, redirectUR
 		}
 		u, err := url.Parse(doc.AuthorizationEndpoint)
 		if err != nil {
-			return "", fmt.Errorf("%w: invalid OIDC authorization endpoint", ErrOAuthExchangeFailed)
+			return "", oauthFailure(OAuthReasonProviderError, "invalid OIDC authorization endpoint")
 		}
+		challenge := sha256.Sum256([]byte(pkceVerifier))
 		q := u.Query()
 		q.Set("client_id", s.config.OIDCClientID)
 		q.Set("redirect_uri", redirectURI)
 		q.Set("response_type", "code")
 		q.Set("scope", "openid email profile")
 		q.Set("state", stateToken)
+		q.Set("code_challenge", base64.RawURLEncoding.EncodeToString(challenge[:]))
+		q.Set("code_challenge_method", "S256")
 		u.RawQuery = q.Encode()
 		return u.String(), nil
 
@@ -157,30 +213,34 @@ func (s *AccountService) StartOAuthURL(ctx context.Context, provider, redirectUR
 	}
 }
 
-func (s *AccountService) ExchangeAndLoginOAuth(ctx context.Context, provider, code, redirectURI string) (db.User, error) {
+func (s *AccountService) ExchangeAndLoginOAuth(ctx context.Context, provider, code, redirectURI, pkceVerifier string) (OAuthLogin, error) {
 	if strings.TrimSpace(code) == "" {
-		return db.User{}, ErrOAuthExchangeFailed
+		return OAuthLogin{}, oauthFailure(OAuthReasonProviderError, "missing authorization code")
 	}
-	var subject, email, displayName string
+	var subject, email, displayName, idToken string
 	var err error
 	switch provider {
 	case "github":
 		if !s.githubConfigured() {
-			return db.User{}, ErrOAuthProviderNotConfigured
+			return OAuthLogin{}, ErrOAuthProviderNotConfigured
 		}
 		subject, email, displayName, err = s.exchangeGitHub(ctx, code, redirectURI)
 	case "oidc":
 		if !s.oidcConfigured() {
-			return db.User{}, ErrOAuthProviderNotConfigured
+			return OAuthLogin{}, ErrOAuthProviderNotConfigured
 		}
-		subject, email, displayName, err = s.exchangeOIDC(ctx, code, redirectURI)
+		subject, email, displayName, idToken, err = s.exchangeOIDC(ctx, code, redirectURI, pkceVerifier)
 	default:
-		return db.User{}, ErrOAuthProviderNotConfigured
+		return OAuthLogin{}, ErrOAuthProviderNotConfigured
 	}
 	if err != nil {
-		return db.User{}, err
+		return OAuthLogin{}, err
 	}
-	return s.CompleteOAuthLogin(ctx, provider, subject, email, displayName)
+	user, err := s.CompleteOAuthLogin(ctx, provider, subject, email, displayName)
+	if err != nil {
+		return OAuthLogin{}, err
+	}
+	return OAuthLogin{User: user, IDToken: idToken}, nil
 }
 
 func (s *AccountService) exchangeGitHub(ctx context.Context, code, redirectURI string) (subject, email, displayName string, err error) {
@@ -203,42 +263,49 @@ func (s *AccountService) exchangeGitHub(ctx context.Context, code, redirectURI s
 	defer cancel()
 	tokenReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, baseURL+"/login/oauth/access_token", strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", "", "", ErrOAuthExchangeFailed
+		return "", "", "", oauthFailure(OAuthReasonProviderError, "invalid GitHub token URL")
 	}
 	tokenReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	tokenReq.Header.Set("Accept", "application/json")
 
 	tokenResp, err := s.oauthClient().Do(tokenReq)
 	if err != nil {
-		return "", "", "", fmt.Errorf("%w: exchange GitHub code: %v", ErrOAuthExchangeFailed, err)
+		return "", "", "", oauthTransportFailure("exchange GitHub code", err)
 	}
 	defer tokenResp.Body.Close()
+	if tokenResp.StatusCode != http.StatusOK {
+		return "", "", "", oauthStatusFailure("GitHub token endpoint", tokenResp.StatusCode)
+	}
 	tokenBody, err := io.ReadAll(io.LimitReader(tokenResp.Body, 64<<10))
-	if err != nil || tokenResp.StatusCode != http.StatusOK {
-		return "", "", "", fmt.Errorf("%w: GitHub token endpoint returned HTTP %d", ErrOAuthExchangeFailed, tokenResp.StatusCode)
+	if err != nil {
+		return "", "", "", oauthTransportFailure("read GitHub token response", err)
 	}
 	var tokenPayload struct {
 		AccessToken string `json:"access_token"`
 		Error       string `json:"error"`
 	}
+	// GitHub answers a rejected code or secret with 200 and an error field.
 	if err := json.Unmarshal(tokenBody, &tokenPayload); err != nil || strings.TrimSpace(tokenPayload.AccessToken) == "" {
-		return "", "", "", fmt.Errorf("%w: missing GitHub access token", ErrOAuthExchangeFailed)
+		return "", "", "", oauthFailure(OAuthReasonProviderError, "missing GitHub access token")
 	}
 
 	userReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, apiURL+"/user", nil)
 	if err != nil {
-		return "", "", "", ErrOAuthExchangeFailed
+		return "", "", "", oauthFailure(OAuthReasonProviderError, "invalid GitHub API URL")
 	}
 	userReq.Header.Set("Authorization", "Bearer "+tokenPayload.AccessToken)
 	userReq.Header.Set("Accept", "application/vnd.github+json")
 	userResp, err := s.oauthClient().Do(userReq)
 	if err != nil {
-		return "", "", "", fmt.Errorf("%w: fetch GitHub user: %v", ErrOAuthExchangeFailed, err)
+		return "", "", "", oauthTransportFailure("fetch GitHub user", err)
 	}
 	defer userResp.Body.Close()
+	if userResp.StatusCode != http.StatusOK {
+		return "", "", "", oauthStatusFailure("GitHub /user", userResp.StatusCode)
+	}
 	userBody, err := io.ReadAll(io.LimitReader(userResp.Body, 256<<10))
-	if err != nil || userResp.StatusCode != http.StatusOK {
-		return "", "", "", fmt.Errorf("%w: GitHub /user returned HTTP %d", ErrOAuthExchangeFailed, userResp.StatusCode)
+	if err != nil {
+		return "", "", "", oauthTransportFailure("read GitHub user", err)
 	}
 	var ghUser struct {
 		ID    json.Number `json:"id"`
@@ -247,7 +314,7 @@ func (s *AccountService) exchangeGitHub(ctx context.Context, code, redirectURI s
 		Email string      `json:"email"`
 	}
 	if err := json.Unmarshal(userBody, &ghUser); err != nil || strings.TrimSpace(ghUser.ID.String()) == "" {
-		return "", "", "", fmt.Errorf("%w: invalid GitHub user payload", ErrOAuthExchangeFailed)
+		return "", "", "", oauthFailure(OAuthReasonProviderError, "invalid GitHub user payload")
 	}
 	subject = strings.TrimSpace(ghUser.ID.String())
 	displayName = strings.TrimSpace(ghUser.Name)
@@ -257,18 +324,21 @@ func (s *AccountService) exchangeGitHub(ctx context.Context, code, redirectURI s
 
 	emailsReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, apiURL+"/user/emails", nil)
 	if err != nil {
-		return "", "", "", ErrOAuthExchangeFailed
+		return "", "", "", oauthFailure(OAuthReasonProviderError, "invalid GitHub API URL")
 	}
 	emailsReq.Header.Set("Authorization", "Bearer "+tokenPayload.AccessToken)
 	emailsReq.Header.Set("Accept", "application/vnd.github+json")
 	emailsResp, err := s.oauthClient().Do(emailsReq)
 	if err != nil {
-		return "", "", "", fmt.Errorf("%w: fetch GitHub emails: %v", ErrOAuthExchangeFailed, err)
+		return "", "", "", oauthTransportFailure("fetch GitHub emails", err)
 	}
 	defer emailsResp.Body.Close()
+	if emailsResp.StatusCode != http.StatusOK {
+		return "", "", "", oauthStatusFailure("GitHub /user/emails", emailsResp.StatusCode)
+	}
 	emailsBody, err := io.ReadAll(io.LimitReader(emailsResp.Body, 256<<10))
-	if err != nil || emailsResp.StatusCode != http.StatusOK {
-		return "", "", "", fmt.Errorf("%w: GitHub /user/emails returned HTTP %d", ErrOAuthExchangeFailed, emailsResp.StatusCode)
+	if err != nil {
+		return "", "", "", oauthTransportFailure("read GitHub emails", err)
 	}
 	var ghEmails []struct {
 		Email    string `json:"email"`
@@ -276,7 +346,7 @@ func (s *AccountService) exchangeGitHub(ctx context.Context, code, redirectURI s
 		Verified bool   `json:"verified"`
 	}
 	if err := json.Unmarshal(emailsBody, &ghEmails); err != nil {
-		return "", "", "", fmt.Errorf("%w: invalid GitHub emails payload", ErrOAuthExchangeFailed)
+		return "", "", "", oauthFailure(OAuthReasonProviderError, "invalid GitHub emails payload")
 	}
 	for _, entry := range ghEmails {
 		if entry.Verified && entry.Primary && strings.TrimSpace(entry.Email) != "" {
@@ -293,15 +363,15 @@ func (s *AccountService) exchangeGitHub(ctx context.Context, code, redirectURI s
 		}
 	}
 	if email == "" {
-		return "", "", "", fmt.Errorf("%w: GitHub account has no verified email", ErrOAuthExchangeFailed)
+		return "", "", "", oauthFailure(OAuthReasonEmailNotVerified, "GitHub account has no verified email")
 	}
 	return subject, email, displayName, nil
 }
 
-func (s *AccountService) exchangeOIDC(ctx context.Context, code, redirectURI string) (subject, email, displayName string, err error) {
+func (s *AccountService) exchangeOIDC(ctx context.Context, code, redirectURI, pkceVerifier string) (subject, email, displayName, idToken string, err error) {
 	doc, err := s.discoverOIDC(ctx)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 
 	form := url.Values{}
@@ -310,46 +380,54 @@ func (s *AccountService) exchangeOIDC(ctx context.Context, code, redirectURI str
 	form.Set("redirect_uri", redirectURI)
 	form.Set("client_id", s.config.OIDCClientID)
 	form.Set("client_secret", s.config.OIDCClientSecret)
+	form.Set("code_verifier", pkceVerifier)
 
 	reqCtx, cancel := context.WithTimeout(ctx, oauthHTTPTimeout)
 	defer cancel()
 	tokenReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, doc.TokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", "", "", ErrOAuthExchangeFailed
+		return "", "", "", "", oauthFailure(OAuthReasonProviderError, "invalid OIDC token endpoint")
 	}
 	tokenReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	tokenReq.Header.Set("Accept", "application/json")
 
 	tokenResp, err := s.oauthClient().Do(tokenReq)
 	if err != nil {
-		return "", "", "", fmt.Errorf("%w: exchange OIDC code: %v", ErrOAuthExchangeFailed, err)
+		return "", "", "", "", oauthTransportFailure("exchange OIDC code", err)
 	}
 	defer tokenResp.Body.Close()
+	if tokenResp.StatusCode != http.StatusOK {
+		return "", "", "", "", oauthStatusFailure("OIDC token endpoint", tokenResp.StatusCode)
+	}
 	tokenBody, err := io.ReadAll(io.LimitReader(tokenResp.Body, 64<<10))
-	if err != nil || tokenResp.StatusCode != http.StatusOK {
-		return "", "", "", fmt.Errorf("%w: OIDC token endpoint returned HTTP %d", ErrOAuthExchangeFailed, tokenResp.StatusCode)
+	if err != nil {
+		return "", "", "", "", oauthTransportFailure("read OIDC token response", err)
 	}
 	var tokenPayload struct {
 		AccessToken string `json:"access_token"`
+		IDToken     string `json:"id_token"`
 	}
 	if err := json.Unmarshal(tokenBody, &tokenPayload); err != nil || strings.TrimSpace(tokenPayload.AccessToken) == "" {
-		return "", "", "", fmt.Errorf("%w: missing OIDC access token", ErrOAuthExchangeFailed)
+		return "", "", "", "", oauthFailure(OAuthReasonProviderError, "missing OIDC access token")
 	}
 
 	infoReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, doc.UserinfoEndpoint, nil)
 	if err != nil {
-		return "", "", "", ErrOAuthExchangeFailed
+		return "", "", "", "", oauthFailure(OAuthReasonProviderError, "invalid OIDC userinfo endpoint")
 	}
 	infoReq.Header.Set("Authorization", "Bearer "+tokenPayload.AccessToken)
 	infoReq.Header.Set("Accept", "application/json")
 	infoResp, err := s.oauthClient().Do(infoReq)
 	if err != nil {
-		return "", "", "", fmt.Errorf("%w: fetch OIDC userinfo: %v", ErrOAuthExchangeFailed, err)
+		return "", "", "", "", oauthTransportFailure("fetch OIDC userinfo", err)
 	}
 	defer infoResp.Body.Close()
+	if infoResp.StatusCode != http.StatusOK {
+		return "", "", "", "", oauthStatusFailure("OIDC userinfo", infoResp.StatusCode)
+	}
 	infoBody, err := io.ReadAll(io.LimitReader(infoResp.Body, 256<<10))
-	if err != nil || infoResp.StatusCode != http.StatusOK {
-		return "", "", "", fmt.Errorf("%w: OIDC userinfo returned HTTP %d", ErrOAuthExchangeFailed, infoResp.StatusCode)
+	if err != nil {
+		return "", "", "", "", oauthTransportFailure("read OIDC userinfo", err)
 	}
 	var info struct {
 		Sub               string `json:"sub"`
@@ -359,18 +437,18 @@ func (s *AccountService) exchangeOIDC(ctx context.Context, code, redirectURI str
 		PreferredUsername string `json:"preferred_username"`
 	}
 	if err := json.Unmarshal(infoBody, &info); err != nil || strings.TrimSpace(info.Sub) == "" {
-		return "", "", "", fmt.Errorf("%w: invalid OIDC userinfo payload", ErrOAuthExchangeFailed)
+		return "", "", "", "", oauthFailure(OAuthReasonProviderError, "invalid OIDC userinfo payload")
 	}
 	// A provider that does not say the email is verified is treated like one that says it is not:
 	// the email decides which account the person signs in to.
 	if info.EmailVerified == nil || !*info.EmailVerified {
-		return "", "", "", fmt.Errorf("%w: OIDC email is not verified", ErrOAuthExchangeFailed)
+		return "", "", "", "", oauthFailure(OAuthReasonEmailNotVerified, "OIDC email is not verified")
 	}
 	displayName = strings.TrimSpace(info.Name)
 	if displayName == "" {
 		displayName = strings.TrimSpace(info.PreferredUsername)
 	}
-	return strings.TrimSpace(info.Sub), info.Email, displayName, nil
+	return strings.TrimSpace(info.Sub), info.Email, displayName, strings.TrimSpace(tokenPayload.IDToken), nil
 }
 
 func normalizeOAuthDisplayName(displayName, email string) string {
@@ -400,11 +478,11 @@ func (s *AccountService) CompleteOAuthLogin(ctx context.Context, provider, subje
 	}
 	subject = strings.TrimSpace(subject)
 	if subject == "" {
-		return db.User{}, ErrOAuthExchangeFailed
+		return db.User{}, oauthFailure(OAuthReasonProviderError, "missing subject")
 	}
 	email, err := validateEmail(rawEmail)
 	if err != nil {
-		return db.User{}, fmt.Errorf("%w: %v", ErrOAuthExchangeFailed, err)
+		return db.User{}, oauthFailure(OAuthReasonProviderError, "provider email is not a valid address")
 	}
 	name := normalizeOAuthDisplayName(displayName, email)
 

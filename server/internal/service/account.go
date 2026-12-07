@@ -36,7 +36,9 @@ const (
 var (
 	ErrInvalidCode      = errors.New("invalid or expired code")
 	ErrSignupNotAllowed = errors.New("signup not allowed")
-	ErrUserNotFound     = errors.New("user not found")
+	// ErrEmailCodeLoginDisabled refuses sign-in codes when only single sign-on is allowed.
+	ErrEmailCodeLoginDisabled = errors.New("this server only allows single sign-on")
+	ErrUserNotFound           = errors.New("user not found")
 )
 
 type ErrValidation struct {
@@ -81,6 +83,9 @@ func (s *AccountService) SetMailer(m mailer.Sender) {
 }
 
 func (s *AccountService) SendCode(ctx context.Context, email, recipientLanguage string) (string, error) {
+	if s.config.DisableEmailCodeLogin {
+		return "", ErrEmailCodeLoginDisabled
+	}
 	email, err := validateEmail(email)
 	if err != nil {
 		return "", err
@@ -183,6 +188,9 @@ func checkCodeIssuanceLimit(ctx context.Context, q *db.Queries, email string, no
 }
 
 func (s *AccountService) VerifyCode(ctx context.Context, email, code string) (db.User, bool, error) {
+	if s.config.DisableEmailCodeLogin {
+		return db.User{}, false, ErrEmailCodeLoginDisabled
+	}
 	email, err := validateEmail(email)
 	if err != nil {
 		return db.User{}, false, err

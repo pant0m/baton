@@ -61,6 +61,8 @@ func (h *Handler) sendCode(w http.ResponseWriter, r *http.Request) {
 			writeValidationError(w, validation.Field, validation.Message)
 		case errors.Is(err, service.ErrSignupNotAllowed):
 			writeError(w, http.StatusForbidden, "signup_not_allowed", err.Error())
+		case errors.Is(err, service.ErrEmailCodeLoginDisabled):
+			writeError(w, http.StatusForbidden, "email_code_disabled", err.Error())
 		case errors.As(err, &limited):
 			w.Header().Set("Retry-After", strconv.FormatInt(int64(limited.RetryAfter/time.Second), 10))
 			writeError(w, http.StatusTooManyRequests, "rate_limited", limited.Error())
@@ -92,6 +94,10 @@ func (h *Handler) verifyCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, isNew, err := h.account.VerifyCode(r.Context(), input.Email, input.Code)
+	if errors.Is(err, service.ErrEmailCodeLoginDisabled) {
+		writeError(w, http.StatusForbidden, "email_code_disabled", err.Error())
+		return
+	}
 	var validation service.ErrValidation
 	if errors.As(err, &validation) {
 		writeValidationError(w, validation.Field, validation.Message)
@@ -106,14 +112,14 @@ func (h *Handler) verifyCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !h.issueSessionCookies(w, r, user.ID, "email") {
+	if !h.issueSessionCookies(w, r, user.ID, "email", "") {
 		return
 	}
 	writeJSON(w, http.StatusOK, verifyCodeResponse{User: toUserResponse(user), IsNew: isNew})
 }
 
-func (h *Handler) issueSessionCookies(w http.ResponseWriter, r *http.Request, userID uuid.UUID, authMethod string) bool {
-	sess, err := h.account.CreateSession(r.Context(), userID, authMethod, r.UserAgent(), clientIPFromRequest(r))
+func (h *Handler) issueSessionCookies(w http.ResponseWriter, r *http.Request, userID uuid.UUID, authMethod, idToken string) bool {
+	sess, err := h.account.CreateSession(r.Context(), userID, authMethod, r.UserAgent(), clientIPFromRequest(r), idToken)
 	if err != nil {
 		h.internalError(w, "create session", err)
 		return false
@@ -143,10 +149,16 @@ func clientIPFromRequest(r *http.Request) string {
 	return addr
 }
 
+// logout answers 204, or 200 with end_session_url when the browser should
+// also sign out of the identity provider. A client that ignores the body
+// still signs out of Baton.
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	user, _ := middleware.UserFrom(r.Context())
+	endSessionURL := ""
 	if sid, ok := middleware.SessionIDFrom(r.Context()); ok {
-		if err := h.account.RevokeSession(r.Context(), user.ID, sid); err != nil && !errors.Is(err, service.ErrSessionNotFound) {
+		var err error
+		endSessionURL, err = h.account.SignOut(r.Context(), user.ID, sid)
+		if err != nil && !errors.Is(err, service.ErrSessionNotFound) {
 			h.deps.Logger.Warn("revoke session on logout", "error", err)
 		}
 	}
@@ -154,6 +166,12 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	cfg := h.deps.Config
 	middleware.SetAuthCookie(w, cfg, middleware.SessionCookieName, "", now)
 	middleware.SetAuthCookie(w, cfg, middleware.CSRFCookieName, "", now)
-	w.WriteHeader(http.StatusNoContent)
+	if endSessionURL != "" {
+		writeJSON(w, http.StatusOK, struct {
+			EndSessionURL string `json:"end_session_url"`
+		}{endSessionURL})
+	} else {
+		w.WriteHeader(http.StatusNoContent)
+	}
 	h.deps.Realtime.DisconnectUser(user.ID)
 }

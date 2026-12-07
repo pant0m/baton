@@ -148,3 +148,32 @@ test("hides the email code form when emailCode is disabled and SSO providers are
   expect(screen.queryByLabelText(t("email"))).toBeNull();
   expect(screen.getByText(t("loginSsoIntro"))).toBeTruthy();
 });
+
+test.each([
+  ["cancelled", "loginErrorCancelled"],
+  ["state_invalid", "loginErrorStateInvalid"],
+  ["email_not_verified", "loginErrorEmailNotVerified"],
+  ["signup_not_allowed", "loginErrorSignupNotAllowed"],
+  ["provider_error", "loginErrorProviderError"],
+  ["provider_unavailable", "loginErrorProviderUnavailable"],
+  ["not_configured", "loginErrorNotConfigured"],
+  ["server_error", "loginErrorGeneric"],
+  ["a_code_from_a_newer_server", "loginErrorGeneric"],
+] as const)("a failed sign-in (%s) is explained and the provider buttons retry with the same destination", async (code, key) => {
+  setup(<LoginPage />, {
+    navigation: { search: `?error=${code}&next=%2Facme-inc%2Fissues` },
+    api: {
+      getAuthProviders: vi.fn().mockResolvedValue({ emailCode: false, providers: [{ id: "oidc", name: "Company SSO" }] }),
+    },
+  });
+  expect((await screen.findByRole("alert")).textContent).toBe(t(key));
+  const retry = await screen.findByRole("link", { name: t("loginWithSso", { name: "Company SSO" }) });
+  expect(retry.getAttribute("href")).toBe("/api/auth/oauth/oidc/start?next=%2Facme-inc%2Fissues");
+});
+
+test("requesting an email code clears a sign-in failure shown from the URL", async () => {
+  setup(<LoginPage />, { navigation: { search: "?error=cancelled" } });
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  await sendCode();
+  expect(screen.queryByRole("alert")).toBeNull();
+});

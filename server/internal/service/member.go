@@ -56,19 +56,37 @@ func (s *WorkspaceService) UpdateMemberRole(ctx context.Context, wsID, actorID, 
 
 func (s *WorkspaceService) RemoveMember(ctx context.Context, wsID, actorID, userID uuid.UUID) error {
 	var departures []memberDeparture
+	signedOut := false
 	err := s.changeMember(ctx, wsID, actorID, userID, "", func(q *db.Queries, _ db.Member) error {
 		if err := deleteDepartingAgentShares(ctx, q, userID, []uuid.UUID{wsID}); err != nil {
 			return err
 		}
+		now := s.now()
 		var err error
-		departures, err = departWorkspacesTx(ctx, q, userID, []uuid.UUID{wsID}, s.now(), false)
+		departures, err = departWorkspacesTx(ctx, q, userID, []uuid.UUID{wsID}, now, false)
 		if err != nil {
 			return err
 		}
-		return deleteDepartingAppAccounts(ctx, q, userID, []uuid.UUID{wsID})
+		if err := deleteDepartingAppAccounts(ctx, q, userID, []uuid.UUID{wsID}); err != nil {
+			return err
+		}
+		// Sessions and tokens belong to the account; another workspace keeps them,
+		// since its membership check already shuts this one.
+		remaining, err := q.ListActiveMembershipWorkspaces(ctx, userID)
+		if err != nil {
+			return fmt.Errorf("list remaining memberships: %w", err)
+		}
+		if len(remaining) > 0 {
+			return nil
+		}
+		signedOut = true
+		return revokeAccountAccessTx(ctx, q, userID, []uuid.UUID{wsID}, now)
 	})
 	if err != nil {
 		return err
+	}
+	if signedOut && s.OnAccountSignedOut != nil {
+		s.OnAccountSignedOut(userID)
 	}
 	actor := Actor{Type: ActorMember, ID: actorID}
 	for _, departure := range departures {
@@ -371,6 +389,12 @@ func (s *WorkspaceService) DepartureImpact(ctx context.Context, wsID, userID uui
 func (s *WorkspaceService) changeMember(ctx context.Context, wsID, actorID, userID uuid.UUID, role string, change func(*db.Queries, db.Member) error) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
+		// A membership whose account row is missing still departs; it has nothing to revoke.
+		if role == "" {
+			if _, err := q.LockUserForMembershipEnd(ctx, userID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("lock departing account: %w", err)
+			}
+		}
 		members, err := q.LockWorkspaceMembersForUpdate(ctx, wsID)
 		if err != nil {
 			return err

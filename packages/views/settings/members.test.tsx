@@ -260,3 +260,42 @@ test("retrying a replacement after a creation error uses the revoked link's rema
   expect(writes.map(write => write.method)).toEqual(["DELETE", "POST", "POST"]);
   expect(writes[2]?.body).toMatchObject({ max_uses: 5, project_ids: ["project"], role: "guest" });
 });
+
+test("an administrator signs a member out everywhere after confirming, and sees why a refusal happened", async () => {
+  let refuse = true;
+  const { writes } = mountSettings(<MembersSettingsPage />, (path, method) => {
+    if (path === "/api/members" && method === "GET") {
+      return Response.json({
+        members: [
+          { user_id: "owner-1", name: "Olivia", email: "owner@example.test", role: "owner", created_at: now },
+          { user_id: "alice", name: "Alice", email: "alice@example.test", role: "admin", created_at: now },
+          { user_id: "bob", name: "Bob", email: "bob@example.test", role: "member", created_at: now },
+        ],
+      });
+    }
+    if (path === "/api/workspace/invites") return Response.json({ invites: [] });
+    if (path === "/api/members/bob/sign-out" && method === "POST") {
+      if (refuse) {
+        refuse = false;
+        return failure("member_in_unmanaged_workspace", 403);
+      }
+      return new Response(null, { status: 204 });
+    }
+    return failure("not_found", 404);
+  }, "admin");
+
+  expect(await screen.findByText("Bob")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("memberSignOutNamed", { name: "Olivia" }) })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("memberSignOutNamed", { name: "Alice" }) })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: t("memberSignOutNamed", { name: "Bob" }) }));
+  const dialog = await screen.findByRole("dialog", { name: t("memberConfirmSignOut") });
+  expect(within(dialog).getByText(t("memberSignOutWarning", { name: "Bob" }))).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: t("memberSignOut") }));
+  expect(await within(dialog).findByText(t("errorMemberInUnmanagedWorkspace"))).toBeTruthy();
+
+  fireEvent.click(within(dialog).getByRole("button", { name: t("memberSignOut") }));
+  expect(await screen.findByText(t("memberSignOutDone", { name: "Bob" }))).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: t("memberConfirmSignOut") })).toBeNull();
+  expect(writes.filter(write => write.path === "/api/members/bob/sign-out")).toHaveLength(2);
+});

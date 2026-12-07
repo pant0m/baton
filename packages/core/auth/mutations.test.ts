@@ -42,7 +42,7 @@ test("logout clears the previous identity and tokens with no active observers", 
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
   const api = createApiClient({ baseUrl: "https://baton.test", fetch });
 
-  await expect(useLogoutMutation(api).mutateAsync()).resolves.toBeUndefined();
+  await expect(useLogoutMutation(api).mutateAsync()).resolves.toEqual({ endSessionUrl: null });
 
   expect(queryClient.getQueryData(authKeys.me)).toBeUndefined();
   expect(queryClient.getQueryData(tokenKeys.all)).toBeUndefined();
@@ -74,7 +74,7 @@ test("logout notifies the mounted me observer and succeeds when its refetch retu
   const unsubscribe = observer.subscribe(listener);
   try {
     expect(observer.getCurrentResult().data).toEqual(previousMe);
-    await expect(useLogoutMutation(api).mutateAsync()).resolves.toBeUndefined();
+    await expect(useLogoutMutation(api).mutateAsync()).resolves.toEqual({ endSessionUrl: null });
 
     const result = observer.getCurrentResult();
     expect(result.data).toBeUndefined();

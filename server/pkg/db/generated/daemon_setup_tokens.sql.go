@@ -84,6 +84,23 @@ func (q *Queries) CreateDaemonSetupToken(ctx context.Context, arg CreateDaemonSe
 	return i, err
 }
 
+const deleteUnusedDaemonSetupTokensForUser = `-- name: DeleteUnusedDaemonSetupTokensForUser :exec
+DELETE FROM daemon_setup_tokens
+WHERE workspace_id = ANY($1::uuid[])
+  AND user_id = $2
+  AND used_at IS NULL
+`
+
+type DeleteUnusedDaemonSetupTokensForUserParams struct {
+	WorkspaceIds []uuid.UUID `json:"workspace_ids"`
+	UserID       uuid.UUID   `json:"user_id"`
+}
+
+func (q *Queries) DeleteUnusedDaemonSetupTokensForUser(ctx context.Context, arg DeleteUnusedDaemonSetupTokensForUserParams) error {
+	_, err := q.db.Exec(ctx, deleteUnusedDaemonSetupTokensForUser, arg.WorkspaceIds, arg.UserID)
+	return err
+}
+
 const getDaemonSetupTokenByHash = `-- name: GetDaemonSetupTokenByHash :one
 SELECT id, workspace_id, user_id, token_hash, token_prefix, expires_at, used_at, created_at FROM daemon_setup_tokens
 WHERE token_hash = $1 AND EXISTS (SELECT 1 FROM workspaces WHERE workspaces.id = daemon_setup_tokens.workspace_id AND deleted_at IS NULL)

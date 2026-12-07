@@ -154,8 +154,19 @@ describe("ApiClient", () => {
     const json = vi.spyOn(response, "json");
     const { api } = clientWithResponse(response);
 
-    await expect(api.logout()).resolves.toBeUndefined();
+    await expect(api.revokeSession("session-1")).resolves.toBeUndefined();
     expect(json).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["a 204 from a server without provider sign-out", new Response(null, { status: 204 }), null],
+    ["an empty object", jsonResponse({}), null],
+    ["a provider sign-out URL", jsonResponse({ end_session_url: "https://sso.example.com/logout?id_token_hint=x" }),
+      "https://sso.example.com/logout?id_token_hint=x"],
+    ["a value that is not a URL string", jsonResponse({ end_session_url: 42 }), null],
+  ])("logout parses %s", async (_case, response, endSessionUrl) => {
+    const { api } = clientWithResponse(response);
+    await expect(api.logout()).resolves.toEqual({ endSessionUrl });
   });
 
   test("non-2xx with error body throws ApiError with status, code and field", async () => {
@@ -219,7 +230,7 @@ describe("invalid success responses", () => {
   test.each([
     ["non-JSON", () => new Response("<html>OK</html>", { status: 200 }), SyntaxError],
     ["wrong shape", () => jsonResponse({ user: null, workspaces: [] }), z.ZodError],
-    ["missing JSON", () => new Response(null, { status: 204 }), SyntaxError],
+    ["missing JSON", () => new Response(null, { status: 204 }), z.ZodError],
   ] as const)("%s rejects with ApiError and the original cause", async (_case, makeResponse, Cause) => {
     const response = makeResponse();
     const { api } = clientWithResponse(response);
@@ -249,6 +260,8 @@ const requests: [string, (api: ApiClient) => Promise<unknown>, string, string, u
   ["verifyCode", (api) => api.verifyCode(user.email, "123456"), "POST", "/api/auth/verify-code",
     { email: user.email, code: "123456" }, () => jsonResponse({ user, is_new: false })],
   ["logout", (api) => api.logout(), "POST", "/api/auth/logout",
+    undefined, () => new Response(null, { status: 204 })],
+  ["signOutMember", (api) => api.signOutMember("u-2"), "POST", "/api/members/u-2/sign-out",
     undefined, () => new Response(null, { status: 204 })],
   ["getMe", (api) => api.getMe(), "GET", "/api/me",
     undefined, () => jsonResponse({ user, workspaces: [workspace] })],

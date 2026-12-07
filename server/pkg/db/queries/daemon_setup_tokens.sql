@@ -17,3 +17,9 @@ WHERE token_hash = @token_hash AND EXISTS (SELECT 1 FROM workspaces WHERE worksp
     AND used_at IS NULL
     AND expires_at > @now
 RETURNING *;
+
+-- name: DeleteUnusedDaemonSetupTokensForUser :exec
+DELETE FROM daemon_setup_tokens
+WHERE workspace_id = ANY(@workspace_ids::uuid[])
+  AND user_id = @user_id
+  AND used_at IS NULL;

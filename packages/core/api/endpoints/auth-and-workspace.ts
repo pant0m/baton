@@ -20,7 +20,7 @@ import {
 } from "../../webhooks/schema";
 import {
   AccessTokenListSchema, AccountDeletionPreflightSchema, AuthProvidersSchema, AuthSessionListSchema, CreatedAccessTokenSchema,
-  DeleteAccountResponseSchema, MeSchema, RevokeOtherSessionsSchema, SendCodeSchema, VerifyCodeSchema, WorkspaceSchema,
+  DeleteAccountResponseSchema, LogoutSchema, MeSchema, RevokeOtherSessionsSchema, SendCodeSchema, VerifyCodeSchema, WorkspaceSchema,
 } from "../schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, truncated, withQuery } from "../request";
@@ -58,7 +58,7 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
       );
     },
     logout() {
-      return request("/api/auth/logout", { method: "POST" });
+      return request("/api/auth/logout", { method: "POST" }, (data) => LogoutSchema.parse(data));
     },
     getMe(scope = {}) {
       return request("/api/me", scope, (data) => MeSchema.parse(data));
@@ -320,6 +320,9 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
     },
     removeMember(userId, scope = {}) {
       return request(() => `/api/members/${encodeURIComponent(userId)}`, { ...scope, method: "DELETE" });
+    },
+    signOutMember(userId, scope = {}) {
+      return request(() => `/api/members/${encodeURIComponent(userId)}/sign-out`, { ...scope, method: "POST" });
     },
     getDepartureImpact(userId, scope = {}) {
       return request(() => `/api/members/${encodeURIComponent(userId)}/departure-impact`, scope, data => DepartureImpactSchema.parse(data));

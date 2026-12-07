@@ -18,6 +18,8 @@ func setConfigEnv(t *testing.T) {
 		"BATON_ALLOWED_EMAILS", "BATON_ALLOWED_ORIGINS", "BATON_ALLOWED_EMAIL_DOMAINS",
 		"BATON_AUTH_TOKEN_TTL", "BATON_STORAGE_DIR", "BATON_CLI_DIST_DIR", "BATON_MAX_UPLOAD_MB",
 		"BATON_ASSIST_LLM_BASE_URL", "BATON_ASSIST_LLM_MODEL", "BATON_ASSIST_LLM_API_KEY",
+		"BATON_EMAIL_CODE_LOGIN", "BATON_GITHUB_CLIENT_ID", "BATON_GITHUB_CLIENT_SECRET",
+		"BATON_OIDC_ISSUER_URL", "BATON_OIDC_CLIENT_ID", "BATON_OIDC_CLIENT_SECRET",
 	} {
 		t.Setenv(name, "")
 	}
@@ -314,5 +316,37 @@ func TestCollabRequiresBothSettings(t *testing.T) {
 		if err != nil || cfg.CollabEnabled() != tc.enabled {
 			t.Fatalf("collab enabled = %t, want %t, err=%v", cfg.CollabEnabled(), tc.enabled, err)
 		}
+	}
+}
+
+func TestEmailCodeLoginSwitch(t *testing.T) {
+	setConfigEnv(t)
+	cfg, err := config.Load()
+	if err != nil || cfg.DisableEmailCodeLogin {
+		t.Fatalf("default DisableEmailCodeLogin = %t, %v; want false", cfg.DisableEmailCodeLogin, err)
+	}
+
+	t.Setenv("BATON_EMAIL_CODE_LOGIN", "maybe")
+	if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "BATON_EMAIL_CODE_LOGIN") {
+		t.Fatalf("Load() with an invalid switch = %v", err)
+	}
+
+	// Turning it off without a provider would leave nobody able to sign in.
+	t.Setenv("BATON_EMAIL_CODE_LOGIN", "false")
+	t.Setenv("BATON_OIDC_ISSUER_URL", "https://sso.example.com/realms/corp")
+	t.Setenv("BATON_OIDC_CLIENT_ID", "baton")
+	if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "BATON_EMAIL_CODE_LOGIN=false") ||
+		!strings.Contains(err.Error(), "BATON_OIDC_CLIENT_SECRET") {
+		t.Fatalf("Load() without a complete provider = %v", err)
+	}
+	t.Setenv("BATON_OIDC_CLIENT_SECRET", "secret")
+	if cfg, err := config.Load(); err != nil || !cfg.DisableEmailCodeLogin {
+		t.Fatalf("Load() with OIDC = %t, %v; want email code sign-in off", cfg.DisableEmailCodeLogin, err)
+	}
+	t.Setenv("BATON_OIDC_ISSUER_URL", "")
+	t.Setenv("BATON_GITHUB_CLIENT_ID", "gh")
+	t.Setenv("BATON_GITHUB_CLIENT_SECRET", "gh-secret")
+	if cfg, err := config.Load(); err != nil || !cfg.DisableEmailCodeLogin {
+		t.Fatalf("Load() with GitHub = %t, %v; want email code sign-in off", cfg.DisableEmailCodeLogin, err)
 	}
 }

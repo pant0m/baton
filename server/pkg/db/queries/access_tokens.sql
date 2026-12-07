@@ -33,3 +33,9 @@ SET expires_at = GREATEST(expires_at, sqlc.narg(expires_at)::timestamptz)
 WHERE id = $1
   AND expires_at IS NOT NULL
 RETURNING *;
+
+-- name: RevokeAllAccessTokensForUser :execrows
+UPDATE access_tokens
+SET revoked_at = now()
+WHERE user_id = $1
+  AND revoked_at IS NULL;

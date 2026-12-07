@@ -440,7 +440,7 @@ func TestDeleteAccountLeavesWorkspacesKeepsAuthoredWorkAndFreesTheEmail(t *testi
 		team, issue.ID, agentID, runtimeID, alice).Scan(&runID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.account.CreateSession(ctx, alice, "email", "Browser", "127.0.0.1"); err != nil {
+	if _, err := f.account.CreateSession(ctx, alice, "email", "Browser", "127.0.0.1", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := service.NewTokenService(f.q, f.clock.Now).Create(ctx, alice, "CLI", nil); err != nil {

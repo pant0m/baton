@@ -137,3 +137,20 @@ test("the collapsed sidebar keeps the avatar as the only visible part of the row
   await openMenu();
   expect(screen.getByRole("menuitem", { name: t("logout") })).toBeTruthy();
 });
+
+test("signing out of a session the identity provider can end continues to the provider's sign-out", async () => {
+  const endSessionUrl = "https://sso.example.com/realms/corp/logout?id_token_hint=x";
+  const { navigation } = await mountShell({ api: { logout: vi.fn().mockResolvedValue({ endSessionUrl }) } });
+  await openMenu();
+  fireEvent.click(screen.getByRole("menuitem", { name: t("logout") }));
+  await waitFor(() => expect(navigation.redirectExternal).toHaveBeenCalledWith(endSessionUrl));
+  expect(navigation.replace).not.toHaveBeenCalledWith("/login");
+});
+
+test("signing out of any other session goes to the sign-in page", async () => {
+  const { navigation } = await mountShell();
+  await openMenu();
+  fireEvent.click(screen.getByRole("menuitem", { name: t("logout") }));
+  await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login"));
+  expect(navigation.redirectExternal).not.toHaveBeenCalled();
+});

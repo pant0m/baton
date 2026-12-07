@@ -110,7 +110,7 @@ import type {
 } from "../docs/schema";
 import type {
   AccessToken, AccountDeletionPreflight, AgentIssueCompletion, AuthProviders, AuthSession, CreatedAccessToken, InterfaceLanguage, Me,
-  RevokeOtherSessionsResult, SendCodeResult, User,
+  LogoutResult, RevokeOtherSessionsResult, SendCodeResult, User,
   VerifyCodeResult, Workspace, WorkspaceRole,
 } from "./schema";
 import type { RequestScope, WriteScope } from "./request";
@@ -155,7 +155,7 @@ export interface ApiClient {
   getAuthProviders(scope?: RequestScope): Promise<AuthProviders>;
   sendCode(email: string): Promise<SendCodeResult>;
   verifyCode(email: string, code: string): Promise<VerifyCodeResult>;
-  logout(): Promise<void>;
+  logout(): Promise<LogoutResult>;
   getMe(scope?: RequestScope): Promise<Me>;
   updateName(name: string): Promise<{ user: User }>;
   updateMe(input: UpdateMeInput): Promise<{ user: User }>;
@@ -205,6 +205,7 @@ export interface ApiClient {
   listMembers(scope?: RequestScope, search?: string, group?: "members" | "guests"): Promise<MemberList>;
   updateMemberRole(userId: string, role: WorkspaceRole, scope?: WriteScope): Promise<Member>;
   removeMember(userId: string, scope?: WriteScope): Promise<void>;
+  signOutMember(userId: string, scope?: WriteScope): Promise<void>;
   getDepartureImpact(userId: string, scope?: RequestScope): Promise<DepartureImpact>;
   getGuestProjects(userId: string, scope?: RequestScope): Promise<GuestProjects>;
   setGuestProjects(userId: string, projectIds: readonly string[], scope?: WriteScope): Promise<GuestProjects>;

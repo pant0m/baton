@@ -261,6 +261,25 @@ func (h *Handler) removeWorkspaceMember(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *Handler) signOutWorkspaceMember(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "user_id")
+	if !ok {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	workspaces, err := h.workspaces.SignOutMember(r.Context(), ws.ID, member.UserID, id)
+	if err != nil {
+		h.writeServiceError(w, "sign out workspace member", err, notFoundError(service.ErrMemberNotFound),
+			forbiddenError(service.ErrMemberForbidden),
+			serviceError{service.ErrSignOutSelf, http.StatusForbidden, "sign_out_self", ""},
+			serviceError{service.ErrMemberOutranksActor, http.StatusForbidden, "member_outranks_actor", ""},
+			serviceError{service.ErrMemberInUnmanagedWorkspace, http.StatusForbidden, "member_in_unmanaged_workspace", ""})
+		return
+	}
+	h.deps.Logger.Info("member signed out everywhere", "actor_id", member.UserID, "user_id", id, "workspace_count", len(workspaces))
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *Handler) writeMemberChangeError(w http.ResponseWriter, err error) {
 	h.writeServiceError(w, "change workspace member", err, notFoundError(service.ErrMemberNotFound),
 		forbiddenError(service.ErrMemberForbidden), conflictError(service.ErrLastOwner, "last_owner"),

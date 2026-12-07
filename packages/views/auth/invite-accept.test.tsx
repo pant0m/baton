@@ -81,7 +81,7 @@ test("the invited guest can decline an email invitation and sees its terminal st
 });
 
 test("email mismatch blocks acceptance and offers account switching", async () => {
-  const logout = vi.fn().mockResolvedValue(undefined);
+  const logout = vi.fn().mockResolvedValue({ endSessionUrl: null });
   const { navigation } = setup(<InviteAcceptPage token="bati_tok123" />, {
     api: {
       getPublicInvite: vi.fn().mockResolvedValue({ ...pendingInvite, email: "other@example.test" }),
@@ -101,6 +101,20 @@ test("email mismatch blocks acceptance and offers account switching", async () =
   await waitFor(() => expect(navigation.push).toHaveBeenCalledWith(
     `${paths.login()}?next=${encodeURIComponent(paths.inviteAccept("bati_tok123"))}&email=${encodeURIComponent("other@example.test")}`,
   ));
+});
+
+test("switching away from an account the identity provider signed in also signs out of the provider", async () => {
+  const endSessionUrl = "https://sso.example.com/logout?id_token_hint=x";
+  const { navigation } = setup(<InviteAcceptPage token="bati_tok123" />, {
+    api: {
+      getPublicInvite: vi.fn().mockResolvedValue({ ...pendingInvite, email: "other@example.test" }),
+      getMe: vi.fn().mockResolvedValue(me),
+      logout: vi.fn().mockResolvedValue({ endSessionUrl }),
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: t("inviteSwitchAccount") }));
+  await waitFor(() => expect(navigation.redirectExternal).toHaveBeenCalledWith(endSessionUrl));
+  expect(navigation.push).not.toHaveBeenCalled();
 });
 
 test("LoginPage prefills the email field when ?email= is present in the URL", () => {

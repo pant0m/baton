@@ -8,7 +8,7 @@ import { Button, buttonClassName, Callout, Field, Input } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { errorMessage } from "../shared/error-message";
-import { t, useLanguage } from "../i18n";
+import { t, useLanguage, type MessageKey } from "../i18n";
 import { DesktopServerSwitcher } from "../shared/desktop-server-switcher";
 import { FormPage } from "../shared/form-page";
 import { useApi } from "../platform/api-context";
@@ -28,6 +28,24 @@ function oauthStartHref(provider: AuthProvider, destination: string) {
   return destination !== "/" ? `${base}?next=${encodeURIComponent(destination)}` : base;
 }
 
+// The server redirects a failed sign-in here with one of these codes; a newer
+// server may send one this client does not know.
+const signInFailures: Readonly<Record<string, MessageKey>> = {
+  cancelled: "loginErrorCancelled",
+  state_invalid: "loginErrorStateInvalid",
+  email_not_verified: "loginErrorEmailNotVerified",
+  signup_not_allowed: "loginErrorSignupNotAllowed",
+  provider_error: "loginErrorProviderError",
+  provider_unavailable: "loginErrorProviderUnavailable",
+  not_configured: "loginErrorNotConfigured",
+};
+
+function signInFailureMessage(search: string): string | undefined {
+  const code = new URLSearchParams(search).get("error");
+  if (!code) return undefined;
+  return t(Object.hasOwn(signInFailures, code) ? signInFailures[code]! : "loginErrorGeneric");
+}
+
 function providerLabel(provider: AuthProvider) {
   return provider.id === "github" ? t("loginWithGitHub") : t("loginWithSso", { name: provider.name });
 }
@@ -45,11 +63,15 @@ export function LoginPage() {
   const [code, setCode] = useState("");
   const [sent, setSent] = useState<SendCodeResult | null>(null);
   const [error, setError] = useState<{ message: string; field?: "email" | "code" }>();
+  const [failure, setFailure] = useState(() => signInFailureMessage(search));
   const verifying = verifyCode.isPending || verifyCode.isSuccess;
   const busy = sendCode.isPending || verifying;
   const destination = loginDestination(search);
-  const showProviders = !sent && authProviders.providers.length > 0;
-  const showEmailForm = Boolean(sent) || authProviders.emailCode || authProviders.providers.length === 0;
+  // The desktop app cannot complete a provider sign-in yet.
+  const providers = bridge ? [] : authProviders.providers;
+  const showProviders = !sent && providers.length > 0;
+  const desktopSsoOnly = Boolean(bridge) && !authProviders.emailCode && authProviders.providers.length > 0;
+  const showEmailForm = !desktopSsoOnly && (Boolean(sent) || authProviders.emailCode || authProviders.providers.length === 0);
 
   function showError(cause: unknown) {
     let field: "email" | "code" | undefined;
@@ -66,6 +88,7 @@ export function LoginPage() {
 
   async function requestCode() {
     setError(undefined);
+    setFailure(undefined);
     try {
       setSent(await sendCode.mutateAsync(email.trim()));
       setCode("");
@@ -92,12 +115,17 @@ export function LoginPage() {
 
   return (
     <FormPage title={sent ? t("verifyTitle") : t("login")}>
-      <p className="-mt-2 text-muted">
-        {sent ? t("verifyEmail", { email: email.trim() }) : showEmailForm ? t("loginIntro") : t("loginSsoIntro")}
-      </p>
+      {desktopSsoOnly ? (
+        <Callout tone="info">{t("loginDesktopSsoOnly")}</Callout>
+      ) : (
+        <p className="-mt-2 text-muted">
+          {sent ? t("verifyEmail", { email: email.trim() }) : showEmailForm ? t("loginIntro") : t("loginSsoIntro")}
+        </p>
+      )}
+      {failure && !sent && <Callout tone="warning" role="alert">{failure}</Callout>}
       {showProviders && (
         <div className="grid gap-2.5">
-          {authProviders.providers.map((provider) => (
+          {providers.map((provider) => (
             <a
               key={provider.id}
               href={oauthStartHref(provider, destination)}
