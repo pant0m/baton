@@ -1362,12 +1362,11 @@ func (q *Queries) UpsertAgentChatSession(ctx context.Context, arg UpsertAgentCha
 
 const upsertAssistantChatMessage = `-- name: UpsertAssistantChatMessage :one
 INSERT INTO chat_messages (
-    workspace_id, chat_id, turn_seq, role, author_type, author_id, body, follow_ups, run_id, status, created_at, updated_at
+    workspace_id, chat_id, turn_seq, role, author_type, author_id, body, run_id, status, created_at, updated_at
 )
-VALUES ($1, $2, $3, 'assistant', 'agent', $4, $5,
-    COALESCE($6::text[], '{}'::text[]), $7, $8, $9, $9)
+VALUES ($1, $2, $3, 'assistant', 'agent', $4, $5, $6, $7, $8, $8)
 ON CONFLICT (workspace_id, run_id) WHERE role = 'assistant' AND run_id IS NOT NULL DO UPDATE
-SET body = excluded.body, follow_ups = excluded.follow_ups, status = excluded.status, updated_at = excluded.updated_at
+SET body = excluded.body, status = excluded.status, updated_at = excluded.updated_at
 WHERE chat_messages.chat_id = excluded.chat_id
 RETURNING id, workspace_id, chat_id, turn_seq, role, author_type, author_id, body, run_id, steered_run_id, client_op_id, withdrawn_at, status, created_at, updated_at, published_issue_id, follow_ups, wakeup_id, assist_follow_ups
 `
@@ -1378,7 +1377,6 @@ type UpsertAssistantChatMessageParams struct {
 	TurnSeq     int64       `json:"turn_seq"`
 	AuthorID    uuid.UUID   `json:"author_id"`
 	Body        string      `json:"body"`
-	FollowUps   []string    `json:"follow_ups"`
 	RunID       pgtype.UUID `json:"run_id"`
 	Status      string      `json:"status"`
 	CreatedAt   time.Time   `json:"created_at"`
@@ -1391,7 +1389,6 @@ func (q *Queries) UpsertAssistantChatMessage(ctx context.Context, arg UpsertAssi
 		arg.TurnSeq,
 		arg.AuthorID,
 		arg.Body,
-		arg.FollowUps,
 		arg.RunID,
 		arg.Status,
 		arg.CreatedAt,

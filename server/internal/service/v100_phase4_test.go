@@ -885,7 +885,7 @@ func TestV100Phase4MCPOAuthPKCEAndRunHeaderInjection(t *testing.T) {
 	}
 }
 
-func TestV100Phase4ChatSuggestionsLanguageAndVisibility(t *testing.T) {
+func TestV100Phase4ChatSuggestionsWithoutAssistModel(t *testing.T) {
 	f := newRunFixture(t)
 	clock := func() time.Time { return statusNow }
 	chats := service.NewChatService(f.pool, f.q, clock, f.runs)
@@ -923,15 +923,12 @@ func TestV100Phase4ChatSuggestionsLanguageAndVisibility(t *testing.T) {
 		t.Fatalf("expected 0 suggestions while run is unfinished, got %+v, %v", activeSugs, err)
 	}
 
-	reply := "## 索引迁移方案\n1. 添加 GIN 索引"
-	completeTestChatRun(t, f, privChat.ID, sent.Run.ID, reply+"\n\n<baton-followups>\n怎样验证 GIN 索引生效？\n如何回滚索引迁移？\n</baton-followups>")
-	cjkSugs, err := chats.Suggestions(t.Context(), f.ws, f.owner, privChat.ID)
-	wantCJK := []service.ChatSuggestion{
-		{ID: "followup-1", Label: "怎样验证 GIN 索引生效？", Prompt: "怎样验证 GIN 索引生效？"},
-		{ID: "followup-2", Label: "如何回滚索引迁移？", Prompt: "如何回滚索引迁移？"},
-	}
-	if err != nil || !slices.Equal(cjkSugs.Suggestions, wantCJK) {
-		t.Fatalf("Suggestions = %+v, %v, want %+v", cjkSugs, err, wantCJK)
+	// Without a helper model there are no suggestions, and a reply is stored as the agent wrote it.
+	reply := "## 索引迁移方案\n1. 添加 GIN 索引\n\n<baton-followups>\n怎样验证 GIN 索引生效？\n</baton-followups>"
+	completeTestChatRun(t, f, privChat.ID, sent.Run.ID, reply)
+	replySugs, err := chats.Suggestions(t.Context(), f.ws, f.owner, privChat.ID)
+	if err != nil || replySugs.MessageID == nil || len(replySugs.Suggestions) != 0 || replySugs.Pending || replySugs.CanRefresh {
+		t.Fatalf("suggestions without a helper model = %+v, %v, want none", replySugs, err)
 	}
 	detail, err := chats.Get(t.Context(), f.ws, f.owner, privChat.ID, service.ChatGetInput{})
 	if err != nil {
@@ -942,7 +939,7 @@ func TestV100Phase4ChatSuggestionsLanguageAndVisibility(t *testing.T) {
 		t.Fatalf("stored messages = %+v, want assistant body %q", detail.Messages, reply)
 	}
 
-	// Shared English chat -> peer CAN read suggestions, and suggestions are in English!
+	// A workspace member can read the suggestions of a shared chat.
 	enChat, err := chats.Create(t.Context(), f.ws, f.owner, service.CreateChatInput{
 		AgentID:    f.agent,
 		Title:      "API Rate Limiter Design",
@@ -957,21 +954,10 @@ func TestV100Phase4ChatSuggestionsLanguageAndVisibility(t *testing.T) {
 	if err != nil || enSent.Run == nil {
 		t.Fatal(err)
 	}
-	completeTestChatRun(t, f, enChat.ID, enSent.Run.ID, "## Token Bucket Implementation\n1. Track tokens per tenant.\n\n<baton-followups>\nHow can I test burst traffic?\n</baton-followups>")
+	completeTestChatRun(t, f, enChat.ID, enSent.Run.ID, "## Token Bucket Implementation\n1. Track tokens per tenant.")
 	enSugs, err := chats.Suggestions(t.Context(), f.ws, peer, enChat.ID)
-	wantEN := []service.ChatSuggestion{{ID: "followup-1", Label: "How can I test burst traffic?", Prompt: "How can I test burst traffic?"}}
-	if err != nil || !slices.Equal(enSugs.Suggestions, wantEN) {
-		t.Fatalf("shared chat suggestions = %+v, %v, want %+v", enSugs, err, wantEN)
-	}
-
-	next, err := chats.SendMessage(t.Context(), f.ws, f.owner, enChat.ID, service.SendChatMessageInput{Body: "How can I test burst traffic?"})
-	if err != nil || next.Run == nil {
-		t.Fatalf("send second message: %+v, %v", next, err)
-	}
-	completeTestChatRun(t, f, enChat.ID, next.Run.ID, "Use a load generator to send requests above the burst capacity.")
-	noFollowUps, err := chats.Suggestions(t.Context(), f.ws, peer, enChat.ID)
-	if err != nil || len(noFollowUps.Suggestions) != 0 {
-		t.Fatalf("suggestions for reply without follow-ups = %#v, %v, want none", noFollowUps, err)
+	if err != nil || enSugs.MessageID == nil || len(enSugs.Suggestions) != 0 {
+		t.Fatalf("shared chat suggestions = %+v, %v, want none", enSugs, err)
 	}
 }
 
