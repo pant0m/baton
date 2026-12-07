@@ -14,7 +14,7 @@
 
 ## Keycloak 客户端
 
-在 realm 中新建客户端（**Clients → Create client**）：
+示例使用名为 `corp` 的 realm；还没有的话先建一个（左上角的 realm 下拉 → **Create realm**）。在 realm 中新建客户端（**Clients → Create client**）：
 
 | 设置 | 取值 |
 | --- | --- |
@@ -23,14 +23,14 @@
 | Client authentication | 开启 |
 | Authorization | 关闭 |
 | Authentication flow | 只勾选 **Standard flow**。关闭 Direct access grants、Implicit flow、Service accounts、设备授权和 CIBA。 |
-| PKCE method | `S256`（Baton 每次都发送 challenge，可以设为必需） |
+| Require PKCE | 可选。开启后 **PKCE Method** 选 `S256`（Keycloak 26.8 在 **Capability config** 里，较早的版本在 **Advanced** 标签页）。Baton 每次都发送 challenge，开不开都能登录。 |
 | Valid redirect URIs | `https://baton.example.com/api/auth/oauth/oidc/callback` |
 | Valid post logout redirect URIs | `https://baton.example.com/login` |
 | Web origins | 留空，Baton 的页面不会在浏览器里直接调用 Keycloak。 |
 
 在客户端的 **Credentials** 标签页复制密钥，填入 `BATON_OIDC_CLIENT_SECRET`。
 
-两个 URI 都要精确匹配：协议、主机、端口和路径与 `BATON_APP_URL` 一致，末尾不加斜杠。退出后的跳转 URI 让 Baton 的「退出登录」同时结束 Keycloak 会话；缺少它时 Keycloak 会显示自己的确认页或报错。
+两个 URI 都要精确匹配：协议、主机、端口和路径与 `BATON_APP_URL` 一致，末尾不加斜杠。退出后的跳转 URI 让 Baton 的「退出登录」同时结束 Keycloak 会话；缺少它时，退出后 Keycloak 停在「Invalid redirect uri」错误页，没有回到 Baton 的链接；Baton 的会话此时已经结束。
 
 ### Keycloak 对外公布的主机名
 
@@ -42,7 +42,7 @@ docker compose -f deploy/docker-compose.prod.yml exec server curl -fsS https://s
 
 ### 已验证的邮箱
 
-把用户的邮箱标为已验证（**Users → 用户 → Email verified**），或开启 realm 的 **Verify email**，让用户自己确认。不要在一个把邮箱视为已验证的 realm 里允许用户自行修改邮箱。
+把用户的邮箱标为已验证（**Users → 用户 → Email verified**），或开启 realm 的 **Verify email**，让用户自己确认。Keycloak 26 的用户资料默认要求填写姓和名，缺少的用户登录时会先被要求补全。不要在一个把邮箱视为已验证的 realm 里允许用户自行修改邮箱。
 
 其他提供商：Okta 和 Google 默认发送 `email_verified`。Microsoft Entra ID 的 userinfo 端点默认不发送它，需要在租户里配置，使这个声明出现，且只对目录能控制的地址为 `true`，正式启用前用测试账号核对。没有它时，所有 Entra 登录都会以 `email_not_verified` 失败。
 
@@ -91,14 +91,18 @@ BATON_EMAIL_CODE_LOGIN=false
 | `state_invalid` | 登录超过 10 分钟、在另一个浏览器里完成，或 state cookie 丢失。 | 浏览器是否阻止了 Baton 站点的 cookie；`BATON_APP_URL` 是否与成员实际访问的地址一致。 |
 | `email_not_verified` | 提供商没有声明邮箱已验证。 | 提供商中该用户的邮箱验证状态；Entra ID 的声明配置。 |
 | `signup_not_allowed` | 没有这个邮箱的 Baton 账号，且不允许它注册。 | 邀请此人，或调整 `BATON_ALLOWED_EMAIL_DOMAINS`。 |
-| `provider_error` | 提供商拒绝了 Baton 的请求，或返回了 Baton 无法使用的内容。 | 客户端密钥、重定向 URI、客户端是否启用、是否开启 Standard flow；日志中的 `upstream_status`（例如密钥错误时为 401）。 |
+| `provider_error` | 提供商拒绝了 Baton 的请求，或返回了 Baton 无法使用的内容。 | 客户端密钥、是否开启 Standard flow；日志中的 `upstream_status`（例如密钥错误时为 401）。 |
 | `provider_unavailable` | Baton 连不上提供商、请求超时，或提供商返回 5xx 或 429。 | 服务端能否访问 Keycloak 公布的主机名；Keycloak 是否正常运行。 |
 | `not_configured` | 服务端没有配置这个提供商。 | `BATON_OIDC_*` 变量。 |
 | `server_error` | Baton 内部出错。 | 同一时间的服务端日志。 |
 
+重定向 URI 不匹配或客户端被停用时，浏览器停在 Keycloak 自己的错误页（「Invalid parameter: redirect_uri」「Client disabled」），不会回到 Baton，也就没有错误码：这时检查客户端的重定向 URI 和启用状态。
+
+登录失败后重试时，Keycloak 的会话还在，所以会直接用同一个 Keycloak 用户再登录一次。登错了账号的人要先在 Keycloak 退出。
+
 ## 离职清单
 
-1. **在 Keycloak 中停用此人**，并结束其 Keycloak 会话（**Users → 用户 → Sessions → Sign out**），阻止新的登录。
+1. **在 Keycloak 中停用此人**（用户详情页的 **Enabled** 开关），并结束其 Keycloak 会话（**Users → 用户 → Sessions → Logout all sessions**），阻止新的登录。先做这一步：Baton 里的移除和「退出所有设备」不会结束 Keycloak 会话，此人在 Keycloak 里仍启用时可以不输密码直接重新登录 Baton。
 2. **把此人从所有 Baton 工作区移除**（**设置 → 成员与邀请 → 移除**）。最后一个成员身份结束时，Baton 在同一步撤销该账号的全部会话和个人访问令牌，删除未使用的执行端配置令牌，并断开其网页和执行端连接。其命令行和执行端随即停止工作。
 3. 如果此人还需要暂时保留成员身份（例如交接期间），改用同一页面上的 **退出所有设备**。它撤销同样的凭据，但不移除成员。只有在此人所属的每个工作区都是所有者或管理员、且角色都不低于此人的操作者才能使用。
 4. 检查 **运行时**：此人的机器已离线。

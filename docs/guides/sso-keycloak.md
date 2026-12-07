@@ -14,7 +14,7 @@ This guide is for the administrator of a self-hosted Baton server who wants peop
 
 ## Keycloak client
 
-In the realm, create a client (**Clients → Create client**):
+The examples use a realm named `corp`; create one first if you have none (the realm list at the top left → **Create realm**). In the realm, create a client (**Clients → Create client**):
 
 | Setting | Value |
 | --- | --- |
@@ -23,14 +23,14 @@ In the realm, create a client (**Clients → Create client**):
 | Client authentication | On |
 | Authorization | Off |
 | Authentication flow | **Standard flow** only. Turn off direct access grants, implicit flow, service accounts, device authorization and CIBA. |
-| PKCE method | `S256` (Baton always sends a challenge, so you can require it) |
+| Require PKCE | Optional. When on, set **PKCE Method** to `S256` (under **Capability config** in Keycloak 26.8, on the **Advanced** tab in earlier versions). Baton always sends a challenge, so sign-in works either way. |
 | Valid redirect URIs | `https://baton.example.com/api/auth/oauth/oidc/callback` |
 | Valid post logout redirect URIs | `https://baton.example.com/login` |
 | Web origins | Leave empty; the browser never calls Keycloak from Baton's pages. |
 
 Copy the secret from the client's **Credentials** tab into `BATON_OIDC_CLIENT_SECRET`.
 
-Both URIs are exact: same scheme, host, port and path as `BATON_APP_URL`, without a trailing slash. The post-logout URI is what lets **Sign out** in Baton end the Keycloak session too; without it Keycloak shows its own confirmation page or an error.
+Both URIs are exact: same scheme, host, port and path as `BATON_APP_URL`, without a trailing slash. The post-logout URI is what lets **Sign out** in Baton end the Keycloak session too; without it Keycloak stops on an "Invalid redirect uri" error page after sign-out, with no link back to Baton; the Baton session has already ended by then.
 
 ### The hostname Keycloak advertises
 
@@ -42,7 +42,7 @@ docker compose -f deploy/docker-compose.prod.yml exec server curl -fsS https://s
 
 ### Verified email
 
-Mark users' email as verified (**Users → user → Email verified**), or turn on the realm's **Verify email** action so people confirm it themselves. Do not let people edit their own email in a realm where it is then treated as verified.
+Mark users' email as verified (**Users → user → Email verified**), or turn on the realm's **Verify email** action so people confirm it themselves. Keycloak 26 requires a first and last name in the default user profile; a user without them is asked to fill them in at sign-in. Do not let people edit their own email in a realm where it is then treated as verified.
 
 Other providers: Okta and Google send `email_verified` by default. Microsoft Entra ID does not send it from its userinfo endpoint by default; configure the tenant so the claim is present and `true` only for addresses your directory controls, then check with a test account before rolling out. Without it every Entra sign-in fails with `email_not_verified`.
 
@@ -91,14 +91,18 @@ A failed sign-in returns to `/login?error=<code>`. The server logs `sign-in fail
 | `state_invalid` | The sign-in took more than 10 minutes, was finished in another browser, or the state cookie was lost. | Cookies blocked for the Baton site, or `BATON_APP_URL` not matching the address people use. |
 | `email_not_verified` | The provider did not say the email is verified. | The user's email verification in the provider; the claim for Entra ID. |
 | `signup_not_allowed` | No Baton account has this email and sign-up is not allowed for it. | Invite the person, or adjust `BATON_ALLOWED_EMAIL_DOMAINS`. |
-| `provider_error` | The provider refused Baton's request or answered something Baton cannot use. | Client secret, redirect URI, client enabled, standard flow enabled. `upstream_status` in the log (for example 401 for a wrong secret). |
+| `provider_error` | The provider refused Baton's request or answered something Baton cannot use. | Client secret, standard flow enabled. `upstream_status` in the log (for example 401 for a wrong secret). |
 | `provider_unavailable` | Baton could not reach the provider, it timed out, or it answered with a 5xx or 429. | The hostname Keycloak advertises is reachable from the server; Keycloak is up. |
 | `not_configured` | This provider is not configured on the server. | The `BATON_OIDC_*` variables. |
 | `server_error` | Baton failed internally. | The server log line with the same time. |
 
+With a redirect URI that does not match or a disabled client, the browser stops on Keycloak's own error page ("Invalid parameter: redirect_uri", "Client disabled") and never returns to Baton, so there is no error code: check the client's redirect URI and whether it is enabled.
+
+A retry after a failed sign-in signs the same Keycloak user in again, because the Keycloak session is still open. Someone who signed in with the wrong account has to sign out of Keycloak first.
+
 ## Offboarding checklist
 
-1. **Disable the person in Keycloak** and end their Keycloak sessions (**Users → user → Sessions → Sign out**). This stops new sign-ins.
+1. **Disable the person in Keycloak** (the **Enabled** switch on the user's page) and end their Keycloak sessions (**Users → user → Sessions → Logout all sessions**). This stops new sign-ins. Do this first: removing someone in Baton or using **Sign out everywhere** does not end their Keycloak session, and while they are still enabled in Keycloak they can sign back in to Baton without a password.
 2. **Remove them from every Baton workspace** (**Settings → Members and invites → Remove**). When the last membership ends, Baton revokes all of the account's sessions and personal access tokens in the same step, deletes its unused executor setup tokens, and closes its browser and executor connections. Their command line and executors stop.
 3. If they must stay a member for a while (for a handover), use **Sign out everywhere** on the same page instead. It revokes the same credentials without removing them. Only someone who is an owner or administrator of every workspace the person belongs to, and whose role is not below theirs in any of them, can do this.
 4. Check **Runtimes**: their machines are offline.
