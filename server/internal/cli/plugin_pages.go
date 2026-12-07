@@ -69,7 +69,13 @@ func deletePluginData(ctx context.Context, client *Client, plugin, key, project 
 	if err := client.do(ctx, http.MethodDelete, path, nil, nil, &headers); err != nil {
 		return false, err
 	}
-	removed, err := strconv.ParseInt(headers.Get("X-Baton-Removed"), 10, 64)
+	count := headers.Get("X-Baton-Removed")
+	if count == "" {
+		// The CLI and the server upgrade independently: a server that does not
+		// send the count has still made sure the key is gone.
+		return true, nil
+	}
+	removed, err := strconv.ParseInt(count, 10, 64)
 	if err != nil || removed < 0 {
 		return false, errors.New("the server did not report how many rows the delete removed")
 	}
