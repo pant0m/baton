@@ -108,7 +108,7 @@ export const RuntimeModelSchema = z.object({
   model_id: z.string().default(""),
   name: z.string().default(""),
   // Empty when the runtime does not say which thinking levels the model accepts.
-  thinking_levels: z.array(z.string()).nullish().transform(levels => levels ?? []),
+  thinking_levels: z.array(z.string()).nullish().transform(levels => levels ?? []).catch([]),
 }).transform(({ model_id, thinking_levels, ...model }) => ({ ...model, modelId: model_id, thinkingLevels: thinking_levels }));
 
 // An empty defaultModel means the runtime did not report which model it falls back to.

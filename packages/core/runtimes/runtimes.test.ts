@@ -335,6 +335,7 @@ test("runtime models carry the thinking levels a model accepts, empty when the s
     models: [
       { id: "opus", provider: "anthropic", model_id: "claude-opus-5-5", name: "Opus 5.5", thinking_levels: ["low", "high", "future"] },
       { id: "older", thinking_levels: null },
+      { id: "odd", thinking_levels: "high" },
       { id: "oldest" },
     ],
   })).toEqual({
@@ -342,6 +343,7 @@ test("runtime models carry the thinking levels a model accepts, empty when the s
     models: [
       { id: "opus", provider: "anthropic", modelId: "claude-opus-5-5", name: "Opus 5.5", thinkingLevels: ["low", "high", "future"] },
       { id: "older", provider: "", modelId: "", name: "", thinkingLevels: [] },
+      { id: "odd", provider: "", modelId: "", name: "", thinkingLevels: [] },
       { id: "oldest", provider: "", modelId: "", name: "", thinkingLevels: [] },
     ],
   });
