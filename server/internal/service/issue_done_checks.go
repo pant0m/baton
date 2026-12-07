@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -56,6 +57,9 @@ func normalizeIssueDoneChecks(in []protocol.VerificationCheck, previous []IssueD
 		return nil, nil
 	}
 	for _, check := range in {
+		if strings.Contains(check.Name, ":") {
+			return nil, ErrValidation{Field: "done_checks", Message: "done check name must not contain ':'"}
+		}
 		if check.When != "" {
 			return nil, ErrValidation{Field: "done_checks", Message: "done checks always run"}
 		}
