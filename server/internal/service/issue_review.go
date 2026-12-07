@@ -16,7 +16,20 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-var ErrDeliveryRequired = errors.New("请移到审核中（in_review）交付验收")
+var ErrDeliveryRequired = errors.New("this workflow requires a review before completion; post the delivery as a comment, then run \"baton issue status <issue> in_review --review-comment <comment-id>\"")
+
+type deliveryRequiredError struct {
+	issue string
+}
+
+func (e deliveryRequiredError) Error() string {
+	if e.issue == "" {
+		return ErrDeliveryRequired.Error()
+	}
+	return fmt.Sprintf("this workflow requires a review before completion; post the delivery as a comment, then run \"baton issue status %s in_review --review-comment <comment-id>\"", e.issue)
+}
+
+func (e deliveryRequiredError) Unwrap() error { return ErrDeliveryRequired }
 var ErrReviewRequired = errors.New("this delivery requires a human review")
 var ErrReviewConflict = errors.New("this review round is no longer pending")
 var ErrReviewForbidden = errors.New("only the designated reviewer can sign this round")
@@ -807,7 +820,11 @@ func (s *IssueService) transitionReview(ctx context.Context, q *db.Queries, acto
 			}
 			if automatic != nil {
 				if target.Category == "done" {
-					return out, ErrDeliveryRequired
+					ident := after.ID.String()
+					if wsRow, wsErr := issueWorkspace(ctx, q, after.WorkspaceID); wsErr == nil && wsRow.IssuePrefix != "" && after.Number > 0 {
+						ident = FormatIssueIdentifier(wsRow.IssuePrefix, after.Number)
+					}
+					return out, deliveryRequiredError{issue: ident}
 				}
 				target.RequiresReview = true
 				target.Handler = StepHandler{Type: ActorMember, ID: &automatic.ID}
