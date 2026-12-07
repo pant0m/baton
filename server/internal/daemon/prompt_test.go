@@ -281,32 +281,15 @@ func TestBuildIssuePromptCommentsTruncatesOldestAt64KiB(t *testing.T) {
 	}
 }
 
-func TestBuildChatPromptSuggestFollowUps(t *testing.T) {
-	bundle := &protocol.RunExecutionBundle{
-		Run: protocol.RunDescriptor{Scope: "chat"},
-		Chat: &protocol.ChatExecutionSnapshot{
-			TriggerBody:   "怎样验证 GIN 索引生效？",
-			SessionSynced: true,
-		},
+func TestBuildChatPromptNeverAsksForFollowUps(t *testing.T) {
+	// An older server still sends the flag; follow-up suggestions now come only from the helper model.
+	var bundle protocol.RunExecutionBundle
+	if err := json.Unmarshal([]byte(`{"run":{"scope":"chat"},"chat":{"trigger_body":"123123","session_synced":true,"suggest_follow_ups":true}}`), &bundle); err != nil {
+		t.Fatal(err)
 	}
 	for _, resumed := range []bool{false, true} {
-		bundle.Chat.SuggestFollowUps = false
-		if got := buildRunPrompt(bundle, resumed); got != bundle.Chat.TriggerBody {
-			t.Fatalf("document discussion prompt (resumed=%t) = %q", resumed, got)
-		}
-		bundle.Chat.SuggestFollowUps = true
-		got := buildRunPrompt(bundle, resumed)
-		for _, want := range []string{
-			"append 2–3 short follow-up prompts",
-			"from the user's perspective in the user's language",
-			"ground each prompt in a specific decision or next action from this reply",
-			"Omit the block for greetings, brief acknowledgments, or replies with no useful next action.",
-			"<baton-followups>\nFirst contextual follow-up\nSecond contextual follow-up\nOptional third contextual follow-up\n</baton-followups>",
-			bundle.Chat.TriggerBody,
-		} {
-			if !strings.Contains(got, want) {
-				t.Errorf("chat prompt (resumed=%t) missing %q:\n%s", resumed, want, got)
-			}
+		if got := buildRunPrompt(&bundle, resumed); got != "123123" {
+			t.Fatalf("chat prompt (resumed=%t) = %q, want only the message", resumed, got)
 		}
 	}
 }

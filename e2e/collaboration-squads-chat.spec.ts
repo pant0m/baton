@@ -334,7 +334,6 @@ test("private chat streams and steers, resumes its session, recovers a stopped d
     await expect(button(page, t("chatStop"))).toBeHidden();
     const firstReply = page.getByText(/Streaming the first reply.*Steered:.*Focus on costs/su);
     await expect(firstReply).toBeVisible();
-    await expect(firstReply).not.toContainText("baton-followups");
 
     await send("Resume the private conversation");
     await expect(page.getByText("Resumed the private conversation.", { exact: true })).toBeVisible();

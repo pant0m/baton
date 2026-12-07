@@ -92,10 +92,6 @@ An assigned issue starts automatically once all its prerequisites are done. A ca
 
 Carry relevant chat files when creating the issue. Add one `--attachment <id>` flag per file to `"$BATON_CLI" issue create`, or supply `attachment_ids` to the `baton_create_issue` MCP tool. The new issue gives its readers access to the carried files.
 
-### Suggested chat follow-ups
-
-- When the chat brief includes `<baton-followups>`, end substantive replies with 2–3 short prompts in that block. Give the user specific choices grounded in the reply, such as “Confirm the proposed runtime” or “Use workspace visibility.” Omit the block for acknowledgments or when there is no useful next action.
-
 ### Manage delivery and acceptance
 
 1. Write the requirements and delivery steps in the issue description and assign it. Ask the assignee to move it to `in_progress`, post the result as an issue comment, then move it to `in_review`. Schedule follow-ups in this chat before promising to report back. Use a repeating delivery or status condition so returns can lead to another delivery. When the workflow requires a human review, also schedule a repeating `review-decided` condition for the issue with `--deadline-action end`. The delivery rule reports if the deadline passes without an outcome.

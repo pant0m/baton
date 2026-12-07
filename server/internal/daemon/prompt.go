@@ -523,16 +523,6 @@ func buildChatPrompt(bundle *protocol.RunExecutionBundle, resumed bool) string {
 	if mode != "" {
 		mode += "\n\n"
 	}
-	if chat.SuggestFollowUps {
-		mode += `After a substantive reply, append 2–3 short follow-up prompts from the user's perspective in the user's language. Use the conversation for context and ground each prompt in a specific decision or next action from this reply, such as "Add the weekend discount" after drafting a café promotion. Omit the block for greetings, brief acknowledgments, or replies with no useful next action. Put the block at the very end with one prompt per line and no bullets or code fences, using this exact format:
-<baton-followups>
-First contextual follow-up
-Second contextual follow-up
-Optional third contextual follow-up
-</baton-followups>
-
-`
-	}
 	tzLine := ""
 	if tz := strings.TrimSpace(bundle.UserTimezone); tz != "" {
 		tzLine = fmt.Sprintf("Member timezone: %s\n\n", tz)
