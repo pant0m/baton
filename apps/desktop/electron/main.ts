@@ -1,5 +1,4 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir, hostname as osHostname } from "node:os";
 import { dirname, join } from "node:path";
 import {
   app,
@@ -18,20 +17,17 @@ import { BridgeServer, normalizeServerUrl } from "./bridge-server.ts";
 import { DaemonSupervisor, type SecretStore } from "./daemon-supervisor.ts";
 import { activeRunsQuitDialog, createQuitGuard, resolveQuitDialogLocale, STOP_RUNS_RESPONSE } from "./quit-guard.ts";
 import type {
-  DesktopConfig,
   DesktopConfigPatch,
   DesktopDaemonStatus,
   DesktopState,
 } from "./types.ts";
 import { DesktopUpdater } from "./updater.ts";
-
-interface DesktopPreferences extends DesktopConfig {
-  notificationsEnabled: boolean;
-}
-
-interface PersistedDesktopConfig extends DesktopPreferences {
-  workspaceIdsByServer?: Record<string, string>;
-}
+import {
+  clampConcurrency,
+  defaultDesktopConfig,
+  loadPersistedConfig,
+  type PersistedDesktopConfig,
+} from "./desktop-config.ts";
 
 interface DesktopPreferencesPatch extends DesktopConfigPatch {
   notificationsEnabled?: boolean;
@@ -46,7 +42,6 @@ interface StoredSecretEntry {
   value: string;
 }
 
-const DEFAULT_SERVER_URL = "http://127.0.0.1:8080";
 const STATE_CHANNEL = "baton-desktop:state";
 const NAVIGATE_CHANNEL = "baton:navigate";
 const DESKTOP_NAVIGATE_CHANNEL = "desktop:navigate";
@@ -56,92 +51,6 @@ function desktopPlatform(): "darwin" | "win32" | "linux" {
     return process.platform;
   }
   return "linux";
-}
-
-function defaultDesktopConfig(): PersistedDesktopConfig {
-  let initialServer = DEFAULT_SERVER_URL;
-  if (process.env.BATON_SERVER_URL) {
-    try {
-      initialServer = normalizeServerUrl(process.env.BATON_SERVER_URL);
-    } catch {
-      initialServer = DEFAULT_SERVER_URL;
-    }
-  }
-  return {
-    serverUrl: initialServer,
-    daemonEnabled: true,
-    machineName: osHostname() || "desktop",
-    browseRoot: homedir(),
-    maxConcurrency: 2,
-    autoUpdateApp: true,
-    launchAtLogin: false,
-    notificationsEnabled: true,
-    workspaceIdsByServer: {},
-  };
-}
-
-function loadPersistedConfig(configFile: string): PersistedDesktopConfig {
-  const defaults = defaultDesktopConfig();
-  if (!existsSync(configFile)) return defaults;
-
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(configFile, "utf8"));
-    if (typeof parsed !== "object" || parsed === null) return defaults;
-
-    const rawServerUrl = Reflect.get(parsed, "serverUrl");
-    const rawDaemonEnabled = Reflect.get(parsed, "daemonEnabled");
-    const rawMachineName = Reflect.get(parsed, "machineName");
-    const rawBrowseRoot = Reflect.get(parsed, "browseRoot");
-    const rawMaxConcurrency = Reflect.get(parsed, "maxConcurrency");
-    const rawAutoUpdateApp = Reflect.get(parsed, "autoUpdateApp");
-    const rawLaunchAtLogin = Reflect.get(parsed, "launchAtLogin");
-    const rawNotificationsEnabled = Reflect.get(parsed, "notificationsEnabled");
-    const rawWorkspaces = Reflect.get(parsed, "workspaceIdsByServer");
-
-    let serverUrl = defaults.serverUrl;
-    if (typeof rawServerUrl === "string" && rawServerUrl.trim()) {
-      try {
-        serverUrl = normalizeServerUrl(rawServerUrl);
-      } catch {
-        serverUrl = defaults.serverUrl;
-      }
-    }
-
-    const workspaceIdsByServer: Record<string, string> = {};
-    if (typeof rawWorkspaces === "object" && rawWorkspaces !== null) {
-      for (const [k, v] of Object.entries(rawWorkspaces)) {
-        if (typeof v === "string" && v.trim()) {
-          workspaceIdsByServer[k] = v.trim();
-        }
-      }
-    }
-
-    return {
-      serverUrl,
-      daemonEnabled: typeof rawDaemonEnabled === "boolean" ? rawDaemonEnabled : defaults.daemonEnabled,
-      machineName:
-        typeof rawMachineName === "string" && rawMachineName.trim()
-          ? rawMachineName.trim()
-          : defaults.machineName,
-      browseRoot:
-        typeof rawBrowseRoot === "string" && rawBrowseRoot.trim()
-          ? rawBrowseRoot.trim()
-          : defaults.browseRoot,
-      maxConcurrency:
-        typeof rawMaxConcurrency === "number" && Number.isFinite(rawMaxConcurrency)
-          ? Math.max(1, Math.min(16, Math.round(rawMaxConcurrency)))
-          : defaults.maxConcurrency,
-      autoUpdateApp: typeof rawAutoUpdateApp === "boolean" ? rawAutoUpdateApp : defaults.autoUpdateApp,
-      launchAtLogin: typeof rawLaunchAtLogin === "boolean" ? rawLaunchAtLogin : defaults.launchAtLogin,
-      notificationsEnabled:
-        typeof rawNotificationsEnabled === "boolean"
-          ? rawNotificationsEnabled
-          : defaults.notificationsEnabled,
-      workspaceIdsByServer,
-    };
-  } catch {
-    return defaults;
-  }
 }
 
 function savePrivateJsonFile(filePath: string, data: unknown): void {
@@ -476,7 +385,7 @@ if (!singleInstance) {
             : config.browseRoot,
         maxConcurrency:
           patch.maxConcurrency !== undefined
-            ? Math.max(1, Math.min(16, Math.round(patch.maxConcurrency)))
+            ? clampConcurrency(patch.maxConcurrency)
             : config.maxConcurrency,
         autoUpdateApp: patch.autoUpdateApp ?? config.autoUpdateApp,
         launchAtLogin: patch.launchAtLogin ?? config.launchAtLogin,

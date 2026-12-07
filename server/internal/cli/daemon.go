@@ -36,6 +36,9 @@ type daemonState struct {
 	Executable     string    `json:"executable,omitempty"`
 }
 
+// defaultDaemonMaxConcurrency is applied per agent CLI, matching the default agent limit.
+const defaultDaemonMaxConcurrency = 6
+
 type daemonFlags struct {
 	maxConcurrency int
 	dataDir        string
@@ -50,7 +53,8 @@ func bindDaemonFlags(cmd *cobra.Command, engines []agent.EngineSpec) *daemonFlag
 	df := &daemonFlags{
 		binaries: make(map[string]*string, len(engines)),
 	}
-	cmd.Flags().IntVar(&df.maxConcurrency, "max-concurrency", 2, "Maximum concurrent runs (1–16)")
+	cmd.Flags().IntVar(&df.maxConcurrency, "max-concurrency", defaultDaemonMaxConcurrency,
+		"Maximum concurrent runs for each agent CLI on this machine (1–16)")
 	cmd.Flags().StringVar(&df.dataDir, "data-dir", "", "Daemon storage (default: <BATON_HOME or ~/.baton>/daemon)")
 	cmd.Flags().StringVar(&df.machineName, "machine-name", "", "Machine display name (default: hostname)")
 	cmd.Flags().StringVar(&df.browseRoot, "browse-root", "", "Allowed directory root (default: home directory)")

@@ -233,3 +233,43 @@ func TestDaemonAutostartLinuxLifecycleAndDefaultHome(t *testing.T) {
 		t.Fatalf("expected unmanaged unit refusal naming %s, got %v", unitPath, err)
 	}
 }
+
+func TestDaemonAutostartPinsConcurrencyAtInstall(t *testing.T) {
+	userHome := t.TempDir()
+	t.Setenv("HOME", userHome)
+	t.Setenv("BATON_HOME", "")
+	t.Setenv("BATON_TOKEN", "")
+	t.Setenv("PATH", "/usr/local/bin:/usr/bin:/bin")
+	defaultCfgPath := filepath.Join(userHome, ".baton", "config.json")
+	if err := os.MkdirAll(filepath.Dir(defaultCfgPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestConfig(t, defaultCfgPath, Config{ServerURL: "https://baton.example.test", Token: testToken, WorkspaceID: workspaceID})
+	fakeExe := filepath.Join(t.TempDir(), "baton")
+	if err := os.WriteFile(fakeExe, []byte("#!/bin/sh\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	deps := Deps{goos: "linux", Executable: func() (string, error) { return fakeExe, nil }}
+	unitPath := filepath.Join(userHome, ".config", "systemd", "user", "baton-daemon.service")
+
+	// The service file carries the value it was installed with, so a later change of the default never reaches it.
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--max-concurrency=2"}, `"--max-concurrency" "2"`},
+		{nil, `"--max-concurrency" "6"`},
+	} {
+		args := append([]string{"daemon", "autostart", "enable"}, tc.args...)
+		if _, _, err := runSplitCLI(t.Context(), deps, "", args...); err != nil {
+			t.Fatalf("autostart enable %v: %v", tc.args, err)
+		}
+		unit, err := os.ReadFile(unitPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(unit), tc.want) {
+			t.Errorf("unit for %v missing %s:\n%s", tc.args, tc.want, unit)
+		}
+	}
+}

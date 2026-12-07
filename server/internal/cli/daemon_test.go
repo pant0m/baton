@@ -44,7 +44,7 @@ func TestDaemonStartCLI(t *testing.T) {
 			var in protocol.RegisterRequest
 			if err := json.NewDecoder(r.Body).Decode(&in); err != nil ||
 				in.MachineName != "test-machine" || len(in.Runtimes) != 1 ||
-				in.Runtimes[0].CLIVersion != "1.6.1" || in.Runtimes[0].MaxConcurrency != 2 {
+				in.Runtimes[0].CLIVersion != "1.6.1" || in.Runtimes[0].MaxConcurrency != 6 {
 				t.Errorf("invalid CLI registration: %v", err)
 			}
 			registered.Store(true)

@@ -617,7 +617,7 @@ export const settingsMessages = {
   desktopLaunchAtLogin: "登录系统时自动启动客户端",
   desktopMachineName: "机器显示名称",
   desktopMachineNameRequired: "请输入机器显示名称。",
-  desktopMaxConcurrency: "最大并发数 (1–16)",
+  desktopMaxConcurrency: "本机每个智能体 CLI 的最大并发数 (1–16)",
   desktopMaxConcurrencyInvalid: "请输入 1–16 之间的整数。",
   desktopBrowseRoot: "允许访问的项目根目录",
   desktopPickDirectory: "选择文件夹…",
