@@ -840,9 +840,13 @@ func TestCommandSuccessOutputsReportOutcomes(t *testing.T) {
 			call++
 			switch call {
 			case 1:
-				_, _ = w.Write([]byte(`{"comment_id":"c-1","moved_status_key":"in_review","triggered_runs":[{"id":"` + run1ID + `","status":"queued"}]}`))
+				_, _ = w.Write([]byte(`{"comment_id":"c-1","moved_status_key":"in_review","run_queued":true,"triggered_runs":[{"id":"` + run1ID + `","status":"queued"}],"run_inputs":[{"id":"in-0","run_id":"` + run1ID + `","kind":"initial_comment"}]}`))
 			case 2:
-				_, _ = w.Write([]byte(`{"comment_id":"c-2","triggered_runs":[]}`))
+				_, _ = w.Write([]byte(`{"comment_id":"c-2","moved_status_key":"","run_queued":false,"triggered_runs":[],"run_inputs":[]}`))
+			case 3:
+				_, _ = w.Write([]byte(`{"comment_id":"c-2b","moved_status_key":"","run_queued":false,"triggered_runs":[],"run_inputs":[{"id":"in-1","run_id":"` + run2ID + `","kind":"steer"}]}`))
+			case 4:
+				_, _ = w.Write([]byte(`{"comment_id":"c-json","moved_status_key":"","run_queued":true,"triggered_runs":[{"id":"` + run1ID + `","status":"queued"}],"run_inputs":[]}`))
 			default:
 				_, _ = w.Write([]byte(`{"comment_id":"c-3","moved_status_key":"todo"}`))
 			}
@@ -869,6 +873,26 @@ func TestCommandSuccessOutputsReportOutcomes(t *testing.T) {
 		}
 		if !strings.Contains(outNoRun, "no run queued") {
 			t.Errorf("quick-action run no-run output = %q, missing 'no run queued'", outNoRun)
+		}
+
+		outInput, err := runCLI(t.Context(), Deps{}, "", "quick-action", "run", qaID, "ALP-12")
+		if err != nil {
+			t.Fatalf("quick-action run input: %v", err)
+		}
+		for _, sub := range []string{"no run queued", "queued steer input for run " + run2ID} {
+			if !strings.Contains(outInput, sub) {
+				t.Errorf("quick-action run input output = %q, missing %q", outInput, sub)
+			}
+		}
+
+		outJSON, err := runCLI(t.Context(), Deps{}, "", "quick-action", "run", qaID, "ALP-12", "--output", "json")
+		if err != nil {
+			t.Fatalf("quick-action run json: %v", err)
+		}
+		for _, sub := range []string{`"run_queued":true`, `"triggered_runs"`, run1ID, `"run_inputs"`} {
+			if !strings.Contains(outJSON, sub) {
+				t.Errorf("quick-action run json output = %q, missing %q", outJSON, sub)
+			}
 		}
 
 		outLegacy, err := runCLI(t.Context(), Deps{}, "", "quick-action", "run", qaID, "ALP-12")

@@ -70,8 +70,34 @@ test("quick action schemas map fields and defaults", () => {
   expect(RunQuickActionResultSchema.parse({ comment_id: "cmt-1", moved_status_key: "in_review" })).toEqual({
     commentId: "cmt-1",
     movedStatusKey: "in_review",
+    runQueued: false,
+    triggeredRuns: [],
+    runInputs: [],
   });
-  expect(RunQuickActionResultSchema.parse({})).toEqual({ commentId: "", movedStatusKey: "" });
+  expect(RunQuickActionResultSchema.parse({
+    comment_id: "cmt-2",
+    moved_status_key: "",
+    run_queued: true,
+    triggered_runs: [{ id: "run-1", agent_id: "agent-1", status: "future_run_state" }],
+    run_inputs: [{
+      id: "inp-1", run_id: "run-1", kind: "future_input_kind", source_comment_id: "cmt-2", source_chat_message_id: null,
+      author_type: "member", author_id: "user-1", body: "Audit", status: "future_status", failure_reason: "",
+      fallback_run_id: null, delivered_at: null, created_at: now,
+    }],
+  })).toMatchObject({
+    commentId: "cmt-2",
+    movedStatusKey: "",
+    runQueued: true,
+    triggeredRuns: [{ id: "run-1", status: "unknown" }],
+    runInputs: [{ id: "inp-1", kind: "unknown", status: "unknown" }],
+  });
+  expect(RunQuickActionResultSchema.parse({ triggered_runs: null, run_inputs: null, run_queued: null })).toEqual({
+    commentId: "",
+    movedStatusKey: "",
+    runQueued: false,
+    triggeredRuns: [],
+    runInputs: [],
+  });
 });
 
 test("quick action queries and mutations send expected payloads and invalidate caches", async () => {
@@ -134,7 +160,13 @@ test("quick action queries and mutations send expected payloads and invalidate c
   client.setQueryData(workKeys.activities(ws, "issue-1"), { activities: [] });
   client.setQueryData(workKeys.issue(ws, "issue-1"), { id: "issue-1" });
   const runResult = await useRunQuickActionMutation(api, ws).mutateAsync({ id: "qa/1", issueId: "issue-1" });
-  expect(runResult).toEqual({ commentId: "cmt-9", movedStatusKey: "in_review" });
+  expect(runResult).toEqual({
+    commentId: "cmt-9",
+    movedStatusKey: "in_review",
+    runQueued: false,
+    triggeredRuns: [],
+    runInputs: [],
+  });
   expect(calls.at(-1)).toEqual({
     url: "https://baton.test/api/issues/issue-1/quick-actions/qa%2F1/run",
     method: "POST",

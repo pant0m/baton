@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { timestamp } from "../api/work-fields";
+import { RunInputSchema, RunSummarySchema } from "../runs/schema";
 
 export const QuickActionVisibilitySchema = z.enum(["workspace", "private"]);
 
@@ -48,9 +49,15 @@ export const QuickActionListSchema = z.object({
 export const RunQuickActionResultSchema = z.object({
   comment_id: z.string().nullish().transform((value) => value ?? ""),
   moved_status_key: z.string().nullish().transform((value) => value ?? ""),
-}).transform(({ comment_id, moved_status_key }) => ({
+  run_queued: z.boolean().nullish(),
+  triggered_runs: z.array(RunSummarySchema).nullish().transform((items) => items ?? []),
+  run_inputs: z.array(RunInputSchema).nullish().transform((items) => items ?? []),
+}).transform(({ comment_id, moved_status_key, run_queued, triggered_runs, run_inputs }) => ({
   commentId: comment_id,
   movedStatusKey: moved_status_key,
+  runQueued: run_queued ?? triggered_runs.length > 0,
+  triggeredRuns: triggered_runs,
+  runInputs: run_inputs,
 }));
 
 const QuickActionEnvelopeSchema = z.object({

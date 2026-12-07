@@ -318,20 +318,32 @@ func quickActionRunCommand(deps Deps) *cobra.Command {
 			switch {
 			case res.TriggeredRuns != nil && len(*res.TriggeredRuns) > 0:
 				ids := make([]string, 0, len(*res.TriggeredRuns))
+				triggeredSet := make(map[string]bool, len(*res.TriggeredRuns))
 				for _, r := range *res.TriggeredRuns {
 					ids = append(ids, terminalText(r.ID))
+					triggeredSet[r.ID] = true
 				}
 				if len(ids) == 1 {
 					parts = append(parts, "queued run "+ids[0])
 				} else {
 					parts = append(parts, "queued runs "+strings.Join(ids, ", "))
 				}
+				if res.RunInputs != nil {
+					for _, in := range *res.RunInputs {
+						if !triggeredSet[in.RunID] && in.Kind != "initial_comment" {
+							parts = append(parts, formatQuickActionRunInput(in.Kind, in.RunID))
+						}
+					}
+				}
 			case res.TriggeredRunID != "":
 				parts = append(parts, "queued run "+terminalText(res.TriggeredRunID))
 			case res.RunID != "":
 				parts = append(parts, "queued run "+terminalText(res.RunID))
 			case res.RunInputs != nil && len(*res.RunInputs) > 0:
-				parts = append(parts, "queued input for run "+terminalText((*res.RunInputs)[0].RunID))
+				parts = append(parts, "no run queued")
+				for _, in := range *res.RunInputs {
+					parts = append(parts, formatQuickActionRunInput(in.Kind, in.RunID))
+				}
 			case res.RunQueued != nil:
 				if *res.RunQueued {
 					parts = append(parts, "run queued")
@@ -345,4 +357,13 @@ func quickActionRunCommand(deps Deps) *cobra.Command {
 			return err
 		},
 	}
+}
+
+func formatQuickActionRunInput(kind, runID string) string {
+	cleanRunID := terminalText(runID)
+	cleanKind := terminalText(kind)
+	if cleanKind != "" {
+		return "queued " + cleanKind + " input for run " + cleanRunID
+	}
+	return "queued input for run " + cleanRunID
 }

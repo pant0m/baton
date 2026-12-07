@@ -65,8 +65,10 @@ type UpdateQuickActionInput struct {
 }
 
 type RunQuickActionResult struct {
-	CommentID      uuid.UUID `json:"comment_id"`
-	MovedStatusKey string    `json:"moved_status_key"`
+	CommentID      uuid.UUID     `json:"comment_id"`
+	MovedStatusKey string        `json:"moved_status_key"`
+	TriggeredRuns  []db.Run      `json:"-"`
+	RunInputs      []db.RunInput `json:"-"`
 }
 
 type QuickActionService struct {
@@ -454,5 +456,7 @@ func (s *QuickActionService) Run(ctx context.Context, wsID uuid.UUID, issueRef s
 	return RunQuickActionResult{
 		CommentID:      commentRes.Comment.ID,
 		MovedStatusKey: movedStatusKey,
+		TriggeredRuns:  commentRes.TriggeredRuns,
+		RunInputs:      commentRes.RunInputs,
 	}, nil
 }
