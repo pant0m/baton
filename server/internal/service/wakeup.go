@@ -1009,8 +1009,14 @@ func (s *WakeupService) dispatchDueWakeupTx(ctx context.Context, q *db.Queries, 
 	if w.CreatorUserID.Valid {
 		if w.CreatedByType == ActorMember {
 			trigger = Actor{Type: ActorMember, ID: w.CreatorUserID.Bytes}
-		} else if _, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: w.WorkspaceID, UserID: w.CreatorUserID.Bytes}); err == nil {
-			trigger = Actor{Type: ActorMember, ID: w.CreatorUserID.Bytes}
+		} else {
+			_, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: w.WorkspaceID, UserID: w.CreatorUserID.Bytes})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return wakeupFireEffect{}, fmt.Errorf("read wakeup creator membership: %w", err)
+			}
+			if err == nil {
+				trigger = Actor{Type: ActorMember, ID: w.CreatorUserID.Bytes}
+			}
 		}
 	}
 
