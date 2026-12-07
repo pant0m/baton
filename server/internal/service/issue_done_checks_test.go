@@ -54,6 +54,7 @@ func TestNormalizeIssueDoneChecks(t *testing.T) {
 		"short timeout":  {{Name: "a", Command: "a", TimeoutSeconds: 4}},
 		"long timeout":   {{Name: "a", Command: "a", TimeoutSeconds: 601}},
 		"condition":      {{Name: "a", Command: "a", When: "on_code_change"}},
+		"colon in name":  {{Name: "build:abc", Command: "echo ok"}},
 	}
 	for name, checks := range invalid {
 		_, err := normalizeIssueDoneChecks(checks, nil, now)

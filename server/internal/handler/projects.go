@@ -242,7 +242,7 @@ func (h *Handler) listProjects(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) getProject(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -256,7 +256,7 @@ func (h *Handler) getProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) getProjectProgress(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -282,7 +282,7 @@ type projectActivityResponse struct {
 }
 
 func (h *Handler) listProjectActivities(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -336,7 +336,7 @@ func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) updateProject(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -355,7 +355,7 @@ func (h *Handler) updateProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) archiveProject(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -377,7 +377,7 @@ func (h *Handler) archiveProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) restoreProject(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -410,7 +410,7 @@ func (h *Handler) unsubscribeProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleProjectSubscription(w http.ResponseWriter, r *http.Request, set *bool) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -424,7 +424,7 @@ func (h *Handler) handleProjectSubscription(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *Handler) previewProjectWorkflow(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -449,7 +449,7 @@ func (h *Handler) previewProjectWorkflow(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *Handler) switchProjectWorkflow(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -482,7 +482,7 @@ func (h *Handler) switchProjectWorkflow(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) deleteProject(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -543,7 +543,7 @@ func (h *Handler) listWorkspaceRepositories(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *Handler) listProjectResources(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -561,7 +561,7 @@ func (h *Handler) listProjectResources(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) addProjectResource(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -582,11 +582,11 @@ func (h *Handler) addProjectResource(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) updateProjectResource(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
-	rid, ok := readResourceIDWith(w, r, "rid", service.ErrProjectResourceNotFound)
+	rid, ok := readResourceID(w, r, "rid")
 	if !ok {
 		return
 	}
@@ -628,11 +628,11 @@ func (h *Handler) updateProjectResource(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) removeProjectResource(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
-	rid, ok := readResourceIDWith(w, r, "rid", service.ErrProjectResourceNotFound)
+	rid, ok := readResourceID(w, r, "rid")
 	if !ok {
 		return
 	}
@@ -645,7 +645,7 @@ func (h *Handler) removeProjectResource(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) listProjectMembers(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -661,7 +661,7 @@ func (h *Handler) listProjectMembers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) addProjectMember(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -681,11 +681,11 @@ func (h *Handler) addProjectMember(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) removeProjectMember(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
-	userID, ok := readResourceIDWith(w, r, "user_id", service.ErrProjectMemberNotFound)
+	userID, ok := readResourceID(w, r, "user_id")
 	if !ok {
 		return
 	}

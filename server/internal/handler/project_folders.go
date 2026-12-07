@@ -54,7 +54,7 @@ func (h *Handler) createProjectFolder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) updateProjectFolder(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectFolderNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -89,7 +89,7 @@ func (h *Handler) updateProjectFolder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) deleteProjectFolder(w http.ResponseWriter, r *http.Request) {
-	id, ok := readResourceIDWith(w, r, "id", service.ErrProjectFolderNotFound)
+	id, ok := readResourceID(w, r, "id")
 	if !ok {
 		return
 	}

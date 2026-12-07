@@ -40,8 +40,11 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		return IssueMoveResult{}, err
 	}
 	principal, run := RunPrincipalFrom(ctx)
-	if run && (principal.IsGuest || in.DeferStart) {
-		return IssueMoveResult{}, ErrRunForbidden
+	if run && principal.IsGuest {
+		return IssueMoveResult{}, RunForbidden("guest run tokens cannot move issues or change issue status")
+	}
+	if run && in.DeferStart {
+		return IssueMoveResult{}, RunForbidden("run token cannot set field \"defer_start\"; only workspace members may defer starting an issue")
 	}
 	var prClaim *reviewPRClaim
 	var result IssueMoveResult
@@ -81,13 +84,29 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			}
 		}
 		if run && !principal.IsChiefOfStaff && row.ID != principal.IssueID {
-			// On a sub-issue of its own issue a run may only cancel; finishing it stays with its assignee.
-			if !runManagesChild(principal, row) || in.Delivery.CommentID != nil {
-				return ErrRunForbidden
+			if principal.WorkspaceID != wsID {
+				return runWorkspaceForbidden(principal.WorkspaceID)
+			}
+			// On a sub-issue of its own issue a squad leader run may only cancel; finishing it stays with its assignee.
+			isDirectChild := principal.Scope == "issue" && principal.IssueID != uuid.Nil &&
+				row.ParentID.Valid && row.ParentID.Bytes == principal.IssueID
+			if !isDirectChild {
+				return runOtherIssueForbidden(ctx, q, workspace, principal, row, "move")
+			}
+			bound := runBoundIssueIdentifier(ctx, q, workspace, principal)
+			targetIdent := FormatIssueIdentifier(workspace.IssuePrefix, row.Number)
+			if !runManagesChild(principal, row) {
+				return RunForbidden(fmt.Sprintf("run token is bound to issue %s and cannot move sub-issue %s; only a squad leader run on %s may cancel a direct sub-issue, while %s's own assignee run must update or complete %s (target %s instead)", bound, targetIdent, bound, targetIdent, targetIdent, bound))
+			}
+			if in.Delivery.CommentID != nil {
+				return RunForbidden(fmt.Sprintf("run token is bound to issue %s and cannot submit a review delivery on sub-issue %s; a squad leader run on %s may only move a direct sub-issue to a closed status such as cancelled without --review-comment, while %s's own assignee run must deliver %s", bound, targetIdent, bound, targetIdent, targetIdent))
 			}
 			category, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: in.StatusKey})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
 			if err != nil || category != "closed" {
-				return ErrRunForbidden
+				return RunForbidden(fmt.Sprintf("run token is bound to issue %s and cannot move sub-issue %s to %q; a squad leader run on %s may only move a direct sub-issue to a closed status (for example \"baton issue status %s cancelled\"), while %s's own assignee run must advance or complete %s", bound, targetIdent, in.StatusKey, bound, targetIdent, targetIdent, targetIdent))
 			}
 		}
 		if in.mergedReviewID != uuid.Nil {
@@ -174,7 +193,11 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 					return err
 				}
 				if category == "done" {
-					return ErrRunForbidden
+					steps, err := ApplicableIssueSteps(ctx, q, wsID, row.ProjectID, row.IssueTypeKey)
+					if err != nil {
+						return err
+					}
+					return runTopLevelDoneForbidden(FormatIssueIdentifier(workspace.IssuePrefix, row.Number), in.StatusKey, steps)
 				}
 			}
 			if statusErr == nil && step.Category == "done" {
@@ -184,7 +207,7 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 				}
 				gate, ok := findIssueStep(steps, "in_review")
 				if !ok || gate.RequiresReview || gate.Handler.Type != "none" {
-					return ErrRunForbidden
+					return runTopLevelDoneForbidden(FormatIssueIdentifier(workspace.IssuePrefix, row.Number), in.StatusKey, steps)
 				}
 			}
 		}
@@ -490,4 +513,14 @@ func rebalanceIssueColumn(ctx context.Context, q *db.Queries, wsID uuid.UUID, st
 		return 0, fmt.Errorf("rebalance issue column: %w", err)
 	}
 	return float64(slot) * issuePositionStep, nil
+}
+
+func runTopLevelDoneForbidden(ident, statusKey string, steps []Step) error {
+	if gate, ok := findIssueStep(steps, "in_review"); ok {
+		if gate.RequiresReview {
+			return RunForbidden(fmt.Sprintf("run token bound to issue %s cannot move %s directly to %q because the workflow requires a review at in_review; post the delivery as a comment, then run \"baton issue status %s in_review --review-comment <comment-id>\"", ident, ident, statusKey, ident))
+		}
+		return RunForbidden(fmt.Sprintf("run token bound to issue %s cannot move %s directly to %q because in_review has a configured handler in this workflow; post the delivery as a comment, then run \"baton issue status %s in_review\"", ident, ident, statusKey, ident))
+	}
+	return RunForbidden(fmt.Sprintf("run token bound to issue %s cannot move top-level issue %s directly to %q because this workflow has no unreviewed in_review step; post the delivery as a comment so a workspace member or the Chief of Staff agent can complete %s", ident, ident, statusKey, ident))
 }

@@ -228,21 +228,39 @@ func writeJSONDecodeError(w http.ResponseWriter, err error, fallbackField, fallb
 		return
 	}
 	if fallbackField != "" {
-		if field != "" && field != fallbackField {
-			var typeErr *json.UnmarshalTypeError
-			if errors.As(err, &typeErr) {
-				expected := describeExpectedJSONType(typeErr.Type)
-				got := sanitizeJSONTokenKind(typeErr.Value)
-				if got != "" {
-					message = fmt.Sprintf("field %q must be %s, got %s", fallbackField+"."+field, expected, got)
-				} else {
-					message = fmt.Sprintf("field %q must be %s", fallbackField+"."+field, expected)
-				}
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) {
+			targetField := fallbackField
+			if field != "" && field != fallbackField {
+				targetField = fallbackField + "." + field
 			}
+			expected := describeExpectedJSONType(typeErr.Type)
+			got := sanitizeJSONTokenKind(typeErr.Value)
+			if got != "" {
+				message = fmt.Sprintf("field %q must be %s, got %s", targetField, expected, got)
+			} else {
+				message = fmt.Sprintf("field %q must be %s", targetField, expected)
+			}
+		} else if field != "" && field != fallbackField && strings.HasPrefix(message, "unknown JSON field ") {
+			message = fmt.Sprintf("%s in %q", message, fallbackField)
 		}
 		field = fallbackField
 	}
 	writeValidationError(w, field, message)
+}
+
+func readTypedFieldValue[T any](w http.ResponseWriter, field string, raw json.RawMessage) (*T, bool) {
+	var value *T
+	expected := describeExpectedJSONType(reflect.TypeFor[T]())
+	if err := json.Unmarshal(raw, &value); err != nil {
+		writeJSONDecodeError(w, err, field, fmt.Sprintf("field %q must be %s", field, expected))
+		return nil, false
+	}
+	if value == nil {
+		writeValidationError(w, field, fmt.Sprintf("field %q must be %s, got null", field, expected))
+		return nil, false
+	}
+	return value, true
 }
 
 func describeJSONDecodeError(err error) (string, string, bool) {

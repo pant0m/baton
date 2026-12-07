@@ -37,7 +37,7 @@ func TestMessagesNameRealCommands(t *testing.T) {
 			}
 			if next == nil {
 				// The words after the last real command are prose or arguments, unless that command only groups others.
-				return cmd.Runnable()
+				return cmd.Runnable() && !isCommandGroup(cmd)
 			}
 			cmd = next
 		}

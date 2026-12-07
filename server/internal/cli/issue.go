@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -732,7 +731,21 @@ type issueDoneCheck struct {
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
 }
 
-var doneCheckTimeoutSuffix = regexp.MustCompile(`^(.*):([0-9]+)$`)
+func parsePositiveDoneCheckSeconds(raw string) (int, bool) {
+	if raw == "" {
+		return 0, false
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, false
+		}
+	}
+	seconds, err := strconv.Atoi(raw)
+	if err != nil || seconds < 1 {
+		return 0, false
+	}
+	return seconds, true
+}
 
 // parseDoneCheckFlags reads NAME=COMMAND or NAME:SECONDS=COMMAND values. The
 // first = ends the name, so the command may contain more.
@@ -740,15 +753,22 @@ func parseDoneCheckFlags(values []string) ([]issueDoneCheck, error) {
 	checks := make([]issueDoneCheck, 0, len(values))
 	for _, value := range values {
 		name, command, ok := strings.Cut(value, "=")
-		check := issueDoneCheck{Name: name, Command: command}
-		if match := doneCheckTimeoutSuffix.FindStringSubmatch(name); match != nil {
-			seconds, err := strconv.Atoi(match[2])
-			if err != nil {
-				return nil, usageErrorf("--done-check must be NAME=COMMAND or NAME:SECONDS=COMMAND (for example test:120=\"go test ./...\"), got %q", truncateRejected(value))
-			}
-			check.Name, check.TimeoutSeconds = match[1], seconds
+		if !ok {
+			return nil, usageErrorf("--done-check must be NAME=COMMAND or NAME:SECONDS=COMMAND (for example test:120=\"go test ./...\"), got %q", truncateRejected(value))
 		}
-		if !ok || strings.TrimSpace(check.Name) == "" || strings.TrimSpace(command) == "" {
+		check := issueDoneCheck{Name: name, Command: command}
+		if colon := strings.LastIndexByte(name, ':'); colon >= 0 {
+			rawName, rawSeconds := name[:colon], name[colon+1:]
+			seconds, validSeconds := parsePositiveDoneCheckSeconds(rawSeconds)
+			if !validSeconds {
+				return nil, usageErrorf("invalid --done-check timeout %q in %q: expected NAME=COMMAND or NAME:SECONDS=COMMAND where SECONDS is a positive whole number of seconds (for example test:120=\"go test ./...\")", truncateRejected(rawSeconds), truncateRejected(value))
+			}
+			if strings.Contains(rawName, ":") {
+				return nil, usageErrorf("invalid --done-check name %q in %q: name must not contain ':' (expected NAME=COMMAND or NAME:SECONDS=COMMAND, for example test:120=\"go test ./...\")", truncateRejected(rawName), truncateRejected(value))
+			}
+			check.Name, check.TimeoutSeconds = rawName, seconds
+		}
+		if strings.TrimSpace(check.Name) == "" || strings.TrimSpace(command) == "" {
 			return nil, usageErrorf("--done-check must be NAME=COMMAND or NAME:SECONDS=COMMAND (for example test:120=\"go test ./...\"), got %q", truncateRejected(value))
 		}
 		checks = append(checks, check)

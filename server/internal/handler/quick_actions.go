@@ -182,5 +182,22 @@ func (h *Handler) runQuickAction(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	writeJSON(w, http.StatusOK, res)
+	runs := make([]runSummaryResponse, 0, len(res.TriggeredRuns))
+	for _, run := range res.TriggeredRuns {
+		runs = append(runs, toRunSummaryResponse(run))
+	}
+	inputs := toRunInputResponses(res.RunInputs)
+	writeJSON(w, http.StatusOK, struct {
+		CommentID      uuid.UUID            `json:"comment_id"`
+		MovedStatusKey string               `json:"moved_status_key"`
+		RunQueued      bool                 `json:"run_queued"`
+		TriggeredRuns  []runSummaryResponse `json:"triggered_runs"`
+		RunInputs      []runInputResponse   `json:"run_inputs"`
+	}{
+		CommentID:      res.CommentID,
+		MovedStatusKey: res.MovedStatusKey,
+		RunQueued:      len(runs) > 0,
+		TriggeredRuns:  runs,
+		RunInputs:      inputs,
+	})
 }

@@ -101,6 +101,20 @@ func (s *WorkspaceService) publishInviteChanges(wsID, actorID, recipientID uuid.
 	}
 }
 
+func wrapInviteOpError(op string, err error) error {
+	var valErr ErrValidation
+	if errors.Is(err, ErrInviteNotFound) ||
+		errors.Is(err, ErrInviteUnavailable) ||
+		errors.Is(err, ErrInviteEmailMismatch) ||
+		errors.Is(err, ErrInviteAlreadyMember) ||
+		errors.Is(err, ErrInviteAlreadyPending) ||
+		errors.Is(err, ErrMemberForbidden) ||
+		errors.As(err, &valErr) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", op, err)
+}
+
 func (s *WorkspaceService) CreateInvite(ctx context.Context, wsID, actorID uuid.UUID, in CreateWorkspaceInviteInput) (db.ListWorkspaceInvitesRow, string, error) {
 	empty := db.ListWorkspaceInvitesRow{}
 	email := strings.TrimSpace(in.Email)
@@ -198,7 +212,7 @@ func (s *WorkspaceService) CreateInvite(ctx context.Context, wsID, actorID uuid.
 		return nil
 	})
 	if err != nil {
-		return empty, "", fmt.Errorf("create workspace invite: %w", err)
+		return empty, "", wrapInviteOpError("create workspace invite", err)
 	}
 	s.publishInviteChanges(wsID, actorID, recipientID, invite.ID)
 	return invite, plain, nil
@@ -236,7 +250,7 @@ func (s *WorkspaceService) RevokeInvite(ctx context.Context, wsID, actorID, id u
 		return err
 	})
 	if err != nil {
-		return fmt.Errorf("revoke workspace invite: %w", err)
+		return wrapInviteOpError("revoke workspace invite", err)
 	}
 	s.publishInviteChanges(wsID, actorID, recipientID, id)
 	return nil
@@ -458,7 +472,7 @@ func (s *WorkspaceService) acceptInvite(ctx context.Context, address inviteAddre
 			continue
 		}
 		if err != nil {
-			return db.Workspace{}, db.Member{}, fmt.Errorf("accept workspace invite: %w", err)
+			return db.Workspace{}, db.Member{}, wrapInviteOpError("accept workspace invite", err)
 		}
 		break
 	}
@@ -498,7 +512,7 @@ func (s *WorkspaceService) declineInvite(ctx context.Context, address inviteAddr
 		return q.DeclineWorkspaceInvite(ctx, db.DeclineWorkspaceInviteParams{WorkspaceID: invite.WorkspaceID, ID: invite.ID, DeclinedAt: pgconv.Timestamptz(invite.now)})
 	})
 	if err != nil {
-		return fmt.Errorf("decline workspace invite: %w", err)
+		return wrapInviteOpError("decline workspace invite", err)
 	}
 	s.publishInviteChanges(invite.WorkspaceID, user.ID, user.ID, invite.ID)
 	return nil

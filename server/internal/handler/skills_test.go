@@ -422,5 +422,5 @@ func TestSkillAutoBindAndAgentDefaultBinding(t *testing.T) {
 		assertStatusError(t, resp, body, 400, "validation", "auto_bind_defaults")
 	}
 	resp, body = agentRequest(t, f, "POST", "", `{"name":"UnknownField","no_such_field":true}`)
-	assertStatusError(t, resp, body, 400, "validation", "")
+	assertStatusError(t, resp, body, 400, "validation", "no_such_field")
 }

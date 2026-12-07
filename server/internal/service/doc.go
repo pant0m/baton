@@ -867,8 +867,11 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			newContent = &validated
 		} else if current.Revision != in.ExpectedRevision {
 			conflict := &DocRevisionConflictError{CurrentDoc: toDocDetail(current)}
-			titleOnly := newTitle != nil && newIcon == nil && !in.SetProject && in.Archived == nil
-			if newContent == nil && !titleOnly || newIcon != nil && *newIcon != current.Icon || in.SetProject && current.ProjectID != pgconv.UUIDPtr(in.ProjectID) || in.Archived != nil {
+			if newContent == nil ||
+				newTitle != nil && *newTitle != current.Title ||
+				newIcon != nil && *newIcon != current.Icon ||
+				in.SetProject && current.ProjectID != pgconv.UUIDPtr(in.ProjectID) ||
+				in.Archived != nil {
 				return conflict
 			}
 			base, err := q.GetDocRevision(ctx, db.GetDocRevisionParams{WorkspaceID: wsID, DocID: id, Revision: in.ExpectedRevision})
@@ -879,20 +882,11 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 				return err
 			}
 			conflict.Code = "doc_merge_conflict"
-			if newTitle != nil && *newTitle != current.Title {
-				if *newTitle == base.Title {
-					newTitle = nil
-				} else if current.Title != base.Title {
-					return conflict
-				}
+			merged, ok := docmerge.Merge(NeutralDocMentions(base.Content), current.Content, *newContent)
+			if !ok {
+				return conflict
 			}
-			if newContent != nil {
-				merged, ok := docmerge.Merge(NeutralDocMentions(base.Content), current.Content, *newContent)
-				if !ok {
-					return conflict
-				}
-				newContent = &merged
-			}
+			newContent = &merged
 		}
 		title := current.Title
 		if newTitle != nil {

@@ -173,6 +173,19 @@ func (e commandUsageError) Error() string {
 
 func (e commandUsageError) Unwrap() error { return e.err }
 
+const commandGroupAnnotation = "baton:command_group"
+
+func markCommandGroup(cmd *cobra.Command) {
+	if cmd.Annotations == nil {
+		cmd.Annotations = make(map[string]string, 1)
+	}
+	cmd.Annotations[commandGroupAnnotation] = "true"
+}
+
+func isCommandGroup(cmd *cobra.Command) bool {
+	return cmd != nil && cmd.Annotations[commandGroupAnnotation] == "true"
+}
+
 func withCommandUsage(cmd *cobra.Command, err error) error {
 	if err == nil || cmd == nil {
 		return err
@@ -181,7 +194,7 @@ func withCommandUsage(cmd *cobra.Command, err error) error {
 		return err
 	}
 	useLine := cmd.UseLine()
-	if !cmd.HasParent() {
+	if !cmd.HasParent() || isCommandGroup(cmd) {
 		useLine = cmd.CommandPath() + " <command> [flags]"
 	}
 	return commandUsageError{
@@ -271,16 +284,6 @@ func classifyUsageErrors(root *cobra.Command) {
 	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
 		return withCommandUsage(cmd, UsageError{translateFlagError(cmd, err)})
 	})
-	// Cobra reports an unknown command only for a root without Args, and a
-	// root that is not runnable answers every argument with its help. A
-	// runnable root with its own Args check reports it as a UsageError.
-	root.Args = func(cmd *cobra.Command, args []string) error {
-		if len(args) > 0 {
-			return withCommandUsage(cmd, usageErrorf("unknown command %q for %q%s", args[0], cmd.CommandPath(), commandSuggestions(cmd, args[0])))
-		}
-		return nil
-	}
-	root.RunE = func(cmd *cobra.Command, _ []string) error { return cmd.Help() }
 	var visit func(*cobra.Command)
 	visit = func(cmd *cobra.Command) {
 		for _, child := range cmd.Commands() {
@@ -295,7 +298,21 @@ func classifyUsageErrors(root *cobra.Command) {
 				return err
 			}
 		}
-		if cmd == root || !cmd.Runnable() {
+		// Cobra reports an unknown subcommand only on a root without Args, and
+		// any non-runnable group answers stray arguments with its help and exit 0.
+		// Making every group runnable with its own Args check reports unknown
+		// subcommands as UsageError while printing help when invoked with no args.
+		if !cmd.Runnable() {
+			if cmd == root || cmd.HasSubCommands() {
+				markCommandGroup(cmd)
+				cmd.Args = func(cmd *cobra.Command, args []string) error {
+					if len(args) > 0 {
+						return withCommandUsage(cmd, usageErrorf("unknown command %q for %q%s", args[0], cmd.CommandPath(), commandSuggestions(cmd, args[0])))
+					}
+					return nil
+				}
+				cmd.RunE = func(cmd *cobra.Command, _ []string) error { return cmd.Help() }
+			}
 			return
 		}
 		args := cmd.Args

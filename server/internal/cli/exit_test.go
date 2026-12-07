@@ -263,3 +263,110 @@ func TestBatonProcessExitStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandGroupsRejectUnknownSubcommands(t *testing.T) {
+	testHome(t)
+	t.Setenv("BATON_RUN_TOKEN", "")
+	t.Setenv("BATON_RUN_ENV_FILE", "")
+
+	for _, args := range [][]string{
+		{"run", "get", "00000000-0000-0000-0000-000000000001"},
+		{"issue", "show", "QAE-3"},
+		{"doc", "delete", "f46bc30c-ca76-496c-8c1b-ac3833955a44"},
+		{"inbox", "delete", "00000000-0000-0000-0000-000000000001"},
+		{"plugin", "data", "get", "e5f55cc6-0c06-4e47-8cfc-66c3f451253e", "sample"},
+	} {
+		_, err := runCLI(t.Context(), Deps{}, "", args...)
+		if got := ExitCode(err); got != ExitUsage {
+			t.Errorf("baton %s: ExitCode(%v) = %d, want %d", strings.Join(args, " "), err, got, ExitUsage)
+		}
+	}
+
+	var groups [][]string
+	var visitGroup func(prefix []string)
+	visitGroup = func(prefix []string) {
+		probe := NewRootCmd(Deps{})
+		target := probe
+		for _, seg := range prefix {
+			var found bool
+			for _, child := range target.Commands() {
+				if child.Name() == seg {
+					target = child
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("command group %v not found", prefix)
+			}
+		}
+		var visibleSubs []string
+		existing := map[string]bool{}
+		for _, child := range target.Commands() {
+			if child.Hidden || child.Name() == "help" {
+				continue
+			}
+			existing[child.Name()] = true
+			for _, alias := range child.Aliases {
+				existing[alias] = true
+			}
+			visibleSubs = append(visibleSubs, child.Name())
+			if len(child.Commands()) > 0 {
+				visitGroup(append(append([]string(nil), prefix...), child.Name()))
+			}
+		}
+		if len(visibleSubs) == 0 {
+			return
+		}
+		groups = append(groups, prefix)
+		cmdPath := target.CommandPath()
+
+		t.Run(strings.ReplaceAll(cmdPath, " ", "_"), func(t *testing.T) {
+			helpOut, err := runCLI(t.Context(), Deps{}, "", prefix...)
+			if got := ExitCode(err); got != ExitOK {
+				t.Fatalf("%s with no args: ExitCode(%v) = %d, want %d", cmdPath, err, got, ExitOK)
+			}
+			if !strings.Contains(helpOut, "Usage:") {
+				t.Fatalf("%s with no args did not print help: %q", cmdPath, helpOut)
+			}
+
+			unknownArgs := append(append([]string(nil), prefix...), "unknown-subcmd-xyz", "stray-arg")
+			_, err = runCLI(t.Context(), Deps{}, "", unknownArgs...)
+			if got := ExitCode(err); got != ExitUsage {
+				t.Fatalf("%s unknown subcommand: ExitCode(%v) = %d, want %d", cmdPath, err, got, ExitUsage)
+			}
+			wantUnknown := fmt.Sprintf("unknown command %q for %q", "unknown-subcmd-xyz", cmdPath)
+			if !strings.Contains(err.Error(), wantUnknown) {
+				t.Errorf("%s unknown subcommand error = %q, want %q", cmdPath, err.Error(), wantUnknown)
+			}
+			wantUsage := fmt.Sprintf("usage: %s <command> [flags] (see '%s --help')", cmdPath, cmdPath)
+			if !strings.Contains(err.Error(), wantUsage) {
+				t.Errorf("%s unknown subcommand error = %q, want %q", cmdPath, err.Error(), wantUsage)
+			}
+
+			baseSub := visibleSubs[0]
+			typo := baseSub + "z"
+			for existing[typo] {
+				typo += "z"
+			}
+			typoArgs := append(append([]string(nil), prefix...), typo, "stray")
+			_, err = runCLI(t.Context(), Deps{}, "", typoArgs...)
+			if got := ExitCode(err); got != ExitUsage {
+				t.Fatalf("%s typo subcommand: ExitCode(%v) = %d, want %d", cmdPath, err, got, ExitUsage)
+			}
+			for _, sub := range []string{
+				fmt.Sprintf("unknown command %q for %q", typo, cmdPath),
+				"Did you mean this?",
+				"\t" + baseSub,
+			} {
+				if !strings.Contains(err.Error(), sub) {
+					t.Errorf("%s typo error = %q, missing %q", cmdPath, err.Error(), sub)
+				}
+			}
+		})
+	}
+	visitGroup(nil)
+	if len(groups) < 25 {
+		t.Fatalf("walked only %d command groups, expected nested groups included", len(groups))
+	}
+}

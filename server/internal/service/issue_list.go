@@ -201,7 +201,7 @@ func ValidateIssueFilterRules(field string, rules *IssueFilterRules) error {
 			}
 		case "self_completed":
 			if cond.Value != "true" && cond.Value != "false" {
-				return ErrValidation{Field: field, Message: "invalid self_completed in filter_rules"}
+				return InvalidNamedEnumError(field, "self_completed in filter_rules", cond.Value, "true", "false")
 			}
 		case "relation":
 			if !ValidRelationFilter(cond.Value) {
@@ -281,7 +281,7 @@ func buildIssueFilterParams(ctx context.Context, now time.Time, in IssueListInpu
 		return issueFilterParams{}, InvalidEnumError("subscribed", in.Subscribed, "true", "false")
 	}
 	if in.SelfCompleted != "" && in.SelfCompleted != "true" && in.SelfCompleted != "false" {
-		return issueFilterParams{}, ErrValidation{Field: "self_completed", Message: "self_completed must be true or false"}
+		return issueFilterParams{}, InvalidEnumError("self_completed", in.SelfCompleted, "true", "false")
 	}
 	if in.Relation != "" && !ValidRelationFilter(in.Relation) {
 		return issueFilterParams{}, InvalidEnumError("relation", in.Relation, AllowedRelationFilters...)

@@ -3,6 +3,8 @@ package cli
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -179,7 +181,8 @@ func wakeupScheduleCommand(deps Deps) *cobra.Command {
 			}
 			hasDelay := cmd.Flags().Changed("delay-minutes")
 			hasFireAt := cmd.Flags().Changed("fire-at")
-			condition.Type = strings.ReplaceAll(strings.TrimSpace(condition.Type), "-", "_")
+			rawWaitFor := strings.TrimSpace(condition.Type)
+			condition.Type = strings.ReplaceAll(rawWaitFor, "-", "_")
 			if condition.Type == "" {
 				for _, name := range []string{"wait-for", "wait-issue", "wait-status", "wait-pr-state", "wait-run", "wait-member",
 					"wait-agent", "wait-outcome", "wait-assignee-type", "wait-assignee", "wait-label", "interval-minutes", "daily-time", "time-zone",
@@ -244,7 +247,7 @@ func wakeupScheduleCommand(deps Deps) *cobra.Command {
 			}
 			var raw json.RawMessage
 			if err := client.Do(cmd.Context(), http.MethodPost, path, payload, &raw); err != nil {
-				return err
+				return translateWakeupWaitForError(err, rawWaitFor)
 			}
 			return printResource(cmd, client, raw, tablePrinter[wakeupRow](cmd, wakeupColumns))
 		},
@@ -274,6 +277,29 @@ func wakeupScheduleCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&chatRef, "chat", "", "Target chat UUID (defaults to BATON_CHAT_ID)")
 	cmd.Flags().StringVar(&agentIDRaw, "agent-id", "", "Optional agent UUID override for issue wakeups")
 	return cmd
+}
+
+func translateWakeupWaitForError(err error, rawWaitFor string) error {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Field != "condition.type" {
+		return err
+	}
+	rewritten := *apiErr
+	rewritten.Field = "--wait-for"
+	const allowedMarker = "; allowed values: "
+	if _, allowedRaw, ok := strings.Cut(apiErr.Message, allowedMarker); ok {
+		parts := strings.Split(allowedRaw, ", ")
+		for i, part := range parts {
+			parts[i] = strings.ReplaceAll(part, "_", "-")
+		}
+		rewritten.Message = fmt.Sprintf(
+			"invalid --wait-for %q; allowed values: %s",
+			truncateRejected(rawWaitFor), strings.Join(parts, ", "),
+		)
+	} else {
+		rewritten.Message = strings.ReplaceAll(apiErr.Message, "condition.type", "--wait-for")
+	}
+	return &rewritten
 }
 
 func wakeupListCommand(deps Deps) *cobra.Command {

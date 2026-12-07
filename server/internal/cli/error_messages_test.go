@@ -16,14 +16,15 @@ func TestClientAPIErrorPreservesServerDetailsForCLIAndMCP(t *testing.T) {
 	)
 
 	cases := []struct {
-		name       string
-		status     int
-		response   string
-		cliArgs    []string
-		mcpTool    string
-		mcpArgs    map[string]any
-		wantExit   int
-		wantSubstr []string
+		name         string
+		status       int
+		response     string
+		cliArgs      []string
+		mcpTool      string
+		mcpArgs      map[string]any
+		wantExit     int
+		wantSubstr   []string
+		forbidSubstr []string
 	}{
 		{
 			name:     "field shown for non-validation error code",
@@ -103,6 +104,11 @@ func TestClientAPIErrorPreservesServerDetailsForCLIAndMCP(t *testing.T) {
 				"copy the exact passage",
 				"baton doc get " + docID,
 			},
+			forbidSubstr: []string{
+				".;",
+				"quote more",
+				"context",
+			},
 		},
 		{
 			name:     "doc_edit_failed ambiguous explains quoting more context",
@@ -119,6 +125,10 @@ func TestClientAPIErrorPreservesServerDetailsForCLIAndMCP(t *testing.T) {
 				"quote more",
 				"context",
 				"baton doc get " + docID,
+			},
+			forbidSubstr: []string{
+				".;",
+				"copy the exact passage",
 			},
 		},
 		{
@@ -179,6 +189,11 @@ func TestClientAPIErrorPreservesServerDetailsForCLIAndMCP(t *testing.T) {
 					t.Errorf("CLI error = %q, missing %q", cliErr.Error(), sub)
 				}
 			}
+			for _, bad := range tc.forbidSubstr {
+				if strings.Contains(cliErr.Error(), bad) {
+					t.Errorf("CLI error = %q, must not contain %q", cliErr.Error(), bad)
+				}
+			}
 
 			mcpSrv := &mcpStdioServer{deps: Deps{}}
 			rawArgs, err := json.Marshal(tc.mcpArgs)
@@ -202,6 +217,11 @@ func TestClientAPIErrorPreservesServerDetailsForCLIAndMCP(t *testing.T) {
 			for _, sub := range tc.wantSubstr {
 				if !strings.Contains(res.Content[0].Text, sub) {
 					t.Errorf("MCP error = %q, missing %q", res.Content[0].Text, sub)
+				}
+			}
+			for _, bad := range tc.forbidSubstr {
+				if strings.Contains(res.Content[0].Text, bad) {
+					t.Errorf("MCP error = %q, must not contain %q", res.Content[0].Text, bad)
 				}
 			}
 		})
@@ -449,6 +469,14 @@ func TestFormatHintErrorsIncludeExampleAndRejectedValue(t *testing.T) {
 				`".bad/key"`,
 				"letters, digits",
 				"daily-report",
+			},
+		},
+		{
+			name: "plugin data missing --value flag",
+			args: []string{"plugin", "data", "put", id, "report"},
+			wantSubstr: []string{
+				"--value is required",
+				`--value '{"count":1}'`,
 			},
 		},
 		{
@@ -831,6 +859,24 @@ func TestCommandSuccessOutputsReportOutcomes(t *testing.T) {
 		if strings.TrimSpace(delOut) == "" || strings.Count(strings.TrimSpace(delOut), "\n") != 0 || !strings.Contains(delOut, "daily-report") {
 			t.Errorf("plugin data delete output = %q, expected one-line confirmation naming key", delOut)
 		}
+
+		putJSON, err := runCLI(t.Context(), Deps{}, "", "plugin", "data", "put", pluginID, "daily-report", "--value", `{"ok":true}`, "--output", "json")
+		if err != nil {
+			t.Fatalf("plugin data put --output json: %v", err)
+		}
+		var putPayload map[string]any
+		if err := json.Unmarshal([]byte(putJSON), &putPayload); err != nil || putPayload["key"] != "daily-report" || putPayload["plugin_id"] != pluginID {
+			t.Errorf("plugin data put --output json = %q (err=%v)", putJSON, err)
+		}
+
+		delJSON, err := runCLI(t.Context(), Deps{}, "", "plugin", "data", "delete", pluginID, "daily-report", "--output", "json")
+		if err != nil {
+			t.Fatalf("plugin data delete --output json: %v", err)
+		}
+		var delPayload map[string]any
+		if err := json.Unmarshal([]byte(delJSON), &delPayload); err != nil || delPayload["key"] != "daily-report" || delPayload["deleted"] != true {
+			t.Errorf("plugin data delete --output json = %q (err=%v)", delJSON, err)
+		}
 	})
 
 	t.Run("quick-action run reports whether a run was queued when response tells it", func(t *testing.T) {
@@ -840,9 +886,13 @@ func TestCommandSuccessOutputsReportOutcomes(t *testing.T) {
 			call++
 			switch call {
 			case 1:
-				_, _ = w.Write([]byte(`{"comment_id":"c-1","moved_status_key":"in_review","triggered_runs":[{"id":"` + run1ID + `","status":"queued"}]}`))
+				_, _ = w.Write([]byte(`{"comment_id":"c-1","moved_status_key":"in_review","run_queued":true,"triggered_runs":[{"id":"` + run1ID + `","status":"queued"}],"run_inputs":[{"id":"in-0","run_id":"` + run1ID + `","kind":"initial_comment"}]}`))
 			case 2:
-				_, _ = w.Write([]byte(`{"comment_id":"c-2","triggered_runs":[]}`))
+				_, _ = w.Write([]byte(`{"comment_id":"c-2","moved_status_key":"","run_queued":false,"triggered_runs":[],"run_inputs":[]}`))
+			case 3:
+				_, _ = w.Write([]byte(`{"comment_id":"c-2b","moved_status_key":"","run_queued":false,"triggered_runs":[],"run_inputs":[{"id":"in-1","run_id":"` + run2ID + `","kind":"steer"}]}`))
+			case 4:
+				_, _ = w.Write([]byte(`{"comment_id":"c-json","moved_status_key":"","run_queued":true,"triggered_runs":[{"id":"` + run1ID + `","status":"queued"}],"run_inputs":[]}`))
 			default:
 				_, _ = w.Write([]byte(`{"comment_id":"c-3","moved_status_key":"todo"}`))
 			}
@@ -869,6 +919,26 @@ func TestCommandSuccessOutputsReportOutcomes(t *testing.T) {
 		}
 		if !strings.Contains(outNoRun, "no run queued") {
 			t.Errorf("quick-action run no-run output = %q, missing 'no run queued'", outNoRun)
+		}
+
+		outInput, err := runCLI(t.Context(), Deps{}, "", "quick-action", "run", qaID, "ALP-12")
+		if err != nil {
+			t.Fatalf("quick-action run input: %v", err)
+		}
+		for _, sub := range []string{"no run queued", "queued steer input for run " + run2ID} {
+			if !strings.Contains(outInput, sub) {
+				t.Errorf("quick-action run input output = %q, missing %q", outInput, sub)
+			}
+		}
+
+		outJSON, err := runCLI(t.Context(), Deps{}, "", "quick-action", "run", qaID, "ALP-12", "--output", "json")
+		if err != nil {
+			t.Fatalf("quick-action run json: %v", err)
+		}
+		for _, sub := range []string{`"run_queued":true`, `"triggered_runs"`, run1ID, `"run_inputs"`} {
+			if !strings.Contains(outJSON, sub) {
+				t.Errorf("quick-action run json output = %q, missing %q", outJSON, sub)
+			}
 		}
 
 		outLegacy, err := runCLI(t.Context(), Deps{}, "", "quick-action", "run", qaID, "ALP-12")
@@ -1025,6 +1095,81 @@ func TestMCPDecodeErrorsNameToolArgumentExpectedTypeAndAcceptedArgs(t *testing.T
 		_ = de
 	}
 }
+
+func TestWakeupScheduleWaitForTranslatesAllowedValuesToHyphenatedFlagSpelling(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"code":"validation","field":"condition.type","message":"invalid condition.type \"moon_phase\"; allowed values: issue_status, issue_assignee, issue_label, children_done, pull_request, run_finished, member_comment, periodic, review_decided"}}`))
+	}))
+	defer srv.Close()
+
+	testHome(t)
+	t.Setenv("BATON_RUN_ENV_FILE", "")
+	t.Setenv("BATON_RUN_TOKEN", "bat_run_"+strings.Repeat("e", 40))
+	t.Setenv("BATON_API_URL", srv.URL)
+	t.Setenv("BATON_WORKSPACE_ID", workspaceID)
+
+	for _, rawFlag := range []string{"moon-phase", "moon_phase"} {
+		_, err := runCLI(t.Context(), Deps{}, "", "wakeup", "schedule", "--issue", "ALP-12", "--prompt", "Check", "--wait-for", rawFlag)
+		if err == nil {
+			t.Fatalf("expected error for --wait-for %q", rawFlag)
+		}
+		got := err.Error()
+		for _, want := range []string{
+			"(--wait-for)",
+			`invalid --wait-for "` + rawFlag + `"`,
+			"issue-status",
+			"issue-assignee",
+			"issue-label",
+			"children-done",
+			"pull-request",
+			"run-finished",
+			"member-comment",
+			"periodic",
+			"review-decided",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("--wait-for %q error = %q, missing %q", rawFlag, got, want)
+			}
+		}
+		for _, bad := range []string{"condition.type", "issue_status", "run_finished", "review_decided"} {
+			if strings.Contains(got, bad) {
+				t.Errorf("--wait-for %q error = %q, must not contain %q", rawFlag, got, bad)
+			}
+		}
+	}
+}
+
+func TestMCPAssignIssueRepeatsRejectedAssigneeType(t *testing.T) {
+	cfgPath := testHome(t)
+	t.Setenv("BATON_RUN_ENV_FILE", "")
+	t.Setenv("BATON_RUN_TOKEN", "")
+	writeTestConfig(t, cfgPath, Config{
+		ServerURL:   "http://127.0.0.1:1",
+		Token:       testToken,
+		WorkspaceID: workspaceID,
+	})
+
+	mcpSrv := &mcpStdioServer{deps: Deps{}}
+	rpcResp := mcpSrv.handleToolsCall(t.Context(), jsonRPCRequest{
+		JSONRPC: "2.0",
+		ID:      json.RawMessage("1"),
+		Method:  "tools/call",
+		Params:  json.RawMessage(`{"name":"baton_assign_issue","arguments":{"issue":"ALP-12","assignee_type":"bot"}}`),
+	})
+	res, ok := rpcResp.Result.(mcpCallToolResult)
+	if !ok || !res.IsError || len(res.Content) == 0 {
+		t.Fatalf("expected MCP error result, got %+v", rpcResp)
+	}
+	got := res.Content[0].Text
+	for _, want := range []string{`"bot"`, "member", "agent", "squad", "none"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("baton_assign_issue error = %q, missing %q", got, want)
+		}
+	}
+}
+
 
 
 
