@@ -863,7 +863,7 @@ func issueDependencyMCPTool(name, description string, needsBlocker bool) mcpTool
 		},
 		"workspace": map[string]any{
 			"type":        "string",
-			"description": "Optional workspace slug or UUID override.",
+			"description": "Workspace slug or UUID override.",
 		},
 	}
 	if needsBlocker {
@@ -873,9 +873,12 @@ func issueDependencyMCPTool(name, description string, needsBlocker bool) mcpTool
 			"description": "Prerequisite issue identifier or UUID.",
 		}
 	}
+	if !needsBlocker {
+		description += issueDependencyRunDescription
+	}
 	return mcpToolDefinition{
 		Name:        name,
-		Description: description + issueDependencyRunDescription,
+		Description: description,
 		InputSchema: map[string]any{
 			"type":                 "object",
 			"required":             required,
@@ -902,7 +905,7 @@ func batonMCPTools() []mcpToolDefinition {
 					"description": "JSON object or array of row objects (at most 64 KiB, no duplicate object keys; for example {\"count\":1} or [{\"id\":\"1\",\"status\":\"ok\"}]).",
 				},
 				"project_id": map[string]any{"type": "string", "format": "uuid", "description": "Optional project UUID for a project-scoped key."},
-				"workspace":  map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+				"workspace":  map[string]any{"type": "string", "description": "Workspace slug or UUID override."},
 			}},
 		},
 		{
@@ -915,7 +918,7 @@ func batonMCPTools() []mcpToolDefinition {
 					"description": "Plugin data key: 1 to 64 ASCII letters, digits, dots, underscores, or hyphens starting with a letter or digit (for example 'daily-report').",
 				},
 				"project_id": map[string]any{"type": "string", "format": "uuid", "description": "Optional project UUID of a project-scoped key."},
-				"workspace":  map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+				"workspace":  map[string]any{"type": "string", "description": "Workspace slug or UUID override."},
 			}},
 		},
 		{
@@ -924,7 +927,7 @@ func batonMCPTools() []mcpToolDefinition {
 				"filters":    map[string]any{"type": "object", "description": "Optional saved-view filter object (for example {\"status_keys\":[\"todo\",\"in_progress\"],\"priority\":\"high\",\"assignee\":\"none\"})."},
 				"group_by":   map[string]any{"type": "string", "description": "Optional grouping field: 'status', 'type', 'label', 'assignee', or 'property:<uuid>'."},
 				"project_id": map[string]any{"type": "string", "format": "uuid", "description": "Optional project UUID to scope the count."},
-				"workspace":  map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+				"workspace":  map[string]any{"type": "string", "description": "Workspace slug or UUID override."},
 			}},
 		},
 		{
@@ -944,7 +947,7 @@ func batonMCPTools() []mcpToolDefinition {
 				"properties": map[string]any{
 					"workspace": map[string]any{
 						"type":        "string",
-						"description": "Optional workspace slug or UUID override.",
+						"description": "Workspace slug or UUID override.",
 					},
 					"status": map[string]any{
 						"type":        "string",
@@ -991,7 +994,7 @@ func batonMCPTools() []mcpToolDefinition {
 					},
 					"workspace": map[string]any{
 						"type":        "string",
-						"description": "Optional workspace slug or UUID override.",
+						"description": "Workspace slug or UUID override.",
 					},
 				},
 				"additionalProperties": false,
@@ -1064,7 +1067,7 @@ func batonMCPTools() []mcpToolDefinition {
 					"done_checks": doneChecksMCPSchema,
 					"workspace": map[string]any{
 						"type":        "string",
-						"description": "Optional workspace slug or UUID override.",
+						"description": "Workspace slug or UUID override.",
 					},
 				},
 				"additionalProperties": false,
@@ -1098,7 +1101,7 @@ func batonMCPTools() []mcpToolDefinition {
 					},
 					"workspace": map[string]any{
 						"type":        "string",
-						"description": "Optional workspace slug or UUID override.",
+						"description": "Workspace slug or UUID override.",
 					},
 				},
 				"additionalProperties": false,
@@ -1126,7 +1129,7 @@ func batonMCPTools() []mcpToolDefinition {
 					},
 					"workspace": map[string]any{
 						"type":        "string",
-						"description": "Optional workspace slug or UUID override.",
+						"description": "Workspace slug or UUID override.",
 					},
 				},
 				"additionalProperties": false,
@@ -1161,7 +1164,7 @@ func batonMCPTools() []mcpToolDefinition {
 					},
 					"workspace": map[string]any{
 						"type":        "string",
-						"description": "Optional workspace slug or UUID override.",
+						"description": "Workspace slug or UUID override.",
 					},
 				},
 				"additionalProperties": false,
@@ -1169,14 +1172,13 @@ func batonMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name: "baton_list_roster",
-			Description: "List active agents and squads in a workspace. Agent runtime_status and squad leader_runtime_status can be online, offline, unbound, or unknown. " +
-				"Unknown means the status could not be determined. The corresponding runtime_online or leader_runtime_online field is omitted in that case.",
+			Description: "List active agents and squads in a workspace. runtime_status and leader_runtime_status are online, offline, unbound, or unknown; unknown means it could not be determined and the matching runtime_online or leader_runtime_online field is omitted.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"workspace": map[string]any{
 						"type":        "string",
-						"description": "Optional workspace slug or UUID override.",
+						"description": "Workspace slug or UUID override.",
 					},
 				},
 				"additionalProperties": false,
@@ -1194,7 +1196,7 @@ func batonMCPTools() []mcpToolDefinition {
 					"new":         map[string]any{"type": "string", "description": "Replacement Markdown text."},
 					"replace_all": map[string]any{"type": "boolean", "description": "When true, replace every occurrence of old instead of requiring a single unique match."},
 					"summary":     map[string]any{"type": "string", "description": "Optional change summary stored on the new document revision."},
-					"workspace":   map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+					"workspace":   map[string]any{"type": "string", "description": "Workspace slug or UUID override."},
 				},
 				"additionalProperties": false,
 			},
@@ -1208,7 +1210,7 @@ func batonMCPTools() []mcpToolDefinition {
 				"properties": map[string]any{
 					"doc_id":    map[string]any{"type": "string", "format": "uuid", "description": "Workspace document UUID."},
 					"revision":  map[string]any{"type": "integer", "minimum": 1, "description": "Optional 1-based revision number to read in full; omit to list grouped revision history."},
-					"workspace": map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+					"workspace": map[string]any{"type": "string", "description": "Workspace slug or UUID override."},
 				},
 				"additionalProperties": false,
 			},
@@ -1221,7 +1223,7 @@ func batonMCPTools() []mcpToolDefinition {
 				"required": []string{"query"},
 				"properties": map[string]any{
 					"query":     map[string]any{"type": "string", "description": "Search text matched against workspace document titles and Markdown content."},
-					"workspace": map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+					"workspace": map[string]any{"type": "string", "description": "Workspace slug or UUID override."},
 				},
 				"additionalProperties": false,
 			},
@@ -1235,7 +1237,7 @@ func batonMCPTools() []mcpToolDefinition {
 				"properties": map[string]any{
 					"doc_id":    map[string]any{"type": "string", "format": "uuid", "description": "Workspace document UUID."},
 					"thread":    map[string]any{"type": "string", "format": "uuid", "description": "Optional root comment UUID to filter to a single discussion thread (the root comment and its replies); omit to list all comments."},
-					"workspace": map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+					"workspace": map[string]any{"type": "string", "description": "Workspace slug or UUID override."},
 				},
 				"additionalProperties": false,
 			},
@@ -1250,7 +1252,7 @@ func batonMCPTools() []mcpToolDefinition {
 					"doc_id":    map[string]any{"type": "string", "format": "uuid", "description": "Workspace document UUID."},
 					"body":      map[string]any{"type": "string", "description": "Comment Markdown body."},
 					"parent":    map[string]any{"type": "string", "format": "uuid", "description": "Optional parent/root comment UUID to reply to in an existing discussion thread; omit to start a new thread."},
-					"workspace": map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+					"workspace": map[string]any{"type": "string", "description": "Workspace slug or UUID override."},
 				},
 				"additionalProperties": false,
 			},
@@ -1264,11 +1266,12 @@ func batonMCPTools() []mcpToolDefinition {
 				"properties": map[string]any{
 					"doc_id": map[string]any{
 						"type":        "string",
+						"format":      "uuid",
 						"description": "Workspace document UUID.",
 					},
 					"workspace": map[string]any{
 						"type":        "string",
-						"description": "Optional workspace slug or UUID override.",
+						"description": "Workspace slug or UUID override.",
 					},
 				},
 				"additionalProperties": false,
@@ -1283,6 +1286,7 @@ func batonMCPTools() []mcpToolDefinition {
 				"properties": map[string]any{
 					"doc_id": map[string]any{
 						"type":        "string",
+						"format":      "uuid",
 						"description": "Workspace document UUID.",
 					},
 					"expected_revision": map[string]any{
@@ -1312,7 +1316,7 @@ func batonMCPTools() []mcpToolDefinition {
 					},
 					"workspace": map[string]any{
 						"type":        "string",
-						"description": "Optional workspace slug or UUID override.",
+						"description": "Workspace slug or UUID override.",
 					},
 				},
 				"additionalProperties": false,
@@ -1349,8 +1353,9 @@ func batonMCPTools() []mcpToolDefinition {
 						"additionalProperties": false,
 						"properties": map[string]any{
 							"type": map[string]any{
-								"type": "string",
-								"enum": []string{"issue_status", "issue_assignee", "issue_label", "children_done", "pull_request", "run_finished", "member_comment", "periodic", "review_decided"},
+								"type":        "string",
+								"enum":        []string{"issue_status", "issue_assignee", "issue_label", "children_done", "pull_request", "run_finished", "member_comment", "periodic", "review_decided"},
+								"description": "Event to wait for, or periodic.",
 							},
 							"issue": map[string]any{
 								"type": "string", "description": "Watched issue identifier or UUID. Defaults to the issue target.",
@@ -1359,13 +1364,13 @@ func batonMCPTools() []mcpToolDefinition {
 								"type": "array", "items": map[string]any{"type": "string"}, "description": "Workspace status keys for issue_status.",
 							},
 							"pr_states": map[string]any{
-								"type": "array", "items": map[string]any{"type": "string", "enum": []string{"merged", "closed", "checks_finished"}},
+								"type": "array", "items": map[string]any{"type": "string", "enum": []string{"merged", "closed", "checks_finished"}}, "description": "Pull request states for pull_request.",
 							},
 							"run_id":           map[string]any{"type": "string", "description": "Specific run UUID. Omit to watch future run completions on the selected issue."},
 							"member_id":        map[string]any{"type": "string", "description": "Optional workspace member user UUID for member_comment."},
 							"agent_id":         map[string]any{"type": "string", "description": "Optional agent UUID for run_finished on an issue."},
-							"outcomes":         map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{"completed", "failed", "cancelled"}}},
-							"assignee_type":    map[string]any{"type": "string", "enum": []string{"member", "agent", "squad"}},
+							"outcomes":         map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{"completed", "failed", "cancelled"}}, "description": "Run outcomes for run_finished; all three by default."},
+							"assignee_type":    map[string]any{"type": "string", "enum": []string{"member", "agent", "squad"}, "description": "Assignee type for issue_assignee."},
 							"assignee_id":      map[string]any{"type": "string", "description": "Assignee UUID for issue_assignee."},
 							"label_id":         map[string]any{"type": "string", "description": "Label UUID for issue_label."},
 							"interval_minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 10080, "description": "Periodic interval. Use this or daily_time."},
@@ -1394,7 +1399,7 @@ func batonMCPTools() []mcpToolDefinition {
 					},
 					"workspace": map[string]any{
 						"type":        "string",
-						"description": "Optional workspace slug or UUID override.",
+						"description": "Workspace slug or UUID override.",
 					},
 				},
 				"additionalProperties": false,
@@ -1420,7 +1425,7 @@ func batonMCPTools() []mcpToolDefinition {
 					},
 					"workspace": map[string]any{
 						"type":        "string",
-						"description": "Optional workspace slug or UUID override.",
+						"description": "Workspace slug or UUID override.",
 					},
 				},
 				"additionalProperties": false,
@@ -1442,7 +1447,7 @@ func batonMCPTools() []mcpToolDefinition {
 					},
 					"workspace": map[string]any{
 						"type":        "string",
-						"description": "Optional workspace slug or UUID override.",
+						"description": "Workspace slug or UUID override.",
 					},
 				},
 				"additionalProperties": false,
@@ -1474,7 +1479,7 @@ func batonMCPTools() []mcpToolDefinition {
 					},
 					"workspace": map[string]any{
 						"type":        "string",
-						"description": "Optional workspace slug or UUID override.",
+						"description": "Workspace slug or UUID override.",
 					},
 				},
 				"additionalProperties": false,
@@ -1501,7 +1506,7 @@ func batonMCPTools() []mcpToolDefinition {
 					},
 					"workspace": map[string]any{
 						"type":        "string",
-						"description": "Optional workspace slug or UUID override.",
+						"description": "Workspace slug or UUID override.",
 					},
 				},
 				"additionalProperties": false,
@@ -1534,7 +1539,7 @@ func batonMCPTools() []mcpToolDefinition {
 					},
 					"workspace": map[string]any{
 						"type":        "string",
-						"description": "Optional workspace slug or UUID override.",
+						"description": "Workspace slug or UUID override.",
 					},
 				},
 				"additionalProperties": false,

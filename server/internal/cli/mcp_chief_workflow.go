@@ -17,11 +17,11 @@ func chiefWorkflowMCPTools() []mcpToolDefinition {
 				"required": []string{"issue"},
 				"properties": map[string]any{
 					"issue":       map[string]any{"type": "string", "description": "Issue identifier or UUID."},
-					"title":       map[string]any{"type": "string"},
+					"title":       map[string]any{"type": "string", "description": "New issue title."},
 					"description": map[string]any{"type": "string", "description": "Full replacement description. An empty string clears it."},
 					"revision":    map[string]any{"type": "integer", "minimum": 1, "description": "Only edit at this issue revision."},
 					"done_checks": doneChecksMCPSchema,
-					"workspace":   map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+					"workspace":   map[string]any{"type": "string", "description": "Workspace slug or UUID override."},
 				},
 				"additionalProperties": false,
 			},
@@ -43,7 +43,7 @@ func chiefWorkflowMCPTools() []mcpToolDefinition {
 					"visibility":            map[string]any{"type": "string", "enum": []string{"workspace", "members", "private"}, "description": "Defaults to workspace."},
 					"shared_user_ids":       map[string]any{"type": "array", "items": map[string]any{"type": "string", "format": "uuid"}, "description": "Workspace member user UUIDs when visibility is 'members'."},
 					"conversation_starters": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"label", "prompt"}, "properties": map[string]any{"label": map[string]any{"type": "string"}, "prompt": map[string]any{"type": "string"}}, "additionalProperties": false}, "description": "Optional chat starter prompts (up to 6)."},
-					"workspace":             map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+					"workspace":             map[string]any{"type": "string", "description": "Workspace slug or UUID override."},
 				},
 				"additionalProperties": false,
 			},
@@ -54,7 +54,7 @@ func chiefWorkflowMCPTools() []mcpToolDefinition {
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"workspace": map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+					"workspace": map[string]any{"type": "string", "description": "Workspace slug or UUID override."},
 				},
 				"additionalProperties": false,
 			},
@@ -67,7 +67,7 @@ func chiefWorkflowMCPTools() []mcpToolDefinition {
 				"required": []string{"runtime_id"},
 				"properties": map[string]any{
 					"runtime_id": map[string]any{"type": "string", "description": "Workspace runtime UUID."},
-					"workspace":  map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."},
+					"workspace":  map[string]any{"type": "string", "description": "Workspace slug or UUID override."},
 				},
 				"additionalProperties": false,
 			},
@@ -197,7 +197,7 @@ var doneChecksMCPSchema = map[string]any{
 		"type":     "object",
 		"required": []string{"name", "command"},
 		"properties": map[string]any{
-			"name":            map[string]any{"type": "string"},
+			"name":            map[string]any{"type": "string", "description": "Check name, without ':'."},
 			"command":         map[string]any{"type": "string", "description": "Shell command run in the run's working directory."},
 			"timeout_seconds": map[string]any{"type": "integer", "minimum": 5, "maximum": 600, "description": "Defaults to 120."},
 		},
