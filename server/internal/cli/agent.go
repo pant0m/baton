@@ -147,7 +147,7 @@ func agentGetCommand(deps Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "get <id>",
 		Short: "Show an agent",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("agent-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -356,7 +356,7 @@ func agentCopyCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "copy <source-id> --name <name>",
 		Short: "Copy an existing agent's portable configuration (excluding env vars and custom args)",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("source-agent-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			instructions, err := readTextSource(cmd, "instructions", nil, false)
 			if err != nil {
@@ -442,7 +442,7 @@ func agentUpdateCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update <id>",
 		Short: "Update an agent",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("agent-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			instructions, err := readTextSource(cmd, "instructions", nil, false)
 			if err != nil {
@@ -590,7 +590,7 @@ func agentArchiveCommand(deps Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "archive <id>",
 		Short: "Archive an agent",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("agent-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -611,7 +611,7 @@ func agentRestoreCommand(deps Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "restore <id>",
 		Short: "Restore an archived agent",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("agent-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -633,7 +633,7 @@ func agentSkillsCommand(deps Deps) *cobra.Command {
 	listCmd := &cobra.Command{
 		Use:   "list <agent-id>",
 		Short: "List skills bound to an agent",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("agent-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -661,11 +661,8 @@ func agentSkillsCommand(deps Deps) *cobra.Command {
 	addCmd := &cobra.Command{
 		Use:   "add <agent-id> <skill-id>",
 		Short: "Bind a skill to an agent",
-		Args:  cobra.ExactArgs(2),
+		Args:  uuidArgs("agent-id", "skill-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if _, err := uuid.Parse(args[1]); err != nil {
-				return usageError("skill-id must be a valid UUID")
-			}
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
 				return err
@@ -681,7 +678,7 @@ func agentSkillsCommand(deps Deps) *cobra.Command {
 	setCmd := &cobra.Command{
 		Use:   "set <agent-id>",
 		Short: "Replace the exact set of skills bound to an agent",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("agent-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target := make(map[string]struct{}, len(skillIDs))
 			for _, rawID := range skillIDs {

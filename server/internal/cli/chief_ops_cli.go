@@ -193,7 +193,7 @@ func labelCommand(deps Deps) *cobra.Command {
 	updateCmd := &cobra.Command{
 		Use:   "update <id>",
 		Short: "Update a workspace label",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("label-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			payload := map[string]any{}
 			if cmd.Flags().Changed("name") {
@@ -267,7 +267,7 @@ func workflowCommand(deps Deps) *cobra.Command {
 	getCmd := &cobra.Command{
 		Use:   "get <id>",
 		Short: "Show a workflow and its steps",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("workflow-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -393,7 +393,7 @@ func viewCommand(deps Deps) *cobra.Command {
 	getCmd := &cobra.Command{
 		Use:   "get <id>",
 		Short: "Show a saved view",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("view-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -415,7 +415,7 @@ func viewCommand(deps Deps) *cobra.Command {
 	issuesCmd := &cobra.Command{
 		Use:   "issues <id>",
 		Short: "List issues matching a saved view",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("view-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -493,7 +493,7 @@ func viewCommand(deps Deps) *cobra.Command {
 	updateCmd := &cobra.Command{
 		Use:   "update <id>",
 		Short: "Update a saved issue view",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("view-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			payload := map[string]any{}
 			if cmd.Flags().Changed("name") {
@@ -660,7 +660,7 @@ func inboxCommand(deps Deps) *cobra.Command {
 		return &cobra.Command{
 			Use:   use + " <id>...",
 			Short: short,
-			Args:  cobra.MinimumNArgs(1),
+			Args:  uuidArgsAtLeastOne("inbox-item-id"),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				client, err := workspaceClient(cmd, deps)
 				if err != nil {
@@ -691,7 +691,7 @@ func inboxCommand(deps Deps) *cobra.Command {
 	snoozeCmd := &cobra.Command{
 		Use:   "snooze <id>...",
 		Short: "Snooze one or more inbox items until an RFC3339 timestamp or relative duration (30m, 3h, 1d, 1w)",
-		Args:  cobra.MinimumNArgs(1),
+		Args:  uuidArgsAtLeastOne("inbox-item-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			untilRFC3339, err := parseSnoozeUntil(snoozeUntil, deps.Now())
 			if err != nil {
@@ -784,7 +784,7 @@ func autopilotCommand(deps Deps) *cobra.Command {
 	getCmd := &cobra.Command{
 		Use:   "get <id>",
 		Short: "Show an autopilot",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("autopilot-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -882,7 +882,7 @@ func autopilotCommand(deps Deps) *cobra.Command {
 	updateCmd := &cobra.Command{
 		Use:   "update <id>",
 		Short: "Update an autopilot",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("autopilot-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			payload := map[string]any{}
 			if cmd.Flags().Changed("name") {
@@ -1003,7 +1003,7 @@ func autopilotCommand(deps Deps) *cobra.Command {
 	triggerCmd := &cobra.Command{
 		Use:   "trigger <id>",
 		Short: "Manually trigger an autopilot run",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("autopilot-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -1021,7 +1021,7 @@ func autopilotCommand(deps Deps) *cobra.Command {
 	runsCmd := &cobra.Command{
 		Use:   "runs <id>",
 		Short: "List execution runs for an autopilot",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("autopilot-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path := "/api/autopilots/" + url.PathEscape(args[0]) + "/runs"
 			if cmd.Flags().Changed("limit") {

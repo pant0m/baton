@@ -109,7 +109,7 @@ func skillGetCommand(deps Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "get <id>",
 		Short: "Show a skill",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("skill-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -175,7 +175,7 @@ func skillUpdateCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update <id>",
 		Short: "Update a workspace skill",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("skill-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			content, err := readTextSource(cmd, "content", nil, false)
 			if err != nil {

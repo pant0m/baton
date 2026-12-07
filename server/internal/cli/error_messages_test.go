@@ -809,8 +809,8 @@ func TestCommandSuccessOutputsReportOutcomes(t *testing.T) {
 		for _, action := range []string{"read", "unread", "archive", "unarchive"} {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				if r.Method == http.MethodPost && r.URL.Path == "/api/inbox/item-1/"+action {
-					_, _ = w.Write([]byte(`{"id":"item-1"}`))
+				if r.Method == http.MethodPost && r.URL.Path == "/api/inbox/00000000-0000-4000-8000-000000000001/"+action {
+					_, _ = w.Write([]byte(`{"id":"00000000-0000-4000-8000-000000000001"}`))
 					return
 				}
 				w.WriteHeader(http.StatusNotFound)
@@ -821,12 +821,12 @@ func TestCommandSuccessOutputsReportOutcomes(t *testing.T) {
 			t.Setenv("BATON_RUN_ENV_FILE", "")
 			writeTestConfig(t, cfgPath, Config{ServerURL: srv.URL, Token: testToken, WorkspaceID: workspaceID})
 
-			_, err := runCLI(t.Context(), Deps{}, "", "inbox", action, "item-1", "item-2", "item-3")
+			_, err := runCLI(t.Context(), Deps{}, "", "inbox", action, "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003")
 			srv.Close()
 			if ExitCode(err) != ExitNotFound {
 				t.Fatalf("inbox %s ExitCode(%v) = %d, want %d", action, err, ExitCode(err), ExitNotFound)
 			}
-			for _, sub := range []string{"item-2", "1 of 3 applied", "inbox item not found"} {
+			for _, sub := range []string{"00000000-0000-4000-8000-000000000002", "1 of 3 applied", "inbox item not found"} {
 				if !strings.Contains(err.Error(), sub) {
 					t.Errorf("inbox %s error = %q, missing %q", action, err.Error(), sub)
 				}

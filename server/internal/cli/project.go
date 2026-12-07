@@ -149,7 +149,7 @@ func projectGetCommand(deps Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "get <id>",
 		Short: "Show a project",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("project-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -257,7 +257,7 @@ func projectUpdateCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update <id>",
 		Short: "Update a project",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("project-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			description, err := readTextSource(cmd, "description", nil, false)
 			if err != nil {
@@ -320,9 +320,9 @@ func projectUpdateCommand(deps Deps) *cobra.Command {
 
 func projectArchiveCommand(deps Deps) *cobra.Command {
 	return &cobra.Command{
-		Use:   "archive <project>",
+		Use:   "archive <project-id>",
 		Short: "Archive a project",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("project-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -352,9 +352,9 @@ func projectArchiveCommand(deps Deps) *cobra.Command {
 
 func projectRestoreCommand(deps Deps) *cobra.Command {
 	return &cobra.Command{
-		Use:   "restore <project>",
+		Use:   "restore <project-id>",
 		Short: "Restore an archived project",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("project-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -371,9 +371,9 @@ func projectRestoreCommand(deps Deps) *cobra.Command {
 
 func projectSubscribeCommand(deps Deps) *cobra.Command {
 	return &cobra.Command{
-		Use:   "subscribe <project>",
+		Use:   "subscribe <project-id>",
 		Short: "Subscribe to project activity notifications",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("project-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runProjectSubscription(cmd, deps, args[0], http.MethodPut, "Subscribed to")
 		},
@@ -382,9 +382,9 @@ func projectSubscribeCommand(deps Deps) *cobra.Command {
 
 func projectUnsubscribeCommand(deps Deps) *cobra.Command {
 	return &cobra.Command{
-		Use:   "unsubscribe <project>",
+		Use:   "unsubscribe <project-id>",
 		Short: "Unsubscribe from project activity notifications",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("project-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runProjectSubscription(cmd, deps, args[0], http.MethodDelete, "Unsubscribed from")
 		},
@@ -430,7 +430,7 @@ func projectResourceListCommand(deps Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list <project-id>",
 		Short: "List resources attached to a project",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("project-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -463,7 +463,7 @@ func projectResourceAddCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add <project-id> --kind <repository|local_directory>",
 		Short: "Attach a repository or local directory to a project",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("project-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ref := map[string]any{}
 			switch kind {
@@ -550,7 +550,7 @@ func projectResourceUpdateCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update <project-id> <resource-id>",
 		Short: "Update a project resource's label, position, or mutable ref settings",
-		Args:  cobra.ExactArgs(2),
+		Args:  uuidArgs("project-id", "resource-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			input := map[string]any{}
 			ref := map[string]any{}
@@ -614,7 +614,7 @@ func projectResourceRemoveCommand(deps Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "remove <project-id> <resource-id>",
 		Short: "Detach a resource from a project",
-		Args:  cobra.ExactArgs(2),
+		Args:  uuidArgs("project-id", "resource-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -653,7 +653,7 @@ func projectActivitiesCommand(deps Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "activities <project-id>",
 		Short: "List recent issue activities in a project",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("project-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -690,7 +690,7 @@ func projectWorkflowCommand(deps Deps) *cobra.Command {
 	previewCmd := &cobra.Command{
 		Use:   "preview <project-id>",
 		Short: "Preview status remapping needed to switch a project's workflow",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("project-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			wfID, err := parseProjectWorkflowRef(previewWF)
 			if err != nil {
@@ -720,7 +720,7 @@ func projectWorkflowCommand(deps Deps) *cobra.Command {
 	setCmd := &cobra.Command{
 		Use:   "set <project-id>",
 		Short: "Switch a project's workflow (with optional --remap from=to pairs)",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("project-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			wfID, err := parseProjectWorkflowRef(setWF)
 			if err != nil {

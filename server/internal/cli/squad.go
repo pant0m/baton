@@ -144,7 +144,7 @@ func squadGetCommand(deps Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "get <id>",
 		Short: "Show a squad",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("squad-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -288,7 +288,7 @@ func squadUpdateCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update <id>",
 		Short: "Update a squad",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("squad-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			instructions, err := readTextSource(cmd, "instructions", nil, false)
 			if err != nil {
@@ -354,7 +354,7 @@ func squadArchiveCommand(deps Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "archive <id>",
 		Short: "Archive a squad",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("squad-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -433,7 +433,7 @@ func squadMemberCommand(deps Deps) *cobra.Command {
 	addCmd := &cobra.Command{
 		Use:   "add <squad-id>",
 		Short: "Add a member to a squad",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("squad-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -454,7 +454,7 @@ func squadMemberCommand(deps Deps) *cobra.Command {
 	rmCmd := &cobra.Command{
 		Use:   "remove <squad-id>",
 		Short: "Remove a member from a squad",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("squad-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -474,7 +474,7 @@ func squadMemberCommand(deps Deps) *cobra.Command {
 	roleCmd := &cobra.Command{
 		Use:   "set-role <squad-id>",
 		Short: "Update a squad member's role description",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("squad-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !cmd.Flags().Changed("role") {
 				return usageError("--role is required")
