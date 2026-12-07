@@ -1171,7 +1171,7 @@ func batonMCPTools() []mcpToolDefinition {
 			},
 		},
 		{
-			Name: "baton_list_roster",
+			Name:        "baton_list_roster",
 			Description: "List active agents and squads in a workspace. runtime_status and leader_runtime_status are online, offline, unbound, or unknown; unknown means it could not be determined and the matching runtime_online or leader_runtime_online field is omitted.",
 			InputSchema: map[string]any{
 				"type": "object",
