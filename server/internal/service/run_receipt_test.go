@@ -150,3 +150,23 @@ func TestBuildRunContextReceiptIncludesSkillRefsAndBuiltinSkills(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildRunContextReceiptIncludesPreviousFailure(t *testing.T) {
+	recordedAt := time.Date(2026, 12, 7, 4, 0, 0, 0, time.UTC)
+	prevRunID := uuid.New()
+	bundle := &protocol.RunExecutionBundle{
+		Run: protocol.RunDescriptor{RunMode: "json"},
+		PreviousFailure: &protocol.PreviousRunFailure{
+			RunID:        prevRunID,
+			Repeated:     true,
+			Checks:       []protocol.VerificationCheckResult{{Name: "compile-gate", ExitCode: 2, OutputSnippet: "undefined: MissingSymbol", Source: protocol.VerificationSourceIssue}},
+			ChangedFiles: []string{"main.go"},
+		},
+	}
+	receipt := buildRunContextReceipt(bundle, recordedAt)
+	if receipt.PreviousFailure == nil || receipt.PreviousFailure.RunID != prevRunID || !receipt.PreviousFailure.Repeated ||
+		len(receipt.PreviousFailure.Checks) != 1 || receipt.PreviousFailure.Checks[0].Name != "compile-gate" ||
+		len(receipt.PreviousFailure.ChangedFiles) != 1 || receipt.PreviousFailure.ChangedFiles[0] != "main.go" {
+		t.Fatalf("receipt.PreviousFailure = %+v", receipt.PreviousFailure)
+	}
+}

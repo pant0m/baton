@@ -624,6 +624,7 @@ const receiptView = {
   inputsTruncated: false,
   daemonAck: { receivedAt: "2026-11-28T10:00:01Z", workspaceStrategy: "local_worktree",
     worktreeBranch: "baton/bat-12-abc123", stagedSkillCount: 1, sessionResumed: false },
+  previousFailure: null,
   verificationResults: [],
 };
 
@@ -701,6 +702,42 @@ test("RunSchema and RunContextReceiptSchema parse verification_results and verif
   });
   expect(fromReceipt.contextReceipt?.verificationResults).toEqual([expectedCheck]);
   expect(fromReceipt.verificationResults).toEqual([expectedCheck]);
+
+  const withPrevFailure = RunContextReceiptSchema.parse({
+    ...receipt,
+    previous_failure: {
+      run_id: "run-prev-1",
+      repeated: true,
+      checks: [{ name: "compile-gate", passed: false, exit_code: 2, output_snippet: "undefined: MissingSymbol", source: "issue" }],
+      changed_files: ["main.go", "main_test.go"],
+    },
+  });
+  expect(withPrevFailure.previousFailure).toEqual({
+    runId: "run-prev-1",
+    repeated: true,
+    checks: [{
+      name: "compile-gate",
+      passed: false,
+      exitCode: 2,
+      durationMs: 0,
+      attempt: 1,
+      outputSnippet: "undefined: MissingSymbol",
+      fromIssue: true,
+      baseline: false,
+    }],
+    changedFiles: ["main.go", "main_test.go"],
+  });
+
+  // Abnormal/partial server payload degrades missing optional fields safely.
+  expect(RunContextReceiptSchema.parse({
+    ...receipt,
+    previous_failure: { run_id: "run-prev-2", repeated: null, checks: null, changed_files: null },
+  }).previousFailure).toEqual({
+    runId: "run-prev-2",
+    repeated: false,
+    checks: [],
+    changedFiles: [],
+  });
 });
 
 test("pending runs parse wait reasons and blocker references with a fallback for new reasons", () => {

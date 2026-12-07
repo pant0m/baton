@@ -179,6 +179,19 @@ const verificationResultsField = z.union([
   z.object({ checks: z.array(VerificationCheckResultSchema).nullish() }).transform(value => value.checks ?? []),
 ]).nullish();
 
+export const PreviousRunFailureSchema = z.object({
+  run_id: z.string().default(""),
+  repeated: z.boolean().nullish().transform(value => value === true),
+  checks: z.array(VerificationCheckResultSchema).nullish().transform(value => value ?? []),
+  changed_files: z.array(z.string()).nullish().transform(value => value ?? []),
+}).transform(row => ({
+  runId: row.run_id,
+  repeated: row.repeated,
+  checks: row.checks,
+  changedFiles: row.changed_files,
+}));
+export type PreviousRunFailure = z.infer<typeof PreviousRunFailureSchema>;
+
 export const RunContextReceiptSchema = z.object({
   recorded_at: timestamp,
   execution: RunContextExecutionSchema,
@@ -191,6 +204,7 @@ export const RunContextReceiptSchema = z.object({
   bundled_inputs_count: count,
   inputs_truncated: z.boolean().default(false),
   daemon_ack: RunContextDaemonAckSchema.nullish(),
+  previous_failure: PreviousRunFailureSchema.nullish(),
   verification_results: verificationResultsField,
   verification: verificationResultsField,
 }).transform(row => ({
@@ -205,6 +219,7 @@ export const RunContextReceiptSchema = z.object({
   bundledInputsCount: row.bundled_inputs_count,
   inputsTruncated: row.inputs_truncated,
   daemonAck: row.daemon_ack ?? null,
+  previousFailure: row.previous_failure ?? null,
   verificationResults: row.verification_results ?? row.verification ?? [],
 }));
 

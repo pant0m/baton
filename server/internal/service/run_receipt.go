@@ -34,6 +34,7 @@ func claimedIssueSpecSHA(issue protocol.IssueSnapshot) string {
 func buildRunContextReceipt(bundle *protocol.RunExecutionBundle, recordedAt time.Time) protocol.RunContextReceipt {
 	out := protocol.RunContextReceipt{
 		RecordedAt: recordedAt, ChildDeliveries: bundle.ChildDeliveries, SynthesisSequence: bundle.SynthesisSequence,
+		PreviousFailure: bundle.PreviousFailure,
 		Execution: protocol.RunContextExecution{
 			RunMode:          bundle.Run.RunMode,
 			Model:            bundle.Agent.Model,
