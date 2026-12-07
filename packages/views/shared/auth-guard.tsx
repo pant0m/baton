@@ -12,6 +12,7 @@ import { DesktopServerSwitcher } from "./desktop-server-switcher";
 import { errorMessage } from "./error-message";
 import { purgeLive } from "./live-tickets";
 import { RetryCallout } from "./load-feedback";
+import { providerSignOutUrl } from "./provider-sign-out";
 
 export function AuthGuard({ children }: { children: ReactNode }) {
   useLanguage();
@@ -20,21 +21,23 @@ export function AuthGuard({ children }: { children: ReactNode }) {
   const me = useQuery(meQueryOptions(api));
   const logout = useLogoutMutation(api);
   const deleteAccount = useDeleteAccountMutation(api);
-  const { pathname, search, replace } = useNavigation();
+  const { pathname, search, replace, redirectExternal } = useNavigation();
   const unauthorized = me.error instanceof ApiError && me.error.status === 401;
   const signedOut = logout.isSuccess || deleteAccount.isSuccess;
   const signingOut = logout.isPending || deleteAccount.isPending;
+  const endSessionUrl = providerSignOutUrl(logout.data, bridge);
 
   useEffect(() => {
     if (signedOut || unauthorized) purgeLive();
   }, [signedOut, unauthorized]);
   useEffect(() => {
     if (signedOut) {
-      replace(paths.login());
+      if (endSessionUrl) redirectExternal(endSessionUrl);
+      else replace(paths.login());
     } else if (!signingOut && unauthorized) {
       replace(`${paths.login()}?next=${encodeURIComponent(pathname + search)}`);
     }
-  }, [signedOut, signingOut, unauthorized, pathname, search, replace]);
+  }, [signedOut, signingOut, unauthorized, pathname, search, replace, redirectExternal, endSessionUrl]);
 
   if (me.isPending || unauthorized || signedOut) {
     return <main className="px-6 py-12 text-center text-muted" role="status">{t("loading")}</main>;

@@ -1409,15 +1409,16 @@ type User struct {
 }
 
 type UserSession struct {
-	ID         uuid.UUID          `json:"id"`
-	UserID     uuid.UUID          `json:"user_id"`
-	AuthMethod string             `json:"auth_method"`
-	UserAgent  string             `json:"user_agent"`
-	IpAddress  string             `json:"ip_address"`
-	CreatedAt  time.Time          `json:"created_at"`
-	LastSeenAt time.Time          `json:"last_seen_at"`
-	ExpiresAt  time.Time          `json:"expires_at"`
-	RevokedAt  pgtype.Timestamptz `json:"revoked_at"`
+	ID          uuid.UUID          `json:"id"`
+	UserID      uuid.UUID          `json:"user_id"`
+	AuthMethod  string             `json:"auth_method"`
+	UserAgent   string             `json:"user_agent"`
+	IpAddress   string             `json:"ip_address"`
+	CreatedAt   time.Time          `json:"created_at"`
+	LastSeenAt  time.Time          `json:"last_seen_at"`
+	ExpiresAt   time.Time          `json:"expires_at"`
+	RevokedAt   pgtype.Timestamptz `json:"revoked_at"`
+	OidcIDToken pgtype.Text        `json:"oidc_id_token"`
 }
 
 type VerificationCode struct {

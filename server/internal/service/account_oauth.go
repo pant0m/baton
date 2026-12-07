@@ -121,6 +121,15 @@ type oidcDiscoveryDoc struct {
 	AuthorizationEndpoint string `json:"authorization_endpoint"`
 	TokenEndpoint         string `json:"token_endpoint"`
 	UserinfoEndpoint      string `json:"userinfo_endpoint"`
+	EndSessionEndpoint    string `json:"end_session_endpoint"`
+}
+
+// OAuthLogin is a completed provider sign-in.
+type OAuthLogin struct {
+	User db.User
+	// IDToken is the OIDC ID token, kept for the session only to sign the
+	// person out of the provider. It is never returned or logged.
+	IDToken string
 }
 
 func (s *AccountService) discoverOIDC(ctx context.Context) (oidcDiscoveryDoc, error) {
@@ -210,30 +219,34 @@ func (s *AccountService) StartOAuthURL(ctx context.Context, provider, redirectUR
 	}
 }
 
-func (s *AccountService) ExchangeAndLoginOAuth(ctx context.Context, provider, code, redirectURI, pkceVerifier string) (db.User, error) {
+func (s *AccountService) ExchangeAndLoginOAuth(ctx context.Context, provider, code, redirectURI, pkceVerifier string) (OAuthLogin, error) {
 	if strings.TrimSpace(code) == "" {
-		return db.User{}, oauthFailure(OAuthReasonProviderError, "missing authorization code")
+		return OAuthLogin{}, oauthFailure(OAuthReasonProviderError, "missing authorization code")
 	}
-	var subject, email, displayName string
+	var subject, email, displayName, idToken string
 	var err error
 	switch provider {
 	case "github":
 		if !s.githubConfigured() {
-			return db.User{}, ErrOAuthProviderNotConfigured
+			return OAuthLogin{}, ErrOAuthProviderNotConfigured
 		}
 		subject, email, displayName, err = s.exchangeGitHub(ctx, code, redirectURI)
 	case "oidc":
 		if !s.oidcConfigured() {
-			return db.User{}, ErrOAuthProviderNotConfigured
+			return OAuthLogin{}, ErrOAuthProviderNotConfigured
 		}
-		subject, email, displayName, err = s.exchangeOIDC(ctx, code, redirectURI, pkceVerifier)
+		subject, email, displayName, idToken, err = s.exchangeOIDC(ctx, code, redirectURI, pkceVerifier)
 	default:
-		return db.User{}, ErrOAuthProviderNotConfigured
+		return OAuthLogin{}, ErrOAuthProviderNotConfigured
 	}
 	if err != nil {
-		return db.User{}, err
+		return OAuthLogin{}, err
 	}
-	return s.CompleteOAuthLogin(ctx, provider, subject, email, displayName)
+	user, err := s.CompleteOAuthLogin(ctx, provider, subject, email, displayName)
+	if err != nil {
+		return OAuthLogin{}, err
+	}
+	return OAuthLogin{User: user, IDToken: idToken}, nil
 }
 
 func (s *AccountService) exchangeGitHub(ctx context.Context, code, redirectURI string) (subject, email, displayName string, err error) {
@@ -361,10 +374,10 @@ func (s *AccountService) exchangeGitHub(ctx context.Context, code, redirectURI s
 	return subject, email, displayName, nil
 }
 
-func (s *AccountService) exchangeOIDC(ctx context.Context, code, redirectURI, pkceVerifier string) (subject, email, displayName string, err error) {
+func (s *AccountService) exchangeOIDC(ctx context.Context, code, redirectURI, pkceVerifier string) (subject, email, displayName, idToken string, err error) {
 	doc, err := s.discoverOIDC(ctx)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 
 	form := url.Values{}
@@ -379,47 +392,48 @@ func (s *AccountService) exchangeOIDC(ctx context.Context, code, redirectURI, pk
 	defer cancel()
 	tokenReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, doc.TokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", "", "", oauthFailure(OAuthReasonProviderError, "invalid OIDC token endpoint")
+		return "", "", "", "", oauthFailure(OAuthReasonProviderError, "invalid OIDC token endpoint")
 	}
 	tokenReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	tokenReq.Header.Set("Accept", "application/json")
 
 	tokenResp, err := s.oauthClient().Do(tokenReq)
 	if err != nil {
-		return "", "", "", oauthTransportFailure("exchange OIDC code", err)
+		return "", "", "", "", oauthTransportFailure("exchange OIDC code", err)
 	}
 	defer tokenResp.Body.Close()
 	if tokenResp.StatusCode != http.StatusOK {
-		return "", "", "", oauthStatusFailure("OIDC token endpoint", tokenResp.StatusCode)
+		return "", "", "", "", oauthStatusFailure("OIDC token endpoint", tokenResp.StatusCode)
 	}
 	tokenBody, err := io.ReadAll(io.LimitReader(tokenResp.Body, 64<<10))
 	if err != nil {
-		return "", "", "", oauthTransportFailure("read OIDC token response", err)
+		return "", "", "", "", oauthTransportFailure("read OIDC token response", err)
 	}
 	var tokenPayload struct {
 		AccessToken string `json:"access_token"`
+		IDToken     string `json:"id_token"`
 	}
 	if err := json.Unmarshal(tokenBody, &tokenPayload); err != nil || strings.TrimSpace(tokenPayload.AccessToken) == "" {
-		return "", "", "", oauthFailure(OAuthReasonProviderError, "missing OIDC access token")
+		return "", "", "", "", oauthFailure(OAuthReasonProviderError, "missing OIDC access token")
 	}
 
 	infoReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, doc.UserinfoEndpoint, nil)
 	if err != nil {
-		return "", "", "", oauthFailure(OAuthReasonProviderError, "invalid OIDC userinfo endpoint")
+		return "", "", "", "", oauthFailure(OAuthReasonProviderError, "invalid OIDC userinfo endpoint")
 	}
 	infoReq.Header.Set("Authorization", "Bearer "+tokenPayload.AccessToken)
 	infoReq.Header.Set("Accept", "application/json")
 	infoResp, err := s.oauthClient().Do(infoReq)
 	if err != nil {
-		return "", "", "", oauthTransportFailure("fetch OIDC userinfo", err)
+		return "", "", "", "", oauthTransportFailure("fetch OIDC userinfo", err)
 	}
 	defer infoResp.Body.Close()
 	if infoResp.StatusCode != http.StatusOK {
-		return "", "", "", oauthStatusFailure("OIDC userinfo", infoResp.StatusCode)
+		return "", "", "", "", oauthStatusFailure("OIDC userinfo", infoResp.StatusCode)
 	}
 	infoBody, err := io.ReadAll(io.LimitReader(infoResp.Body, 256<<10))
 	if err != nil {
-		return "", "", "", oauthTransportFailure("read OIDC userinfo", err)
+		return "", "", "", "", oauthTransportFailure("read OIDC userinfo", err)
 	}
 	var info struct {
 		Sub               string `json:"sub"`
@@ -429,18 +443,18 @@ func (s *AccountService) exchangeOIDC(ctx context.Context, code, redirectURI, pk
 		PreferredUsername string `json:"preferred_username"`
 	}
 	if err := json.Unmarshal(infoBody, &info); err != nil || strings.TrimSpace(info.Sub) == "" {
-		return "", "", "", oauthFailure(OAuthReasonProviderError, "invalid OIDC userinfo payload")
+		return "", "", "", "", oauthFailure(OAuthReasonProviderError, "invalid OIDC userinfo payload")
 	}
 	// A provider that does not say the email is verified is treated like one that says it is not:
 	// the email decides which account the person signs in to.
 	if info.EmailVerified == nil || !*info.EmailVerified {
-		return "", "", "", oauthFailure(OAuthReasonEmailNotVerified, "OIDC email is not verified")
+		return "", "", "", "", oauthFailure(OAuthReasonEmailNotVerified, "OIDC email is not verified")
 	}
 	displayName = strings.TrimSpace(info.Name)
 	if displayName == "" {
 		displayName = strings.TrimSpace(info.PreferredUsername)
 	}
-	return strings.TrimSpace(info.Sub), info.Email, displayName, nil
+	return strings.TrimSpace(info.Sub), info.Email, displayName, strings.TrimSpace(tokenPayload.IDToken), nil
 }
 
 func normalizeOAuthDisplayName(displayName, email string) string {

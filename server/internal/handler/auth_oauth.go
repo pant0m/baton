@@ -170,12 +170,12 @@ func (h *Handler) callbackOAuth(w http.ResponseWriter, r *http.Request) {
 
 	redirectURI := config.Origin(cfg.AppURL) + "/api/auth/oauth/" + provider + "/callback"
 	code := strings.TrimSpace(r.URL.Query().Get("code"))
-	user, err := h.account.ExchangeAndLoginOAuth(r.Context(), provider, code, redirectURI, auth.PKCEVerifier(cfg.JWTSecret, nonce))
+	login, err := h.account.ExchangeAndLoginOAuth(r.Context(), provider, code, redirectURI, auth.PKCEVerifier(cfg.JWTSecret, nonce))
 	if err != nil {
 		h.failOAuth(w, r, provider, nextPath, err, "step", "callback")
 		return
 	}
-	if !h.issueSessionCookies(w, r, user.ID, provider) {
+	if !h.issueSessionCookies(w, r, login.User.ID, provider, login.IDToken) {
 		return
 	}
 	http.Redirect(w, r, config.Origin(cfg.AppURL)+safeOAuthNextPath(nextPath), http.StatusFound)

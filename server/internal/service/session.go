@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 	"unicode"
@@ -11,7 +12,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
+	"baton/server/internal/config"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 )
@@ -39,7 +42,13 @@ func sanitizeSessionField(raw string, maxRunes int) string {
 	return strings.TrimSpace(string(runes[:maxRunes]))
 }
 
-func (s *AccountService) CreateSession(ctx context.Context, userID uuid.UUID, authMethod, userAgent, ipAddress string) (db.UserSession, error) {
+// maxStoredIDTokenBytes bounds the ID token kept for provider sign-out; a
+// larger one is dropped and the session signs out locally only.
+const maxStoredIDTokenBytes = 16 << 10
+
+// CreateSession records a signed-in device. idToken is kept only for OIDC
+// sessions, to sign the person out of the provider later.
+func (s *AccountService) CreateSession(ctx context.Context, userID uuid.UUID, authMethod, userAgent, ipAddress, idToken string) (db.UserSession, error) {
 	switch authMethod {
 	case "email", "github", "oidc":
 	default:
@@ -58,6 +67,10 @@ func (s *AccountService) CreateSession(ctx context.Context, userID uuid.UUID, au
 		CreatedAt:  now,
 		LastSeenAt: now,
 		ExpiresAt:  now.Add(ttl),
+		OidcIDToken: pgtype.Text{
+			String: idToken,
+			Valid:  authMethod == "oidc" && idToken != "" && len(idToken) <= maxStoredIDTokenBytes,
+		},
 	})
 	if err != nil {
 		return db.UserSession{}, fmt.Errorf("create user session: %w", err)
@@ -139,4 +152,38 @@ func (s *AccountService) RevokeOtherSessions(ctx context.Context, userID, keepSe
 		return 0, fmt.Errorf("revoke other user sessions: %w", err)
 	}
 	return int(rows), nil
+}
+
+// SignOut revokes the session. For a session created through OIDC whose
+// provider advertises an end_session_endpoint, it returns the URL that signs
+// the person out of the provider too; otherwise it returns "".
+func (s *AccountService) SignOut(ctx context.Context, userID, sessionID uuid.UUID) (string, error) {
+	ended, err := s.queries.EndUserSession(ctx, db.EndUserSessionParams{
+		ID: sessionID, UserID: userID, RevokedAt: pgconv.Timestamptz(s.now()),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrSessionNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("end user session: %w", err)
+	}
+	if ended.AuthMethod != "oidc" || !ended.OidcIDToken.Valid || !s.oidcConfigured() {
+		return "", nil
+	}
+	doc, err := s.discoverOIDC(ctx)
+	if err != nil {
+		// The Baton session is already gone; the person signs out locally.
+		s.logger.WarnContext(ctx, "read OIDC discovery for sign-out", "error", err)
+		return "", nil
+	}
+	endpoint, err := url.Parse(strings.TrimSpace(doc.EndSessionEndpoint))
+	if err != nil || doc.EndSessionEndpoint == "" || (endpoint.Scheme != "https" && endpoint.Scheme != "http") || endpoint.Host == "" {
+		return "", nil
+	}
+	q := endpoint.Query()
+	q.Set("id_token_hint", ended.OidcIDToken.String)
+	q.Set("client_id", s.config.OIDCClientID)
+	q.Set("post_logout_redirect_uri", config.Origin(s.config.AppURL)+"/login")
+	endpoint.RawQuery = q.Encode()
+	return endpoint.String(), nil
 }

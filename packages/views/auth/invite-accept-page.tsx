@@ -13,9 +13,11 @@ import { Badge, Button, Callout } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { formatDateTimeShort, t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
+import { useDesktopBridge } from "../platform/desktop-bridge";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { errorDescriber } from "../shared/error-message";
 import { FormPage } from "../shared/form-page";
+import { providerSignOutUrl } from "../shared/provider-sign-out";
 import { RoleBadge } from "../shared/workspace-role";
 
 const inviteErrorMessage = errorDescriber({
@@ -35,7 +37,8 @@ const terminalCopy = {
 export function InviteAcceptPage({ token }: { token: string }) {
   useLanguage();
   const api = useApi();
-  const { push, replace } = useNavigation();
+  const { push, replace, redirectExternal } = useNavigation();
+  const bridge = useDesktopBridge();
   const inviteQuery = useQuery(publicInviteQueryOptions(api, token));
   const meQuery = useQuery({ ...meQueryOptions(api), retry: false });
   const accept = useAcceptInviteMutation(api);
@@ -59,8 +62,10 @@ export function InviteAcceptPage({ token }: { token: string }) {
 
   async function handleSwitchAccount() {
     try {
-      await logout.mutateAsync();
-      push(loginHref);
+      // The provider has to forget the account too, or signing in again returns to it.
+      const endSessionUrl = providerSignOutUrl(await logout.mutateAsync(), bridge);
+      if (endSessionUrl) redirectExternal(endSessionUrl);
+      else push(loginHref);
     } catch {
       // Surfaced via logout.error below.
     }

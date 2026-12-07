@@ -68,6 +68,11 @@ export const VerifyCodeSchema = z.object({
   is_new: z.boolean(),
 }).transform(({ user, is_new }) => ({ user, isNew: is_new }));
 
+/** A 204 has no body; end_session_url asks the browser to sign out of the identity provider too. */
+export const LogoutSchema = z.object({
+  end_session_url: z.string().optional().catch(undefined),
+}).optional().transform((data) => ({ endSessionUrl: data?.end_session_url ?? null }));
+
 const tokenFields = z.object({
   id: z.string(),
   name: z.string(),
@@ -179,6 +184,7 @@ export type Workspace = z.infer<typeof WorkspaceSchema>;
 export type WorkspaceRole = Workspace["role"];
 export type SendCodeResult = z.infer<typeof SendCodeSchema>;
 export type VerifyCodeResult = z.infer<typeof VerifyCodeSchema>;
+export type LogoutResult = z.infer<typeof LogoutSchema>;
 export type Me = z.infer<typeof MeSchema>;
 export type AccessToken = z.infer<typeof AccessTokenSchema>;
 export type CreatedAccessToken = z.infer<typeof CreatedAccessTokenSchema>;

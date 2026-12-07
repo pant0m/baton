@@ -177,7 +177,7 @@ export function createRequestContext(options: ApiClientOptions): RequestContext 
     }
     if (parse) {
       try {
-        return parse(await response.json(), response.headers);
+        return parse(response.status === 204 ? undefined : await response.json(), response.headers);
       } catch (cause) {
         preserveAbort(init.signal, cause);
         throw new ApiError("The server returned an invalid success response", {

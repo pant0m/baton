@@ -32,6 +32,8 @@ type fakeOIDCProvider struct {
 	verified    bool
 	email       string
 	verifiers   []string
+	idToken     string
+	endSession  bool
 }
 
 func newFakeOIDCProvider(t *testing.T) *fakeOIDCProvider {
@@ -47,11 +49,15 @@ func (p *fakeOIDCProvider) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch r.URL.Path {
 	case "/.well-known/openid-configuration":
-		_ = json.NewEncoder(w).Encode(map[string]string{
+		doc := map[string]string{
 			"authorization_endpoint": p.URL + "/authorize",
 			"token_endpoint":         p.URL + "/token",
 			"userinfo_endpoint":      p.URL + "/userinfo",
-		})
+		}
+		if p.endSession {
+			doc["end_session_endpoint"] = p.URL + "/logout?realm_hint=corp"
+		}
+		_ = json.NewEncoder(w).Encode(doc)
 	case "/token":
 		if p.tokenStatus != 0 {
 			w.WriteHeader(p.tokenStatus)
@@ -71,7 +77,7 @@ func (p *fakeOIDCProvider) serve(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"access_token":"` + fakeOIDCAccessToken + `","token_type":"Bearer"}`))
+		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": fakeOIDCAccessToken, "token_type": "Bearer", "id_token": p.idToken})
 	case "/userinfo":
 		if r.Header.Get("Authorization") != "Bearer "+fakeOIDCAccessToken {
 			w.WriteHeader(http.StatusUnauthorized)

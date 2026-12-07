@@ -110,7 +110,7 @@ import type {
 } from "../docs/schema";
 import type {
   AccessToken, AccountDeletionPreflight, AgentIssueCompletion, AuthProviders, AuthSession, CreatedAccessToken, InterfaceLanguage, Me,
-  RevokeOtherSessionsResult, SendCodeResult, User,
+  LogoutResult, RevokeOtherSessionsResult, SendCodeResult, User,
   VerifyCodeResult, Workspace, WorkspaceRole,
 } from "./schema";
 import type { RequestScope, WriteScope } from "./request";
@@ -155,7 +155,7 @@ export interface ApiClient {
   getAuthProviders(scope?: RequestScope): Promise<AuthProviders>;
   sendCode(email: string): Promise<SendCodeResult>;
   verifyCode(email: string, code: string): Promise<VerifyCodeResult>;
-  logout(): Promise<void>;
+  logout(): Promise<LogoutResult>;
   getMe(scope?: RequestScope): Promise<Me>;
   updateName(name: string): Promise<{ user: User }>;
   updateMe(input: UpdateMeInput): Promise<{ user: User }>;

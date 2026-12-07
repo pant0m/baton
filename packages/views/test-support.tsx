@@ -52,7 +52,7 @@ export function setup(children: ReactNode, options: {
     getAuthProviders: vi.fn<ApiClient["getAuthProviders"]>().mockResolvedValue({ emailCode: true, providers: [] }),
     sendCode: vi.fn<ApiClient["sendCode"]>().mockResolvedValue({ devCode: null, expiresIn: 300 }),
     verifyCode: vi.fn<ApiClient["verifyCode"]>().mockResolvedValue({ user: me.user, isNew: false }),
-    logout: vi.fn<ApiClient["logout"]>().mockResolvedValue(undefined),
+    logout: vi.fn<ApiClient["logout"]>().mockResolvedValue({ endSessionUrl: null }),
     getMe: vi.fn<ApiClient["getMe"]>().mockResolvedValue(me),
     listPersonalInvites: vi.fn<ApiClient["listPersonalInvites"]>().mockResolvedValue([]),
     updateName: vi.fn<ApiClient["updateName"]>().mockResolvedValue({ user: me.user }),

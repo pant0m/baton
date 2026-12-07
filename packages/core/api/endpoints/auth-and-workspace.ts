@@ -20,7 +20,7 @@ import {
 } from "../../webhooks/schema";
 import {
   AccessTokenListSchema, AccountDeletionPreflightSchema, AuthProvidersSchema, AuthSessionListSchema, CreatedAccessTokenSchema,
-  DeleteAccountResponseSchema, MeSchema, RevokeOtherSessionsSchema, SendCodeSchema, VerifyCodeSchema, WorkspaceSchema,
+  DeleteAccountResponseSchema, LogoutSchema, MeSchema, RevokeOtherSessionsSchema, SendCodeSchema, VerifyCodeSchema, WorkspaceSchema,
 } from "../schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, truncated, withQuery } from "../request";
@@ -58,7 +58,7 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
       );
     },
     logout() {
-      return request("/api/auth/logout", { method: "POST" });
+      return request("/api/auth/logout", { method: "POST" }, (data) => LogoutSchema.parse(data));
     },
     getMe(scope = {}) {
       return request("/api/me", scope, (data) => MeSchema.parse(data));

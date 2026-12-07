@@ -15,21 +15,22 @@ import (
 
 const createUserSession = `-- name: CreateUserSession :one
 INSERT INTO user_sessions (
-    user_id, auth_method, user_agent, ip_address, created_at, last_seen_at, expires_at
+    user_id, auth_method, user_agent, ip_address, created_at, last_seen_at, expires_at, oidc_id_token
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7
+    $1, $2, $3, $4, $5, $6, $7, $8
 )
-RETURNING id, user_id, auth_method, user_agent, ip_address, created_at, last_seen_at, expires_at, revoked_at
+RETURNING id, user_id, auth_method, user_agent, ip_address, created_at, last_seen_at, expires_at, revoked_at, oidc_id_token
 `
 
 type CreateUserSessionParams struct {
-	UserID     uuid.UUID `json:"user_id"`
-	AuthMethod string    `json:"auth_method"`
-	UserAgent  string    `json:"user_agent"`
-	IpAddress  string    `json:"ip_address"`
-	CreatedAt  time.Time `json:"created_at"`
-	LastSeenAt time.Time `json:"last_seen_at"`
-	ExpiresAt  time.Time `json:"expires_at"`
+	UserID      uuid.UUID   `json:"user_id"`
+	AuthMethod  string      `json:"auth_method"`
+	UserAgent   string      `json:"user_agent"`
+	IpAddress   string      `json:"ip_address"`
+	CreatedAt   time.Time   `json:"created_at"`
+	LastSeenAt  time.Time   `json:"last_seen_at"`
+	ExpiresAt   time.Time   `json:"expires_at"`
+	OidcIDToken pgtype.Text `json:"oidc_id_token"`
 }
 
 func (q *Queries) CreateUserSession(ctx context.Context, arg CreateUserSessionParams) (UserSession, error) {
@@ -41,6 +42,7 @@ func (q *Queries) CreateUserSession(ctx context.Context, arg CreateUserSessionPa
 		arg.CreatedAt,
 		arg.LastSeenAt,
 		arg.ExpiresAt,
+		arg.OidcIDToken,
 	)
 	var i UserSession
 	err := row.Scan(
@@ -53,12 +55,44 @@ func (q *Queries) CreateUserSession(ctx context.Context, arg CreateUserSessionPa
 		&i.LastSeenAt,
 		&i.ExpiresAt,
 		&i.RevokedAt,
+		&i.OidcIDToken,
 	)
 	return i, err
 }
 
+const endUserSession = `-- name: EndUserSession :one
+UPDATE user_sessions s
+SET revoked_at = $1, oidc_id_token = NULL
+FROM (
+    SELECT u.id, u.oidc_id_token FROM user_sessions u
+    WHERE u.id = $2 AND u.user_id = $3 AND u.revoked_at IS NULL
+    FOR UPDATE
+) old
+WHERE s.id = old.id
+RETURNING s.auth_method, old.oidc_id_token
+`
+
+type EndUserSessionParams struct {
+	RevokedAt pgtype.Timestamptz `json:"revoked_at"`
+	ID        uuid.UUID          `json:"id"`
+	UserID    uuid.UUID          `json:"user_id"`
+}
+
+type EndUserSessionRow struct {
+	AuthMethod  string      `json:"auth_method"`
+	OidcIDToken pgtype.Text `json:"oidc_id_token"`
+}
+
+// Signing out reads the ID token it clears, for the provider's sign-out.
+func (q *Queries) EndUserSession(ctx context.Context, arg EndUserSessionParams) (EndUserSessionRow, error) {
+	row := q.db.QueryRow(ctx, endUserSession, arg.RevokedAt, arg.ID, arg.UserID)
+	var i EndUserSessionRow
+	err := row.Scan(&i.AuthMethod, &i.OidcIDToken)
+	return i, err
+}
+
 const getActiveUserSession = `-- name: GetActiveUserSession :one
-SELECT id, user_id, auth_method, user_agent, ip_address, created_at, last_seen_at, expires_at, revoked_at FROM user_sessions
+SELECT id, user_id, auth_method, user_agent, ip_address, created_at, last_seen_at, expires_at, revoked_at, oidc_id_token FROM user_sessions
 WHERE id = $1
   AND user_id = $2
   AND revoked_at IS NULL
@@ -84,12 +118,13 @@ func (q *Queries) GetActiveUserSession(ctx context.Context, arg GetActiveUserSes
 		&i.LastSeenAt,
 		&i.ExpiresAt,
 		&i.RevokedAt,
+		&i.OidcIDToken,
 	)
 	return i, err
 }
 
 const listActiveUserSessions = `-- name: ListActiveUserSessions :many
-SELECT id, user_id, auth_method, user_agent, ip_address, created_at, last_seen_at, expires_at, revoked_at FROM user_sessions
+SELECT id, user_id, auth_method, user_agent, ip_address, created_at, last_seen_at, expires_at, revoked_at, oidc_id_token FROM user_sessions
 WHERE user_id = $1
   AND revoked_at IS NULL
   AND expires_at > $2
@@ -120,6 +155,7 @@ func (q *Queries) ListActiveUserSessions(ctx context.Context, arg ListActiveUser
 			&i.LastSeenAt,
 			&i.ExpiresAt,
 			&i.RevokedAt,
+			&i.OidcIDToken,
 		); err != nil {
 			return nil, err
 		}
@@ -133,7 +169,7 @@ func (q *Queries) ListActiveUserSessions(ctx context.Context, arg ListActiveUser
 
 const revokeAllUserSessions = `-- name: RevokeAllUserSessions :execrows
 UPDATE user_sessions
-SET revoked_at = $1
+SET revoked_at = $1, oidc_id_token = NULL
 WHERE user_id = $2
   AND revoked_at IS NULL
 `
@@ -153,7 +189,7 @@ func (q *Queries) RevokeAllUserSessions(ctx context.Context, arg RevokeAllUserSe
 
 const revokeOtherUserSessions = `-- name: RevokeOtherUserSessions :execrows
 UPDATE user_sessions
-SET revoked_at = $1
+SET revoked_at = $1, oidc_id_token = NULL
 WHERE user_id = $2
   AND ($3::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR id <> $3)
   AND revoked_at IS NULL
@@ -182,7 +218,7 @@ func (q *Queries) RevokeOtherUserSessions(ctx context.Context, arg RevokeOtherUs
 
 const revokeUserSession = `-- name: RevokeUserSession :execrows
 UPDATE user_sessions
-SET revoked_at = $1
+SET revoked_at = $1, oidc_id_token = NULL
 WHERE id = $2
   AND user_id = $3
   AND revoked_at IS NULL
