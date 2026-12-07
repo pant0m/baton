@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -35,6 +37,10 @@ type listedModel struct {
 	SupportsEffort           bool     `json:"supportsEffort"`
 	SupportedEffortLevels    []string `json:"supportedEffortLevels"`
 	SupportsAdaptiveThinking bool     `json:"supportsAdaptiveThinking"`
+	// Disabled rows are models the CLI names but cannot run, such as ones that need a newer
+	// release; Description then carries the CLI's explanation.
+	Disabled    bool   `json:"disabled"`
+	Description string `json:"description"`
 	// Overflow files older or secondary models behind a "More models" fold.
 	Overflow bool `json:"overflow"`
 }
@@ -148,6 +154,64 @@ func (a Adapter) listModels(ctx context.Context, timeout time.Duration) ([]liste
 	return body.Models, nil
 }
 
+// providerRoutingEnv sends Claude Code to another endpoint or cloud. Its model list stays the
+// built-in one there, while the endpoint may serve models that list does not name.
+var providerRoutingEnv = []string{"ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"}
+
+var _ agent.ModelChecker = Adapter{}
+
+// ModelCheckForm gives the model and effort the run passes to --model and --effort. The list
+// only decides for the Anthropic API: a routing variable of the agent, of the executor, or of the
+// user settings Claude Code reads leaves the model to the CLI.
+func (a Adapter) ModelCheckForm(model, level string, envVars map[string]string) (string, string, bool) {
+	if routesElsewhere(envVars) {
+		return "", "", false
+	}
+	cliLevel := ""
+	if level = strings.TrimSpace(level); level != "" && level != "off" {
+		cliLevel = effort[level]
+	}
+	return cliModel(model), cliLevel, true
+}
+
+func routesElsewhere(envVars map[string]string) bool {
+	lookup := func(key string) string {
+		if value, ok := envVars[key]; ok {
+			return strings.TrimSpace(value)
+		}
+		return strings.TrimSpace(os.Getenv(key))
+	}
+	for _, key := range providerRoutingEnv {
+		if lookup(key) != "" {
+			return true
+		}
+	}
+	dir := lookup("CLAUDE_CONFIG_DIR")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return false
+		}
+		dir = filepath.Join(home, ".claude")
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	if err != nil {
+		return false
+	}
+	var settings struct {
+		Env map[string]any `json:"env"`
+	}
+	if json.Unmarshal(raw, &settings) != nil {
+		return false
+	}
+	for _, key := range providerRoutingEnv {
+		if value, ok := settings.Env[key]; ok && strings.TrimSpace(fmt.Sprint(value)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // modelCatalog drops the "default" entry, which only names what an empty
 // model already means, and lists overflow entries after the others.
 func modelCatalog(listed []listedModel) protocol.ListModelsResponse {
@@ -170,6 +234,14 @@ func modelCatalog(listed []listedModel) protocol.ListModelsResponse {
 			continue
 		}
 		seen[id] = true
+		if entry.Disabled {
+			name := strings.TrimSpace(entry.DisplayName)
+			if name == "" {
+				name = id
+			}
+			out.Unavailable = append(out.Unavailable, protocol.UnavailableModel{ID: id, Name: name, Reason: strings.TrimSpace(entry.Description)})
+			continue
+		}
 		model := protocol.RuntimeModel{
 			ID: id, ModelID: id, Name: strings.TrimSpace(entry.DisplayName), Provider: "anthropic",
 			Reasoning: entry.SupportsEffort || entry.SupportsAdaptiveThinking,

@@ -155,9 +155,23 @@ type RuntimeModel struct {
 	ThinkingLevels []string `json:"thinking_levels,omitempty"`
 }
 
+// ListModelsRequest asks the executor for a runtime's models. Refresh skips its cached answer.
+type ListModelsRequest struct {
+	Refresh bool `json:"refresh,omitempty"`
+}
+
 type ListModelsResponse struct {
 	DefaultModel string         `json:"default_model,omitempty"`
 	Models       []RuntimeModel `json:"models"`
+	// Unavailable lists models the CLI names but cannot run on this machine, with the CLI's
+	// reason. They never appear in Models, so a client that reads only Models never offers them.
+	Unavailable []UnavailableModel `json:"unavailable,omitempty"`
+}
+
+type UnavailableModel struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // RuntimeProviderStatus reports whether a runtime can authenticate to one provider.

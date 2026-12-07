@@ -3,6 +3,7 @@
 package claude
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -147,4 +148,102 @@ func TestCLIModelNeverPassesDefault(t *testing.T) {
 			t.Fatalf("cliModel(%q) = %q", model, got)
 		}
 	}
+}
+
+// Claude Code lists models the account could use with a newer CLI as disabled rows with its own reason.
+func TestListModelsKeepsDisabledModelsApart(t *testing.T) {
+	models := `[{"value":"opus","displayName":"Opus","resolvedModel":"claude-opus-5-5"},` +
+		`{"value":"claude-fable-5-2","displayName":"Fable 5.2","description":"Requires a newer version of Claude Code. Run claude update.","disabled":true},` +
+		`{"value":"claude-odd","displayName":"Odd","disabled":true},` +
+		`{"value":"bad id","displayName":"Bad","disabled":true}]`
+	a := fakeClaude(t, answerScript(t.TempDir(), `success "$id" '"response":{"models":`+models+`}' #`))
+	out, err := a.ListModels(t.Context(), agent.ListModelsOptions{})
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(out.Models) != 1 || out.Models[0].ID != "opus" {
+		t.Fatalf("models = %+v, want only opus", out.Models)
+	}
+	want := []protocol.UnavailableModel{
+		{ID: "claude-fable-5-2", Name: "Fable 5.2", Reason: "Requires a newer version of Claude Code. Run claude update."},
+		{ID: "claude-odd", Name: "Odd"},
+	}
+	if !slices.Equal(out.Unavailable, want) {
+		t.Fatalf("unavailable = %+v, want %+v", out.Unavailable, want)
+	}
+}
+
+func TestListModelsWithOnlyDisabledModelsIsNotACatalog(t *testing.T) {
+	models := `[{"value":"claude-fable-5-2","displayName":"Fable 5.2","description":"Requires a newer version","disabled":true}]`
+	a := fakeClaude(t, answerScript(t.TempDir(), `success "$id" '"response":{"models":`+models+`}' #`))
+	if out, err := a.ListModels(t.Context(), agent.ListModelsOptions{}); err == nil {
+		t.Fatalf("ListModels = %+v, want a discovery failure", out)
+	}
+}
+
+func TestModelCheckFormMatchesWhatTheCLIReceives(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	for _, prefix := range providerRoutingEnv {
+		t.Setenv(prefix, "")
+	}
+	for _, tc := range []struct{ model, level, wantModel, wantLevel string }{
+		{"anthropic/claude-opus-5-5", "minimal", "claude-opus-5-5", "low"},
+		{"claude/opus", "max", "opus", "max"},
+		{"default", "off", "", ""},
+		{" sonnet ", "", "sonnet", ""},
+	} {
+		model, level, ok := Adapter{}.ModelCheckForm(tc.model, tc.level, nil)
+		if !ok || model != tc.wantModel || level != tc.wantLevel {
+			t.Errorf("ModelCheckForm(%q, %q) = %q, %q, %v; want %q, %q", tc.model, tc.level, model, level, ok, tc.wantModel, tc.wantLevel)
+		}
+	}
+}
+
+// Another endpoint or cloud may serve models the built-in list does not name.
+func TestModelCheckFormLeavesRedirectedProvidersToTheCLI(t *testing.T) {
+	clean := func(t *testing.T) string {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("CLAUDE_CONFIG_DIR", "")
+		for _, key := range providerRoutingEnv {
+			t.Setenv(key, "")
+		}
+		return home
+	}
+	t.Run("agent variable", func(t *testing.T) {
+		clean(t)
+		if _, _, ok := (Adapter{}).ModelCheckForm("glm-4.6", "", map[string]string{"ANTHROPIC_BASE_URL": "https://gateway.example.com"}); ok {
+			t.Fatal("an agent base URL must leave the model to the CLI")
+		}
+	})
+	t.Run("executor environment", func(t *testing.T) {
+		clean(t)
+		t.Setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+		if _, _, ok := (Adapter{}).ModelCheckForm("claude-opus-5-5", "", nil); ok {
+			t.Fatal("a cloud provider must leave the model to the CLI")
+		}
+	})
+	t.Run("user settings", func(t *testing.T) {
+		home := clean(t)
+		if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte(`{"env":{"ANTHROPIC_BASE_URL":"https://gateway.example.com"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok := (Adapter{}).ModelCheckForm("glm-4.6", "", nil); ok {
+			t.Fatal("a base URL in the user settings must leave the model to the CLI")
+		}
+	})
+	t.Run("configured settings directory", func(t *testing.T) {
+		clean(t)
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"env":{"CLAUDE_CODE_USE_VERTEX":"1"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok := (Adapter{}).ModelCheckForm("claude-opus-5-5", "", map[string]string{"CLAUDE_CONFIG_DIR": dir}); ok {
+			t.Fatal("settings in the agent's config directory must be read")
+		}
+	})
 }

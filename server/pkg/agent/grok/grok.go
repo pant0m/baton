@@ -91,14 +91,8 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 	if model != "" {
 		args = append(args, "--model", model)
 	}
-	switch level := strings.TrimSpace(opts.ThinkingLevel); level {
-	case "", "off":
-	case "minimal":
-		args = append(args, "--reasoning-effort", "low")
-	case "max":
-		args = append(args, "--reasoning-effort", "xhigh")
-	default:
-		args = append(args, "--reasoning-effort", level)
+	if effort := reasoningEffort(opts.ThinkingLevel); effort != "" {
+		args = append(args, "--reasoning-effort", effort)
 	}
 	if strings.TrimSpace(opts.SystemPrompt) != "" {
 		args = append(args, "--rules", redactor.RedactString(opts.SystemPrompt))
@@ -126,4 +120,26 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 		Env: env, Dir: opts.WorkDir, Timeout: opts.Timeout, Cleanup: cleanup, Redactor: redactor,
 		Parser: &parser{model: model, delta: redactor.Stream()}, Container: container,
 	})
+}
+
+// reasoningEffort maps a Baton thinking level onto --reasoning-effort; "" passes no flag.
+func reasoningEffort(level string) string {
+	switch level = strings.TrimSpace(level); level {
+	case "", "off":
+		return ""
+	case "minimal":
+		return "low"
+	case "max":
+		return "xhigh"
+	default:
+		return level
+	}
+}
+
+var _ agent.ModelChecker = Adapter{}
+
+// ModelCheckForm gives the model and effort the run passes to --model and --reasoning-effort.
+// The grok models list names every model the signed-in CLI runs.
+func (Adapter) ModelCheckForm(model, level string, _ map[string]string) (string, string, bool) {
+	return strings.TrimSpace(model), reasoningEffort(level), true
 }

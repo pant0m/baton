@@ -24,7 +24,9 @@ type runtimeRPCSnapshot[T any] struct {
 }
 
 type runtimeRPCProbe[T any] struct {
-	target   protocol.RuntimeTarget
+	target protocol.RuntimeTarget
+	// refresh asks the daemon to skip its own cache; a probe started for a forced request has it.
+	refresh  bool
 	done     chan struct{}
 	response T
 	err      error
@@ -38,11 +40,11 @@ type runtimeRPCCache[T any] struct {
 	snapshots map[db.GetRuntimeParams]runtimeRPCSnapshot[T]
 	inFlight  map[db.GetRuntimeParams]*runtimeRPCProbe[T]
 	probes    sync.WaitGroup
-	probe     func(context.Context, *DaemonRPCService, protocol.RuntimeTarget) (T, error)
+	probe     func(context.Context, *DaemonRPCService, protocol.RuntimeTarget, bool) (T, error)
 	clone     func(T) T
 }
 
-func newRuntimeRPCCache[T any](probe func(context.Context, *DaemonRPCService, protocol.RuntimeTarget) (T, error), clone func(T) T) runtimeRPCCache[T] {
+func newRuntimeRPCCache[T any](probe func(context.Context, *DaemonRPCService, protocol.RuntimeTarget, bool) (T, error), clone func(T) T) runtimeRPCCache[T] {
 	return runtimeRPCCache[T]{
 		snapshots: make(map[db.GetRuntimeParams]runtimeRPCSnapshot[T]),
 		inFlight:  make(map[db.GetRuntimeParams]*runtimeRPCProbe[T]),
@@ -104,7 +106,7 @@ func (c *runtimeRPCCache[T]) lookup(ctx context.Context, s *DaemonRPCService, ke
 	}
 	probe := c.inFlight[key]
 	if probe == nil {
-		probe = &runtimeRPCProbe[T]{target: target, done: make(chan struct{})}
+		probe = &runtimeRPCProbe[T]{target: target, refresh: refresh, done: make(chan struct{})}
 		c.inFlight[key] = probe
 		c.probes.Add(1)
 		go c.refresh(context.WithoutCancel(ctx), s, key, probe)
@@ -119,7 +121,7 @@ func (c *runtimeRPCCache[T]) refresh(ctx context.Context, s *DaemonRPCService, k
 	defer c.probes.Done()
 	ctx, cancel := context.WithTimeout(ctx, daemonRPCTimeout)
 	defer cancel()
-	probe.response, probe.err = c.probe(ctx, s, probe.target)
+	probe.response, probe.err = c.probe(ctx, s, probe.target, probe.refresh)
 	if errors.Is(probe.err, context.DeadlineExceeded) {
 		probe.err = ErrRPCTimeout
 	}

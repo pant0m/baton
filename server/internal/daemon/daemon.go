@@ -477,7 +477,7 @@ func runWorkspaceWithEnv(
 		d := &daemon{cfg: cfg, client: client, runtime: runtimes[i], adapter: adapter, skills: skills, locks: locks,
 			wakeup: make(chan struct{}, 1), draining: draining, rpcSlots: make(chan struct{}, 4), activity: activity,
 			active: make(map[uuid.UUID]*activeRun),
-			rpc:    &rpcHandler{cfg: cfg, adapter: adapter, runtime: runtimes[i], envs: envMgr}}
+			rpc:    &rpcHandler{cfg: cfg, adapter: adapter, runtime: runtimes[i], envs: envMgr, models: newModelCatalog(adapter, cfg.LocalUserConfigDir)}}
 		d.rpc.log = d.log
 		daemons = append(daemons, d)
 	}
@@ -586,7 +586,7 @@ func Run(ctx context.Context, cfg Config) error {
 		d := &daemon{cfg: cfg, client: client, runtime: runtimes[i], adapter: adapter, skills: skills, locks: locks,
 			wakeup: make(chan struct{}, 1), draining: &draining, rpcSlots: make(chan struct{}, 4), activity: activity,
 			active: make(map[uuid.UUID]*activeRun),
-			rpc:    &rpcHandler{cfg: cfg, adapter: adapter, runtime: runtimes[i], envs: envMgr}}
+			rpc:    &rpcHandler{cfg: cfg, adapter: adapter, runtime: runtimes[i], envs: envMgr, models: newModelCatalog(adapter, cfg.LocalUserConfigDir)}}
 		d.rpc.log = d.log
 		daemons = append(daemons, d)
 	}
@@ -1450,6 +1450,24 @@ type runExecutionOutcome struct {
 	ChangedFiles []string
 }
 
+// checkRunModel refuses a run whose model or thinking level this runtime's CLI does not offer,
+// before the CLI starts. A container run uses the CLI in its image, which the list from this
+// machine does not describe.
+func (d *daemon) checkRunModel(ctx context.Context, bundle *protocol.RunExecutionBundle, strategy string) error {
+	if d.rpc == nil || strategy == "docker_worktree" {
+		return nil
+	}
+	err := d.rpc.modelCatalog().checkRun(ctx, bundle.Agent.Model, bundle.Agent.ThinkingLevel, bundle.Agent.EnvVars)
+	if err == nil {
+		return nil
+	}
+	cli := d.adapter.Kind()
+	if engine, ok := agent.LookupEngine(adapterEngineKind(d.adapter)); ok && engine.DisplayName != "" {
+		cli = engine.DisplayName
+	}
+	return fmt.Errorf("%w (%s on %s)", err, cli, d.runtime.MachineName)
+}
+
 func safePreparationFailureCode(kind string) string {
 	switch kind {
 	case "invalid_path", "machine_mismatch", "invalid_repository", "repository_auth_required", "repository_lfs_failed", "incompatible_worktree", "invalid_ref",
@@ -1572,6 +1590,18 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		return failed(err, kind, code), nil
 	}
 	workDirPath := work.Name()
+	if err := d.checkRunModel(ctx, bundle, work.strategy); err != nil {
+		if work.localWorktree != nil {
+			cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			work.localWorktree.discard(withDirectoryWait(cleanCtx, runID, nil))
+			cancel()
+		}
+		code := ""
+		if check := (*agent.ModelCheckError)(nil); errors.As(err, &check) {
+			code = check.Code
+		}
+		return failed(err, agent.FailurePermanent, code), release
+	}
 	touchManagedWorktreeActivity(d.cfg.DataDir, workDirPath, time.Now())
 	defer func() {
 		touchManagedWorktreeActivity(d.cfg.DataDir, workDirPath, time.Now())

@@ -25,6 +25,8 @@ type rpcHandler struct {
 	adapter agent.Adapter
 	runtime protocol.RegisteredRuntime
 	envs    *EnvironmentManager
+	// models is shared with the runtime worker so run checks and the picker read one cache.
+	models *modelCatalog
 	// log records adapter failures locally; the wire error stays generic so it never carries local details.
 	log func(error)
 	// A new handler is constructed for each registered generation.
@@ -103,10 +105,11 @@ func (h *rpcHandler) handle(ctx context.Context, req protocol.RPCRequestPayload)
 		}
 		return rpcResult(out)
 	case protocol.RPCListModels:
-		out, err := h.adapter.ListModels(ctx, agent.ListModelsOptions{
-			LocalUserConfigDir: h.cfg.LocalUserConfigDir,
-			Timeout:            15 * time.Second,
-		})
+		var in protocol.ListModelsRequest
+		if !rpcParams(req.Params, &in) {
+			return rpcFailure("invalid_request", "invalid model list request")
+		}
+		out, err := h.modelCatalog().Get(ctx, in.Refresh)
 		if err != nil {
 			h.logError(fmt.Errorf("models.list: %w", err))
 			return rpcFailure("list_models_failed", "could not list available models")
@@ -166,7 +169,7 @@ func (h *rpcHandler) handle(ctx context.Context, req protocol.RPCRequestPayload)
 // localModelIDs lists this adapter's models for a draft request that arrived without any. A failure only
 // means the draft keeps its current model.
 func (h *rpcHandler) localModelIDs(ctx context.Context) []string {
-	out, err := h.adapter.ListModels(ctx, agent.ListModelsOptions{LocalUserConfigDir: h.cfg.LocalUserConfigDir, Timeout: 10 * time.Second})
+	out, err := h.modelCatalog().Get(ctx, false)
 	if err != nil {
 		h.logError(fmt.Errorf("agent.generate: list models: %w", err))
 		return nil
@@ -178,6 +181,15 @@ func (h *rpcHandler) localModelIDs(ctx context.Context) []string {
 		}
 	}
 	return ids
+}
+
+func (h *rpcHandler) modelCatalog() *modelCatalog {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.models == nil {
+		h.models = newModelCatalog(h.adapter, h.cfg.LocalUserConfigDir)
+	}
+	return h.models
 }
 
 func (h *rpcHandler) environmentManager() *EnvironmentManager {

@@ -179,8 +179,16 @@ func runtimeModelsCommand(deps Deps) *cobra.Command {
 						return err
 					}
 				}
-				return printTable(cmd, []string{"ID", "NAME"}, models.Models, func(model protocol.RuntimeModel) []string {
+				if err := printTable(cmd, []string{"ID", "NAME"}, models.Models, func(model protocol.RuntimeModel) []string {
 					return []string{model.ID, model.Name}
+				}); err != nil || len(models.Unavailable) == 0 {
+					return err
+				}
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "\nNot available on this machine:"); err != nil {
+					return err
+				}
+				return printTable(cmd, []string{"ID", "NAME", "REASON"}, models.Unavailable, func(model protocol.UnavailableModel) []string {
+					return []string{model.ID, model.Name, model.Reason}
 				})
 			})
 		},

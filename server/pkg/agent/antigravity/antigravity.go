@@ -161,11 +161,7 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 	if model != "" {
 		args = append(args, "--model", model)
 	}
-	switch level := strings.TrimSpace(opts.ThinkingLevel); level {
-	case "", "off":
-	case "minimal":
-		args = append(args, "--effort", "low")
-	case "low", "medium", "high", "xhigh", "max":
+	if level := cliEffort(opts.ThinkingLevel); level != "" {
 		args = append(args, "--effort", level)
 	}
 	if opts.SessionID != "" {
@@ -232,4 +228,24 @@ func mergeEnv(entries []string, extra map[string]string) []string {
 		out = append(out, k+"="+extra[k])
 	}
 	return out
+}
+
+// cliEffort maps a Baton thinking level onto --effort; "" passes no flag.
+func cliEffort(level string) string {
+	switch level = strings.TrimSpace(level); level {
+	case "minimal":
+		return "low"
+	case "low", "medium", "high", "xhigh", "max":
+		return level
+	default:
+		return ""
+	}
+}
+
+var _ agent.ModelChecker = Adapter{}
+
+// ModelCheckForm gives the model and effort the run passes to --model and --effort. The agy
+// models list names every model the signed-in CLI runs.
+func (Adapter) ModelCheckForm(model, level string, _ map[string]string) (string, string, bool) {
+	return strings.TrimSpace(model), cliEffort(level), true
 }

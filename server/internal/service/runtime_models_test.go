@@ -39,11 +39,12 @@ func (r *modelTestRuntime) IsConnected(target protocol.RuntimeTarget) bool {
 type modelTestCall struct {
 	target protocol.RuntimeTarget
 	method string
+	params json.RawMessage
 	reply  chan protocol.RPCResponsePayload
 }
 
-func (r *modelTestRuntime) CallRPC(ctx context.Context, target protocol.RuntimeTarget, method string, _ json.RawMessage, _ time.Duration) (protocol.RPCResponsePayload, error) {
-	call := modelTestCall{target: target, method: method, reply: make(chan protocol.RPCResponsePayload, 1)}
+func (r *modelTestRuntime) CallRPC(ctx context.Context, target protocol.RuntimeTarget, method string, params json.RawMessage, _ time.Duration) (protocol.RPCResponsePayload, error) {
+	call := modelTestCall{target: target, method: method, params: params, reply: make(chan protocol.RPCResponsePayload, 1)}
 	r.calls <- call
 	select {
 	case reply := <-call.reply:
@@ -145,7 +146,11 @@ func (f *modelCacheTest) noProbe() {
 func (f *modelCacheTest) seed() protocol.ListModelsResponse {
 	f.t.Helper()
 	first := f.request(f.t.Context(), false)
-	f.probe().answer("old")
+	call := f.probe()
+	if string(call.params) != "null" {
+		f.t.Fatalf("plain probe params = %s", call.params)
+	}
+	call.answer("old")
 	return f.model(first, "old")
 }
 
@@ -159,7 +164,12 @@ func TestRuntimeModelsCache(t *testing.T) {
 			f.noProbe()
 
 			forced := f.request(t.Context(), true)
-			f.probe().answer("new")
+			// The executor keeps its own cache, so a forced refresh asks it to skip that one too.
+			call := f.probe()
+			if string(call.params) != `{"refresh":true}` {
+				t.Fatalf("forced probe params = %s", call.params)
+			}
+			call.answer("new")
 			f.model(forced, "new")
 			f.model(f.request(t.Context(), false), "new")
 			f.noProbe()

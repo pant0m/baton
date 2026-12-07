@@ -173,3 +173,18 @@ func TestDelegatedChatExposesIssueCreationWithoutChiefTools(t *testing.T) {
 		t.Fatalf("unexpected MCP tools for delegated chat: %v", available)
 	}
 }
+
+// Models the CLI names but cannot run are listed apart with the CLI's reason, never as usable rows.
+func TestRuntimeModelsTableListsUnavailableModelsApart(t *testing.T) {
+	issueTestServer(t, expectedRequest{method: "GET", path: "/api/runtimes/" + mcpTestRuntimeOnline + "/models",
+		response: `{"models":[{"id":"opus","name":"Opus 5.5"}],"unavailable":[{"id":"claude-fable-5-2","name":"Fable 5.2","reason":"Requires a newer version of Claude Code"}]}`})
+	out, stderr, err := runIssueCLI(t, "", "runtime", "models", mcpTestRuntimeOnline)
+	if err != nil || stderr != "" {
+		t.Fatalf("stdout = %q, stderr = %q, error = %v", out, stderr, err)
+	}
+	usable, unavailable, found := strings.Cut(out, "Not available on this machine:")
+	if !found || !strings.Contains(usable, "opus") || strings.Contains(usable, "claude-fable-5-2") ||
+		!strings.Contains(unavailable, "claude-fable-5-2") || !strings.Contains(unavailable, "Requires a newer version of Claude Code") {
+		t.Fatalf("stdout = %q", out)
+	}
+}

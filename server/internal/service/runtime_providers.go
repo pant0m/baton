@@ -27,7 +27,7 @@ func (s *DaemonRPCService) RuntimeProviders(ctx context.Context, wsID, runtimeID
 	return s.providers.get(ctx, s, wsID, runtimeID, refresh)
 }
 
-func probeRuntimeProviders(ctx context.Context, s *DaemonRPCService, target protocol.RuntimeTarget) (protocol.ProviderStatusResponse, error) {
+func probeRuntimeProviders(ctx context.Context, s *DaemonRPCService, target protocol.RuntimeTarget, _ bool) (protocol.ProviderStatusResponse, error) {
 	out, err := callDaemonTarget[protocol.ProviderStatusResponse](ctx, s, target, protocol.RPCProviderStatus, nil, daemonRPCTimeout)
 	if err != nil {
 		return out, err
