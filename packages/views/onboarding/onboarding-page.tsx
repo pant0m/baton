@@ -12,6 +12,7 @@ import { useAuth } from "../platform/auth-context";
 import { useLastWorkspace } from "../platform/last-workspace";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useOnboardingGuide } from "../platform/onboarding-guide";
+import { BrandLockup } from "../shared/brand-lockup";
 import { errorMessage } from "../shared/error-message";
 import { RetryCallout } from "../shared/load-feedback";
 import { personalInviteRole, usePersonalInvites } from "../shared/personal-invites";
@@ -102,6 +103,7 @@ function WorkspaceForm({ user, workspaces }: { user: User; workspaces: readonly 
     <main className="mx-auto grid w-full max-w-4xl gap-6 px-5 py-10 sm:py-16">
       <header className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-divider bg-surface px-4 py-2.5 shadow-(--shadow-card)">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <BrandLockup className="mr-1.5" />
           <Badge tone="info">{t("onboardingWelcomeBadge")}</Badge>
           <span className="truncate text-caption text-muted">{t("onboardingSignedInAs", { email: user.email })}</span>
         </div>

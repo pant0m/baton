@@ -1,7 +1,6 @@
 import { useId, type ReactNode } from "react";
 import {
   antigravityGradientPng,
-  geminiCliPng,
   hermesPng,
   praisonAiPng,
   qoderPng,
@@ -38,16 +37,16 @@ function normalizeCliKey(cli: string): string {
       return "kimi";
     case "qoderclicn":
       return "qoder";
-    case "qwenpaw":
-      return "qwen";
     case "omp":
       return "pi";
     case "zeroclaw":
-      return "openclaw";
+      // Its site, app, dashboard and README each use a different illustration; none is a published mark.
+      return "generic";
     case "antigravity":
     case "opencode":
     case "pi":
     case "qwen":
+    case "qwenpaw":
     case "copilot":
     case "amp":
     case "qoder":
@@ -167,9 +166,27 @@ export function CLILogo({ cli, size = "sm", className = "" }: {
       );
 
     case "gemini":
+      // Gemini sparkle https://www.gstatic.com/lamda/images/gemini_sparkle_v002_d4735304ff6292a690345.svg (Google trademark)
       return (
-        <svg aria-hidden="true" data-cli-logo="gemini" viewBox="0 0 48 48" fill="none" className={svgClass}>
-          <image width="48" height="48" href={geminiCliPng} />
+        <svg aria-hidden="true" data-cli-logo="gemini" viewBox="0 0 28 28" fill="none" className={svgClass}>
+          <defs>
+            <radialGradient
+              id={localId}
+              cx="0"
+              cy="0"
+              r="1"
+              gradientUnits="userSpaceOnUse"
+              gradientTransform="translate(2.77876 11.3795) rotate(18.6832) scale(29.8025 238.737)"
+            >
+              <stop offset="0.0671246" stopColor="#9168C0" />
+              <stop offset="0.342551" stopColor="#5684D1" />
+              <stop offset="0.672076" stopColor="#1BA1E3" />
+            </radialGradient>
+          </defs>
+          <path
+            fill={`url(#${localId})`}
+            d="M14 28C14 26.06 13.63 24.24 12.88 22.54C12.16 20.84 11.17 19.36 9.91 18.1C8.65 16.84 7.16 15.84 5.46 15.12C3.76 14.37 1.94 14 0 14C1.94 14 3.76 13.64 5.46 12.92C7.16 12.17 8.65 11.17 9.91 9.91C11.17 8.65 12.16 7.16 12.88 5.46C13.63 3.76 14 1.94 14 0C14 1.94 14.36 3.76 15.09 5.46C15.83 7.16 16.84 8.65 18.1 9.91C19.36 11.17 20.84 12.16 22.54 12.92C24.24 13.64 26.06 14 28 14C26.06 14 24.24 14.37 22.54 15.12C20.84 15.84 19.36 16.84 18.1 18.1C16.84 19.36 15.83 20.84 15.09 22.54C14.36 24.24 14 26.06 14 28Z"
+          />
         </svg>
       );
 
@@ -180,6 +197,24 @@ export function CLILogo({ cli, size = "sm", className = "" }: {
           <path d="M130.06 43.66h-33.37c0-1.42-0.37-2.84-1.1-4.11l-4.47-7.74c-1.47-2.54-4.18-4.11-7.12-4.11h-8.93c-2.94 0-5.65 1.57-7.12 4.11l-13.68 23.69c-1.47 2.54-1.47 5.67 0 8.22l4.47 7.74c1.47 2.54 4.18 4.11 7.12 4.11h64.19c2.94 0 5.65-1.57 7.12-4.11l4.47-7.74c1.47-2.54 1.47-5.67 0-8.22l-4.47-7.74c-1.47-2.54-4.18-4.11-7.12-4.11Z" />
           <path d="M19.75 83.66l16.68 28.9c-1.23 0.71-2.27 1.74-3.01 3.01l-4.47 7.74c-1.47 2.54-1.47 5.67 0 8.22l4.47 7.74c1.47 2.54 4.18 4.11 7.12 4.11h27.35c2.94 0 5.65-1.57 7.12-4.11l4.47-7.74c1.47-2.54 1.47-5.67 0-8.22l-32.1-55.59c-1.47-2.54-4.18-4.11-7.12-4.11h-8.93c-2.94 0-5.65 1.57-7.12 4.11l-4.47 7.74c-1.47 2.54-1.47 5.67 0 8.22Z" />
           <path d="M109.55 159.19l16.68-28.9c1.23 0.71 2.64 1.1 4.11 1.1h8.93c2.94 0 5.65-1.57 7.12-4.11l4.47-7.74c1.47-2.54 1.47-5.67 0-8.22l-13.68-23.69c-1.47-2.54-4.18-4.11-7.12-4.11h-8.93c-2.94 0-5.65 1.57-7.12 4.11l-32.1 55.59c-1.47 2.54-1.47 5.67 0 8.22l4.47 7.74c1.47 2.54 4.18 4.11 7.12 4.11h8.93c2.94 0 5.65-1.57 7.12-4.11Z" />
+        </svg>
+      );
+
+    case "qwenpaw":
+      // Symbol from https://qwenpaw.agentscope.io/qwenpaw-symbol.svg (project Apache-2.0, https://github.com/agentscope-ai/QwenPaw);
+      // the ellipses are written out instead of as Bezier paths, and the black ring follows the theme
+      return (
+        <svg aria-hidden="true" data-cli-logo="qwenpaw" viewBox="-30 0 235.4 235.4" fill="currentColor" className={svgClass}>
+          <path
+            fillRule="evenodd"
+            d="M0 149.54a83.11 80.46 0 1 0 166.22 0a83.11 80.46 0 1 0-166.22 0ZM35.75 149.54a47.36 45.85 0 1 0 94.72 0a47.36 45.85 0 1 0-94.72 0Z"
+          />
+          <rect x="131.89" y="152.26" width="34.33" height="77.74" />
+          <g fill="#FF9D4D">
+            <ellipse cx="99.29" cy="27.66" rx="22.59" ry="21.69" transform="rotate(-8.1 99.29 27.66)" />
+            <ellipse cx="40.67" cy="39.51" rx="22.59" ry="21.69" transform="rotate(-8.1 40.67 39.51)" />
+            <ellipse cx="152.22" cy="53.27" rx="22.59" ry="21.69" transform="rotate(-25.86 152.22 53.27)" />
+          </g>
         </svg>
       );
 
