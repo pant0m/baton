@@ -45,6 +45,15 @@ export function runFailureMessage(message: string) {
   }
 }
 
+/**
+ * Splits an inbox failure body into the failure reason and the check details the server appends on the
+ * following lines, so only the reason goes through the failure texts.
+ */
+export function runFailureBody(body: string) {
+  const [reason = "", ...details] = body.split("\n");
+  return { reason: runFailureMessage(reason), details: details.join("\n").trim() };
+}
+
 export function runFailureKind(kind: string) {
   switch (kind) {
     case "cancelled": return "";

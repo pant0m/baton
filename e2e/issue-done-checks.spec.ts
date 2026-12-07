@@ -104,6 +104,7 @@ test("issue done checks run with a baseline, fail once, pass after repair and sh
     await page.goto(`/${owner.slug}/runs/${run!.id}`);
     await expect(page.getByText(t("runEvidenceChecked", { count: 1 }), { exact: true })).toBeVisible();
     const verificationRegion = page.getByRole("region", { name: t("runVerificationHeading") });
-    await expect(verificationRegion.getByText(t("runVerificationSummary", { passed: 2, total: 2 }), { exact: true })).toBeVisible();
+    await expect(verificationRegion.getByText(t("runVerificationSummary", { passed: 1, total: 1 }), { exact: true })).toBeVisible();
+    await expect(verificationRegion.getByText(t("issueDoneCheckPassedAtBaseline"))).toHaveCount(2);
   });
 });

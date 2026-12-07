@@ -157,7 +157,7 @@ export function DocHistoryPage({ docId }: { docId: string }) {
   if (!doc) {
     return (
       <div className="mx-auto max-w-[92rem]">
-        <LoadFeedback queries={[docQuery, revisionsQuery]} />
+        <LoadFeedback queries={[docQuery, revisionsQuery]} back={{ href: paths.docs(workspace.slug), label: t("docsBackToIndex") }} />
       </div>
     );
   }

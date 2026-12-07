@@ -507,7 +507,7 @@ test("agent details show a single action bar and keep advanced properties collap
   const title = await screen.findByRole("heading", { name: agent.name });
   expect(await screen.findByText(t("agentCurrentIdle"))).toBeTruthy();
   const page = title.closest("section");
-  expect(page?.classList.contains("pb-16")).toBe(true);
+  expect(page?.className).toContain("pb-[calc(4rem+var(--shell-launcher-inset,0px))]");
   const breadcrumb = within(screen.getByRole("navigation", { name: t("agentBreadcrumb") }));
   expect(breadcrumb.getByRole("link", { name: t("agents") }).getAttribute("href")).toBe("/acme-inc/agents");
   const bar = breadcrumb.getByText(agent.name).closest("header");

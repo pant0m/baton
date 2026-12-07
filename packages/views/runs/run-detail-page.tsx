@@ -227,7 +227,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
             </div>
           )}
         </div>
-        <LoadFeedback queries={[detail, ...[agents, runtimes].filter(query => query.isError)]} />
+        <LoadFeedback queries={[detail, ...[agents, runtimes].filter(query => query.isError)]} back={{ href: paths.issues(slug), label: t("issueBackToList") }} />
         {run && <>
           <dl className="grid grid-cols-1 gap-3 border-y border-divider py-3.5 tabular-nums sm:grid-cols-3">
             <div className="grid gap-1">

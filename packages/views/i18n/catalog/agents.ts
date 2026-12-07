@@ -144,7 +144,7 @@ export const agentMessages = {
   agentSettingsTabFailover: "降级路由",
   agentSettingsTabEnv: "环境变量",
   agentSettingsTabArgs: "自定义参数",
-  agentSettingsTabSkills: "Skills",
+  agentSettingsTabSkills: "技能",
   agentSettingsTabMcp: "应用与 MCP",
   agentSettingsTabPlugins: "插件",
   agentSettingsTabChannels: "消息渠道",

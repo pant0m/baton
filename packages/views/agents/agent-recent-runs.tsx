@@ -42,7 +42,7 @@ export function AgentRecentRuns({ agentId }: { agentId: string }) {
           const failure = run.status === "failed" || run.status === "cancelled"
             ? (runFailureMessage(run.failureMessage) || runFailureKind(run.failureKind))
             : "";
-          return <li key={run.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
+          return <li key={run.id} className="grid gap-x-4 gap-y-2 py-3 sm:flex sm:items-center sm:justify-between">
             <div className="grid min-w-0 flex-1 gap-1">
               <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
                 <RunStatusBadge status={run.status} />
@@ -50,7 +50,7 @@ export function AgentRecentRuns({ agentId }: { agentId: string }) {
                   ? <AgentRunIssue issueId={run.issueId} />
                   : <span className="text-caption text-muted">{t("agentRunIssueUnavailable")}</span>}
                 {failure && (
-                  <Badge tone="danger" className="max-w-xs truncate" >
+                  <Badge tone="danger" className="max-w-full truncate sm:max-w-xs">
                     <span className="truncate" title={failure}>{failure}</span>
                   </Badge>
                 )}
@@ -67,7 +67,7 @@ export function AgentRecentRuns({ agentId }: { agentId: string }) {
                 <RunPrLink url={run.prUrl} />
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
               <Button
                 variant="ghost"
                 size="sm"

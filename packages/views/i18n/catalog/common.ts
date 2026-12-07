@@ -299,7 +299,7 @@ export const commonMessages = {
   teamGroupResources: "资源",
   teamAllAgents: "全部智能体",
   teamNavMembers: "成员",
-  teamNavSkills: "Skills",
+  teamNavSkills: "技能",
   teamNavUsage: "统计",
   teamRuntimesOnline: "{count} 个在线",
   settingsNav: "设置导航",

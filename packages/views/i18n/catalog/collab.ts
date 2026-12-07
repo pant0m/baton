@@ -154,7 +154,7 @@ export const collabMessages = {
   runContextSessionNew: "新会话",
   runContextSessionRequested: "已请求续接",
   runContextCustomArgs: "自定义参数",
-  runContextItemCount: "{count} 项",
+  runContextArgCount: "{count} 项",
   runContextEnvKeys: "环境变量键名",
   runContextKeysOnly: "仅显示键名",
   runContextInputs: "打包输入",

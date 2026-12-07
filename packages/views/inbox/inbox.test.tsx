@@ -592,6 +592,15 @@ test("confirming a picked snooze time returns focus to the list", async () => {
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Second" })));
 });
 
+test("a repeated check failure shows the client failure text and the check result on a separate line", async () => {
+  mountInbox({ inbox: [wireItem({ id: "repeat", kind: "run_failed", issue_identifier: "BAT-5", issue_title: "Gate task",
+    body: "run failed (the same verification failure happened twice)\nCheck gate-check. Expected: pass (exit code 0). Actual: exit code 2.\nboom", read_at: now })] });
+  const row = within((await screen.findByText("Gate task")).closest("li")!);
+  expect(row.getByText(t("runFailedVerificationRepeated"))).toBeTruthy();
+  expect(row.getByText("Check gate-check. Expected: pass (exit code 0). Actual: exit code 2.")).toBeTruthy();
+  expect(row.queryByText(/boom/)).toBeNull();
+});
+
 test("a notification without an issue opens the preview card", async () => {
   mountInbox({ inbox: [wireItem({ id: "doc", kind: "app_connection_required", issue_id: null, issue_identifier: "", issue_title: "",
     title: "Connect Calendar", body: "The calendar app needs you to sign in again", details: { app_id: "calendar" } })] });
