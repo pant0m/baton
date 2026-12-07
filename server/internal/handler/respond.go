@@ -30,6 +30,9 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	httpresponse.JSON(w, status, v)
 }
 
+// removedHeader tells a client of a body-less delete how many rows it removed.
+const removedHeader = "X-Baton-Removed"
+
 // truncatedHeader tells clients a capped list response omitted rows.
 const truncatedHeader = "X-Baton-Truncated"
 

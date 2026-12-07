@@ -23,7 +23,7 @@ func issuePropertyMCPTools() []mcpToolDefinition {
 					},
 					"workspace": map[string]any{
 						"type":        "string",
-						"description": "Optional workspace slug or UUID override.",
+						"description": "Workspace slug or UUID override.",
 					},
 				},
 				"additionalProperties": false,
@@ -57,7 +57,7 @@ func issuePropertyMCPTools() []mcpToolDefinition {
 					},
 					"workspace": map[string]any{
 						"type":        "string",
-						"description": "Optional workspace slug or UUID override.",
+						"description": "Workspace slug or UUID override.",
 					},
 				},
 				"additionalProperties": false,

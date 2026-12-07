@@ -13,7 +13,7 @@ import (
 )
 
 func chiefOpsMCPTools() []mcpToolDefinition {
-	wsProp := map[string]any{"type": "string", "description": "Optional workspace slug or UUID override."}
+	wsProp := map[string]any{"type": "string", "description": "Workspace slug or UUID override."}
 	return []mcpToolDefinition{
 		{
 			Name:        "baton_chat_history",
@@ -455,7 +455,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 			InputSchema: map[string]any{
 				"type":                 "object",
 				"required":             []string{"project_id"},
-				"properties":           map[string]any{"project_id": map[string]any{"type": "string"}, "workspace": wsProp},
+				"properties":           map[string]any{"project_id": map[string]any{"type": "string", "format": "uuid", "description": "Project UUID."}, "workspace": wsProp},
 				"additionalProperties": false,
 			},
 		},
@@ -498,7 +498,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 			InputSchema: map[string]any{
 				"type":                 "object",
 				"required":             []string{"project_id"},
-				"properties":           map[string]any{"project_id": map[string]any{"type": "string"}, "workspace": wsProp},
+				"properties":           map[string]any{"project_id": map[string]any{"type": "string", "format": "uuid", "description": "Project UUID."}, "workspace": wsProp},
 				"additionalProperties": false,
 			},
 		},
@@ -697,7 +697,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 			InputSchema: map[string]any{
 				"type":                 "object",
 				"required":             []string{"workflow_id"},
-				"properties":           map[string]any{"workflow_id": map[string]any{"type": "string"}, "workspace": wsProp},
+				"properties":           map[string]any{"workflow_id": map[string]any{"type": "string", "format": "uuid", "description": "Workflow UUID."}, "workspace": wsProp},
 				"additionalProperties": false,
 			},
 		},
@@ -981,9 +981,9 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 				"type":     "object",
 				"required": []string{"query"},
 				"properties": map[string]any{
-					"query":     map[string]any{"type": "string"},
-					"category":  map[string]any{"type": "string", "enum": []string{"all", "issue", "comment", "doc", "chat", "project"}},
-					"limit":     map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
+					"query":     map[string]any{"type": "string", "description": "Search text."},
+					"category":  map[string]any{"type": "string", "enum": []string{"all", "issue", "comment", "doc", "chat", "project"}, "description": "Restrict results to one kind (default all)."},
+					"limit":     map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "Maximum number of results."},
 					"workspace": wsProp,
 				},
 				"additionalProperties": false,
@@ -995,7 +995,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 			InputSchema: map[string]any{
 				"type":                 "object",
 				"required":             []string{"issue"},
-				"properties":           map[string]any{"issue": map[string]any{"type": "string"}, "workspace": wsProp},
+				"properties":           map[string]any{"issue": map[string]any{"type": "string", "description": "Issue identifier (for example BAT-12) or UUID."}, "workspace": wsProp},
 				"additionalProperties": false,
 			},
 		},
@@ -1005,7 +1005,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 			InputSchema: map[string]any{
 				"type":                 "object",
 				"required":             []string{"issue"},
-				"properties":           map[string]any{"issue": map[string]any{"type": "string"}, "workspace": wsProp},
+				"properties":           map[string]any{"issue": map[string]any{"type": "string", "description": "Issue identifier (for example BAT-12) or UUID."}, "workspace": wsProp},
 				"additionalProperties": false,
 			},
 		},
@@ -1059,7 +1059,7 @@ func chiefOpsMCPTools() []mcpToolDefinition {
 			InputSchema: map[string]any{
 				"type":                 "object",
 				"required":             []string{"project_id"},
-				"properties":           map[string]any{"project_id": map[string]any{"type": "string"}, "workspace": wsProp},
+				"properties":           map[string]any{"project_id": map[string]any{"type": "string", "format": "uuid", "description": "Project UUID."}, "workspace": wsProp},
 				"additionalProperties": false,
 			},
 		},

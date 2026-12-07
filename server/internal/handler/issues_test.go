@@ -175,6 +175,19 @@ func TestIssueDoneChecksRoute(t *testing.T) {
 		resp, body := f.request(t, "POST", "", input)
 		assertStatusError(t, resp, body, 400, "validation", "done_checks")
 	}
+	for _, timeout := range []string{"0", "-1", "4", "601"} {
+		resp, body := f.request(t, "POST", "", `{"title":"A","done_checks":[{"name":"unit","command":"make test","timeout_seconds":`+timeout+`}]}`)
+		assertStatusError(t, resp, body, 400, "validation", "done_checks")
+		if !strings.Contains(body, "between 5 and 600") {
+			t.Errorf("timeout_seconds %s: body %s does not state the allowed range", timeout, body)
+		}
+	}
+	_, defaulted := f.create(t, `{"title":"A","done_checks":[{"name":"unit","command":"make test"}]}`)
+	var defaultChecks []map[string]json.RawMessage
+	if err := json.Unmarshal(defaulted["done_checks"], &defaultChecks); err != nil || len(defaultChecks) != 1 {
+		t.Fatalf("done_checks = %s", defaulted["done_checks"])
+	}
+	issueField(t, defaultChecks[0], "timeout_seconds", "120")
 	id, row := f.create(t, `{"title":"A","done_checks":[{"name":"unit","command":"make test","timeout_seconds":60}]}`)
 	var checks []map[string]json.RawMessage
 	if err := json.Unmarshal(row["done_checks"], &checks); err != nil || len(checks) != 1 {
@@ -182,6 +195,8 @@ func TestIssueDoneChecksRoute(t *testing.T) {
 	}
 	assertWorkflowKeys(t, checks[0], "name", "command", "timeout_seconds", "set_at", "passed_at_baseline")
 	issueField(t, checks[0], "timeout_seconds", "60")
+	resp, body := f.request(t, "PATCH", id, `{"done_checks":[{"name":"unit","command":"make test","timeout_seconds":0}]}`)
+	assertStatusError(t, resp, body, 400, "validation", "done_checks")
 	updated := f.write(t, "PATCH", id, `{"done_checks":[]}`, 200)
 	issueField(t, updated, "done_checks", "[]")
 }

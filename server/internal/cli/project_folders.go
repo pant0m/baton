@@ -46,7 +46,7 @@ func projectProgressCommand(deps Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "progress <project-id>",
 		Short: "Show weekly progress trend and completion forecast for a project",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("project-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := workspaceClient(cmd, deps)
 			if err != nil {
@@ -250,7 +250,7 @@ func projectFolderMoveCommand(deps Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "move <project-id> (--folder <folder-id> | --none)",
 		Short: "Move a project into a folder or remove it from its folder",
-		Args:  cobra.ExactArgs(1),
+		Args:  uuidArgs("project-id"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			hasFolder := strings.TrimSpace(folderID) != ""
 			if hasFolder == clear {

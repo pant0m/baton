@@ -1079,6 +1079,39 @@ func TestPromptLegacyBranchWordingUnchanged(t *testing.T) {
 	}
 }
 
+func TestPromptNamesConflictResolutionOnlyWhenThereIsSomethingToResolve(t *testing.T) {
+	const sentence = "Resolve conflicts in the files."
+	finished := taskSource{issue: protocol.RelatedIssue{Identifier: "BAT-2"}, kind: "sub-issue", branch: "baton/maker/bat-2", tip: "def", status: "merged"}
+	pending := taskSource{issue: protocol.RelatedIssue{Identifier: "BAT-3"}, kind: "prerequisite", branch: "baton/maker/bat-3", tip: "fed", status: "pending"}
+	cases := []struct {
+		name         string
+		wt           localWorktreeSession
+		wantSentence bool
+		wantPending  bool
+	}{
+		{"nothing to merge", localWorktreeSession{sources: []taskSource{finished}}, false, false},
+		{"no sources at all", localWorktreeSession{}, false, false},
+		{"conflict in a merged source", localWorktreeSession{sources: []taskSource{{issue: finished.issue, kind: "sub-issue", status: "conflict"}}, mergeConflicts: []string{"a.go"}}, true, false},
+		{"conflict with a pending source", localWorktreeSession{sources: []taskSource{finished, pending}, mergeConflicts: []string{"a.go"}}, true, true},
+		{"replay conflict only", localWorktreeSession{sources: []taskSource{finished}, replayConflicts: []string{"b.go"}}, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wt := tc.wt
+			wt.branch, wt.baseCommit, wt.integration, wt.taskModel = "baton/maker/bat-1", "abc", true, true
+			var b strings.Builder
+			writeWorktreeSections(&b, &wt)
+			got := b.String()
+			if strings.Contains(got, sentence) != tc.wantSentence {
+				t.Errorf("contains %q = %t, want %t\n%s", sentence, !tc.wantSentence, tc.wantSentence, got)
+			}
+			if strings.Contains(got, "merge only the pending revisions listed above") != tc.wantPending {
+				t.Errorf("pending-revisions clause present = %t, want %t\n%s", !tc.wantPending, tc.wantPending, got)
+			}
+		})
+	}
+}
+
 func TestPeerInstructionsReleaseTaskForReply(t *testing.T) {
 	b := &protocol.RunExecutionBundle{}
 	b.Issue.Identifier = "BAT-7"

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -50,18 +52,28 @@ func putPluginData(ctx context.Context, client *Client, plugin, key string, inpu
 	return client.Do(ctx, http.MethodPut, "/api/plugins/"+url.PathEscape(plugin)+"/data/"+url.PathEscape(key), input, nil)
 }
 
-func deletePluginData(ctx context.Context, client *Client, plugin, key, project string) error {
+// deletePluginData deletes one key and reports whether a row was removed;
+// deleting a key that does not exist succeeds and removes nothing.
+func deletePluginData(ctx context.Context, client *Client, plugin, key, project string) (bool, error) {
 	if id, err := uuid.Parse(plugin); err != nil || id == uuid.Nil {
-		return usageError("expected a plugin UUID")
+		return false, usageError("expected a plugin UUID")
 	}
 	if err := validatePluginDataKeyFlag(key); err != nil {
-		return err
+		return false, err
 	}
 	path := "/api/plugins/" + url.PathEscape(plugin) + "/data/" + url.PathEscape(key)
 	if project != "" {
 		path += "?" + url.Values{"project_id": {project}}.Encode()
 	}
-	return client.Do(ctx, http.MethodDelete, path, nil, nil)
+	var headers http.Header
+	if err := client.do(ctx, http.MethodDelete, path, nil, nil, &headers); err != nil {
+		return false, err
+	}
+	removed, err := strconv.ParseInt(headers.Get("X-Baton-Removed"), 10, 64)
+	if err != nil || removed < 0 {
+		return false, errors.New("the server did not report how many rows the delete removed")
+	}
+	return removed > 0, nil
 }
 
 func pluginCommand(deps Deps) *cobra.Command {
@@ -107,16 +119,21 @@ func pluginCommand(deps Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := deletePluginData(cmd.Context(), client, args[0], args[1], deleteProject); err != nil {
+			deleted, err := deletePluginData(cmd.Context(), client, args[0], args[1], deleteProject)
+			if err != nil {
 				return err
 			}
 			if jsonOutput(cmd) {
-				out := map[string]any{"ok": true, "deleted": true, "plugin_id": args[0], "key": args[1]}
+				out := map[string]any{"ok": true, "deleted": deleted, "plugin_id": args[0], "key": args[1]}
 				if deleteProject != "" {
 					out["project_id"] = deleteProject
 				}
 				raw, _ := json.Marshal(out)
 				return printJSON(cmd, client, raw)
+			}
+			if !deleted {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "No plugin data key %q for plugin %s; nothing deleted\n", terminalText(args[1]), terminalText(args[0]))
+				return err
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Deleted plugin data key %q for plugin %s\n", terminalText(args[1]), terminalText(args[0]))
 			return err
@@ -202,10 +219,11 @@ func (s *mcpStdioServer) callPluginDataDelete(ctx context.Context, raw json.RawM
 	if err != nil {
 		return toolErrorResult(err)
 	}
-	if err := deletePluginData(ctx, client, args.Plugin, args.Key, args.Project); err != nil {
+	deleted, err := deletePluginData(ctx, client, args.Plugin, args.Key, args.Project)
+	if err != nil {
 		return toolErrorResult(err)
 	}
-	return toolSuccessResult(map[string]bool{"ok": true})
+	return toolSuccessResult(map[string]bool{"ok": true, "deleted": deleted})
 }
 
 func (s *mcpStdioServer) callIssueAggregate(ctx context.Context, raw json.RawMessage) mcpCallToolResult {

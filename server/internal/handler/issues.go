@@ -354,7 +354,7 @@ func readIssueValue[T any](w http.ResponseWriter, field string, raw json.RawMess
 type issueDoneCheckInput struct {
 	Name           string `json:"name"`
 	Command        string `json:"command"`
-	TimeoutSeconds int    `json:"timeout_seconds"`
+	TimeoutSeconds *int   `json:"timeout_seconds"`
 }
 
 func readIssueDoneChecks(w http.ResponseWriter, raw json.RawMessage) (*[]protocol.VerificationCheck, bool) {
@@ -367,7 +367,16 @@ func readIssueDoneChecks(w http.ResponseWriter, raw json.RawMessage) (*[]protoco
 	}
 	checks := make([]protocol.VerificationCheck, 0, len(items))
 	for _, item := range items {
-		checks = append(checks, protocol.VerificationCheck{Name: item.Name, Command: item.Command, TimeoutSeconds: item.TimeoutSeconds})
+		check := protocol.VerificationCheck{Name: item.Name, Command: item.Command}
+		// An omitted timeout takes the default; a stated one must be in range, so 0 is refused.
+		if item.TimeoutSeconds != nil {
+			if *item.TimeoutSeconds < service.MinCheckTimeoutSeconds || *item.TimeoutSeconds > service.MaxCheckTimeoutSeconds {
+				writeValidationError(w, "done_checks", service.CheckTimeoutRangeMessage)
+				return nil, false
+			}
+			check.TimeoutSeconds = *item.TimeoutSeconds
+		}
+		checks = append(checks, check)
 	}
 	return &checks, true
 }

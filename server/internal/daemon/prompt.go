@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -414,7 +415,13 @@ func writeWorktreeSections(prompt *strings.Builder, wt *localWorktreeSession) {
 				prompt.WriteString("Do not run Git commands in this container. Edit the files, remove conflict markers and clean up temporary files. Baton stages resolved files and completes the merge. Pending sources remain for the next eligible run.\n")
 				return
 			}
-			prompt.WriteString("Resolve conflicts in the files. You may stage and commit the resolution, then merge only the pending revisions listed above.\n")
+			hasPending := slices.ContainsFunc(wt.sources, func(s taskSource) bool { return s.status == "pending" })
+			switch {
+			case hasPending:
+				prompt.WriteString("Resolve conflicts in the files. You may stage and commit the resolution, then merge only the pending revisions listed above.\n")
+			case len(wt.mergeConflicts) > 0 || len(wt.replayConflicts) > 0:
+				prompt.WriteString("Resolve conflicts in the files. You may stage and commit the resolution.\n")
+			}
 		}
 		fmt.Fprintf(prompt, "- Keep HEAD on `%s` and add commits only on top of `%s`. Do not switch branches, detach HEAD, squash, amend, rebase, or reset past `%s`.\n", wt.branch, wt.deliveryBase(), wt.deliveryBase())
 		if wt.commitsAllLeftovers() {

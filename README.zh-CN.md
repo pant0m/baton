@@ -308,7 +308,7 @@ make update                            # 拉取最新代码、执行数据库迁
 
 数据块需要 `title` 和 `source`。当前版本不认识的块类型只要是带小写 `type` 的对象就会保留：预览把它列为「这一版不支持」，页面在原位显示该块的标题（如有）和「需要更新 Baton」的占位，其余内容照常显示。这类块的任何字符串都不能是 `javascript:` 或 `data:` 链接，嵌套不超过 8 层；其余内容由认识该类型的 Baton 版本在插件下次安装或页面下次变更时校验。引用了工作区中还不存在的自定义属性或状态时，预览会给出提醒但不拒绝。任务表格的优先级和状态列按定义的顺序排序。两种任务来源都接收保存视图的 `filters`，其中 `property_values` 以自定义属性 UUID 为键。任务统计可按 `status`、`type`、`label`、`assignee` 或 `property:<uuid>` 分组。用量的 `range` 支持 `7d`、`30d`（默认）、`90d`，`metric` 支持 `run_count`（默认）、`total_tokens`、`cost_usd`、`duration_ms`。内置示例包含两种挂载位置。[issue-insights 页面描述](server/internal/service/templates/issue-insights/baton-ui.json)
 
-`plugin_data` 来源通过 `key` 读取值。绑定了启用插件的智能体可在运行中使用 `baton plugin data put <插件 ID> score --value '{"value":7}'` 或 MCP 工具 `baton_plugin_data_put` 写入。工作区所有者和管理员也能用个人访问令牌向 `PUT /api/plugins/<插件 ID>/data/score` 发送 `{"value":{"value":7}}`。命令行的 `--project <ID>` 和请求体中的 `project_id` 可指定项目，`PUT` 的查询参数里带 `project_id` 会被拒绝。同名工作区键和项目键分别保存。正式成员只能读取工作区键和自己可见项目的键，从未写入的键返回 `{"value": null}`。任一层对象有重复键的值会被拒绝。删除键可用 `baton plugin data delete <插件 ID> score`、MCP 工具 `baton_plugin_data_delete` 或 `DELETE /api/plugins/<插件 ID>/data/score`，权限与写入相同；项目键用查询参数 `?project_id=<ID>` 指定，带请求体会被拒绝。每个值最多 64 KiB，每个插件最多 128 个键、总计 1 MiB。卸载时删除该插件的页面和全部数据。
+`plugin_data` 来源通过 `key` 读取值。绑定了启用插件的智能体可在运行中使用 `baton plugin data put <插件 ID> score --value '{"value":7}'` 或 MCP 工具 `baton_plugin_data_put` 写入。工作区所有者和管理员也能用个人访问令牌向 `PUT /api/plugins/<插件 ID>/data/score` 发送 `{"value":{"value":7}}`。命令行的 `--project <ID>` 和请求体中的 `project_id` 可指定项目，`PUT` 的查询参数里带 `project_id` 会被拒绝。同名工作区键和项目键分别保存。正式成员只能读取工作区键和自己可见项目的键，从未写入的键返回 `{"value": null}`。任一层对象有重复键的值会被拒绝。删除键可用 `baton plugin data delete <插件 ID> score`、MCP 工具 `baton_plugin_data_delete` 或 `DELETE /api/plugins/<插件 ID>/data/score`，权限与写入相同；项目键用查询参数 `?project_id=<ID>` 指定，带请求体会被拒绝。删除返回 204，响应头 `X-Baton-Removed` 给出删除的行数（从未写入的键为 0），命令和工具的 `deleted` 据此给出。每个值最多 64 KiB，每个插件最多 128 个键、总计 1 MiB。卸载时删除该插件的页面和全部数据。
 
 ## 工作流交接、小队与私密对话
 
@@ -384,6 +384,8 @@ make update                            # 拉取最新代码、执行数据库迁
 | `2` | 命令行用法错误（未知的命令或参数、参数个数不对、参数或配置值无效、未选择工作区），或服务端以 `400`（错误码 `validation`）拒绝了请求参数。 |
 | `3` | 未登录、令牌格式错误或被拒绝、命令需要个人登录，或服务端返回 `401` / `403`。 |
 | `4` | 服务端返回 `404`，或指定的工作区不存在。 |
+
+只能用 UUID 指代资源的参数（项目、智能体、小队、技能、文档、运行、视图、工作流、标签、自动化、收件箱条目、运行时）会在发出请求前检查，不是 UUID 就以退出码 `2` 结束并说明参数必须是 UUID。任务参数还可以用 `ENG-12` 这样的编号，原样发给服务端。
 
 ### 任务、评论、智能体、运行时与项目
 

@@ -221,25 +221,30 @@ func (s *PluginService) PutData(ctx context.Context, ws, plugin uuid.UUID, key s
 	})
 }
 
-// DeleteData removes one key; deleting a key that was never written succeeds.
-func (s *PluginService) DeleteData(ctx context.Context, ws, plugin uuid.UUID, key string, project *uuid.UUID) error {
+// DeleteData removes one key and returns how many rows it removed; deleting a
+// key that was never written succeeds and removes none.
+func (s *PluginService) DeleteData(ctx context.Context, ws, plugin uuid.UUID, key string, project *uuid.UUID) (int64, error) {
 	principal, isRun, err := pluginDataWriter(ctx, ws)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if err := validatePluginDataKey(key, project); err != nil {
-		return err
+		return 0, err
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	var removed int64
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		if err := s.lockPluginDataOwner(ctx, q, ws, plugin, project, principal, isRun); err != nil {
 			return err
 		}
-		if _, err := q.DeletePluginDataKey(ctx, db.DeletePluginDataKeyParams{WorkspaceID: ws, PluginID: plugin, Key: key, ProjectID: pgconv.UUIDPtr(project)}); err != nil {
+		var err error
+		removed, err = q.DeletePluginDataKey(ctx, db.DeletePluginDataKeyParams{WorkspaceID: ws, PluginID: plugin, Key: key, ProjectID: pgconv.UUIDPtr(project)})
+		if err != nil {
 			return fmt.Errorf("delete plugin data key: %w", err)
 		}
 		return nil
 	})
+	return removed, err
 }
 
 // GetData returns nil for a key the plugin has not written.

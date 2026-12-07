@@ -635,6 +635,15 @@ func projectResourceWriteError(action string, err error) error {
 	return fmt.Errorf("%s: %w", action, err)
 }
 
+// Bounds of a verification check's timeout. A check that leaves it out runs
+// with the default.
+const (
+	DefaultCheckTimeoutSeconds = 120
+	MinCheckTimeoutSeconds     = 5
+	MaxCheckTimeoutSeconds     = 600
+	CheckTimeoutRangeMessage   = "timeout_seconds must be between 5 and 600"
+)
+
 func validateAndEncodeVerificationPolicy(policy *protocol.VerificationPolicy) ([]byte, error) {
 	if policy == nil {
 		return []byte("{}"), nil
@@ -664,10 +673,10 @@ func validateAndEncodeVerificationPolicy(policy *protocol.VerificationPolicy) ([
 		}
 		timeout := check.TimeoutSeconds
 		if timeout == 0 {
-			timeout = 120
+			timeout = DefaultCheckTimeoutSeconds
 		}
-		if timeout < 5 || timeout > 600 {
-			return nil, ErrValidation{Field: "verification_policy.checks", Message: "timeout_seconds must be between 5 and 600"}
+		if timeout < MinCheckTimeoutSeconds || timeout > MaxCheckTimeoutSeconds {
+			return nil, ErrValidation{Field: "verification_policy.checks", Message: CheckTimeoutRangeMessage}
 		}
 		when := strings.TrimSpace(check.When)
 		if when == "" {

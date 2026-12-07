@@ -62,6 +62,29 @@ func TestParseIssueViewFiltersNormalizes(t *testing.T) {
 	}
 }
 
+func TestUnknownIssueViewFilterNamesTheRejectedNameAndTheValidOnes(t *testing.T) {
+	_, err := service.ParseIssueViewFilters(json.RawMessage(`{"bogus":true}`), false)
+	var validation service.ErrValidation
+	if !errors.As(err, &validation) || validation.Field != "filters.bogus" {
+		t.Fatalf("unknown filter = %v, want a validation error on filters.bogus", err)
+	}
+	if !strings.Contains(validation.Message, `"bogus"`) {
+		t.Errorf("message %q does not repeat the rejected name", validation.Message)
+	}
+	for _, name := range service.AllowedIssueViewFilters {
+		if !strings.Contains(validation.Message, name) {
+			t.Errorf("message %q does not list %q", validation.Message, name)
+		}
+	}
+	// The listed names are exactly the ones the parser accepts.
+	for _, name := range service.AllowedIssueViewFilters {
+		_, err := service.ParseIssueViewFilters(json.RawMessage(fmt.Sprintf(`{%q:null}`, name)), false)
+		if errors.As(err, &validation) && strings.Contains(validation.Message, "invalid filter ") {
+			t.Errorf("listed filter %q is rejected as unknown: %v", name, err)
+		}
+	}
+}
+
 func TestParseIssueViewFiltersRejects(t *testing.T) {
 	keys := func(n int) string {
 		out := make([]string, n)

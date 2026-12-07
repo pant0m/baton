@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -137,7 +138,7 @@ func (s *mcpRoleTestSession) call(t *testing.T, method string, params any) map[s
 	return resp
 }
 
-func (s *mcpRoleTestSession) listToolNames(t *testing.T) []string {
+func (s *mcpRoleTestSession) listTools(t *testing.T) []map[string]any {
 	t.Helper()
 	resp := s.call(t, "tools/list", nil)
 	res, ok := resp["result"].(map[string]any)
@@ -145,13 +146,61 @@ func (s *mcpRoleTestSession) listToolNames(t *testing.T) []string {
 		t.Fatalf("tools/list missing result: %v", resp)
 	}
 	rawTools, _ := res["tools"].([]any)
-	names := make([]string, 0, len(rawTools))
+	tools := make([]map[string]any, 0, len(rawTools))
 	for _, item := range rawTools {
 		m, _ := item.(map[string]any)
+		tools = append(tools, m)
+	}
+	return tools
+}
+
+func (s *mcpRoleTestSession) listToolNames(t *testing.T) []string {
+	t.Helper()
+	tools := s.listTools(t)
+	names := make([]string, 0, len(tools))
+	for _, m := range tools {
 		name, _ := m["name"].(string)
 		names = append(names, name)
 	}
 	return names
+}
+
+// missingParameterDescriptions walks a tool's input schema and returns the path
+// of every property, at any depth, that has no description.
+func missingParameterDescriptions(path string, schema map[string]any) []string {
+	var missing []string
+	props, _ := schema["properties"].(map[string]any)
+	for name, raw := range props {
+		prop, _ := raw.(map[string]any)
+		here := path + "." + name
+		if desc, _ := prop["description"].(string); strings.TrimSpace(desc) == "" {
+			missing = append(missing, here)
+		}
+		missing = append(missing, missingParameterDescriptions(here, prop)...)
+		if items, ok := prop["items"].(map[string]any); ok {
+			missing = append(missing, missingParameterDescriptions(here+"[]", items)...)
+		}
+	}
+	return missing
+}
+
+// enumValues returns the values a property declares, whether the property is a
+// string or an array of strings.
+func enumValues(prop map[string]any) []string {
+	raw, ok := prop["enum"].([]any)
+	if !ok {
+		if items, isArray := prop["items"].(map[string]any); isArray {
+			return enumValues(items)
+		}
+		return nil
+	}
+	values := make([]string, 0, len(raw))
+	for _, v := range raw {
+		if text, ok := v.(string); ok {
+			values = append(values, text)
+		}
+	}
+	return values
 }
 
 func TestMCPRoleToolListMatchesServerAuthorization(t *testing.T) {
@@ -413,10 +462,65 @@ func TestMCPRoleToolListMatchesServerAuthorization(t *testing.T) {
 		// 1. Offered tools must be accepted by the server for this role (no 401/403).
 		setBaseEnv(token, boundIssueID, "", isSquadLeader)
 		session := startMCPRoleSession(t, httpClient)
-		offered := session.listToolNames(t)
+		offeredTools := session.listTools(t)
+		offered := make([]string, 0, len(offeredTools))
+		for _, tool := range offeredTools {
+			name, _ := tool["name"].(string)
+			offered = append(offered, name)
+		}
 		offeredSet := make(map[string]bool, len(offered))
 		for _, name := range offered {
 			offeredSet[name] = true
+		}
+
+		// 0. Every parameter an agent is offered says what to pass, and no enum is empty or repeats a value.
+		for _, tool := range offeredTools {
+			name, _ := tool["name"].(string)
+			schema, _ := tool["inputSchema"].(map[string]any)
+			for _, path := range missingParameterDescriptions(name, schema) {
+				t.Errorf("[%s] %s has no description", roleName, path)
+			}
+		}
+		toolProp := func(tool, param string) map[string]any {
+			for _, def := range offeredTools {
+				if def["name"] == tool {
+					schema, _ := def["inputSchema"].(map[string]any)
+					props, _ := schema["properties"].(map[string]any)
+					prop, _ := props[param].(map[string]any)
+					return prop
+				}
+			}
+			return nil
+		}
+		// Each declared enum value is accepted by the server: a read call per value never answers 400.
+		for _, tc := range []struct {
+			tool, param string
+			args        map[string]any
+		}{
+			{"baton_list_issues", "assignee_type", map[string]any{"assignee_id": activeAgentID}},
+			{"baton_list_issue_runs", "status", map[string]any{"issue": boundIssueID}},
+			{"baton_search", "category", map[string]any{"query": "Assigned"}},
+			{"baton_create_issue", "priority", map[string]any{"title": "Enum probe"}},
+		} {
+			values := enumValues(toolProp(tc.tool, tc.param))
+			if len(values) == 0 {
+				t.Errorf("[%s] %s.%s declares no enum", roleName, tc.tool, tc.param)
+				continue
+			}
+			if len(slices.Compact(slices.Sorted(slices.Values(values)))) != len(values) {
+				t.Errorf("[%s] %s.%s repeats an enum value: %v", roleName, tc.tool, tc.param, values)
+			}
+			for _, value := range values {
+				args := maps.Clone(tc.args)
+				args[tc.param] = value
+				_ = recorder.take()
+				resp := session.call(t, "tools/call", map[string]any{"name": tc.tool, "arguments": args})
+				for _, rec := range recorder.take() {
+					if rec.status == http.StatusBadRequest {
+						t.Errorf("[%s] %s.%s value %q was refused by the server (%s %s -> 400): %v", roleName, tc.tool, tc.param, value, rec.method, rec.path, resp["result"])
+					}
+				}
+			}
 		}
 
 		var createdIssueID, scheduledWakeupID string

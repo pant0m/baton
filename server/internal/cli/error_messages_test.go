@@ -809,8 +809,8 @@ func TestCommandSuccessOutputsReportOutcomes(t *testing.T) {
 		for _, action := range []string{"read", "unread", "archive", "unarchive"} {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				if r.Method == http.MethodPost && r.URL.Path == "/api/inbox/item-1/"+action {
-					_, _ = w.Write([]byte(`{"id":"item-1"}`))
+				if r.Method == http.MethodPost && r.URL.Path == "/api/inbox/00000000-0000-4000-8000-000000000001/"+action {
+					_, _ = w.Write([]byte(`{"id":"00000000-0000-4000-8000-000000000001"}`))
 					return
 				}
 				w.WriteHeader(http.StatusNotFound)
@@ -821,12 +821,12 @@ func TestCommandSuccessOutputsReportOutcomes(t *testing.T) {
 			t.Setenv("BATON_RUN_ENV_FILE", "")
 			writeTestConfig(t, cfgPath, Config{ServerURL: srv.URL, Token: testToken, WorkspaceID: workspaceID})
 
-			_, err := runCLI(t.Context(), Deps{}, "", "inbox", action, "item-1", "item-2", "item-3")
+			_, err := runCLI(t.Context(), Deps{}, "", "inbox", action, "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003")
 			srv.Close()
 			if ExitCode(err) != ExitNotFound {
 				t.Fatalf("inbox %s ExitCode(%v) = %d, want %d", action, err, ExitCode(err), ExitNotFound)
 			}
-			for _, sub := range []string{"item-2", "1 of 3 applied", "inbox item not found"} {
+			for _, sub := range []string{"00000000-0000-4000-8000-000000000002", "1 of 3 applied", "inbox item not found"} {
 				if !strings.Contains(err.Error(), sub) {
 					t.Errorf("inbox %s error = %q, missing %q", action, err.Error(), sub)
 				}
@@ -835,7 +835,10 @@ func TestCommandSuccessOutputsReportOutcomes(t *testing.T) {
 	})
 
 	t.Run("plugin data put and delete confirm on stdout", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodDelete {
+				w.Header().Set("X-Baton-Removed", "1")
+			}
 			w.WriteHeader(http.StatusNoContent)
 		}))
 		defer srv.Close()
@@ -876,6 +879,25 @@ func TestCommandSuccessOutputsReportOutcomes(t *testing.T) {
 		var delPayload map[string]any
 		if err := json.Unmarshal([]byte(delJSON), &delPayload); err != nil || delPayload["key"] != "daily-report" || delPayload["deleted"] != true {
 			t.Errorf("plugin data delete --output json = %q (err=%v)", delJSON, err)
+		}
+	})
+
+	t.Run("plugin data delete says when no row was removed", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-Baton-Removed", "0")
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer srv.Close()
+		writeTestConfig(t, testHome(t), Config{ServerURL: srv.URL, Token: testToken, WorkspaceID: workspaceID})
+
+		out, err := runCLI(t.Context(), Deps{}, "", "plugin", "data", "delete", pluginID, "missing-key")
+		if err != nil || !strings.Contains(out, "nothing deleted") || strings.Contains(out, "Deleted plugin data") {
+			t.Errorf("plugin data delete of a missing key = %q (err=%v), want a line saying nothing was deleted", out, err)
+		}
+		jsonOut, err := runCLI(t.Context(), Deps{}, "", "plugin", "data", "delete", pluginID, "missing-key", "--output", "json")
+		var payload map[string]any
+		if err != nil || json.Unmarshal([]byte(jsonOut), &payload) != nil || payload["deleted"] != false || payload["ok"] != true {
+			t.Errorf("plugin data delete --output json = %q (err=%v), want ok true and deleted false", jsonOut, err)
 		}
 	})
 

@@ -141,6 +141,15 @@ func NewIssueViewService(pool *pgxpool.Pool, queries *db.Queries, now func() tim
 	return &IssueViewService{pool: pool, queries: queries, now: now}
 }
 
+// AllowedIssueViewFilters lists every key a saved view's filters object takes.
+var AllowedIssueViewFilters = []string{
+	"q", "project_id", "assignee", "priority", "label_id", "type_key", "created_window", "updated_window",
+	"status_keys", "hidden_columns", "assignee_type", "agent_status", "read_state", "relation", "project_status",
+	"due", "creator", "group_by", "swimlane_by", "sort_by", "sort_dir", "subscribed", "self_completed",
+	"include_subtasks", "pinned", "card_updated_at", "card_properties", "priorities", "label_ids", "project_ids",
+	"assignees", "creators", "property_values", "filter_rules",
+}
+
 // ParseIssueViewFilters validates the shape of a filters object and returns its canonical form.
 // It does not check that the referenced records exist.
 func ParseIssueViewFilters(raw json.RawMessage, projectScoped bool) (IssueViewFilters, error) {
@@ -444,7 +453,7 @@ func ParseIssueViewFilters(raw json.RawMessage, projectScoped bool) (IssueViewFi
 				out.FilterRules = rules
 			}
 		default:
-			return invalid("unknown filter")
+			return IssueViewFilters{}, InvalidNamedEnumError(field, "filter", key, AllowedIssueViewFilters...)
 		}
 	}
 	return out, nil
