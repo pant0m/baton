@@ -111,11 +111,20 @@ export const RuntimeModelSchema = z.object({
   thinking_levels: z.array(z.string()).nullish().transform(levels => levels ?? []).catch([]),
 }).transform(({ model_id, thinking_levels, ...model }) => ({ ...model, modelId: model_id, thinkingLevels: thinking_levels }));
 
+// A model the runtime's CLI names but cannot run on that machine, with the CLI's own reason.
+export const RuntimeUnavailableModelSchema = z.object({
+  id: z.string(),
+  name: z.string().default(""),
+  reason: z.string().default(""),
+});
+
 // An empty defaultModel means the runtime did not report which model it falls back to.
+// Executors before unavailable models were reported omit the list.
 export const RuntimeModelListSchema = z.object({
   default_model: z.string().default(""),
   models: z.array(RuntimeModelSchema).nullable().transform(models => models ?? []),
-}).transform(({ default_model, models }) => ({ defaultModel: default_model, models }));
+  unavailable: z.array(RuntimeUnavailableModelSchema).nullish().transform(models => models ?? []).catch([]),
+}).transform(({ default_model, ...lists }) => ({ defaultModel: default_model, ...lists }));
 
 export const RuntimeProviderReadinessSchema = withUnknown(["ready", "not_ready", "invalid"]);
 export const RuntimeProviderAuthTypeSchema = withUnknown(["oauth", "api_key", "env"]);
@@ -389,6 +398,7 @@ export type RuntimeModel = z.infer<typeof RuntimeModelSchema>;
 export type DeleteRuntimeResult = z.infer<typeof DeleteRuntimeResultSchema>;
 export type DaemonSetupTokenResponse = z.infer<typeof DaemonSetupTokenResponseSchema>;
 export type RuntimeModelList = z.infer<typeof RuntimeModelListSchema>;
+export type RuntimeUnavailableModel = z.infer<typeof RuntimeUnavailableModelSchema>;
 export type RuntimeProviderReadiness = z.infer<typeof RuntimeProviderReadinessSchema>;
 export type RuntimeProviderAuthType = z.infer<typeof RuntimeProviderAuthTypeSchema>;
 export type RuntimeProviderStatus = z.infer<typeof RuntimeProviderStatusSchema>;

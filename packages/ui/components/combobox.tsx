@@ -1,7 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { inputClassName } from "./input";
 
-export type ComboboxOption = { value: string; label: string; description?: string };
+/** A disabled option is shown, with its description as the reason, but cannot be chosen. */
+export type ComboboxOption = { value: string; label: string; description?: string; disabled?: boolean };
 export type ComboboxGroup = { label?: string; options: readonly ComboboxOption[] };
 
 export type ComboboxLabels = {
@@ -24,7 +25,7 @@ export type ComboboxRows = {
   pinned: ComboboxRow[];
   groups: Array<{ label?: string; rows: ComboboxRow[] }>;
   custom?: ComboboxRow;
-  /** Pinned rows, then grouped rows, then the custom row: the order of keyboard navigation. */
+  /** Pinned rows, then enabled grouped rows, then the custom row: the order of keyboard navigation. */
   flat: ComboboxRow[];
   hasOptions: boolean;
 };
@@ -48,7 +49,7 @@ export function buildComboboxRows({ query, pinned = [], groups, allowCustom = fa
       rows: group.options.filter(option => matches(option, group.label)).map(option => ({ kind: "option" as const, option })),
     }))
     .filter(group => group.rows.length > 0);
-  const exact = [...pinned, ...groups.flatMap(group => group.options)].some(option =>
+  const exact = [...pinned, ...groups.flatMap(group => group.options)].some(option => !option.disabled &&
     [option.value, option.label, option.description].some(text => text !== undefined && fold(text) === needle));
   const custom = allowCustom && needle && !exact
     ? { kind: "custom" as const, option: { value: query.trim(), label: query.trim() } }
@@ -57,7 +58,7 @@ export function buildComboboxRows({ query, pinned = [], groups, allowCustom = fa
     pinned: pinnedRows,
     groups: groupRows,
     custom,
-    flat: [...pinnedRows, ...groupRows.flatMap(group => group.rows), ...(custom ? [custom] : [])],
+    flat: [...pinnedRows, ...groupRows.flatMap(group => group.rows.filter(row => !row.option.disabled)), ...(custom ? [custom] : [])],
     hasOptions: groups.some(group => group.options.length > 0),
   };
 }
@@ -165,6 +166,15 @@ export function Combobox({
   }
 
   function renderRow(row: ComboboxRow) {
+    if (row.option.disabled) {
+      return <li key={`disabled:${row.option.value}`} role="option" aria-selected={false} aria-disabled="true"
+        className="flex cursor-default items-baseline gap-2 rounded-control px-2.5 py-1.5 text-control text-muted"
+        onMouseDown={event => event.preventDefault()}>
+        <span aria-hidden="true" className="inline-block w-4 shrink-0" />
+        <span className="min-w-0 flex-1 wrap-anywhere">{row.option.label}</span>
+        {row.option.description && <span className="min-w-0 shrink text-caption wrap-anywhere">{row.option.description}</span>}
+      </li>;
+    }
     const index = rows.flat.indexOf(row);
     const isActive = index === active;
     return <li key={`${row.kind}:${row.option.value}`} id={rowId(index)} role="option" aria-selected={isActive}

@@ -29,3 +29,16 @@ test("drops empty groups, reports whether any suggestion exists, and offers no c
   expect(buildComboboxRows({ query: "", pinned, groups: [] }).hasOptions).toBe(false);
   expect(buildComboboxRows({ query: "none", groups }).hasOptions).toBe(true);
 });
+
+test("a disabled suggestion is listed and filtered but never reached by the keyboard or kept as custom text", () => {
+  const withDisabled: ComboboxGroup[] = [
+    ...groups,
+    { label: "Not available", options: [{ value: "fable", label: "Fable", description: "Needs a newer CLI", disabled: true }] },
+  ];
+  const rows = buildComboboxRows({ query: "", pinned, groups: withDisabled, allowCustom: true });
+  expect(rows.groups.at(-1)?.rows.map(row => row.option.value)).toEqual(["fable"]);
+  expect(rows.flat.map(row => row.option.value)).not.toContain("fable");
+  const typed = buildComboboxRows({ query: "fable", pinned, groups: withDisabled, allowCustom: true });
+  expect(typed.groups.map(group => group.label)).toEqual(["Not available"]);
+  expect(typed.custom?.option.value).toBe("fable");
+});
