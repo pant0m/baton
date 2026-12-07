@@ -64,8 +64,8 @@ func RequireWorkspace(deps WorkspaceDeps) func(http.Handler) http.Handler {
 					return
 				}
 				ctx := context.WithValue(r.Context(), workspaceContextKey{}, workspaceScope{workspace: workspace})
-				if run.TriggerUserID != uuid.Nil {
-					ctx = service.WithViewer(ctx, run.TriggerUserID, run.TriggerUserRole)
+				if originID := run.ActiveOriginUserID(); originID != uuid.Nil {
+					ctx = service.WithViewer(ctx, originID, run.ActiveOriginUserRole())
 				}
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return

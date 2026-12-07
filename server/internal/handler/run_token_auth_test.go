@@ -1009,7 +1009,7 @@ func TestRunTokenUploadsAndBindsOwnAttachments(t *testing.T) {
 
 	// A run without a triggering member still reads its own drafts, and only those.
 	pending := f.runUpload(t, token, "pending.png", runTestPNG)
-	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE runs SET triggered_by_type = 'agent', triggered_by_id = agent_id WHERE workspace_id = $1 AND id = $2", f.ws, f.bundle.Run.ID); err != nil {
+	if _, err := f.server.Pool.Exec(t.Context(), "UPDATE runs SET triggered_by_type = 'agent', triggered_by_id = agent_id, origin_user_id = NULL WHERE workspace_id = $1 AND id = $2", f.ws, f.bundle.Run.ID); err != nil {
 		t.Fatal(err)
 	}
 	resp, body = f.runRequest(t, "GET", "/api/attachments/"+pending, "")

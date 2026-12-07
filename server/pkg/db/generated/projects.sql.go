@@ -567,22 +567,24 @@ FROM projects p
 WHERE p.workspace_id = $1
     AND (
         NOT $2::boolean
-        OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $3::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
-        OR (p.creator_type = 'member' AND p.creator_id = $3::uuid)
-        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $3::uuid, FALSE)))
+        OR p.id = $3::uuid
+        OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $4::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
+        OR (p.creator_type = 'member' AND p.creator_id = $4::uuid)
+        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $4::uuid, FALSE)))
         OR EXISTS (
             SELECT 1 FROM project_members pm
-            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $3::uuid
+            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $4::uuid
         )
     )
-ORDER BY p.created_at DESC, p.id LIMIT $4
+ORDER BY p.created_at DESC, p.id LIMIT $5
 `
 
 type ListProjectsParams struct {
-	WorkspaceID  uuid.UUID `json:"workspace_id"`
-	FilterViewer bool      `json:"filter_viewer"`
-	ViewerUserID uuid.UUID `json:"viewer_user_id"`
-	PageSize     int32     `json:"page_size"`
+	WorkspaceID            uuid.UUID   `json:"workspace_id"`
+	FilterViewer           bool        `json:"filter_viewer"`
+	AlwaysVisibleProjectID pgtype.UUID `json:"always_visible_project_id"`
+	ViewerUserID           uuid.UUID   `json:"viewer_user_id"`
+	PageSize               int32       `json:"page_size"`
 }
 
 type ListProjectsRow struct {
@@ -612,6 +614,7 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]L
 	rows, err := q.db.Query(ctx, listProjects,
 		arg.WorkspaceID,
 		arg.FilterViewer,
+		arg.AlwaysVisibleProjectID,
 		arg.ViewerUserID,
 		arg.PageSize,
 	)
@@ -663,23 +666,25 @@ WHERE pr.workspace_id = $1
     AND pr.kind IN ('repository', 'local_directory')
     AND (
         NOT $2::boolean
-        OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $3::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
-        OR (p.creator_type = 'member' AND p.creator_id = $3::uuid)
-        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $3::uuid, FALSE)))
+        OR p.id = $3::uuid
+        OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $4::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
+        OR (p.creator_type = 'member' AND p.creator_id = $4::uuid)
+        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $4::uuid, FALSE)))
         OR EXISTS (
             SELECT 1 FROM project_members pm
-            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $3::uuid
+            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $4::uuid
         )
     )
 ORDER BY pr.created_at DESC, pr.id DESC
-LIMIT $4
+LIMIT $5
 `
 
 type ListWorkspaceRepositoriesParams struct {
-	WorkspaceID  uuid.UUID `json:"workspace_id"`
-	FilterViewer bool      `json:"filter_viewer"`
-	ViewerUserID uuid.UUID `json:"viewer_user_id"`
-	PageSize     int32     `json:"page_size"`
+	WorkspaceID            uuid.UUID   `json:"workspace_id"`
+	FilterViewer           bool        `json:"filter_viewer"`
+	AlwaysVisibleProjectID pgtype.UUID `json:"always_visible_project_id"`
+	ViewerUserID           uuid.UUID   `json:"viewer_user_id"`
+	PageSize               int32       `json:"page_size"`
 }
 
 type ListWorkspaceRepositoriesRow struct {
@@ -697,6 +702,7 @@ func (q *Queries) ListWorkspaceRepositories(ctx context.Context, arg ListWorkspa
 	rows, err := q.db.Query(ctx, listWorkspaceRepositories,
 		arg.WorkspaceID,
 		arg.FilterViewer,
+		arg.AlwaysVisibleProjectID,
 		arg.ViewerUserID,
 		arg.PageSize,
 	)

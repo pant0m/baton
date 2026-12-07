@@ -19,7 +19,7 @@ const (
 
 func agentRequester(ctx context.Context, actor Actor) uuid.UUID {
 	if run, ok := RunPrincipalFrom(ctx); ok {
-		return run.TriggerUserID
+		return run.ActiveOriginUserID()
 	}
 	if actor.Type == ActorMember {
 		return actor.ID

@@ -427,7 +427,7 @@ func checkRunDeliveryIssue(ctx context.Context, q *db.Queries, issue db.Issue) e
 	if run.WorkspaceID != issue.WorkspaceID {
 		return ErrIssueDeliverableNotFound
 	}
-	if run.IssueID == issue.ID || run.TriggerUserRole == RoleOwner {
+	if run.IssueID == issue.ID || runManagesChild(run, issue) || run.ActiveOriginUserRole() == RoleOwner {
 		return nil
 	}
 	err := visibleDocProject(ctx, q, issue.WorkspaceID, issue.ProjectID)

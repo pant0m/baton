@@ -331,7 +331,7 @@ func (s *PeerAskService) Ask(ctx context.Context, wsID uuid.UUID, ref string, in
 		if err != nil {
 			return fmt.Errorf("read target agent for peer ask: %w", err)
 		}
-		if err := requireAgentAccess(ctx, q, targetPreview, principal.TriggerUserID, ErrValidation{Field: "target_agent_id", Message: "target agent must belong to this workspace"}); err != nil {
+		if err := requireAgentAccess(ctx, q, targetPreview, principal.ActiveOriginUserID(), ErrValidation{Field: "target_agent_id", Message: "target agent must belong to this workspace"}); err != nil {
 			return err
 		}
 		if targetPreview.ArchivedAt.Valid {
@@ -430,7 +430,7 @@ func (s *PeerAskService) Ask(ctx context.Context, wsID uuid.UUID, ref string, in
 				if aErr != nil {
 					return fmt.Errorf("lock target agent: %w", aErr)
 				}
-				if err := requireAgentAccess(ctx, q, a, principal.TriggerUserID, ErrValidation{Field: "target_agent_id", Message: "target agent must belong to this workspace"}); err != nil {
+				if err := requireAgentAccess(ctx, q, a, principal.ActiveOriginUserID(), ErrValidation{Field: "target_agent_id", Message: "target agent must belong to this workspace"}); err != nil {
 					return err
 				}
 				if a.ArchivedAt.Valid {

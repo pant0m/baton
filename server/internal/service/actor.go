@@ -52,10 +52,10 @@ func (p RunPrincipal) OriginViewer() (bool, uuid.UUID, string) {
 	if p.OriginDeparted {
 		return true, uuid.Nil, ""
 	}
-	if p.OriginUserID != uuid.Nil {
+	if p.OriginUserID != uuid.Nil || p.OriginUserRole != "" {
 		return true, p.OriginUserID, p.OriginUserRole
 	}
-	if p.TriggerUserID != uuid.Nil {
+	if p.TriggerUserID != uuid.Nil || p.TriggerUserRole != "" {
 		return true, p.TriggerUserID, p.TriggerUserRole
 	}
 	return false, uuid.Nil, ""

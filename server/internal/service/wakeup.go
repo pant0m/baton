@@ -334,10 +334,11 @@ func checkWakeupLimits(ctx context.Context, q *db.Queries, wsID uuid.UUID, issue
 
 func defaultWakeupTimeZone(ctx context.Context, q *db.Queries) (string, error) {
 	run, ok := RunPrincipalFrom(ctx)
-	if !ok || !run.IsChiefOfStaff || run.TriggerUserID == uuid.Nil {
+	originID := run.ActiveOriginUserID()
+	if !ok || !run.IsChiefOfStaff || originID == uuid.Nil {
 		return "UTC", nil
 	}
-	user, err := q.GetUserByID(ctx, run.TriggerUserID)
+	user, err := q.GetUserByID(ctx, originID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "UTC", nil
 	}

@@ -91,7 +91,7 @@ func TestLiveDocumentProcesses(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/agent-trigger" {
-			_, err := f.server.Pool.Exec(r.Context(), "UPDATE runs SET triggered_by_type='agent', triggered_by_id=agent_id WHERE workspace_id=$1 AND id=$2", f.ws, f.bundle.Run.ID)
+			_, err := f.server.Pool.Exec(r.Context(), "UPDATE runs SET triggered_by_type='agent', triggered_by_id=agent_id, origin_user_id=NULL WHERE workspace_id=$1 AND id=$2", f.ws, f.bundle.Run.ID)
 			if err != nil {
 				http.Error(w, err.Error(), 500)
 				return

@@ -74,10 +74,11 @@ const workspaceRepositoryListLimit = 500
 func (s *ProjectService) ListWorkspaceRepositories(ctx context.Context, wsID uuid.UUID) ([]db.ListWorkspaceRepositoriesRow, bool, error) {
 	filterViewer, viewerUserID := viewerProjectFilter(ctx)
 	rows, err := s.queries.ListWorkspaceRepositories(ctx, db.ListWorkspaceRepositoriesParams{
-		WorkspaceID:  wsID,
-		FilterViewer: filterViewer,
-		ViewerUserID: viewerUserID,
-		PageSize:     workspaceRepositoryListLimit + 1,
+		WorkspaceID:            wsID,
+		FilterViewer:           filterViewer,
+		ViewerUserID:           viewerUserID,
+		AlwaysVisibleProjectID: runBoundProjectID(ctx, s.queries, wsID),
+		PageSize:               workspaceRepositoryListLimit + 1,
 	})
 	if err != nil {
 		return nil, false, fmt.Errorf("list workspace repositories: %w", err)

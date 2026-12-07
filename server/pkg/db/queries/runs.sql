@@ -341,21 +341,35 @@ WHERE workspace_id = @workspace_id
 ORDER BY finished_at ASC NULLS LAST, id ASC
 LIMIT 100;
 
--- name: GetRunInitialSourceRunID :one
-SELECT source_run_id
-FROM run_inputs
-WHERE workspace_id = @workspace_id AND run_id = @run_id AND source_run_id IS NOT NULL
-ORDER BY created_at ASC, id ASC
-LIMIT 1;
-
 -- name: ListRuns :many
-SELECT * FROM runs
-WHERE workspace_id = $1 AND issue_id IS NOT NULL
-    AND (sqlc.narg(issue_id)::uuid IS NULL OR issue_id = sqlc.narg(issue_id))
-    AND (sqlc.narg(agent_id)::uuid IS NULL OR agent_id = sqlc.narg(agent_id))
-    AND (sqlc.arg(filter_status)::text = '' OR status = sqlc.arg(filter_status))
-    AND (NOT sqlc.arg(has_cursor)::boolean OR (created_at, id) < (sqlc.arg(after_created_at)::timestamptz, sqlc.arg(after_id)::uuid))
-ORDER BY created_at DESC, id DESC
+SELECT r.* FROM runs r
+WHERE r.workspace_id = $1 AND r.issue_id IS NOT NULL
+    AND (sqlc.narg(issue_id)::uuid IS NULL OR r.issue_id = sqlc.narg(issue_id))
+    AND (sqlc.narg(agent_id)::uuid IS NULL OR r.agent_id = sqlc.narg(agent_id))
+    AND (sqlc.arg(filter_status)::text = '' OR r.status = sqlc.arg(filter_status))
+    AND (
+        NOT sqlc.arg(filter_viewer)::boolean
+        OR r.issue_id = sqlc.narg(always_visible_issue_id)::uuid
+        OR EXISTS (
+            SELECT 1 FROM issues i
+            LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+            WHERE i.workspace_id = r.workspace_id AND i.id = r.issue_id
+                AND (
+                    (sqlc.arg(always_visible_children)::boolean AND i.parent_id = sqlc.narg(always_visible_issue_id)::uuid)
+                    OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = sqlc.arg(viewer_user_id)::uuid AND gm.role = 'guest')
+                        AND (i.project_id IS NULL
+                            OR p.visibility = 'workspace'
+                            OR (p.creator_type = 'member' AND p.creator_id = sqlc.arg(viewer_user_id)::uuid)
+                            OR COALESCE(p.lead_type = 'member' AND p.lead_id = sqlc.arg(viewer_user_id)::uuid, FALSE)))
+                    OR (p.id IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM project_members pm
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = sqlc.arg(viewer_user_id)::uuid
+                    ))
+                )
+        )
+    )
+    AND (NOT sqlc.arg(has_cursor)::boolean OR (r.created_at, r.id) < (sqlc.arg(after_created_at)::timestamptz, sqlc.arg(after_id)::uuid))
+ORDER BY r.created_at DESC, r.id DESC
 LIMIT sqlc.arg(page_size);
 
 -- name: GetIssueColumnTopPosition :one

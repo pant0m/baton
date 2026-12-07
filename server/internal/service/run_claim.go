@@ -628,10 +628,11 @@ func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owne
 			return agentWriteError("read execution agent", err)
 		}
 		if agent.Visibility == AgentVisibilityMembers {
-			if row.TriggeredByType != ActorMember {
+			origin := runRowOriginUserID(row)
+			if !origin.Valid {
 				return errClaimAgentAccessRevoked
 			}
-			if err := requireAgentAccess(ctx, q, agent, row.TriggeredByID, errClaimAgentAccessRevoked); err != nil {
+			if err := requireAgentAccess(ctx, q, agent, origin.Bytes, errClaimAgentAccessRevoked); err != nil {
 				return err
 			}
 		}
@@ -1411,6 +1412,11 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 
 func docRunViewer(ctx context.Context, q *db.Queries, run db.Run) (context.Context, error) {
 	principal := RunPrincipal{WorkspaceID: run.WorkspaceID, IssueID: run.IssueID.Bytes}
+	if run.IssueID.Valid {
+		if bound, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: run.WorkspaceID, ID: run.IssueID.Bytes}); err == nil && bound.ProjectID.Valid {
+			principal.BoundProjectID = bound.ProjectID.Bytes
+		}
+	}
 	if run.TriggeredByType == ActorMember {
 		member, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: run.WorkspaceID, UserID: run.TriggeredByID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -1421,6 +1427,22 @@ func docRunViewer(ctx context.Context, q *db.Queries, run db.Run) (context.Conte
 		}
 		principal.TriggerUserID = run.TriggeredByID
 		principal.TriggerUserRole = member.Role
+	}
+	if origin := runRowOriginUserID(run); origin.Valid {
+		principal.OriginUserID = origin.Bytes
+		if origin.Bytes == principal.TriggerUserID {
+			principal.OriginUserRole = principal.TriggerUserRole
+		} else {
+			member, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: run.WorkspaceID, UserID: origin.Bytes})
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				principal.OriginDeparted = true
+			case err != nil:
+				return ctx, fmt.Errorf("read origin member: %w", err)
+			default:
+				principal.OriginUserRole = member.Role
+			}
+		}
 	}
 	return WithRunPrincipal(ctx, principal, ""), nil
 }

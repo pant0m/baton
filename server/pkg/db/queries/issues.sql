@@ -136,6 +136,8 @@ WITH entries AS (
     WHERE i.workspace_id = @workspace_id
         AND (
             NOT @filter_viewer::boolean
+            OR i.id = sqlc.narg(always_visible_issue_id)::uuid
+            OR (@always_visible_children::boolean AND i.parent_id = sqlc.narg(always_visible_issue_id)::uuid)
             OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
             OR EXISTS (
                 SELECT 1 FROM projects p
@@ -361,6 +363,8 @@ SELECT i.id, i.workspace_id, i.status_key, i.issue_type_key, i.assignee_type, i.
 WHERE i.workspace_id = @workspace_id
     AND (
         NOT @filter_viewer::boolean
+        OR i.id = sqlc.narg(always_visible_issue_id)::uuid
+        OR (@always_visible_children::boolean AND i.parent_id = sqlc.narg(always_visible_issue_id)::uuid)
         OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
         OR EXISTS (
             SELECT 1 FROM projects p

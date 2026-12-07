@@ -1304,26 +1304,6 @@ func (q *Queries) GetRun(ctx context.Context, arg GetRunParams) (Run, error) {
 	return i, err
 }
 
-const getRunInitialSourceRunID = `-- name: GetRunInitialSourceRunID :one
-SELECT source_run_id
-FROM run_inputs
-WHERE workspace_id = $1 AND run_id = $2 AND source_run_id IS NOT NULL
-ORDER BY created_at ASC, id ASC
-LIMIT 1
-`
-
-type GetRunInitialSourceRunIDParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	RunID       uuid.UUID `json:"run_id"`
-}
-
-func (q *Queries) GetRunInitialSourceRunID(ctx context.Context, arg GetRunInitialSourceRunIDParams) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, getRunInitialSourceRunID, arg.WorkspaceID, arg.RunID)
-	var source_run_id pgtype.UUID
-	err := row.Scan(&source_run_id)
-	return source_run_id, err
-}
-
 const getRunInternal = `-- name: GetRunInternal :one
 SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note, transcript_purged_at, transcript_purged_by, app_user_id, evidence, evidence_checks, failed_changed_files, parent_run_id, pending_completion_status_key, origin_user_id FROM runs WHERE workspace_id = $1 AND id = $2
 `
@@ -2487,25 +2467,50 @@ func (q *Queries) ListRunUsageSummary(ctx context.Context, arg ListRunUsageSumma
 }
 
 const listRuns = `-- name: ListRuns :many
-SELECT id, workspace_id, issue_id, agent_id, runtime_id, trigger_kind, triggered_by_type, triggered_by_id, status, attempt, retry_of_run_id, generation, failure_kind, failure_message, session_id, claimed_at, started_at, finished_at, last_heartbeat_at, created_at, updated_at, acked_seq, chat_id, chat_turn_seq, squad_id, is_guest, workflow_step, trigger_context, run_mode, steerable, branch_name, leftover_ref, context_receipt, first_delivery_at, delivery_tracking_enabled, directory_wait_blocker_id, pr_url, verification_results, route_index, routed_from_run_id, route_reason, effective_model, effective_thinking_level, context_seq, continuation_summary, continuation_fresh_session, continuation_hop, wakeup_id, silent_checkin_at, silent_checkin_note, transcript_purged_at, transcript_purged_by, app_user_id, evidence, evidence_checks, failed_changed_files, parent_run_id, pending_completion_status_key, origin_user_id FROM runs
-WHERE workspace_id = $1 AND issue_id IS NOT NULL
-    AND ($2::uuid IS NULL OR issue_id = $2)
-    AND ($3::uuid IS NULL OR agent_id = $3)
-    AND ($4::text = '' OR status = $4)
-    AND (NOT $5::boolean OR (created_at, id) < ($6::timestamptz, $7::uuid))
-ORDER BY created_at DESC, id DESC
-LIMIT $8
+SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kind, r.triggered_by_type, r.triggered_by_id, r.status, r.attempt, r.retry_of_run_id, r.generation, r.failure_kind, r.failure_message, r.session_id, r.claimed_at, r.started_at, r.finished_at, r.last_heartbeat_at, r.created_at, r.updated_at, r.acked_seq, r.chat_id, r.chat_turn_seq, r.squad_id, r.is_guest, r.workflow_step, r.trigger_context, r.run_mode, r.steerable, r.branch_name, r.leftover_ref, r.context_receipt, r.first_delivery_at, r.delivery_tracking_enabled, r.directory_wait_blocker_id, r.pr_url, r.verification_results, r.route_index, r.routed_from_run_id, r.route_reason, r.effective_model, r.effective_thinking_level, r.context_seq, r.continuation_summary, r.continuation_fresh_session, r.continuation_hop, r.wakeup_id, r.silent_checkin_at, r.silent_checkin_note, r.transcript_purged_at, r.transcript_purged_by, r.app_user_id, r.evidence, r.evidence_checks, r.failed_changed_files, r.parent_run_id, r.pending_completion_status_key, r.origin_user_id FROM runs r
+WHERE r.workspace_id = $1 AND r.issue_id IS NOT NULL
+    AND ($2::uuid IS NULL OR r.issue_id = $2)
+    AND ($3::uuid IS NULL OR r.agent_id = $3)
+    AND ($4::text = '' OR r.status = $4)
+    AND (
+        NOT $5::boolean
+        OR r.issue_id = $6::uuid
+        OR EXISTS (
+            SELECT 1 FROM issues i
+            LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
+            WHERE i.workspace_id = r.workspace_id AND i.id = r.issue_id
+                AND (
+                    ($7::boolean AND i.parent_id = $6::uuid)
+                    OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $8::uuid AND gm.role = 'guest')
+                        AND (i.project_id IS NULL
+                            OR p.visibility = 'workspace'
+                            OR (p.creator_type = 'member' AND p.creator_id = $8::uuid)
+                            OR COALESCE(p.lead_type = 'member' AND p.lead_id = $8::uuid, FALSE)))
+                    OR (p.id IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM project_members pm
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $8::uuid
+                    ))
+                )
+        )
+    )
+    AND (NOT $9::boolean OR (r.created_at, r.id) < ($10::timestamptz, $11::uuid))
+ORDER BY r.created_at DESC, r.id DESC
+LIMIT $12
 `
 
 type ListRunsParams struct {
-	WorkspaceID    uuid.UUID   `json:"workspace_id"`
-	IssueID        pgtype.UUID `json:"issue_id"`
-	AgentID        pgtype.UUID `json:"agent_id"`
-	FilterStatus   string      `json:"filter_status"`
-	HasCursor      bool        `json:"has_cursor"`
-	AfterCreatedAt time.Time   `json:"after_created_at"`
-	AfterID        uuid.UUID   `json:"after_id"`
-	PageSize       int32       `json:"page_size"`
+	WorkspaceID           uuid.UUID   `json:"workspace_id"`
+	IssueID               pgtype.UUID `json:"issue_id"`
+	AgentID               pgtype.UUID `json:"agent_id"`
+	FilterStatus          string      `json:"filter_status"`
+	FilterViewer          bool        `json:"filter_viewer"`
+	AlwaysVisibleIssueID  pgtype.UUID `json:"always_visible_issue_id"`
+	AlwaysVisibleChildren bool        `json:"always_visible_children"`
+	ViewerUserID          uuid.UUID   `json:"viewer_user_id"`
+	HasCursor             bool        `json:"has_cursor"`
+	AfterCreatedAt        time.Time   `json:"after_created_at"`
+	AfterID               uuid.UUID   `json:"after_id"`
+	PageSize              int32       `json:"page_size"`
 }
 
 func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]Run, error) {
@@ -2514,6 +2519,10 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]Run, erro
 		arg.IssueID,
 		arg.AgentID,
 		arg.FilterStatus,
+		arg.FilterViewer,
+		arg.AlwaysVisibleIssueID,
+		arg.AlwaysVisibleChildren,
+		arg.ViewerUserID,
 		arg.HasCursor,
 		arg.AfterCreatedAt,
 		arg.AfterID,

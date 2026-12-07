@@ -720,7 +720,7 @@ func requireAdminOrChiefOfStaffAdmin(next http.Handler) http.Handler {
 				writeError(w, http.StatusForbidden, "forbidden", "run token cannot call this endpoint; only a workspace admin or the Chief of Staff agent triggered by an admin may perform this action")
 				return
 			}
-			if !service.CanAdministerWorkspace(run.TriggerUserRole) {
+			if !service.CanAdministerWorkspace(run.ActiveOriginUserRole()) {
 				writeError(w, http.StatusForbidden, "forbidden", "Chief of Staff run cannot perform this admin action because its originating member is not a workspace admin")
 				return
 			}
@@ -738,22 +738,25 @@ func requireAdminOrChiefOfStaffAdmin(next http.Handler) http.Handler {
 
 func actorUserAndRole(ctx context.Context, member db.Member) (uuid.UUID, string) {
 	if run, ok := middleware.RunPrincipalFrom(ctx); ok {
-		if run.TriggerUserID != uuid.Nil {
-			return run.TriggerUserID, run.TriggerUserRole
+		originID := run.ActiveOriginUserID()
+		originRole := run.ActiveOriginUserRole()
+		if originID != uuid.Nil {
+			return originID, originRole
 		}
-		return run.AgentID, run.TriggerUserRole
+		return run.AgentID, originRole
 	}
 	return member.UserID, member.Role
 }
 
-// originatorUserID resolves the human workspace member responsible for a request.
-// For run tokens, it returns the run's TriggerUserID and fails closed if none exists.
+// originatorUserID resolves the human workspace member responsible for a request's visibility and member-attributed actions.
+// For run tokens, it returns the active origin member and fails closed if none exists or they left the workspace.
 func originatorUserID(ctx context.Context, member db.Member) (uuid.UUID, bool) {
 	if run, ok := middleware.RunPrincipalFrom(ctx); ok {
-		if run.TriggerUserID == uuid.Nil {
+		originID := run.ActiveOriginUserID()
+		if originID == uuid.Nil {
 			return uuid.Nil, false
 		}
-		return run.TriggerUserID, true
+		return originID, true
 	}
 	if member.UserID == uuid.Nil {
 		return uuid.Nil, false

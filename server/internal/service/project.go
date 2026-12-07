@@ -103,15 +103,14 @@ func NewProjectService(pool *pgxpool.Pool, queries *db.Queries, now func() time.
 const projectListLimit = 500
 
 func viewerProjectFilter(ctx context.Context) (bool, uuid.UUID) {
-	// A run started by a member sees what that member sees. A run started by
-	// an agent or the system (squad synthesis, review, escalation, parent
-	// wake-up) has no member to filter by and keeps workspace-wide access, as
-	// it must still reach the tasks of its own private project.
-	if run, ok := RunPrincipalFrom(ctx); ok && run.TriggerUserID != uuid.Nil {
-		if run.TriggerUserRole == RoleOwner {
+	// A run sees what the member who started its chain sees. A run with no origin
+	// member (scheduled autopilot, pre-backfill history) keeps workspace-wide access.
+	if run, ok := RunPrincipalFrom(ctx); ok {
+		hasOrigin, originID, originRole := run.OriginViewer()
+		if !hasOrigin || originRole == RoleOwner {
 			return false, uuid.Nil
 		}
-		return true, run.TriggerUserID
+		return true, originID
 	}
 	viewer, ok := ViewerFromContext(ctx)
 	if !ok || viewer.Role == RoleOwner {
@@ -120,7 +119,26 @@ func viewerProjectFilter(ctx context.Context) (bool, uuid.UUID) {
 	return true, viewer.UserID
 }
 
+func runBoundProjectID(ctx context.Context, q *db.Queries, wsID uuid.UUID) pgtype.UUID {
+	run, ok := RunPrincipalFrom(ctx)
+	if !ok || run.Scope == "chat" {
+		return pgtype.UUID{}
+	}
+	if run.BoundProjectID != uuid.Nil {
+		return pgconv.UUID(run.BoundProjectID)
+	}
+	if q != nil && run.IssueID != uuid.Nil {
+		if bound, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: run.IssueID}); err == nil && bound.ProjectID.Valid {
+			return bound.ProjectID
+		}
+	}
+	return pgtype.UUID{}
+}
+
 func isProjectVisibleToUser(ctx context.Context, q *db.Queries, row db.Project, userID uuid.UUID) (bool, error) {
+	if userID == uuid.Nil {
+		return row.Visibility != ProjectVisibilityPrivate, nil
+	}
 	role, err := memberRole(ctx, q, row.WorkspaceID, userID)
 	if err != nil {
 		return false, err
@@ -153,6 +171,9 @@ func isProjectVisibleToUser(ctx context.Context, q *db.Queries, row db.Project, 
 func ensureProjectVisible(ctx context.Context, q *db.Queries, row db.Project, notFound error) error {
 	filter, viewerUserID := viewerProjectFilter(ctx)
 	if !filter {
+		return nil
+	}
+	if bound := runBoundProjectID(ctx, q, row.WorkspaceID); bound.Valid && bound.Bytes == row.ID {
 		return nil
 	}
 	visible, err := isProjectVisibleToUser(ctx, q, row, viewerUserID)
@@ -252,10 +273,11 @@ func seedPrivateProjectLeadsTx(ctx context.Context, q *db.Queries, project db.Pr
 func (s *ProjectService) List(ctx context.Context, wsID uuid.UUID) ([]ProjectListItem, bool, error) {
 	filterViewer, viewerUserID := viewerProjectFilter(ctx)
 	rows, err := s.queries.ListProjects(ctx, db.ListProjectsParams{
-		WorkspaceID:  wsID,
-		FilterViewer: filterViewer,
-		ViewerUserID: viewerUserID,
-		PageSize:     projectListLimit + 1,
+		WorkspaceID:            wsID,
+		FilterViewer:           filterViewer,
+		ViewerUserID:           viewerUserID,
+		AlwaysVisibleProjectID: runBoundProjectID(ctx, s.queries, wsID),
+		PageSize:               projectListLimit + 1,
 	})
 	if err != nil {
 		return nil, false, fmt.Errorf("list projects: %w", err)

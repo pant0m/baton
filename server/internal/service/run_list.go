@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -161,6 +162,14 @@ func (s *RunService) Get(ctx context.Context, wsID, id uuid.UUID) (db.Run, error
 	if err != nil {
 		return db.Run{}, runLookupError(err)
 	}
+	if row.IssueID.Valid {
+		if _, err := visibleIssue(ctx, s.queries, wsID, row.IssueID.Bytes); err != nil {
+			if errors.Is(err, ErrIssueNotFound) {
+				return db.Run{}, ErrRunNotFound
+			}
+			return db.Run{}, err
+		}
+	}
 	return row, nil
 }
 
@@ -185,7 +194,19 @@ func (s *RunService) List(ctx context.Context, wsID uuid.UUID, in RunListInput) 
 	if in.Status != "" && in.Status != "queued" && !activeRun(in.Status) && !terminalRun(in.Status) {
 		return nil, nil, InvalidEnumError("status", in.Status, AllowedRunStatuses...)
 	}
-	params := db.ListRunsParams{WorkspaceID: wsID, IssueID: in.IssueID, AgentID: in.AgentID, FilterStatus: in.Status, PageSize: in.Limit + 1}
+	filterViewer, viewerUserID := viewerProjectFilter(ctx)
+	alwaysVisibleIssueID, alwaysVisibleChildren := runVisibleIssueExemption(ctx)
+	params := db.ListRunsParams{
+		WorkspaceID:           wsID,
+		IssueID:               in.IssueID,
+		AgentID:               in.AgentID,
+		FilterStatus:          in.Status,
+		FilterViewer:          filterViewer,
+		ViewerUserID:          viewerUserID,
+		AlwaysVisibleIssueID:  alwaysVisibleIssueID,
+		AlwaysVisibleChildren: alwaysVisibleChildren,
+		PageSize:              in.Limit + 1,
+	}
 	if in.Cursor != "" {
 		var cursor runCursor
 		raw, err := base64.RawURLEncoding.DecodeString(in.Cursor)

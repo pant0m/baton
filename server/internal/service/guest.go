@@ -23,7 +23,7 @@ var (
 // viewerIsGuest reports whether the request reads as a workspace guest.
 func viewerIsGuest(ctx context.Context) bool {
 	if run, ok := RunPrincipalFrom(ctx); ok {
-		return run.TriggerUserRole == RoleGuest
+		return run.ActiveOriginUserRole() == RoleGuest
 	}
 	viewer, ok := ViewerFromContext(ctx)
 	return ok && viewer.Role == RoleGuest

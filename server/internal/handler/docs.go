@@ -49,7 +49,7 @@ func (o *optionalDocUUID) UnmarshalJSON(raw []byte) error {
 func effectiveDocActorRole(r *http.Request) string {
 	if run, ok := middleware.RunPrincipalFrom(r.Context()); ok {
 		if run.IsChiefOfStaff {
-			return run.TriggerUserRole
+			return run.ActiveOriginUserRole()
 		}
 		return ""
 	}

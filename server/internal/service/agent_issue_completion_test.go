@@ -455,7 +455,7 @@ func TestAgentIssueCompletionReviewerFallbackOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = comments
-	if _, err := f.pool.Exec(ctx, `UPDATE runs SET triggered_by_type = 'member', triggered_by_id = $1, app_user_id = $1 WHERE id = $2`, outsiderMember, bLead.Run.ID); err != nil {
+	if _, err := f.pool.Exec(ctx, `UPDATE runs SET triggered_by_type = 'member', triggered_by_id = $1, origin_user_id = $1, app_user_id = $1 WHERE id = $2`, outsiderMember, bLead.Run.ID); err != nil {
 		t.Fatal(err)
 	}
 	pLead, err := f.runs.AuthenticateRunToken(ctx, bLead.RunToken)
@@ -490,7 +490,7 @@ func TestAgentIssueCompletionReviewerFallbackOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	bOwner := f.claimCollaborationRun(t)
-	if _, err := f.pool.Exec(ctx, `UPDATE runs SET triggered_by_type = 'agent', triggered_by_id = $1, app_user_id = NULL, parent_run_id = NULL WHERE id = $2`, f.agent, bOwner.Run.ID); err != nil {
+	if _, err := f.pool.Exec(ctx, `UPDATE runs SET triggered_by_type = 'agent', triggered_by_id = $1, origin_user_id = NULL, app_user_id = NULL, parent_run_id = NULL WHERE id = $2`, f.agent, bOwner.Run.ID); err != nil {
 		t.Fatal(err)
 	}
 	pOwner, err := f.runs.AuthenticateRunToken(ctx, bOwner.RunToken)

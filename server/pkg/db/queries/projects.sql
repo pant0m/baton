@@ -11,6 +11,7 @@ FROM projects p
 WHERE p.workspace_id = @workspace_id
     AND (
         NOT @filter_viewer::boolean
+        OR p.id = sqlc.narg(always_visible_project_id)::uuid
         OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
         OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
         OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
@@ -111,6 +112,7 @@ WHERE pr.workspace_id = @workspace_id
     AND pr.kind IN ('repository', 'local_directory')
     AND (
         NOT @filter_viewer::boolean
+        OR p.id = sqlc.narg(always_visible_project_id)::uuid
         OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
         OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
         OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))

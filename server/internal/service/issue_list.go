@@ -421,12 +421,15 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 	if err != nil {
 		return nil, nil, err
 	}
+	alwaysVisibleIssueID, alwaysVisibleChildren := runVisibleIssueExemption(ctx)
 	params := db.ListIssuesParams{
-		WorkspaceID:        wsID,
-		PropertyValues:     fp.propertyValues,
-		FilterViewer:       fp.filterViewer,
-		ViewerUserID:       fp.viewerUserID,
-		CurrentUserID:      fp.currentUserID,
+		WorkspaceID:           wsID,
+		PropertyValues:        fp.propertyValues,
+		FilterViewer:          fp.filterViewer,
+		ViewerUserID:          fp.viewerUserID,
+		AlwaysVisibleIssueID:  alwaysVisibleIssueID,
+		AlwaysVisibleChildren: alwaysVisibleChildren,
+		CurrentUserID:         fp.currentUserID,
 		ProjectIds:         fp.projectIDs,
 		WithoutProject:     fp.withoutProject,
 		StatusKeys:         fp.statusKeys,
@@ -586,13 +589,16 @@ func aggregateIssuesWithTx(ctx context.Context, q *db.Queries, wsID uuid.UUID, p
 		group = "property"
 		propertyID = strings.ToLower(id)
 	}
+	alwaysVisibleIssueID, alwaysVisibleChildren := runVisibleIssueExemption(ctx)
 	rows, err := q.AggregateIssues(ctx, db.AggregateIssuesParams{
 		GroupBy: group, PropertyID: propertyID,
-		WorkspaceID:        wsID,
-		PropertyValues:     fp.propertyValues,
-		FilterViewer:       fp.filterViewer,
-		ViewerUserID:       fp.viewerUserID,
-		CurrentUserID:      fp.currentUserID,
+		WorkspaceID:           wsID,
+		PropertyValues:        fp.propertyValues,
+		FilterViewer:          fp.filterViewer,
+		ViewerUserID:          fp.viewerUserID,
+		AlwaysVisibleIssueID:  alwaysVisibleIssueID,
+		AlwaysVisibleChildren: alwaysVisibleChildren,
+		CurrentUserID:         fp.currentUserID,
 		ProjectIds:         fp.projectIDs,
 		WithoutProject:     fp.withoutProject,
 		StatusKeys:         fp.statusKeys,
