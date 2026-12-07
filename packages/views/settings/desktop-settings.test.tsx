@@ -478,4 +478,27 @@ describe("CommandPalette & LoginPage desktop integration", () => {
     expect(await screen.findByText(t("desktopServerCurrent", { url: "https://cloud.baton.dev" }))).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: t("desktopServerUrl") })).toBeNull();
   });
+
+  test("the desktop sign-in offers no single sign-on, and says to use a browser when it is the only way in", async () => {
+    const { bridge } = createMockDesktopBridge();
+    const providers = [{ id: "oidc", name: "Company SSO" }];
+    const mixed = setup(
+      <DesktopBridgeProvider bridge={bridge}><LoginPage /></DesktopBridgeProvider>,
+      { api: { getAuthProviders: vi.fn().mockResolvedValue({ emailCode: true, providers }) } },
+    );
+    expect(await screen.findByLabelText(t("email"))).toBeTruthy();
+    await waitFor(() => expect(mixed.api.getAuthProviders).toHaveBeenCalled());
+    expect(screen.queryByRole("link", { name: t("loginWithSso", { name: "Company SSO" }) })).toBeNull();
+    expect(screen.queryByText(t("loginOrEmail"))).toBeNull();
+    mixed.unmount();
+
+    setup(
+      <DesktopBridgeProvider bridge={bridge}><LoginPage /></DesktopBridgeProvider>,
+      { api: { getAuthProviders: vi.fn().mockResolvedValue({ emailCode: false, providers }) } },
+    );
+    expect(await screen.findByText(t("loginDesktopSsoOnly"))).toBeTruthy();
+    expect(screen.queryByLabelText(t("email"))).toBeNull();
+    expect(screen.queryByRole("link", { name: t("loginWithSso", { name: "Company SSO" }) })).toBeNull();
+    expect(screen.getByText(t("desktopServerCurrent", { url: "http://127.0.0.1:8080" }))).toBeTruthy();
+  });
 });

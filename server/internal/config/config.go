@@ -16,18 +16,21 @@ import (
 )
 
 type Config struct {
-	CollabURL               string
-	CollabSecret            string
-	CollabInternalAddr      string
-	DatabaseURL             string
-	Env                     string
-	Host                    string
-	Port                    int
-	JWTSecret               []byte
-	AppURL                  url.URL
-	AllowedOrigins          []string
-	DevVerificationCode     string
-	AllowSignup             bool
+	CollabURL           string
+	CollabSecret        string
+	CollabInternalAddr  string
+	DatabaseURL         string
+	Env                 string
+	Host                string
+	Port                int
+	JWTSecret           []byte
+	AppURL              url.URL
+	AllowedOrigins      []string
+	DevVerificationCode string
+	AllowSignup         bool
+	// DisableEmailCodeLogin turns off signing in with an emailed code
+	// (BATON_EMAIL_CODE_LOGIN=false); only GitHub or OIDC signs in then.
+	DisableEmailCodeLogin   bool
 	AllowedEmails           []string
 	AllowedEmailDomains     []string
 	AuthTokenTTL            time.Duration
@@ -54,6 +57,17 @@ type Config struct {
 	AssistLLMBaseURL        string
 	AssistLLMModel          string
 	AssistLLMAPIKey         string
+}
+
+// GitHubConfigured reports whether GitHub sign-in has a complete client.
+func (c Config) GitHubConfigured() bool {
+	return strings.TrimSpace(c.GitHubClientID) != "" && strings.TrimSpace(c.GitHubClientSecret) != ""
+}
+
+// OIDCConfigured reports whether OIDC sign-in has an issuer and a complete client.
+func (c Config) OIDCConfigured() bool {
+	return strings.TrimSpace(c.OIDCIssuerURL) != "" && strings.TrimSpace(c.OIDCClientID) != "" &&
+		strings.TrimSpace(c.OIDCClientSecret) != ""
 }
 
 var verificationCodePattern = regexp.MustCompile(`^[0-9]{6}$`)
@@ -164,6 +178,15 @@ func Load() (Config, error) {
 	cfg.OIDCClientID = strings.TrimSpace(os.Getenv("BATON_OIDC_CLIENT_ID"))
 	cfg.OIDCClientSecret = strings.TrimSpace(os.Getenv("BATON_OIDC_CLIENT_SECRET"))
 	cfg.OIDCDisplayName = strings.TrimSpace(envOr("BATON_OIDC_DISPLAY_NAME", "SSO"))
+
+	emailCodeLogin, err := strconv.ParseBool(envOr("BATON_EMAIL_CODE_LOGIN", "true"))
+	if err != nil {
+		return Config{}, fmt.Errorf("parse BATON_EMAIL_CODE_LOGIN: %w", err)
+	}
+	cfg.DisableEmailCodeLogin = !emailCodeLogin
+	if cfg.DisableEmailCodeLogin && !cfg.GitHubConfigured() && !cfg.OIDCConfigured() {
+		return Config{}, errors.New("BATON_EMAIL_CODE_LOGIN=false leaves no way to sign in: also set BATON_OIDC_ISSUER_URL, BATON_OIDC_CLIENT_ID and BATON_OIDC_CLIENT_SECRET, or BATON_GITHUB_CLIENT_ID and BATON_GITHUB_CLIENT_SECRET")
+	}
 
 	cfg.AllowPrivateWebhookURLs, err = strconv.ParseBool(envOr("BATON_ALLOW_PRIVATE_WEBHOOK_URLS", "false"))
 	if err != nil {

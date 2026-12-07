@@ -67,9 +67,11 @@ export function LoginPage() {
   const verifying = verifyCode.isPending || verifyCode.isSuccess;
   const busy = sendCode.isPending || verifying;
   const destination = loginDestination(search);
-  const providers = authProviders.providers;
+  // The desktop app cannot complete a provider sign-in yet.
+  const providers = bridge ? [] : authProviders.providers;
   const showProviders = !sent && providers.length > 0;
-  const showEmailForm = Boolean(sent) || authProviders.emailCode || authProviders.providers.length === 0;
+  const desktopSsoOnly = Boolean(bridge) && !authProviders.emailCode && authProviders.providers.length > 0;
+  const showEmailForm = !desktopSsoOnly && (Boolean(sent) || authProviders.emailCode || authProviders.providers.length === 0);
 
   function showError(cause: unknown) {
     let field: "email" | "code" | undefined;
@@ -113,9 +115,13 @@ export function LoginPage() {
 
   return (
     <FormPage title={sent ? t("verifyTitle") : t("login")}>
-      <p className="-mt-2 text-muted">
-        {sent ? t("verifyEmail", { email: email.trim() }) : showEmailForm ? t("loginIntro") : t("loginSsoIntro")}
-      </p>
+      {desktopSsoOnly ? (
+        <Callout tone="info">{t("loginDesktopSsoOnly")}</Callout>
+      ) : (
+        <p className="-mt-2 text-muted">
+          {sent ? t("verifyEmail", { email: email.trim() }) : showEmailForm ? t("loginIntro") : t("loginSsoIntro")}
+        </p>
+      )}
       {failure && !sent && <Callout tone="warning" role="alert">{failure}</Callout>}
       {showProviders && (
         <div className="grid gap-2.5">

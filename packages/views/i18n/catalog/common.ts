@@ -24,6 +24,7 @@ export const commonMessages = {
   loginErrorProviderUnavailable: "暂时连不上身份提供商。请稍后重试。",
   loginErrorNotConfigured: "此服务器没有启用这种登录方式。",
   loginErrorGeneric: "登录失败。请重试，仍然失败时请联系管理员。",
+  loginDesktopSsoOnly: "此服务器只允许单点登录，桌面端暂不支持。请在浏览器中打开此服务器登录。",
   invitePageTitle: "工作区邀请",
   inviteAcceptHeading: "受邀加入「{workspace}」",
   inviteInvitedBy: "{inviter} 邀请你加入该工作区",

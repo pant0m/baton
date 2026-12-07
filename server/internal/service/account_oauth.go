@@ -95,20 +95,14 @@ func (s *AccountService) AuthProviders() AuthProviders {
 		providers = append(providers, AuthProviderInfo{ID: "oidc", Name: name})
 	}
 	return AuthProviders{
-		EmailCode: true,
+		EmailCode: !s.config.DisableEmailCodeLogin,
 		Providers: providers,
 	}
 }
 
-func (s *AccountService) githubConfigured() bool {
-	return strings.TrimSpace(s.config.GitHubClientID) != "" && strings.TrimSpace(s.config.GitHubClientSecret) != ""
-}
+func (s *AccountService) githubConfigured() bool { return s.config.GitHubConfigured() }
 
-func (s *AccountService) oidcConfigured() bool {
-	return strings.TrimSpace(s.config.OIDCIssuerURL) != "" &&
-		strings.TrimSpace(s.config.OIDCClientID) != "" &&
-		strings.TrimSpace(s.config.OIDCClientSecret) != ""
-}
+func (s *AccountService) oidcConfigured() bool { return s.config.OIDCConfigured() }
 
 func (s *AccountService) oauthClient() *http.Client {
 	if s.OAuthHTTPClient != nil {

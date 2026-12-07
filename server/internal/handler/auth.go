@@ -61,6 +61,8 @@ func (h *Handler) sendCode(w http.ResponseWriter, r *http.Request) {
 			writeValidationError(w, validation.Field, validation.Message)
 		case errors.Is(err, service.ErrSignupNotAllowed):
 			writeError(w, http.StatusForbidden, "signup_not_allowed", err.Error())
+		case errors.Is(err, service.ErrEmailCodeLoginDisabled):
+			writeError(w, http.StatusForbidden, "email_code_disabled", err.Error())
 		case errors.As(err, &limited):
 			w.Header().Set("Retry-After", strconv.FormatInt(int64(limited.RetryAfter/time.Second), 10))
 			writeError(w, http.StatusTooManyRequests, "rate_limited", limited.Error())
@@ -92,6 +94,10 @@ func (h *Handler) verifyCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, isNew, err := h.account.VerifyCode(r.Context(), input.Email, input.Code)
+	if errors.Is(err, service.ErrEmailCodeLoginDisabled) {
+		writeError(w, http.StatusForbidden, "email_code_disabled", err.Error())
+		return
+	}
 	var validation service.ErrValidation
 	if errors.As(err, &validation) {
 		writeValidationError(w, validation.Field, validation.Message)

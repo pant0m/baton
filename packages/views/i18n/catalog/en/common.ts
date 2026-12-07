@@ -25,6 +25,7 @@ export const commonMessagesEn = {
   loginErrorProviderUnavailable: "The identity provider could not be reached. Try again in a moment.",
   loginErrorNotConfigured: "This sign-in method is not enabled on this server.",
   loginErrorGeneric: "Sign-in failed. Try again, and contact your administrator if it keeps failing.",
+  loginDesktopSsoOnly: "This server only allows single sign-on, which the desktop app does not support yet. Open this server in a browser to sign in.",
   invitePageTitle: "Workspace invitation",
   inviteAcceptHeading: "You're invited to join {workspace}",
   inviteInvitedBy: "{inviter} invited you to this workspace",
