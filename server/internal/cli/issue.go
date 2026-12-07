@@ -761,7 +761,7 @@ func parseDoneCheckFlags(values []string) ([]issueDoneCheck, error) {
 			rawName, rawSeconds := name[:colon], name[colon+1:]
 			seconds, validSeconds := parsePositiveDoneCheckSeconds(rawSeconds)
 			if !validSeconds {
-				return nil, usageErrorf("invalid --done-check timeout %q in %q: expected NAME=COMMAND or NAME:SECONDS=COMMAND where SECONDS is a positive whole number of seconds (for example test:120=\"go test ./...\")", truncateRejected(rawSeconds), truncateRejected(value))
+				return nil, usageErrorf("invalid --done-check timeout %q in %q: expected NAME=COMMAND or NAME:SECONDS=COMMAND where SECONDS is a whole number of seconds from 5 to 600 (for example test:120=\"go test ./...\")", truncateRejected(rawSeconds), truncateRejected(value))
 			}
 			if strings.Contains(rawName, ":") {
 				return nil, usageErrorf("invalid --done-check name %q in %q: name must not contain ':' (expected NAME=COMMAND or NAME:SECONDS=COMMAND, for example test:120=\"go test ./...\")", truncateRejected(rawName), truncateRejected(value))
