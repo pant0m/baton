@@ -50,7 +50,7 @@ export function AgentDetailPage({ id }: { id: string }) {
 
   return (
     <TeamShell activeSection="agents">
-      <section className="grid grid-cols-1 gap-5 pb-16">
+      <section className="grid grid-cols-1 gap-5 pb-[calc(4rem+var(--shell-launcher-inset,0px))]">
         {!agent.data && (
           <NavigationLink variant="title" className="justify-self-start text-control" href={paths.agents(workspace.slug)}>
             {t("agents")}
