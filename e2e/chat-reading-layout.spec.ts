@@ -63,6 +63,18 @@ test("a reply with wide blocks stays inside its column on a phone and in the qui
   const column = page.getByRole("region", { name: t("chatMessagesLabel"), exact: true });
   const reply = column.getByRole("article").filter({ hasText: "Findings" });
   await expectReplyFits(column, reply);
+  // Blocks get room between them and a heading reads as one.
+  const rhythm = await reply.evaluate(article => {
+    const style = (selector: string) => getComputedStyle(article.querySelector(selector)!);
+    const gap = (above: string, below: string) =>
+      article.querySelector(below)!.getBoundingClientRect().top - article.querySelector(above)!.getBoundingClientRect().bottom;
+    return {
+      headingLarger: parseFloat(style("h4").fontSize) > parseFloat(style("p").fontSize),
+      paragraphToList: gap("p", "ol") >= 8,
+      listToCode: gap("ol", "pre") >= 8,
+    };
+  });
+  expect(rhythm).toEqual({ headingLarger: true, paragraphToList: true, listToCode: true });
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`/${slug}/issues`);

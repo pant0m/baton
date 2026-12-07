@@ -61,8 +61,10 @@ function ChatIssueLink({ identifier, label, slug, members, agents, href }: {
   );
 }
 
+// Replies are read top to bottom, so blocks get room between them and headings stand out from the text.
 // Table cells keep their words whole; a table wider than the column scrolls in its own frame.
-const replyBlocks = "[&_td]:wrap-normal [&_th]:wrap-normal";
+const replyBlocks = `[&>*+*]:mt-2.5 [&>*+:is(h3,h4,h5,h6)]:mt-4 [&_li+li]:mt-1 [&_li>:is(ul,ol)]:mt-1
+  [&_h3]:text-heading [&_h4]:text-heading [&_td]:wrap-normal [&_th]:wrap-normal`;
 
 export function ChatMarkdown(props: Omit<ComponentProps<typeof Markdown>, "issueLinks" | "className">) {
   const api = useApi();
