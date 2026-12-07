@@ -7,7 +7,6 @@ import {
   createMemoryStorage,
   paths,
   RunEventPageSchema,
-  RunSchema,
   workKeys,
   type StorageAdapter,
 } from "@baton/core";
@@ -23,7 +22,7 @@ import { failure, mountSettings } from "../settings/settings-test-support";
 import { activeAgent, archivedAgent, click, fill, me, setup, workspace } from "../test-support";
 import { describeChatExecutor } from "./chat-composer";
 import { ChatDetailPage } from "./chat-detail-page";
-import { ChatStreamTurn, reconstructChatStream } from "./chat-stream-turn";
+import { reconstructChatStream } from "./chat-stream-turn";
 import { ChatsPage, ChatsWorkbench } from "./chats-page";
 import { NewChatDialog } from "./new-chat-dialog";
 
@@ -350,44 +349,6 @@ test("ChatDetailPage renders ordered transcript, status badges, executor disclos
   expect(screen.getAllByText("完整思考步骤")).toHaveLength(1);
   expect(screen.getByText(t("chatStreamToolCompleted"))).toBeTruthy();
   expect(within(toolSummary).getByText(/结果.*OK/u)).toBeTruthy();
-});
-
-test.each([
-  { body: "正文", question: "下一步是什么？" },
-  { body: "Reply", question: "What comes next?" },
-])("ChatStreamTurn shows only $body as the follow-up marker streams in", async ({ body, question }) => {
-  const activeRun = RunSchema.parse(wireRun());
-  const queryKey = workKeys.chatRunEvents(workspace.id, "chat-1", activeRun.id);
-  const events: ReturnType<typeof makeDeltaEvent>[] = [];
-  const { client } = mountSettings(
-    <ChatStreamTurn chatId="chat-1" activeRun={activeRun} agentLabel={boundAgent.name} members={[]} />,
-    (path, _method, _body, search) => {
-      if (path !== "/api/chats/chat-1/runs/run-1/events") return failure("unexpected", 500);
-      const after = Number(search.get("after_seq") ?? "0");
-      return Response.json({
-        events: events.slice(after).map((event, index) => ({ ...event, seq: after + index + 1 })),
-        has_more: false,
-        next_after_seq: events.length,
-      });
-    },
-  );
-
-  const turn = await screen.findByRole("article");
-  await waitFor(() => expect(client.getQueryData(queryKey)).toBeDefined());
-
-  let thinking = "";
-  const deltas = [`${body}<baton-fol`, `lowups>\n${question}`, "\n</baton-followups>"];
-  for (const [index, delta] of deltas.entries()) {
-    const thinkingDelta = `Batch ${index + 1}.`;
-    thinking += thinkingDelta;
-    events.push(makeDeltaEvent("message", delta), makeDeltaEvent("thinking", thinkingDelta));
-    await act(async () => { await client.invalidateQueries({ queryKey }); });
-    await within(turn).findByText(thinking);
-
-    expect(turn.querySelector("p")?.textContent).toBe(body);
-    expect(turn.textContent).not.toMatch(/<\/?baton/u);
-    expect(turn.textContent).not.toContain(question);
-  }
 });
 
 test("Stop merges recovered draft with newer composer draft and calls ackChatDraftRecovery once", async () => {

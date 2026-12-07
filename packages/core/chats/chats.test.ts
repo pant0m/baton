@@ -15,7 +15,6 @@ import {
   chatsInfiniteQueryOptions,
   chatsQueryOptions,
   createApiClient,
-  hideChatFollowUpMarker,
   useAckChatDraftRecovery,
   useArchiveChat,
   useCreateChat,
@@ -36,29 +35,6 @@ const now = "2026-11-27T01:00:00Z";
 const ws = "ws-1";
 const chatId = "chat/1";
 const runId = "run/1";
-
-test.each([
-  { body: "正文", question: "下一步是什么？" },
-  { body: "Reply", question: "What comes next?" },
-])("hides streamed follow-up markers after $body", ({ body, question }) => {
-  const marker = "<baton-followups>";
-  const cases = [
-    { text: body, expected: body },
-    { text: `${body}  \n`, expected: `${body}  \n` },
-    { text: `${body}  \n\n${marker}\n${question}\n</baton-followups>`, expected: body },
-    { text: `${body}\n${marker}\n${question}`, expected: body },
-    { text: `${body}\n<baton-followups\n${question}`, expected: body },
-    { text: `${body} 1 < 2 and <b>bold</b>`, expected: `${body} 1 < 2 and <b>bold</b>` },
-    { text: `${body} <b>`, expected: `${body} <b>` },
-    { text: `${body} <baton-folklore`, expected: `${body} <baton-folklore` },
-  ];
-  for (let length = 1; length < marker.length; length++) {
-    cases.push({ text: `${body} \n${marker.slice(0, length)}`, expected: body });
-  }
-  for (const { text, expected } of cases) {
-    expect(hideChatFollowUpMarker(text), JSON.stringify(text)).toBe(expected);
-  }
-});
 
 test("a chat update or message cannot override the assigned agent", () => {
   expectTypeOf<Extract<keyof UpdateChatInput, "agentId" | "agent_id">>().toBeNever();

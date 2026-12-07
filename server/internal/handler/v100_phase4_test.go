@@ -470,29 +470,24 @@ func TestV100Phase4MCPOAuthAndChatSuggestionsHTTP(t *testing.T) {
 	}
 	_ = json.Unmarshal([]byte(chatCreateBody), &chatEnv)
 
-	const followUp = "检查 PKCE 校验失败时的提示"
-	if _, err := db.New(s.Pool).UpsertAssistantChatMessage(t.Context(), db.UpsertAssistantChatMessageParams{
+	reply, err := db.New(s.Pool).UpsertAssistantChatMessage(t.Context(), db.UpsertAssistantChatMessageParams{
 		WorkspaceID: ws,
 		ChatID:      chatEnv.Chat.ID,
 		TurnSeq:     1,
 		AuthorID:    sugAg.ID,
-		Body:        "## 认证模块改造方案\n1. 增加 PKCE 校验\n```go\nfunc verifyPKCE() {}\n```",
-		FollowUps:   []string{followUp},
+		Body:        "## 认证模块改造方案\n1. 增加 PKCE 校验\n\n<baton-followups>\n检查 PKCE 校验失败时的提示\n</baton-followups>",
 		Status:      "committed",
 		CreatedAt:   s.Clock.Now(),
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	sugResp, sugBody := workspaceResourceRequest(t, ownerClient, s, ws, ownerCSRF, http.MethodGet, "/api/chats/"+chatEnv.Chat.ID.String()+"/suggestions", "")
 	if sugResp.StatusCode != http.StatusOK {
 		t.Fatalf("GET suggestions = %d %s", sugResp.StatusCode, sugBody)
 	}
-	var sugPayload struct {
-		Suggestions []service.ChatSuggestion `json:"suggestions"`
-	}
-	want := service.ChatSuggestion{ID: "followup-1", Label: followUp, Prompt: followUp}
-	if err := json.Unmarshal([]byte(sugBody), &sugPayload); err != nil ||
-		len(sugPayload.Suggestions) != 1 || sugPayload.Suggestions[0] != want {
-		t.Fatalf("GET suggestions = %s (%v), want %+v", sugBody, err, want)
+	// Without a helper model the latest reply has no suggestions and nothing is pending.
+	if want := fmt.Sprintf(`{"message_id":%q,"suggestions":[],"can_refresh":false}`, reply.ID); strings.TrimSpace(sugBody) != want {
+		t.Fatalf("GET suggestions = %s, want %s", sugBody, want)
 	}
 }

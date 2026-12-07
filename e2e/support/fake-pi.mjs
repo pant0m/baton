@@ -182,9 +182,6 @@ async function run(prompt) {
       // The stream redactor holds a suffix until it receives more text.
       delta("Streaming the first reply. I will review the release notes and summarize the important changes for our private conversation.");
       await checkpoint("finish");
-      if (prompt.includes("<baton-followups>")) {
-        delta("\n\n<baton-followups>\nIdentify release blockers\nDraft the release checklist\n</baton-followups>");
-      }
     } else if (prompt.endsWith(skillRequest)) {
       if (!brainstormingMounted()) throw new Error("Expected the imported brainstorming skill to be mounted");
       delta("Loaded the imported brainstorming skill for this turn. Its command is /brainstorming.");

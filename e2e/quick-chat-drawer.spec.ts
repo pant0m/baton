@@ -93,21 +93,6 @@ test("the quick-chat drawer chats live from any page, hands off to the full page
   const chats = await (await page.request.get("/api/chats", { headers: { "X-Workspace-ID": owner.id } })).json() as { chats: { id: string; title: string }[] };
   const chatId = chats.chats.find(chat => chat.title === title)!.id;
 
-  const liveReply = "Streaming the first reply in the drawer.";
-  await page.route(`**/api/chats/${chatId}/runs/*/events*`, async route => {
-    const response = await route.fetch();
-    const eventPage = await response.json() as {
-      events: { kind: string; payload: { type?: string; delta?: unknown } | null }[];
-    };
-    for (const { kind, payload } of eventPage.events) {
-      if (kind === "message" && payload?.type === "delta" &&
-          typeof payload.delta === "string" && payload.delta.startsWith("Streaming the first reply.")) {
-        payload.delta = `${liveReply}<baton-fol`;
-      }
-    }
-    await route.fulfill({ response, json: eventPage });
-  });
-
   const editor = drawer.getByLabel(t("chatComposerLabel"), { exact: true });
   await editor.fill("Review context");
   await editor.press("Shift+Enter");
@@ -117,7 +102,7 @@ test("the quick-chat drawer chats live from any page, hands off to the full page
   await expect(editor).toHaveValue("");
   // The input is disabled while the message goes out; focus comes back so Escape still closes the drawer.
   await expect(editor).toBeFocused();
-  await expect(drawer.getByText(liveReply, { exact: true })).toBeVisible();
+  await expect(drawer.getByText(/^Streaming the first reply\./u)).toBeVisible();
   await expect(button(drawer, t("chatStop"))).toBeVisible();
   let runId: string | undefined;
   await expect.poll(async () => {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,8 +147,11 @@ func TestChatOwnershipFIFOAndFullCleanup(t *testing.T) {
 		bundle := f.claimCollaborationRun(t)
 		if bundle.Run.ID != want.Run.ID || bundle.Run.Scope != "chat" || bundle.Run.RunMode != "rpc" ||
 			bundle.Run.ChatID == nil || *bundle.Run.ChatID != chat.ID || bundle.Chat.TurnSeq != int64(i+1) || bundle.Chat.TriggerBody != want.Message.Body ||
-			!bundle.Chat.SuggestFollowUps || bundle.Issue.ID != uuid.Nil {
+			bundle.Issue.ID != uuid.Nil {
 			t.Fatalf("turn %d bundle = %+v", i, bundle)
+		}
+		if snapshot, err := json.Marshal(bundle.Chat); err != nil || strings.Contains(string(snapshot), "suggest_follow_ups") {
+			t.Fatalf("turn %d chat snapshot asks the agent for follow-ups: %s, %v", i, snapshot, err)
 		}
 		for _, msg := range bundle.Chat.History {
 			if msg.TurnSeq >= bundle.Chat.TurnSeq {
@@ -264,7 +268,6 @@ func TestChatStopWaitsForCommittedOutputAndRecoversDraft(t *testing.T) {
 		"thinking only":                      "",
 		"completed block and trailing delta": "first second",
 		"partial redacted delta":             "partial [REDACTED] [REDACTED]",
-		"unfinished follow-up block":         "Partial reply.",
 	}
 	for name, reply := range engineReplies {
 		cases[name] = reply.want
@@ -291,8 +294,6 @@ func TestChatStopWaitsForCommittedOutputAndRecoversDraft(t *testing.T) {
 					protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"delta","delta":"first"}`)},
 					protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"turn_end","texts":["first"],"thinkings":[]}`)},
 					protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"delta","delta":" second"}`)})
-			case "unfinished follow-up block":
-				events = append(events, protocol.RunEventItem{Kind: "message", Payload: json.RawMessage(`{"type":"delta","delta":"Partial reply.\n\n<baton-followups>\nWhat about"}`)})
 			default:
 				events = append(events, engineReplies[name].events...)
 			}
@@ -327,7 +328,7 @@ func TestChatStopWaitsForCommittedOutputAndRecoversDraft(t *testing.T) {
 					t.Fatalf("stop detail = %+v", detail)
 				}
 				for _, msg := range detail.Messages {
-					if msg.Role == "assistant" && (msg.Body != wantText || len(msg.FollowUps) != 0) {
+					if msg.Role == "assistant" && (msg.Body != wantText) {
 						t.Fatalf("assistant = %+v", msg)
 					}
 				}
