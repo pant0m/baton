@@ -192,6 +192,9 @@ func TestModelCheckFormMatchesWhatTheCLIReceives(t *testing.T) {
 		{"claude/opus", "max", "opus", "max"},
 		{"default", "off", "", ""},
 		{" sonnet ", "", "sonnet", ""},
+		// A context-window tag picks a variant of a listed model.
+		{"claude-opus-5-5[1m]", "", "claude-opus-5-5", ""},
+		{"sonnet[1M]", "", "sonnet", ""},
 	} {
 		model, level, ok := Adapter{}.ModelCheckForm(tc.model, tc.level, nil)
 		if !ok || model != tc.wantModel || level != tc.wantLevel {

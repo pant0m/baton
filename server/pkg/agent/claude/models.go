@@ -171,8 +171,12 @@ func (a Adapter) ModelCheckForm(model, level string, envVars map[string]string) 
 	if level = strings.TrimSpace(level); level != "" && level != "off" {
 		cliLevel = effort[level]
 	}
-	return cliModel(model), cliLevel, true
+	return contextWindowTag.ReplaceAllString(cliModel(model), ""), cliLevel, true
 }
+
+// contextWindowTag is the suffix that selects a larger context window of a model the list names
+// without it, such as [1m].
+var contextWindowTag = regexp.MustCompile(`(?i)\[[1-9][0-9]*[km]\]$`)
 
 func routesElsewhere(envVars map[string]string) bool {
 	lookup := func(key string) string {
