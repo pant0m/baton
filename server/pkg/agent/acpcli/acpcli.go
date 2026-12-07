@@ -25,7 +25,9 @@ var configs = map[string]acp.Config{
 		Args:            []string{"acp"},
 		ManagedFlags:    defaultManagedFlags,
 		TryLoadFallback: true,
-		ListModelsArgs:  []string{"models", "--json"},
+		ListModelsArgs:  []string{"provider", "list", "--json"},
+		ParseModels:     parseKimiModels,
+		HideModelErrors: true,
 	},
 	agent.KindTraeCLI: {
 		Kind:     agent.KindTraeCLI,

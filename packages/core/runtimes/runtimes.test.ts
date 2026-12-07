@@ -16,6 +16,7 @@ import {
   KNOWN_CLI_KINDS,
   parseRuntimeProfileResponse,
   RuntimeProfileListSchema,
+  RuntimeModelListSchema,
   RuntimeProfileSchema,
   runtimeProfilesQueryOptions,
   RuntimeSchema,
@@ -326,4 +327,24 @@ test("renaming or sharing a machine writes the machine route and refreshes the r
     { url: "https://baton.test/api/runtimes/rt-1", method: "PATCH", body: { machine_name: "Team box" } },
     { url: "https://baton.test/api/runtimes/rt-1/sharing", method: "PUT", body: { sharing_mode: "members", shared_user_ids: ["user-2", "user-3"] } },
   ]);
+});
+
+test("runtime models carry the thinking levels a model accepts, empty when the server does not say", () => {
+  expect(RuntimeModelListSchema.parse({
+    default_model: "claude-opus-5-5",
+    models: [
+      { id: "opus", provider: "anthropic", model_id: "claude-opus-5-5", name: "Opus 5.5", thinking_levels: ["low", "high", "future"] },
+      { id: "older", thinking_levels: null },
+      { id: "odd", thinking_levels: "high" },
+      { id: "oldest" },
+    ],
+  })).toEqual({
+    defaultModel: "claude-opus-5-5",
+    models: [
+      { id: "opus", provider: "anthropic", modelId: "claude-opus-5-5", name: "Opus 5.5", thinkingLevels: ["low", "high", "future"] },
+      { id: "older", provider: "", modelId: "", name: "", thinkingLevels: [] },
+      { id: "odd", provider: "", modelId: "", name: "", thinkingLevels: [] },
+      { id: "oldest", provider: "", modelId: "", name: "", thinkingLevels: [] },
+    ],
+  });
 });

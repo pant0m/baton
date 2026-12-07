@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -344,7 +345,7 @@ exec /bin/cat testdata/models.json`)
 	if err != nil || out.DefaultModel != "" {
 		t.Fatalf("models = %+v, %v", out, err)
 	}
-	if !slices.Equal(out.Models, wantCodexModels) {
+	if !reflect.DeepEqual(out.Models, wantCodexModels) {
 		t.Fatalf("models do not match the fixture: %+v", out.Models)
 	}
 }
@@ -364,7 +365,7 @@ func TestListModelsValidatesAndRedactsFields(t *testing.T) {
 		{ID: "gpt-visible", ModelID: "gpt-visible", Name: "Visible [REDACTED]", Provider: "openai", Reasoning: true},
 		{ID: "gpt-no-name", ModelID: "gpt-no-name", Name: "gpt-no-name", Provider: "openai", Reasoning: true},
 	}
-	if err != nil || !slices.Equal(out.Models, want) {
+	if err != nil || !reflect.DeepEqual(out.Models, want) {
 		t.Fatalf("models = %+v, %v", out, err)
 	}
 }

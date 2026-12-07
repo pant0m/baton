@@ -27,7 +27,7 @@ const directoryView = {
 const candidate = { candidate_id: "opaque", name: "review", description: "", file_count: 2, total_bytes: 91 };
 const candidateView = { candidateId: "opaque", name: "review", description: "", fileCount: 2, totalBytes: 91, source: "" };
 const model = { id: "auto/flash", provider: "auto", model_id: "flash", name: "Flash", reasoning: true, context_window: 1000 };
-const modelView = { id: "auto/flash", provider: "auto", modelId: "flash", name: "Flash" };
+const modelView = { id: "auto/flash", provider: "auto", modelId: "flash", name: "Flash", thinkingLevels: [] };
 const models = { default_model: "auto/flash", models: [model] };
 const modelsView = { defaultModel: "auto/flash", models: [modelView] };
 const agent = {
@@ -273,7 +273,7 @@ test("normalizes enum and optional values while discarding write-only data", () 
   expect(LocalSkillScanSchema.parse({ skills: null })).toEqual({ skills: [] });
   expect(RuntimeModelListSchema.parse({ models: null })).toEqual({ defaultModel: "", models: [] });
   expect(RuntimeModelListSchema.parse({ models: [{ id: "custom" }] }))
-    .toEqual({ defaultModel: "", models: [{ id: "custom", provider: "", modelId: "", name: "" }] });
+    .toEqual({ defaultModel: "", models: [{ id: "custom", provider: "", modelId: "", name: "", thinkingLevels: [] }] });
   expect(GenerateAgentDraftSchema.parse({ ...draft, suggested_skill_ids: null }))
     .toEqual({ ...draftView, suggestedSkillIds: [] });
   expect(GenerateAgentDraftSchema.parse({ ...draft, visibility: "team", conversation_starters: null }))

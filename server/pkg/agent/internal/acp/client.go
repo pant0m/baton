@@ -60,6 +60,10 @@ type Config struct {
 	SelectPermission         func(params json.RawMessage) (optionID string, ok bool)
 	ListModelsArgs           []string
 	ParseModels              func(stdout []byte) (protocol.ListModelsResponse, error)
+	// HideModelErrors reports every listing failure, an empty list included,
+	// only as "<name> model discovery failed", for a listing command whose
+	// output or diagnostics may carry credentials.
+	HideModelErrors bool
 }
 
 // Adapter adapts an ACP CLI engine to agent.Adapter.
@@ -219,6 +223,20 @@ func (a *Adapter) GenerateDraft(ctx context.Context, opts agent.GenerateOptions)
 }
 
 func (a *Adapter) ListModels(ctx context.Context, opts agent.ListModelsOptions) (protocol.ListModelsResponse, error) {
+	if !a.cfg.HideModelErrors {
+		return a.listModels(ctx, opts)
+	}
+	out, err := a.listModels(ctx, opts)
+	if ctx.Err() != nil {
+		return protocol.ListModelsResponse{Models: []protocol.RuntimeModel{}}, ctx.Err()
+	}
+	if err != nil || len(out.Models) == 0 {
+		return protocol.ListModelsResponse{Models: []protocol.RuntimeModel{}}, fmt.Errorf("%s model discovery failed", a.engine.DisplayName)
+	}
+	return out, nil
+}
+
+func (a *Adapter) listModels(ctx context.Context, opts agent.ListModelsOptions) (protocol.ListModelsResponse, error) {
 	out := protocol.ListModelsResponse{Models: []protocol.RuntimeModel{}}
 	if len(a.cfg.ListModelsArgs) == 0 {
 		return out, fmt.Errorf("%s model discovery is unavailable", a.engine.DisplayName)

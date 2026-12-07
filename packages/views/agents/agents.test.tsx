@@ -1034,6 +1034,33 @@ test("the model refresh button forces a probe and doubles as retry after a faile
   expect(openModels().getByRole("option", { name: /Newest/u })).toBeTruthy();
 });
 
+test("the thinking field offers the levels of the chosen model, and an alias shows the model it resolves to", async () => {
+  mountAgents(<AgentsPage />, path => {
+    if (path === modelsPath) {
+      return Response.json({
+        default_model: "claude-opus-5-5",
+        models: [
+          { id: "opus", provider: "anthropic", model_id: "claude-opus-5-5", name: "Opus 5.5", thinking_levels: ["low", "high", "max"] },
+          { id: "claude-mythos-5-2", provider: "anthropic", model_id: "claude-mythos-5-2", name: "Mythos 5.2", thinking_levels: ["medium"] },
+        ],
+      });
+    }
+  });
+  await screen.findByText(agent.name);
+  await waitFor(() => expect(screen.getByRole("button", { name: t("agentGenerate") })).toHaveProperty("disabled", false));
+  click(t("agentCreate"));
+  click(t("agentNext"));
+  const thinkingOptions = () => within(screen.getByRole("combobox", { name: t("agentThinking") }))
+    .getAllByRole("option").map(option => option.textContent);
+  const list = openModels();
+  expect(await list.findByRole("option", { name: /Opus 5\.5.*opus.*claude-opus-5-5/u })).toBeTruthy();
+  expect(thinkingOptions()).toEqual([t("agentDefault"), t("agentThinkingLow"), t("agentThinkingHigh"), t("agentThinkingMax")]);
+  fireEvent.change(modelInput(), { target: { value: "claude-mythos-5-2" } });
+  expect(thinkingOptions()).toEqual([t("agentDefault"), t("agentThinkingMedium")]);
+  fireEvent.change(modelInput(), { target: { value: "typed/model" } });
+  expect(thinkingOptions()).toHaveLength(8);
+});
+
 test("an online runtime without models says so, and switching runtime keeps the typed model", async () => {
   mountAgents(<AgentsPage />, path => {
     if (path === modelsPath) return Response.json({ models: [] });
