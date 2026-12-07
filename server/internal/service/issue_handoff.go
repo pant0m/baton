@@ -103,6 +103,9 @@ func (t issueRunTrigger) persist(ctx context.Context, q *db.Queries, issue *db.I
 	if len(counts) > 0 {
 		first := t.enqueues[0]
 		initiator := agentRequester(ctx, Actor{Type: first.TriggeredByType, ID: first.TriggeredByID})
+		if source, ok := RunPrincipalFrom(ctx); ok {
+			initiator = source.ChainOriginUserID()
+		}
 		if err := q.SetIssueDependencyStartHeld(ctx, db.SetIssueDependencyStartHeldParams{WorkspaceID: issue.WorkspaceID, ID: issue.ID, Held: true, UserID: pgconv.NonNilUUID(initiator)}); err != nil {
 			return nil, fmt.Errorf("hold issue start: %w", err)
 		}

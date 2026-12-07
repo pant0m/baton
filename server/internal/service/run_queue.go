@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
@@ -43,10 +45,56 @@ func withAppActor(ctx context.Context, actor Actor) context.Context {
 // heldStartReleaseKey marks a run that a dependency release starts on a member's earlier behalf.
 type heldStartReleaseKey struct{}
 
+// explicitRunOriginKey marks that the caller already resolved OriginUserID (including NULL when derived from a run without one).
+type explicitRunOriginKey struct{}
+
+func withExplicitRunOrigin(ctx context.Context, origin pgtype.UUID) context.Context {
+	return context.WithValue(ctx, explicitRunOriginKey{}, origin)
+}
+
+func runRowOriginUserID(row db.Run) pgtype.UUID {
+	if row.OriginUserID.Valid && row.OriginUserID.Bytes != uuid.Nil {
+		return row.OriginUserID
+	}
+	if !row.ParentRunID.Valid && !row.RetryOfRunID.Valid && !row.RoutedFromRunID.Valid &&
+		row.TriggeredByType == ActorMember && row.TriggeredByID != uuid.Nil {
+		return pgconv.UUID(row.TriggeredByID)
+	}
+	return pgtype.UUID{}
+}
+
 func enqueueRun(ctx context.Context, q *db.Queries, params db.EnqueueRunParams) (db.Run, error) {
 	if !params.ParentRunID.Valid {
 		if source, ok := RunPrincipalFrom(ctx); ok && source.RunID != uuid.Nil {
 			params.ParentRunID = pgconv.UUID(source.RunID)
+		}
+	}
+	if !params.OriginUserID.Valid {
+		if explicit, ok := ctx.Value(explicitRunOriginKey{}).(pgtype.UUID); ok {
+			params.OriginUserID = explicit
+		} else {
+			switch source, fromRun := RunPrincipalFrom(ctx); {
+			case fromRun:
+				params.OriginUserID = pgconv.NonNilUUID(source.ChainOriginUserID())
+			case params.TriggeredByType == ActorMember && params.TriggeredByID != uuid.Nil:
+				params.OriginUserID = pgconv.UUID(params.TriggeredByID)
+			case params.ParentRunID.Valid:
+				parent, err := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: params.WorkspaceID, ID: params.ParentRunID.Bytes})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return db.Run{}, fmt.Errorf("read parent run origin: %w", err)
+				}
+				if err == nil {
+					params.OriginUserID = runRowOriginUserID(parent)
+				}
+			case params.RetryOfRunID.Valid:
+				prior, err := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: params.WorkspaceID, ID: params.RetryOfRunID.Bytes})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return db.Run{}, fmt.Errorf("read retried run origin: %w", err)
+				}
+				if err == nil {
+					params.OriginUserID = runRowOriginUserID(prior)
+				}
+			}
 		}
 	}
 	startedByMember := params.TriggeredByType == ActorMember && params.IssueID.Valid &&
@@ -67,10 +115,10 @@ func enqueueRun(ctx context.Context, q *db.Queries, params db.EnqueueRunParams) 
 			return db.Run{}, fmt.Errorf("read delegated run target: %w", err)
 		}
 		if target.Visibility == AgentVisibilityMembers {
-			if err := requireAgentAccess(ctx, q, target, source.TriggerUserID, ErrRunForbidden); err != nil {
+			if err := requireAgentAccess(ctx, q, target, source.ActiveOriginUserID(), ErrRunForbidden); err != nil {
 				return db.Run{}, err
 			}
-			params.TriggeredByType, params.TriggeredByID = ActorMember, source.TriggerUserID
+			params.TriggeredByType, params.TriggeredByID = ActorMember, source.ActiveOriginUserID()
 		}
 	}
 	row, err := q.EnqueueRun(ctx, params)

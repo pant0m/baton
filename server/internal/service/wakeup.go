@@ -986,9 +986,31 @@ func (s *WakeupService) processWakeupCandidate(ctx context.Context, candidate db
 func (s *WakeupService) dispatchDueWakeupTx(ctx context.Context, q *db.Queries, w db.Wakeup, dest wakeupDestination, agent db.Agent, d wakeupDispatch, now time.Time) (wakeupFireEffect, error) {
 	actor := Actor{Type: w.CreatedByType, ID: w.CreatedByID}
 	ctx = withAppActor(ctx, actor)
+	var originUserID pgtype.UUID
+	switch {
+	case w.CreatedRunID.Valid:
+		createdRun, err := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: w.WorkspaceID, ID: w.CreatedRunID.Bytes})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return wakeupFireEffect{}, fmt.Errorf("read wakeup creator run: %w", err)
+		}
+		if err == nil {
+			originUserID = runRowOriginUserID(createdRun)
+		} else {
+			originUserID = w.CreatorUserID
+		}
+	case w.CreatedByType == ActorMember && w.CreatedByID != uuid.Nil:
+		originUserID = pgconv.UUID(w.CreatedByID)
+	default:
+		originUserID = w.CreatorUserID
+	}
+	ctx = withExplicitRunOrigin(ctx, originUserID)
 	trigger := actor
 	if w.CreatorUserID.Valid {
-		trigger = Actor{Type: ActorMember, ID: w.CreatorUserID.Bytes}
+		if w.CreatedByType == ActorMember {
+			trigger = Actor{Type: ActorMember, ID: w.CreatorUserID.Bytes}
+		} else if _, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: w.WorkspaceID, UserID: w.CreatorUserID.Bytes}); err == nil {
+			trigger = Actor{Type: ActorMember, ID: w.CreatorUserID.Bytes}
+		}
 	}
 
 	if w.IssueID.Valid {
@@ -1025,6 +1047,7 @@ func (s *WakeupService) dispatchDueWakeupTx(ctx context.Context, q *db.Queries, 
 			TriggerKind:     "wakeup",
 			WakeupID:        pgconv.UUID(w.ID),
 			ParentRunID:     w.CreatedRunID,
+			OriginUserID:    originUserID,
 			TriggeredByType: trigger.Type,
 			TriggeredByID:   trigger.ID,
 			Attempt:         1,

@@ -1,10 +1,12 @@
 package service
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -130,7 +132,16 @@ func (s *RunService) reconcileParent(ctx context.Context, ws, parentID uuid.UUID
 			if actor.ID == uuid.Nil {
 				actor = Actor{Type: parent.CreatorType, ID: parent.CreatorID}
 			}
-			queued, err = enqueueRun(ctx, q, db.EnqueueRunParams{WorkspaceID: ws, IssueID: pgconv.UUID(parentID), AgentID: target.ID, SquadID: squad, RuntimeID: target.RuntimeID, TriggerKind: "children_completed", TriggerContext: []byte(`{"joined_children":[]}`), TriggeredByType: actor.Type, TriggeredByID: actor.ID, RunMode: "rpc", Attempt: 1, CreatedAt: now})
+			parentRunID, originUserID, oErr := resolveSynthesisOrigin(ctx, q, ws, parent, children, actor)
+			if oErr != nil {
+				return oErr
+			}
+			queued, err = enqueueRun(withExplicitRunOrigin(ctx, originUserID), q, db.EnqueueRunParams{
+				WorkspaceID: ws, IssueID: pgconv.UUID(parentID), AgentID: target.ID, SquadID: squad,
+				RuntimeID: target.RuntimeID, TriggerKind: "children_completed", TriggerContext: []byte(`{"joined_children":[]}`),
+				TriggeredByType: actor.Type, TriggeredByID: actor.ID, ParentRunID: parentRunID, OriginUserID: originUserID,
+				RunMode: "rpc", Attempt: 1, CreatedAt: now,
+			})
 			if err != nil {
 				return err
 			}
@@ -154,6 +165,51 @@ func (s *RunService) reconcileParent(ctx context.Context, ws, parentID uuid.UUID
 	} else if s.OnRunQueued != nil && wakeRuntime.Valid {
 		s.OnRunQueued(ws, wakeRuntime.Bytes)
 	}
+}
+
+func resolveSynthesisOrigin(ctx context.Context, q *db.Queries, ws uuid.UUID, parent db.Issue, children []db.ListSynthesisChildrenRow, actor Actor) (pgtype.UUID, pgtype.UUID, error) {
+	parentRuns, err := q.ListLatestRunsForIssues(ctx, db.ListLatestRunsForIssuesParams{
+		WorkspaceID: ws,
+		IssueIds:    []uuid.UUID{parent.ID},
+	})
+	if err != nil {
+		return pgtype.UUID{}, pgtype.UUID{}, fmt.Errorf("read parent runs for synthesis origin: %w", err)
+	}
+	if len(parentRuns) > 0 {
+		return pgconv.UUID(parentRuns[0].ID), runRowOriginUserID(parentRuns[0]), nil
+	}
+	if source, ok := RunPrincipalFrom(ctx); ok {
+		return pgconv.NonNilUUID(source.RunID), pgconv.NonNilUUID(source.ChainOriginUserID()), nil
+	}
+	childIDs := make([]uuid.UUID, 0, len(children))
+	for _, c := range children {
+		childIDs = append(childIDs, c.ID)
+	}
+	if len(childIDs) > 0 {
+		childRuns, err := q.ListLatestRunsForIssues(ctx, db.ListLatestRunsForIssuesParams{
+			WorkspaceID: ws,
+			IssueIds:    childIDs,
+		})
+		if err != nil {
+			return pgtype.UUID{}, pgtype.UUID{}, fmt.Errorf("read child runs for synthesis origin: %w", err)
+		}
+		if len(childRuns) > 0 {
+			latest := childRuns[0]
+			for _, r := range childRuns[1:] {
+				if r.CreatedAt.After(latest.CreatedAt) || (r.CreatedAt.Equal(latest.CreatedAt) && bytes.Compare(r.ID[:], latest.ID[:]) > 0) {
+					latest = r
+				}
+			}
+			return pgconv.UUID(latest.ID), runRowOriginUserID(latest), nil
+		}
+	}
+	if actor.Type == ActorMember && actor.ID != uuid.Nil {
+		return pgtype.UUID{}, pgconv.UUID(actor.ID), nil
+	}
+	if parent.CreatorType == ActorMember && parent.CreatorID != uuid.Nil {
+		return pgtype.UUID{}, pgconv.UUID(parent.CreatorID), nil
+	}
+	return pgtype.UUID{}, pgtype.UUID{}, nil
 }
 
 func isJoinedRun(kind string, payload []byte) bool {
