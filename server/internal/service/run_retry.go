@@ -57,7 +57,7 @@ func (s *RunService) RetryRun(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		}
 		existingRetryID, err := q.GetRunRetry(ctx, db.GetRunRetryParams{WorkspaceID: wsID, RetryOfRunID: pgconv.UUID(runID)})
 		if err == nil {
-			return wrapSentinelReason(ErrRunAlreadyRetried, fmt.Sprintf("run %s already has retry run %s; inspect or wait for it with \"baton run get %s\"", runID, existingRetryID, existingRetryID))
+			return wrapSentinelReason(ErrRunAlreadyRetried, fmt.Sprintf("run %s already has retry run %s; inspect or wait for it with \"baton run show %s\"", runID, existingRetryID, existingRetryID))
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read existing run retry: %w", err)

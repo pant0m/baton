@@ -330,7 +330,7 @@ func (h *Handler) readIssueInput(w http.ResponseWriter, r *http.Request) (servic
 func writeRunFieldForbidden(w http.ResponseWriter, field string, allowed []string) {
 	hint := ""
 	if field == "status_key" && !slices.Contains(allowed, "status_key") {
-		hint = " (use baton issue move to change status)"
+		hint = " (use \"baton issue status <issue> <status>\" to change status)"
 	}
 	writeError(w, http.StatusForbidden, "forbidden", fmt.Sprintf("run token cannot set field %q on this request; allowed fields: %s%s", field, strings.Join(allowed, ", "), hint))
 }

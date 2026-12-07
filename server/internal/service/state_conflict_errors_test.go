@@ -43,7 +43,7 @@ func TestStateConflictMessagesIncludeStateIDsAndNextStep(t *testing.T) {
 		if !errors.Is(err, service.ErrRunAlreadyRetried) {
 			t.Fatalf("err = %v, want ErrRunAlreadyRetried", err)
 		}
-		for _, want := range []string{original.String(), retry.ID.String(), "baton run get " + retry.ID.String()} {
+		for _, want := range []string{original.String(), retry.ID.String(), "baton run show " + retry.ID.String()} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("err = %q, missing %q", err.Error(), want)
 			}

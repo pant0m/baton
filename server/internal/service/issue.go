@@ -965,7 +965,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		changed := lockWorkspace && target != row.StatusKey
 		statusChanged = changed
 		if in.Position != nil && !changed {
-			return ErrValidation{Field: "position", Message: "position requires a status_key change (--status), or use \"baton issue move\" with before_id/after_id"}
+			return ErrValidation{Field: "position", Message: "position requires a status_key change; send it with status_key, or reorder through POST /api/issues/{issue}/move with before_id or after_id"}
 		}
 		before = row
 		oldParent = row.ParentID
@@ -1681,7 +1681,7 @@ func runIssueUpdateFieldForbidden(principal RunPrincipal, in IssueInput) error {
 	}
 	switch {
 	case in.StatusKey != nil:
-		return RunForbidden(fmt.Sprintf("run token cannot set field \"status_key\" on issue update; allowed fields: %s (use baton issue move to change status)", strings.Join(allowed, ", ")))
+		return RunForbidden(fmt.Sprintf("run token cannot set field \"status_key\" on issue update; allowed fields: %s (use \"baton issue status <issue> <status>\" to change status)", strings.Join(allowed, ", ")))
 	case in.Priority != nil:
 		return runFieldForbidden("priority", allowed...)
 	case in.SetAssignee:
