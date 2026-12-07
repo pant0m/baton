@@ -525,7 +525,7 @@ test("each runtime shows a tinted engine badge with its version while keeping th
   }
 });
 
-test("CLILogo renders pure vector SVG marks for all supported CLIs and falls back cleanly for unknown kinds", () => {
+test("CLILogo gives every supported CLI its own mark and falls back cleanly for unknown kinds", () => {
   const kinds = [
     ["claude", "claude"],
     ["claude_code", "claude"],
@@ -536,16 +536,23 @@ test("CLILogo renders pure vector SVG marks for all supported CLIs and falls bac
     ["cursor_cli", "cursor"],
     ["grok", "grok"],
     ["xai", "grok"],
+    ["kimi", "kimi"],
+    ["Kimi Code", "kimi"],
     ["opencode", "opencode"],
     ["pi", "pi"],
+    ["omp", "pi"],
     ["gemini", "gemini"],
+    ["gemini-cli", "gemini"],
     ["qoder", "qoder"],
+    ["qoderclicn", "qoder"],
     ["kiro", "kiro"],
     ["cline", "cline"],
     ["hermes", "hermes"],
     ["openclaw", "openclaw"],
+    ["zeroclaw", "openclaw"],
     ["praisonai", "praisonai"],
     ["qwen", "qwen"],
+    ["qwenpaw", "qwen"],
     ["copilot", "copilot"],
     ["amp", "amp"],
     ["custom-cli", "generic"],
@@ -566,8 +573,11 @@ test("CLILogo renders pure vector SVG marks for all supported CLIs and falls bac
     const svg = svgs[i]!;
     expect(svg.getAttribute("data-cli-logo")).toBe(kinds[i]![1]);
     expect(svg.getAttribute("aria-hidden")).toBe("true");
-    expect(svg.querySelector("text")).toBeNull();
+    expect(svg.querySelector("text, title")).toBeNull();
   }
+  const drawings = new Map<string, string>();
+  for (const svg of svgs) drawings.set(svg.getAttribute("data-cli-logo")!, svg.innerHTML);
+  expect(new Set(drawings.values()).size).toBe(drawings.size);
 });
 
 test("ConnectRuntimeDialog inside desktop shows built-in daemon notice and hides redundant download CTA", async () => {
