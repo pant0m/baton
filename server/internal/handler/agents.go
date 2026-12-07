@@ -3,7 +3,6 @@ package handler
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"time"
@@ -31,17 +30,12 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 		CustomArgsRaw      json.RawMessage `json:"custom_args"`
 	}
 	if !h.decodeJSONLimit(w, r, &in, 128<<10, func(err error) {
-		var typed *json.UnmarshalTypeError
-		if errors.As(err, &typed) {
-			writeValidationError(w, typed.Field, "invalid agent field")
-			return
-		}
-		writeValidationError(w, "", "expected an agent object")
+		writeJSONDecodeError(w, err, "", "expected an agent object")
 	}) {
 		return service.AgentInput{}, false
 	}
 	if in == nil {
-		writeValidationError(w, "", "expected an agent object")
+		writeValidationError(w, "", "request body must be a JSON object, got null")
 		return service.AgentInput{}, false
 	}
 	if in.Runtime != nil {
@@ -54,7 +48,7 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 	if in.MaxRunTokens != nil {
 		var tokens *int64
 		if err := json.Unmarshal(in.MaxRunTokens, &tokens); err != nil {
-			writeValidationError(w, "max_run_tokens", "invalid agent field")
+			writeJSONDecodeError(w, err, "max_run_tokens", `field "max_run_tokens" must be an integer or null`)
 			return service.AgentInput{}, false
 		}
 		if tokens == nil {
@@ -66,7 +60,7 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 	if in.MaxRunCostUSD != nil {
 		var cost *float64
 		if err := json.Unmarshal(in.MaxRunCostUSD, &cost); err != nil {
-			writeValidationError(w, "max_run_cost_usd", "invalid agent field")
+			writeJSONDecodeError(w, err, "max_run_cost_usd", `field "max_run_cost_usd" must be a number or null`)
 			return service.AgentInput{}, false
 		}
 		if cost == nil {
@@ -76,17 +70,15 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 		}
 	}
 	if in.DoomLoopProtection != nil {
-		var enabled *bool
-		if err := json.Unmarshal(in.DoomLoopProtection, &enabled); err != nil || enabled == nil {
-			writeValidationError(w, "doom_loop_protection", "invalid agent field")
+		enabled, ok := readTypedFieldValue[bool](w, "doom_loop_protection", in.DoomLoopProtection)
+		if !ok {
 			return service.AgentInput{}, false
 		}
 		in.AgentInput.DoomLoopProtection = enabled
 	}
 	if in.AutoBindDefaults != nil {
-		var enabled *bool
-		if err := json.Unmarshal(in.AutoBindDefaults, &enabled); err != nil || enabled == nil {
-			writeValidationError(w, "auto_bind_defaults", "invalid agent field")
+		enabled, ok := readTypedFieldValue[bool](w, "auto_bind_defaults", in.AutoBindDefaults)
+		if !ok {
 			return service.AgentInput{}, false
 		}
 		in.AgentInput.AutoBindDefaults = enabled
@@ -98,11 +90,11 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 			dec.DisallowUnknownFields()
 		}
 		if err := dec.Decode(&routes); err != nil {
-			writeValidationError(w, "fallback_routes", "invalid agent field")
+			writeJSONDecodeError(w, err, "fallback_routes", `field "fallback_routes" must be a JSON array`)
 			return service.AgentInput{}, false
 		}
 		if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
-			writeValidationError(w, "fallback_routes", "invalid agent field")
+			writeValidationError(w, "fallback_routes", errTrailingJSON.Error())
 			return service.AgentInput{}, false
 		}
 		if routes == nil {
@@ -117,11 +109,11 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 			dec.DisallowUnknownFields()
 		}
 		if err := dec.Decode(&starters); err != nil {
-			writeValidationError(w, "conversation_starters", "invalid agent field")
+			writeJSONDecodeError(w, err, "conversation_starters", `field "conversation_starters" must be a JSON array`)
 			return service.AgentInput{}, false
 		}
 		if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
-			writeValidationError(w, "conversation_starters", "invalid agent field")
+			writeValidationError(w, "conversation_starters", errTrailingJSON.Error())
 			return service.AgentInput{}, false
 		}
 		if starters == nil {
@@ -160,7 +152,7 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 	if in.EnvVarsRaw != nil {
 		var envVars map[string]*string
 		if err := json.Unmarshal(in.EnvVarsRaw, &envVars); err != nil {
-			writeValidationError(w, "env_vars", "invalid agent field")
+			writeJSONDecodeError(w, err, "env_vars", `field "env_vars" must be a JSON object`)
 			return service.AgentInput{}, false
 		}
 		in.AgentInput.EnvVars = envVars
@@ -168,7 +160,7 @@ func (h *Handler) readAgentInput(w http.ResponseWriter, r *http.Request) (servic
 	if in.CustomArgsRaw != nil {
 		var customArgs []string
 		if err := json.Unmarshal(in.CustomArgsRaw, &customArgs); err != nil {
-			writeValidationError(w, "custom_args", "invalid agent field")
+			writeJSONDecodeError(w, err, "custom_args", `field "custom_args" must be an array of strings`)
 			return service.AgentInput{}, false
 		}
 		in.AgentInput.CustomArgs = customArgs

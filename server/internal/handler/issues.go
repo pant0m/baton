@@ -348,12 +348,7 @@ func allowRunFields(w http.ResponseWriter, r *http.Request, fields map[string]js
 }
 
 func readIssueValue[T any](w http.ResponseWriter, field string, raw json.RawMessage) (*T, bool) {
-	var value *T
-	if err := json.Unmarshal(raw, &value); err != nil || value == nil {
-		writeValidationError(w, field, "invalid value for "+field)
-		return nil, false
-	}
-	return value, true
+	return readTypedFieldValue[T](w, field, raw)
 }
 
 type issueDoneCheckInput struct {
