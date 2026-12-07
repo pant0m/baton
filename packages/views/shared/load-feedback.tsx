@@ -1,6 +1,8 @@
+import { ApiError } from "@baton/core";
 import { Button, Callout, type ButtonVariant } from "@baton/ui";
 import type { ReactNode } from "react";
 import { t } from "../i18n";
+import { NavigationLink } from "../platform/navigation";
 import { errorMessage } from "./error-message";
 
 /** A warning callout with a retry action underneath, for reads that failed and can be repeated. */
@@ -26,13 +28,32 @@ export type LoadQuery = {
   refetch: () => Promise<unknown>;
 };
 
-/** Loading and failure state for a group of queries; retrying refetches only the ones that failed. */
-export function LoadFeedback({ queries, pending = false }: { queries: readonly LoadQuery[]; pending?: boolean }) {
+/** The thing does not exist or the reader may not see it, so repeating the request cannot change the answer. */
+function isUnavailable(error: unknown) {
+  return error instanceof ApiError && (error.status === 403 || error.status === 404);
+}
+
+/**
+ * Loading and failure state for a group of queries; retrying refetches only the failures a retry can fix.
+ * A missing or forbidden page offers `back` instead of a retry.
+ */
+export function LoadFeedback({ queries, pending = false, back }: {
+  queries: readonly LoadQuery[];
+  pending?: boolean;
+  back?: { href: string; label: string };
+}) {
   const failed = queries.filter(query => query.isError);
-  const first = failed[0];
-  if (first) return (
-    <RetryCallout message={errorMessage(first.error)} retrying={failed.some(query => query.isFetching)}
-      onRetry={() => { void Promise.all(failed.map(query => query.refetch())); }} />
+  const retryable = failed.filter(query => !isUnavailable(query.error));
+  const shown = retryable[0] ?? failed[0];
+  if (shown && !retryable.length) return (
+    <div className="grid justify-items-start gap-2">
+      <Callout role="alert" tone="warning">{errorMessage(shown.error)}</Callout>
+      {back && <NavigationLink href={back.href}>{back.label}</NavigationLink>}
+    </div>
+  );
+  if (shown) return (
+    <RetryCallout message={errorMessage(shown.error)} retrying={retryable.some(query => query.isFetching)}
+      onRetry={() => { void Promise.all(retryable.map(query => query.refetch())); }} />
   );
   if (pending || queries.some(query => query.isPending)) return <p role="status" className="text-muted">{t("loading")}</p>;
   return null;

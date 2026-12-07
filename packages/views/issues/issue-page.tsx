@@ -494,7 +494,7 @@ export function IssuePage({ issue, apiBase = "" }: { issue: string; apiBase?: st
     <h1 className="text-title font-semibold tracking-tight">{t("issueNotFound")}</h1>
     <NavigationLink href={paths.issues(slug)}>{t("issueBackToList")}</NavigationLink>
   </div>;
-  if (!details || (unavailable && !deleting)) return <LoadFeedback queries={[query]} />;
+  if (!details || (unavailable && !deleting)) return <LoadFeedback queries={[query]} back={{ href: paths.issues(slug), label: t("issueBackToList") }} />;
   return <IssueDetailView key={`${me.user.id}/${id}/${details.id}`} issue={details} routeRef={issue} apiBase={apiBase}
     onDeleting={pending => setRemoval(pending ? { issue, state: "pending" } : undefined)} onDeleted={() => {
       drafts.clear(details.id);
