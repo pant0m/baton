@@ -511,7 +511,7 @@ baton skill import ./release-check --on-conflict=rename
 
 在仓库根目录运行 `baton skill import ./skills/brainstorming` 可把中文头脑风暴技能添加到当前工作区，也可在技能库上传文件。在智能体的「技能」中绑定后，它可在各轮运行中使用这项技能。要明确指定本轮，在对话输入框键入 `/`，选择 `/brainstorming`，再发送消息。这次选择只随这条消息生效。若智能体正在回复，这条消息会排队，轮到它时再加载技能。[技能文件](skills/brainstorming/SKILL.md)
 
-执行端为每次运行向子进程注入 `BATON_RUN_TOKEN`、`BATON_API_URL` 和 `BATON_WORKSPACE_ID`。命令行凭这三个环境变量访问本次运行关联的任务，可以在授权范围内读取任务、发表评论和更新状态。服务端按令牌确定智能体身份。运行令牌与个人凭据隔离，执行中的命令不会读取用户的本地登录配置，令牌也不会写入提示词、日志或配置。运行结束或取消后，令牌失效。
+执行端为每次运行向子进程注入 `BATON_RUN_TOKEN`、`BATON_API_URL` 和 `BATON_WORKSPACE_ID`。命令行凭这三个环境变量访问本次运行关联的任务，可以在授权范围内读取任务、发表评论和更新状态。服务端按令牌确定智能体身份。每次运行记录启动这条运行链的发起成员（`origin_user_id`），按该成员当前的权限过滤私有项目、任务、文档、搜索、运行记录、私有与指定成员可见智能体、同伴提问目标、订阅者管理及验收人候选，同时保持运行自己绑定的任务及其所在项目始终可达。运行令牌与个人凭据隔离，执行中的命令不会读取用户的本地登录配置，令牌也不会写入提示词、日志或配置。运行结束或取消后，令牌失效。
 
 `baton comment add`、`baton issue create` 和 `baton issue update` 的 `--attachment` 可重复，接受附件 UUID 或本机文件。命令行先上传文件，再把正文中指向该文件的行内链接和图片改为 `/api/attachments/<id>`，非图片文件的链接加 `?download=1`。行内代码、代码块和引用式链接保持原文。评论把文件作为评论附件，任务把文件加入描述附件。`baton issue create` 的 UUID 仍表示带入的对话附件。`baton attachment upload <文件>` 单独上传一个文件，输出附件 ID 和地址，加 `--json` 输出接口返回的内容。
 
