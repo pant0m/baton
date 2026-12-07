@@ -1552,7 +1552,7 @@ func TestPeerToolDescriptionsNameTheRoutingSyntax(t *testing.T) {
 	}
 }
 
-// A run may reassign the sub-issues of its own issue; the server decides, so the tool must not refuse it locally.
+// A squad leader run may reassign the sub-issues of its own issue; the server decides target scope, while ordinary runs have baton_assign_issue withheld.
 func TestMCPAssignIssueFromRun(t *testing.T) {
 	testHome(t)
 	runToken := "bat_run_" + strings.Repeat("a", 40)
@@ -1573,6 +1573,8 @@ func TestMCPAssignIssueFromRun(t *testing.T) {
 	t.Setenv("BATON_RUN_TOKEN", runToken)
 	t.Setenv("BATON_API_URL", server.URL)
 	t.Setenv("BATON_WORKSPACE_ID", workspaceID)
+	t.Setenv("BATON_RUN_SCOPE", "issue")
+	t.Setenv("BATON_IS_SQUAD_LEADER", "1")
 	h := startMCPServeHarness(t, Deps{Version: "1.5.0"})
 	h.sendLineJSON(t, map[string]any{
 		"jsonrpc": "2.0",

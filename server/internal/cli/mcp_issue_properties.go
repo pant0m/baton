@@ -34,7 +34,7 @@ func issuePropertyMCPTools() []mcpToolDefinition {
 			Description: "Set or clear one custom property on an issue. The value's JSON type follows the property's kind: " +
 				`text, url and select take a string; date takes "YYYY-MM-DD"; number a number; checkbox true or false; ` +
 				`multi_select an array of option strings; actor {"type":"member"|"agent","id":"<uuid>"}; multi_actor an array of those. ` +
-				"Pass clear: true or a null value to remove it. A rejected value comes back with the allowed options.",
+				"Pass clear: true or a null value to remove it. A rejected value comes back with the allowed options. Non-Chief issue runs may only set properties on their bound issue.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"issue", "property"},

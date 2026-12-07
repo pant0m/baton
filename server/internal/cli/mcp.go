@@ -507,26 +507,55 @@ type mcpPromptMessage struct {
 	Content mcpTextContent `json:"content"`
 }
 
-func isReadOnlyChatScope() bool {
-	re := loadRunEnv()
-	if re.fromFile && (re.err != nil || re.RunToken() == "") {
+type mcpCallerRole int
+
+const (
+	mcpRoleFull mcpCallerRole = iota
+	mcpRoleReadOnlyChat
+	mcpRoleChatIssueCreation
+	mcpRoleOrdinaryIssueRun
+	mcpRoleSquadLeaderIssueRun
+)
+
+func parseRunEnvBool(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true":
 		return true
-	}
-	scope := strings.TrimSpace(re.get("BATON_RUN_SCOPE"))
-	if scope == protocol.ChatIssueCreationToolScope {
-		return true
-	}
-	if !strings.EqualFold(scope, "chat") {
+	default:
 		return false
 	}
-	chief := strings.ToLower(strings.TrimSpace(re.get("BATON_IS_CHIEF")))
-	return chief != "1" && chief != "true"
 }
 
-func isReadOnlyMCPTool(name string) bool {
+func resolveMCPCallerRole(re runEnvOverlay) (mcpCallerRole, bool) {
+	if re.fromFile && (re.err != nil || re.RunToken() == "") {
+		return mcpRoleReadOnlyChat, false
+	}
+	scope := strings.ToLower(strings.TrimSpace(re.get("BATON_RUN_SCOPE")))
+	if !re.active && scope == "" {
+		return mcpRoleFull, false
+	}
+	hasWakeup := strings.TrimSpace(re.get("BATON_WAKEUP_ID")) != ""
+	if scope == protocol.ChatIssueCreationToolScope {
+		if re.err == nil && re.RunToken() != "" {
+			return mcpRoleChatIssueCreation, hasWakeup
+		}
+		return mcpRoleReadOnlyChat, false
+	}
+	if parseRunEnvBool(re.get("BATON_IS_CHIEF")) {
+		return mcpRoleFull, hasWakeup
+	}
+	if scope == "chat" {
+		return mcpRoleReadOnlyChat, hasWakeup
+	}
+	if parseRunEnvBool(re.get("BATON_IS_SQUAD_LEADER")) {
+		return mcpRoleSquadLeaderIssueRun, hasWakeup
+	}
+	return mcpRoleOrdinaryIssueRun, hasWakeup
+}
+
+func isReadOnlyChatMCPTool(name string, allowIssueCreation bool) bool {
 	if name == "baton_create_issue" {
-		re := loadRunEnv()
-		return re.err == nil && re.RunToken() != "" && re.get("BATON_RUN_SCOPE") == protocol.ChatIssueCreationToolScope
+		return allowIssueCreation
 	}
 	if isDocExtraMCPTool(name) {
 		return true
@@ -540,14 +569,100 @@ func isReadOnlyMCPTool(name string) bool {
 	}
 }
 
+func isReadOnlyMCPTool(name string) bool {
+	re := loadRunEnv()
+	allowIssueCreation := re.err == nil && re.RunToken() != "" && re.get("BATON_RUN_SCOPE") == protocol.ChatIssueCreationToolScope
+	return isReadOnlyChatMCPTool(name, allowIssueCreation)
+}
+
+func isIssueRunMCPTool(name string, isSquadLeader, hasWakeup bool) bool {
+	if name == "baton_assign_issue" {
+		return isSquadLeader
+	}
+	if isDocExtraMCPTool(name) {
+		return true
+	}
+	switch name {
+	case "baton_plugin_data_put", "baton_plugin_data_delete", "baton_issue_aggregate",
+		"baton_list_workspaces", "baton_list_issues", "baton_get_issue", "baton_download_attachment",
+		"baton_create_issue", "baton_issue_dependencies", "baton_add_issue_dependency", "baton_remove_issue_dependency",
+		"baton_move_issue", "baton_add_comment", "baton_list_roster",
+		"baton_doc_edit", "baton_doc_history", "baton_doc_search", "baton_doc_comment_list", "baton_doc_comment_add",
+		"baton_doc_get", "baton_doc_update",
+		"baton_wakeup_schedule", "baton_wakeup_list", "baton_wakeup_cancel",
+		"baton_peer_ask", "baton_peer_reply", "baton_issue_checkpoint",
+		"baton_issue_property_list", "baton_issue_property_set",
+		"baton_update_issue":
+		return true
+	default:
+		return isChiefOpsIssueRunMCPTool(name, hasWakeup)
+	}
+}
+
+func isToolAllowedForRole(name string, role mcpCallerRole, hasWakeup bool) bool {
+	switch role {
+	case mcpRoleFull:
+		return true
+	case mcpRoleReadOnlyChat:
+		return isReadOnlyChatMCPTool(name, false)
+	case mcpRoleChatIssueCreation:
+		return isReadOnlyChatMCPTool(name, true)
+	case mcpRoleOrdinaryIssueRun:
+		return isIssueRunMCPTool(name, false, hasWakeup)
+	case mcpRoleSquadLeaderIssueRun:
+		return isIssueRunMCPTool(name, true, hasWakeup)
+	default:
+		return false
+	}
+}
+
+func isKnownMCPTool(name string) bool {
+	for _, t := range batonMCPTools() {
+		if t.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func withheldMCPToolError(name string, role mcpCallerRole) error {
+	switch role {
+	case mcpRoleReadOnlyChat, mcpRoleChatIssueCreation:
+		return authError(fmt.Sprintf("tool %q is not available in read-only chat scope; ask a signed-in workspace member or the Chief of Staff agent to perform this action, or run it from an issue run where supported", name))
+	case mcpRoleOrdinaryIssueRun:
+		switch name {
+		case "baton_assign_issue":
+			return authError(fmt.Sprintf("tool %q is not available to an ordinary issue run; only a squad leader run, the Chief of Staff agent, or a signed-in workspace member may reassign issues. Mention a teammate with baton_add_comment or ask a question with baton_peer_ask instead", name))
+		case "baton_chat_history":
+			return authError(fmt.Sprintf("tool %q is not available to an issue run; only a chat run on that conversation or a signed-in workspace member may read chat history. Read the issue details and comments with baton_get_issue instead", name))
+		case "baton_wakeup_checkin":
+			return authError(fmt.Sprintf("tool %q is not available to a run that was not started by a wakeup; only an active wakeup run may record a silent check-in. Post an update with baton_add_comment or schedule a follow-up with baton_wakeup_schedule instead", name))
+		default:
+			return authError(fmt.Sprintf("tool %q is not available to an ordinary issue run; only a signed-in workspace member or the Chief of Staff agent may use it. Post a comment with baton_add_comment if a workspace member or the Chief of Staff needs to make this change", name))
+		}
+	case mcpRoleSquadLeaderIssueRun:
+		switch name {
+		case "baton_chat_history":
+			return authError(fmt.Sprintf("tool %q is not available to a squad leader issue run; only a chat run on that conversation or a signed-in workspace member may read chat history. Read the issue details and comments with baton_get_issue instead", name))
+		case "baton_wakeup_checkin":
+			return authError(fmt.Sprintf("tool %q is not available to a squad leader run that was not started by a wakeup; only an active wakeup run may record a silent check-in. Post an update with baton_add_comment or schedule a follow-up with baton_wakeup_schedule instead", name))
+		default:
+			return authError(fmt.Sprintf("tool %q is not available to a squad leader issue run; only a signed-in workspace member or the Chief of Staff agent may use it. Post a comment with baton_add_comment if a workspace member or the Chief of Staff needs to make this change", name))
+		}
+	default:
+		return authError(fmt.Sprintf("tool %q is not available in this run context", name))
+	}
+}
+
 func availableMCPTools() []mcpToolDefinition {
 	all := batonMCPTools()
-	if !isReadOnlyChatScope() {
+	role, hasWakeup := resolveMCPCallerRole(loadRunEnv())
+	if role == mcpRoleFull {
 		return all
 	}
-	filtered := make([]mcpToolDefinition, 0, 4)
+	filtered := make([]mcpToolDefinition, 0, len(all))
 	for _, tool := range all {
-		if isReadOnlyMCPTool(tool.Name) {
+		if isToolAllowedForRole(tool.Name, role, hasWakeup) {
 			filtered = append(filtered, tool)
 		}
 	}
@@ -823,7 +938,7 @@ func batonMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_list_issues",
-			Description: "List and filter issues in a Baton workspace.",
+			Description: "List and filter issues in a Baton workspace. Passing assignee_id 'me' or a workspace slug requires a personal login.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -897,7 +1012,7 @@ func batonMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_create_issue",
-			Description: "Create an issue in a Baton workspace. An agent or squad assignment triggers execution when the issue is ready." + issueDependencyRunDescription,
+			Description: "Create an issue in a Baton workspace. An agent or squad assignment triggers execution when the issue is ready. Ordinary issue runs may set title, description, status_key, priority, done_checks, and parent_id (bound issue or omitted); assignee_type/assignee_id and depends_on require a personal login, Chief of Staff, or squad leader run creating a direct sub-issue, project_id also accepts delegated issue-creation runs, and attachment_ids requires a personal login or Chief of Staff chat run." + issueDependencyRunDescription,
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"title"},
@@ -956,11 +1071,11 @@ func batonMCPTools() []mcpToolDefinition {
 			},
 		},
 		issueDependencyMCPTool("baton_issue_dependencies", "List an issue's prerequisites (waiting_on) and the issues it blocks (blocking).", false),
-		issueDependencyMCPTool("baton_add_issue_dependency", "Add a prerequisite that the issue must wait for.", true),
-		issueDependencyMCPTool("baton_remove_issue_dependency", "Remove a prerequisite from the issue.", true),
+		issueDependencyMCPTool("baton_add_issue_dependency", "Add a prerequisite that the issue must wait for. Ordinary issue runs may modify their bound issue; squad leader runs may also modify direct sub-issues.", true),
+		issueDependencyMCPTool("baton_remove_issue_dependency", "Remove a prerequisite from the issue. Ordinary issue runs may modify their bound issue; squad leader runs may also modify direct sub-issues.", true),
 		{
 			Name:        "baton_move_issue",
-			Description: "Move an issue to a new workflow status.",
+			Description: "Move an issue to a new workflow status. Ordinary issue runs move their bound issue (and squad leader runs may cancel direct sub-issues); review_summary requires a personal login or Chief of Staff run, while other runs pass review_comment_id.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"issue", "status_key"},
@@ -991,7 +1106,7 @@ func batonMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_assign_issue",
-			Description: "Update an issue's assignee (member, agent, squad, or none).",
+			Description: "Update an issue's assignee (member, agent, squad, or none). Squad leader runs may only reassign direct sub-issues of their bound issue (not back to their own squad); assignee_id 'me' requires a personal login.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"issue", "assignee_type"},
@@ -1019,7 +1134,7 @@ func batonMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_add_comment",
-			Description: "Post a comment on an issue. Use [Name](mention://agent/<uuid>) to notify a teammate, or pass steer_agent_id to address an agent and steer their current run. For a question use baton_peer_ask.",
+			Description: "Post a comment on an issue (ordinary issue runs comment on their bound issue; squad leader runs may also comment on direct sub-issues). Use [Name](mention://agent/<uuid>) to notify a teammate, or pass steer_agent_id to address an agent and steer their current run. For a question use baton_peer_ask.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"issue", "body"},
@@ -1205,7 +1320,7 @@ func batonMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_wakeup_schedule",
-			Description: "Schedule a time, event, or periodic wakeup on an issue or chat (defaults target from BATON_ISSUE_ID or BATON_CHAT_ID in run context).",
+			Description: "Schedule a time, event, or periodic wakeup on an issue or chat (defaults target from BATON_ISSUE_ID or BATON_CHAT_ID in run context). Issue runs may only target their bound issue (chat and chat_id are refused for issue runs).",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"prompt"},
@@ -1287,7 +1402,7 @@ func batonMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_wakeup_list",
-			Description: "List deferred wakeups on an issue or chat (defaults target from BATON_ISSUE_ID or BATON_CHAT_ID in run context).",
+			Description: "List deferred wakeups on an issue or chat (defaults target from BATON_ISSUE_ID or BATON_CHAT_ID in run context). Issue runs may only inspect their bound issue (chat and chat_id are refused for issue runs).",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -1313,7 +1428,7 @@ func batonMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_wakeup_cancel",
-			Description: "Cancel a pending deferred wakeup by wakeup UUID.",
+			Description: "Cancel a pending deferred wakeup by wakeup UUID. Agent runs may only cancel wakeups created by their own agent on their bound target.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -1335,7 +1450,7 @@ func batonMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_peer_ask",
-			Description: "Ask a teammate a question without transferring issue ownership. If blocked on the answer, end this turn and leave the issue open. Baton resumes the asker after the reply.",
+			Description: "Ask a teammate a question without transferring issue ownership (requires an active issue run targeting its bound issue). If blocked on the answer, end this turn and leave the issue open. Baton resumes the asker after the reply.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"issue", "target_agent_id", "body"},
@@ -1367,7 +1482,7 @@ func batonMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_peer_reply",
-			Description: "Reply to a pending peer question on an issue by ask UUID.",
+			Description: "Reply to a pending peer question on an issue by ask UUID. Issue runs may only reply on their bound issue to asks addressed to their agent.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"issue", "ask_id", "body"},
@@ -1394,7 +1509,7 @@ func batonMCPTools() []mcpToolDefinition {
 		},
 		{
 			Name:        "baton_issue_checkpoint",
-			Description: "Record a structured milestone checkpoint on an issue and optionally enqueue a clean continuation run.",
+			Description: "Record a structured milestone checkpoint on an issue and optionally enqueue a clean continuation run (requires an active issue run targeting its bound issue).",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"issue", "body"},
@@ -1698,24 +1813,20 @@ func (s *mcpStdioServer) handleToolsCall(ctx context.Context, req jsonRPCRequest
 		return newJSONRPCErrorResponse(req.ID, jsonRPCInvalidParams, "Expected tool call params with a tool name")
 	}
 
-	if isReadOnlyChatScope() && !isReadOnlyMCPTool(params.Name) {
-		switch params.Name {
-		case "baton_create_issue", "baton_move_issue", "baton_assign_issue", "baton_add_comment", "baton_add_issue_dependency", "baton_remove_issue_dependency",
-			"baton_peer_ask", "baton_peer_reply", "baton_issue_checkpoint", "baton_update_issue", "baton_create_agent", "baton_list_runtimes", "baton_list_runtime_models",
-			"baton_issue_property_set":
+	re := loadRunEnv()
+	if !(re.fromFile && (re.err != nil || re.RunToken() == "")) {
+		if role, hasWakeup := resolveMCPCallerRole(re); !isToolAllowedForRole(params.Name, role, hasWakeup) && isKnownMCPTool(params.Name) {
 			return jsonRPCResponse{
 				JSONRPC: "2.0",
 				ID:      req.ID,
-				Result:  toolErrorResult(authError(fmt.Sprintf("tool %q is not permitted in read-only chat scope", params.Name))),
+				Result:  toolErrorResult(withheldMCPToolError(params.Name, role)),
 			}
-		default:
-			if isChiefOpsMCPTool(params.Name) {
-				return jsonRPCResponse{
-					JSONRPC: "2.0",
-					ID:      req.ID,
-					Result:  toolErrorResult(authError(fmt.Sprintf("tool %q is not permitted in read-only chat scope", params.Name))),
-				}
-			}
+		}
+	} else if !isReadOnlyChatMCPTool(params.Name, false) && isKnownMCPTool(params.Name) {
+		return jsonRPCResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Result:  toolErrorResult(withheldMCPToolError(params.Name, mcpRoleReadOnlyChat)),
 		}
 	}
 
