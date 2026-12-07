@@ -423,6 +423,8 @@ test("online runtime providers show readiness, auth, expiry and reasons, and ref
   expect(openai?.getByText(t("runtimeProviderNotReady"))).toBeTruthy();
   expect(openai?.getByText(t("runtimeProviderAuthApiKey"))).toBeTruthy();
   expect(openai?.getByText(t("runtimeProviderReasonNotConfigured"))).toBeTruthy();
+  // A count of zero means the runtime did not count the provider's models, not that it has none.
+  expect(openai?.queryByText(t("runtimeProviderModelCount", { count: 0 }))).toBeNull();
   expect(gemini?.getByText(t("runtimeProviderInvalid"))).toBeTruthy();
   expect(gemini?.getByText(t("runtimeProviderAuthEnv"))).toBeTruthy();
   expect(gemini?.getByText(t("runtimeProviderReasonExpired"))).toBeTruthy();

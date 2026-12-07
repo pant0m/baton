@@ -98,7 +98,9 @@ function ProviderRow({ provider, compact }: { provider: RuntimeProviderStatus; c
           {auth && <Badge tone="neutral">{auth}</Badge>}
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-caption text-muted">
-          <span className="tabular-nums">{t("runtimeProviderModelCount", { count: provider.modelCount })}</span>
+          {provider.modelCount > 0 && (
+            <span className="tabular-nums">{t("runtimeProviderModelCount", { count: provider.modelCount })}</span>
+          )}
           {provider.expiresAt && (
             <span className="tabular-nums">{t("runtimeProviderExpiresAt")} <RuntimeTimestamp value={provider.expiresAt} /></span>
           )}
