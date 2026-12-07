@@ -32,7 +32,7 @@ func newPrivateProjectFixture(t *testing.T) privateProjectFixture {
 	t.Helper()
 	p := privateProjectFixture{runAuthFixture: newRunAuthFixture(t)}
 	p.runtimeID = p.bundle.Run.RuntimeID.String()
-	p.markers = []string{"QuartzProjectMarker", "TopazIssueMarker", "JasperSubIssueMarker", "GarnetFailureMarker", "AmberDocMarker", "BerylAttachmentMarker", "CitrineCommentMarker"}
+	p.markers = []string{"QuartzProjectMarker", "TopazIssueMarker", "JasperSubIssueMarker", "GarnetFailureMarker", "AmberDocMarker", "BerylAttachmentMarker", "CitrineCommentMarker", "OpalTranscriptMarker"}
 	p.insider, p.insiderID = p.member(t, p.ws, "insider-vis@example.com", "admin")
 	p.outsider, p.outsiderID = p.member(t, p.ws, "outsider-vis@example.com", "member")
 
@@ -52,6 +52,10 @@ func newPrivateProjectFixture(t *testing.T) privateProjectFixture {
 	}
 	if _, err := p.server.Pool.Exec(t.Context(), `UPDATE runs SET status = 'failed', failure_kind = 'permanent', failure_message = 'GarnetFailureMarker',
 		started_at = now() - interval '1 minute', finished_at = now() WHERE workspace_id = $1 AND id = $2`, p.ws, p.run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.server.Pool.Exec(t.Context(), `INSERT INTO run_events (workspace_id, run_id, seq, kind, payload, created_at)
+		VALUES ($1, $2, 1, 'message', '{"type":"block","text":"OpalTranscriptMarker"}', now())`, p.ws, p.run); err != nil {
 		t.Fatal(err)
 	}
 	p.doc = fieldID(t, collaborationFields(t, p.insider, "POST", "/api/docs", fmt.Sprintf(`{"title":"AmberDocMarker","content":"AmberDocMarker body","project_id":%q}`, p.project), http.StatusCreated)["id"])
