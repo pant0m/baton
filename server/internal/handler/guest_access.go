@@ -159,5 +159,6 @@ func guestRun(run runResponse) runResponse {
 		ClaimedAt: run.ClaimedAt, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, LastHeartbeatAt: run.LastHeartbeatAt,
 		TriggerCommentID: run.TriggerCommentID, TriggerCommentExcerpt: run.TriggerCommentExcerpt,
 		IssueIdentifier: run.IssueIdentifier, IssueTitle: run.IssueTitle,
+		Evidence: run.Evidence, EvidenceChecks: run.EvidenceChecks,
 	}
 }
