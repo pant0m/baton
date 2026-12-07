@@ -119,7 +119,8 @@ func issueTablePrinter(cmd *cobra.Command, client *Client, showDescription bool)
 				return err
 			}
 		}
-		if cr := rows[0].CompletionReview; cr != nil && cr.NextStep != "" {
+		if len(rows) == 1 && rows[0].CompletionReview != nil && rows[0].CompletionReview.NextStep != "" {
+			cr := rows[0].CompletionReview
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\n%s\n", cr.NextStep); err != nil {
 				return err
 			}

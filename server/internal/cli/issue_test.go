@@ -125,6 +125,14 @@ func TestIssueListTableAndJSON(t *testing.T) {
 	}
 }
 
+func TestIssueListWithNoIssuesPrintsAnEmptyTable(t *testing.T) {
+	issueTestServer(t, expectedRequest{method: "GET", path: "/api/issues?limit=50", response: `{"issues":[],"next_cursor":null}`})
+	stdout, stderr, err := runIssueCLI(t, "", "issue", "list")
+	if err != nil || !strings.Contains(stdout, "IDENTIFIER") {
+		t.Fatalf("stdout = %q, stderr = %q, error = %v", stdout, stderr, err)
+	}
+}
+
 func TestIssueCreateSendsExpectedBody(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "description.txt")
 	if err := os.WriteFile(file, []byte("from file\n"), 0600); err != nil {
