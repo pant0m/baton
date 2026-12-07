@@ -66,6 +66,7 @@ export function ChatQueuedMessages({
                 <li key={run.id} className="flex min-w-0 flex-wrap items-center gap-x-2 px-2 py-0.5">
                   {isWakeup && <Badge tone="info">{t("chatQueuedWakeup")}</Badge>}
                   {isAutopilot && <Badge tone="info">{t("chatQueuedAutopilot")}</Badge>}
+                  {run.waitReason === "runtime_offline" && <Badge tone="warning">{t("runWaitRuntimeOffline")}</Badge>}
                   <span className="min-w-0 flex-1 truncate text-caption text-ink" title={preview}>{preview || (!isWakeup && t("chatQueuedMessage"))}</span>
                   <div className="ml-auto flex flex-wrap items-center">
                     <Button
