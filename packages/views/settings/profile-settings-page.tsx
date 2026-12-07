@@ -12,13 +12,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState, type FormEvent } from "react";
 import { errorMessage, validationField } from "../shared/error-message";
 import { detectBrowserTimezone } from "../shared/timezone";
-import { formatDateTimeShort, loadLanguage, t, useLanguage, type MessageKey } from "../i18n";
+import { formatDateTimeShort, t, useLanguage, type MessageKey } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { monogramOf } from "../shared/monogram";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { AvatarPicker } from "../shared/avatar-picker";
+import { useInterfaceLanguage } from "../shared/use-interface-language";
 import { LoadFeedback } from "../shared/load-feedback";
 import { MessagingBindingsCard } from "./messaging-bindings-card";
 import { DeleteAccountCard } from "./account-deletion";
@@ -73,27 +74,11 @@ export function ProfileSettingsPage() {
 
 function InterfaceLanguageCard() {
   const language = useLanguage();
-  const update = useUpdateMeMutation(useApi());
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<unknown>();
-
-  async function changeLanguage(next: string) {
-    if (next !== "en" && next !== "zh-CN") return;
-    setError(undefined);
-    setLoading(true);
-    try {
-      await loadLanguage(next);
-      await update.mutateAsync({ interfaceLanguage: next });
-    } catch (cause) {
-      setError(cause);
-    } finally {
-      setLoading(false);
-    }
-  }
+  const { change, loading, error } = useInterfaceLanguage();
 
   return <SettingsCard title={t("profileLanguage")} description={t("profileLanguageHint")}>
     <Select aria-label={t("profileLanguage")} className="max-w-xs" value={language} disabled={loading}
-      onChange={event => { void changeLanguage(event.currentTarget.value); }}>
+      onChange={event => { void change(event.currentTarget.value); }}>
       <option value="zh-CN">{t("languageSimplifiedChinese")}</option>
       <option value="en">{t("languageEnglish")}</option>
     </Select>
