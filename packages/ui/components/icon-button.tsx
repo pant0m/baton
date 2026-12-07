@@ -17,13 +17,18 @@ const sizeClassNames: Record<IconButtonSize, string> = {
   md: "size-8 text-control",
 };
 
+/** The icon button look, for a link that has to stay a link. */
+export function iconButtonClassName({ variant = "ghost", size = "md" }: { variant?: IconButtonVariant; size?: IconButtonSize } = {}) {
+  return `${buttonBaseClassName} ${sizeClassNames[size]} ${buttonVariantClassName(variant)}`;
+}
+
 /** A square button holding only an icon. */
 export function IconButton({
   variant = "ghost", size = "md", type = "button", className = "", children, ...props
 }: IconButtonProps) {
   return (
     <button {...props} type={type}
-      className={`${buttonBaseClassName} ${sizeClassNames[size]} ${buttonVariantClassName(variant)} ${className}`}>
+      className={`${iconButtonClassName({ variant, size })} ${className}`}>
       {children}
     </button>
   );

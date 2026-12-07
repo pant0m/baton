@@ -10,15 +10,14 @@ import { formatRunDuration } from "../runs/run-display";
 import { errorMessage } from "../shared/error-message";
 import { chatToolDurationMs } from "./chat-tool-duration";
 
-export function ChatElapsedTime({ since, showLabel = false }: { since: string; showLabel?: boolean }) {
+export function ChatElapsedTime({ since }: { since: string }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(timer);
   }, []);
-  const duration = t("runSeconds", { value: Math.max(0, Math.floor((now - Date.parse(since)) / 1_000)) });
   return <span aria-live="off" className="text-caption text-muted tabular-nums">
-    {showLabel ? t("chatTurnElapsed", { duration }) : duration}
+    {t("runSeconds", { value: Math.max(0, Math.floor((now - Date.parse(since)) / 1_000)) })}
   </span>;
 }
 

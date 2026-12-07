@@ -95,7 +95,6 @@ export const chatMessagesEn = {
   chatQuoteSelection: "Quote in reply",
   chatCopied: "Copied",
   chatCopyFailed: "Couldn't copy",
-  chatTurnElapsed: "Elapsed: {duration}",
   chatMessageStopped: "Stopped",
   chatMessageStoppedBeforeReply: "Stopped before writing a reply.",
   chatMessageCancelled: "Stopped with a partial reply",

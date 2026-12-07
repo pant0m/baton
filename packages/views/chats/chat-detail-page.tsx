@@ -7,7 +7,7 @@ import {
   useDeleteChat,
   useUpdateChat,
 } from "@baton/core";
-import { Avatar, Badge, Button, Callout, ConfirmDialog, Input, Menu, StatusDot } from "@baton/ui";
+import { ArrowLeftIcon, Avatar, Badge, Button, Callout, ConfirmDialog, Input, Menu, StatusDot } from "@baton/ui";
 import { useState } from "react";
 import { t, useLanguage } from "../i18n";
 import { useAuth } from "../platform/auth-context";
@@ -93,7 +93,10 @@ export function ChatDetailPage({ id }: { id: string }) {
 
   const backLink = (
     <div className="md:hidden">
-      <NavigationLink variant="title" className="text-caption text-muted! hover:text-ink!" href={paths.chats(workspace.slug)}>{t("chatBackToList")}</NavigationLink>
+      <NavigationLink variant="icon" className="-ms-1.5" href={paths.chats(workspace.slug)}>
+        <ArrowLeftIcon />
+        <span className="sr-only">{t("chatBackToList")}</span>
+      </NavigationLink>
     </div>
   );
 

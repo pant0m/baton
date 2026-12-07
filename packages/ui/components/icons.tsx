@@ -149,6 +149,10 @@ export function ArrowDownIcon() {
   return <Icon className="size-3.5 shrink-0"><path d="M12 5v14m-6-6 6 6 6-6" /></Icon>;
 }
 
+export function ArrowLeftIcon() {
+  return <Icon><path d="M19 12H5m6-6-6 6 6 6" /></Icon>;
+}
+
 export function ArrowUpIcon() {
   return <Icon className="size-3.5 shrink-0"><path d="M12 19V5m-6 6 6-6 6 6" /></Icon>;
 }

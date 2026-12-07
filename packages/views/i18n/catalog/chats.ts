@@ -94,7 +94,6 @@ export const chatMessages = {
   chatQuoteSelection: "引用到输入框",
   chatCopied: "已复制",
   chatCopyFailed: "复制失败",
-  chatTurnElapsed: "已用时 {duration}",
   chatMessageStopped: "已停止",
   chatMessageStoppedBeforeReply: "已在生成正文回复前停止。",
   chatMessageCancelled: "已停止，保留部分回复",

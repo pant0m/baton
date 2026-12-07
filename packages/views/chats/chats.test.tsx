@@ -1350,6 +1350,9 @@ test("the workbench shows the list beside the selected chat and keeps a single p
   const back = screen.getByRole("link", { name: t("chatBackToList") });
   expect(back.getAttribute("href")).toBe(paths.chats(workspace.slug));
   expect(back.closest(".md\\:hidden")).toBeTruthy();
+  // A back arrow stands in for the words, which stay its accessible name.
+  expect(back.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+  expect(within(back).getByText(t("chatBackToList")).className).toContain("sr-only");
   selected.unmount();
 
   mountChatRoute(<ChatsWorkbench><ChatsPage /></ChatsWorkbench>, paths.chats(workspace.slug), chatRouteResponder(emptyDetail));
@@ -1474,9 +1477,9 @@ test("only the in-progress turn shows elapsed time; past turns offer their time 
       }],
     }),
   );
-  const elapsed = await screen.findByText(t("chatTurnElapsed", { duration: formatRunDuration(5_000) }));
+  const elapsed = await screen.findByText(formatRunDuration(5_000));
   expect(elapsed.closest("article")?.textContent).toContain("思考中");
-  expect(screen.getAllByText(new RegExp(t("chatTurnElapsed", { duration: "" })))).toHaveLength(1);
+  expect(screen.getAllByText(formatRunDuration(5_000))).toHaveLength(1);
 
   const reply = screen.getByText("历史回复").closest("article")!;
   expect(within(reply).getByText("用时 1m 41s 回复")).toBeTruthy();
@@ -1488,6 +1491,42 @@ test("only the in-progress turn shows elapsed time; past turns offer their time 
   // The other past turn stays copyable; the live turn has no copy button.
   expect(screen.getAllByRole("button", { name: t("chatCopyMessage") })).toHaveLength(1);
   expect(within(elapsed.closest("article")!).queryByRole("button", { name: t("chatCopyMessage") })).toBeNull();
+});
+
+test("a running reply is one quiet line under its streamed text: the CLI mark, the status and the seconds", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-27T01:00:07Z") });
+  const respond = chatRouteResponder({
+    ...emptyDetail,
+    messages: [wireMessage({ id: "m1", body: "第一条问题" })],
+    active_run: wireRun({ id: "run-live", started_at: "2026-11-27T01:00:00Z" }),
+  });
+  mountChatRoute(<ChatDetailPage id="chat-1" />, paths.chat(workspace.slug, "chat-1"), (path, method, search) => {
+    if (path === "/api/chats/chat-1/runs/run-live/events") {
+      const events = [makeDeltaEvent("thinking", "先读日志"), makeDeltaEvent("message", "正在整理答案")];
+      const after = Number(search.get("after_seq") ?? "0");
+      return Response.json({
+        events: events.slice(after).map((entry, idx) => ({ ...entry, seq: after + idx + 1 })),
+        has_more: false,
+        next_after_seq: events.length,
+      });
+    }
+    return respond(path, method);
+  });
+
+  const text = await screen.findByText("正在整理答案");
+  const turn = text.closest("article")!;
+  const status = within(turn).getByRole("status");
+  expect(status.textContent).toBe(t("chatStreamRunning"));
+  // The header names the agent, so the turn itself carries no avatar or name.
+  expect(within(turn).queryByText("Coder Bot")).toBeNull();
+  const line = status.parentElement!;
+  expect(line.querySelector('[data-cli-logo="pi"]')?.getAttribute("aria-hidden")).toBe("true");
+  expect(within(line).getByText(formatRunDuration(7_000))).toBeTruthy();
+  expect(within(line).getByRole("button", { name: t("runFullLog") })).toBeTruthy();
+  // The line closes the turn, where the finished reply's meta line will be.
+  expect(text.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(line.nextElementSibling).toBeNull();
+  expect(within(turn).getByText(t("chatStreamThinking")).closest("details")?.open).toBe(false);
 });
 
 test("a preselected agent missing from a stale agent list is not swapped for another agent", async () => {

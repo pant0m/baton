@@ -1,7 +1,7 @@
 "use client";
 
 import { matchesSection } from "@baton/core";
-import { buttonClassName } from "@baton/ui";
+import { buttonClassName, iconButtonClassName } from "@baton/ui";
 import { createContext, useContext, type MouseEventHandler, type ReactNode, type Ref } from "react";
 
 export interface NavigationAdapter {
@@ -33,6 +33,7 @@ const linkAppearance = {
   nav: "block rounded-control px-2.5 py-1.5 text-[13.5px] font-medium text-muted transition-colors hover:bg-surface-subtle/90 hover:text-ink "
     + "aria-[current=page]:bg-surface aria-[current=page]:text-ink aria-[current=page]:shadow-(--shadow-card) aria-[current=page]:ring-1 aria-[current=page]:ring-divider/70",
   button: buttonClassName(),
+  icon: iconButtonClassName(),
 };
 
 export function NavigationLink({ href, children, title, variant = "inline", match = "exact", matchPaths, className = "", ref, onClick, "data-mention-kind": mentionKind }: {

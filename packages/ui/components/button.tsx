@@ -25,6 +25,13 @@ export function buttonVariantClassName(variant: ButtonVariant = "primary") {
 export const buttonBaseClassName = "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-control transition-colors "
   + "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-50";
 
+/**
+ * Hides a secondary control until its `group` ancestor is hovered or holds focus. It stays focusable and named
+ * for keyboards and screen readers, and stays visible where there is no hover, as on touch screens.
+ */
+export const hoverRevealClassName = "transition-opacity motion-reduce:transition-none [@media(hover:hover)]:opacity-0 "
+  + "group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100";
+
 // min-height (not a fixed height) keeps multi-line labels and caller size overrides working.
 const sizeClassNames: Record<ButtonSize, string> = {
   md: "min-h-8 px-3 py-1 text-control",

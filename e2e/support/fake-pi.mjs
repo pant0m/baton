@@ -182,6 +182,20 @@ async function run(prompt) {
       // The stream redactor holds a suffix until it receives more text.
       delta("Streaming the first reply. I will review the release notes and summarize the important changes for our private conversation.");
       await checkpoint("finish");
+    } else if (prompt.endsWith("Think, use a tool, then reply")) {
+      // Each phase of a live reply holds until the test releases it.
+      emit("message_update", { assistantMessageEvent: {
+        type: "thinking_delta", contentIndex: 0,
+        delta: "The question is where the chat components live, so I will list the chat folder before I answer anything.",
+      } });
+      await checkpoint("stream");
+      const call = { toolCallId: "list-chats", toolName: "read", args: { path: "packages/views/chats" } };
+      emit("tool_execution_start", call);
+      await checkpoint("tool");
+      emit("tool_execution_end", { ...call, result: "chat-composer.tsx chat-conversation.tsx", isError: false, durationMs: 40 });
+      delta("The chat components live in packages/views/chats. The composer is chat-composer.tsx and the transcript is chat-conversation.tsx, which also draws the reply that is still running. ");
+      await checkpoint("finish");
+      delta("Tell me which one to open next.");
     } else if (prompt.endsWith("Show a wide reply")) {
       // Every block a reply can hold that is wider than a phone screen.
       delta(`## Findings

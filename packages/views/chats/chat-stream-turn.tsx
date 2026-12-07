@@ -4,9 +4,10 @@ import {
   reconstructChatStream as reconstructRunChatStream, useChatRunEvents,
   type Member, type ReconstructedChatStream, type Run, type RunEvent,
 } from "@baton/core";
-import { Avatar, Badge, Button, Callout, StatusDot } from "@baton/ui";
+import { Button, Callout, hoverRevealClassName } from "@baton/ui";
 import { useMemo, useState } from "react";
 import { errorMessage } from "../shared/error-message";
+import { CLILogo } from "../shared/cli-logo";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
@@ -19,11 +20,14 @@ export function reconstructChatStream(events: readonly RunEvent[]): Reconstructe
   return reconstructRunChatStream(events, { fallbackErrorLabel: t("chatStreamError") });
 }
 
+/**
+ * A reply that is still running, laid out like the finished reply it turns into: the steps, then the text, then
+ * one status line where the finished reply's meta line will sit, so the text does not move when the turn ends.
+ */
 export function ChatStreamTurn({
   chatId,
   activeRun,
-  agentLabel,
-  agent,
+  cli,
   members,
   membersReady = true,
   membersTruncated = false,
@@ -32,8 +36,8 @@ export function ChatStreamTurn({
 }: {
   chatId: string;
   activeRun: Run;
-  agentLabel: string;
-  agent?: { id: string; avatar: string; isChiefOfStaff: boolean };
+  /** The CLI kind of the runtime running the reply; unknown kinds show the generic mark. */
+  cli?: string;
   members: readonly Member[];
   membersReady?: boolean;
   membersTruncated?: boolean;
@@ -56,42 +60,15 @@ export function ChatStreamTurn({
     : t(stream.phase === "typing" && stream.text ? "chatStreamRunning" : "chatStreamClaimed");
 
   return (
-    <article className="grid w-full max-w-[96%] min-w-0 grid-cols-[minmax(0,1fr)] gap-3 rounded-2xl rounded-bl-sm border border-action/30 bg-surface p-4 shadow-(--shadow-card)">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <Avatar name={agentLabel} kind="agent" size="xs" avatar={agent?.avatar} seed={agent?.id ?? activeRun.agentId} isChiefOfStaff={agent?.isChiefOfStaff} />
-          <span className="font-medium text-ink">{agentLabel}</span>
-          <Badge tone="info">
-            <StatusDot tone="busy" pulse />
-            <span role="status">{statusLabel}</span>
-          </Badge>
-          <ChatElapsedTime since={activeRun.startedAt ?? activeRun.claimedAt ?? activeRun.createdAt} showLabel />
-        </div>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="min-h-8 gap-1 px-2.5 py-1 text-caption"
-            onClick={() => {
-              if (onOpenRunLog) onOpenRunLog();
-              else setLogOpen(true);
-            }}
-          >
-            <span aria-hidden="true" className="font-mono text-dense">&gt;_</span>
-            <span>{t("runFullLog")}</span>
-          </Button>
-        </div>
-      </div>
-
-      {stopError && <Callout tone="warning" role="alert">{stopError}</Callout>}
-      {eventsQuery.isError && <Callout tone="warning" role="alert">{errorMessage(eventsQuery.error)}</Callout>}
-
+    <article className="group grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 py-1 text-ink">
       {stream.thinking.length > 0 && (
-        <details className="min-w-0 rounded-control bg-info-surface px-3 py-2">
-          <summary className="cursor-pointer text-caption text-muted">{t("chatStreamThinking")}</summary>
-          <pre className="mt-2 min-w-0 whitespace-pre-wrap wrap-anywhere font-mono text-caption text-ink">
+        <details className="min-w-0">
+          <summary className="w-fit cursor-pointer rounded-control text-caption text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-action">
+            {t("chatStreamThinking")}
+          </summary>
+          <p className="mt-1.5 min-w-0 whitespace-pre-wrap wrap-anywhere border-s-2 border-divider ps-3 text-caption text-muted">
             {stream.thinking.join("\n\n")}
-          </pre>
+          </p>
         </details>
       )}
 
@@ -109,13 +86,30 @@ export function ChatStreamTurn({
         />
       )}
 
-      {stream.errors.length > 0 && (
-        <div className="grid gap-2">
-          {stream.errors.map((message, index) => (
-            <Callout key={index} tone="warning" role="alert">{message}</Callout>
-          ))}
-        </div>
-      )}
+      {stopError && <Callout tone="warning" role="alert">{stopError}</Callout>}
+      {eventsQuery.isError && <Callout tone="warning" role="alert">{errorMessage(eventsQuery.error)}</Callout>}
+      {stream.errors.map((message, index) => (
+        <Callout key={index} tone="warning" role="alert">{message}</Callout>
+      ))}
+
+      <div className="flex flex-wrap items-center gap-2 text-caption text-muted">
+        <CLILogo cli={cli ?? ""} size="sm" className="motion-safe:animate-pulse" />
+        <span role="status">{statusLabel}</span>
+        <span aria-hidden="true">·</span>
+        <ChatElapsedTime since={activeRun.startedAt ?? activeRun.claimedAt ?? activeRun.createdAt} />
+        <Button
+          variant="ghost"
+          size="sm"
+          className={hoverRevealClassName}
+          onClick={() => {
+            if (onOpenRunLog) onOpenRunLog();
+            else setLogOpen(true);
+          }}
+        >
+          {t("runFullLog")}
+        </Button>
+      </div>
+
       {!onOpenRunLog && logOpen && (
         <RunLogModal
           runId={activeRun.id}

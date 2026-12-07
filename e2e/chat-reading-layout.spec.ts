@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { t } from "../packages/views/i18n";
-import { withDaemon } from "./support/daemon";
+import { releasePi, withDaemon } from "./support/daemon";
 import { webUrl } from "./support/ports";
 import { workspace, write } from "./support/work";
 
@@ -127,5 +127,53 @@ test("messages, queued messages and the composer share one reading column that w
       if (width === 1920) expect(messages.right - messages.left).toBe(56 * 16);
       else expect(messages.right - messages.left).toBeGreaterThan(48 * 16);
     }
+  });
+});
+
+test("a live reply streams in its final form above one status line that the reply's meta line replaces in place", async ({ page, context }) => {
+  await context.route(url => url.origin !== webUrl, route => route.abort());
+  const owner = await workspace(page);
+  await withDaemon(page, owner.id, async daemon => {
+    const agent = await (await write(page, "POST", "/api/agents", owner.id, {
+      name: "Live reviewer", runtime_id: daemon.runtimeId, instructions: "Explain findings.", max_concurrency: 1,
+    })).json() as { id: string };
+    const { chat } = await (await write(page, "POST", "/api/chats", owner.id, { agent_id: agent.id, title: "Live" })).json() as { chat: { id: string } };
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/${owner.slug}/chats/${chat.id}`);
+    expect((await write(page, "POST", `/api/chats/${chat.id}/messages`, owner.id, { body: "Think, use a tool, then reply" })).ok()).toBeTruthy();
+    let runId = "";
+    await expect.poll(async () => {
+      const detail = await (await page.request.get(`/api/chats/${chat.id}`, { headers: { "X-Workspace-ID": owner.id } })).json() as ChatDetail;
+      runId = (detail.active_run as { id: string } | null)?.id ?? "";
+      return runId;
+    }).not.toBe("");
+
+    const column = page.getByRole("region", { name: t("chatMessagesLabel"), exact: true });
+    // Copy buttons hold their own empty status for the copied notice.
+    const status = column.getByRole("status").filter({ hasText: /\S/u });
+    await expect(column.getByText(t("chatStreamThinking"), { exact: true })).toBeVisible();
+    await expect(status).toHaveText(t("chatStreamClaimed"));
+    await releasePi(daemon, runId, "stream");
+    await expect(status).toHaveText(t("chatStreamProcessing", { name: "read" }));
+    await releasePi(daemon, runId, "tool");
+    await expect(status).toHaveText(t("chatStreamRunning"));
+
+    const text = column.getByText(/^The chat components live/u);
+    await expect(text).toBeVisible();
+    // The text keeps its place across the row, its type and the gap to the line below it.
+    const measure = async (line: Locator) => text.evaluate((paragraph, lineNode) => {
+      const box = paragraph.getBoundingClientRect();
+      const style = getComputedStyle(paragraph);
+      return {
+        left: box.left, width: box.width, fontSize: style.fontSize, lineHeight: style.lineHeight,
+        gapToLine: Math.round(lineNode!.getBoundingClientRect().top - box.bottom),
+      };
+    }, await line.elementHandle());
+    const live = await measure(status.locator(".."));
+    await releasePi(daemon, runId, "finish");
+    await expect(status).toBeHidden();
+    const reply = column.getByRole("article").filter({ hasText: "Tell me which one to open next." });
+    await expect(reply).toBeVisible();
+    expect(await measure(reply.locator("time").locator(".."))).toEqual(live);
   });
 });
