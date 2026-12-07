@@ -240,11 +240,11 @@ test("v0.9.0 E2E: workspace issue types & dynamic fields, owner vs assignee + in
     const summonDialog = page.getByRole("dialog", { name: t("summonOpenButton") });
     await summonDialog.getByLabel(t("summonTargetLabel")).selectOption(`agent:${auditAgentId}`);
 
-    // Dispatch readiness preview shows runtime + model + canonical last failure reason!
+    // Dispatch readiness preview shows runtime + model + the last failure reason in the reader language, without the repeated "run failed" lead-in.
     await expect(summonDialog.getByText(/Mac-Studio-Prod.*Claude.*claude-sonnet-4-6/u)).toBeVisible();
     await expect(
       summonDialog.getByText(
-        t("agentHealthLastFailure", { reason: "run failed (upstream model quota or billing limit reached)" }),
+        t("agentHealthLastFailure", { reason: "上游模型额度不足或账单受限" }),
       ),
     ).toBeVisible();
 
