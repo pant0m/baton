@@ -363,6 +363,7 @@ make update                            # 拉取最新代码、执行数据库迁
 - `baton workspace list` 列出可访问的工作区，`baton workspace use <网址名>` 选择工作区。
 - `baton mcp serve` 启动基于标准输入输出的 MCP（Model Context Protocol）服务，供 IDE 与本地编码助手直接查询任务、验收条件、评论、智能体与小队并回写交付。
   用 `baton_issue_dependencies` 列出前置任务，用 `baton_add_issue_dependency` 添加，用 `baton_remove_issue_dependency` 解除。创建任务时可通过 `baton_create_issue` 的 `depends_on` 字段指定前置任务。
+  `baton mcp serve` 按调用方身份返回 `tools/list`：个人登录与接力官运行获得完整工具列表；普通任务运行仅获得服务端允许任务运行令牌调用的任务、文档、唤醒与工作区只读工具（唤醒触发的运行额外包含 `baton_wakeup_checkin`，小队队长运行额外包含 `baton_assign_issue`）；非接力官对话运行获得只读与文档工具（委托建单对话额外包含 `baton_create_issue`）。按名称调用当前身份不可用的 `baton_*` 工具会返回说明原因及替代方式的工具错误。
 - `baton mcp connect <cursor|claude-desktop|claude-code|vscode|windsurf>` 一键将 Baton MCP 服务写入对应客户端配置：
   ```sh
   baton mcp connect cursor
