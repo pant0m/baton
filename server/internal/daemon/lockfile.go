@@ -65,12 +65,7 @@ func writeJSONAtomic(path string, value any) error {
 	if err := os.Rename(file.Name(), path); err != nil {
 		return err
 	}
-	parent, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer parent.Close()
-	return parent.Sync()
+	return syncDirectory(dir)
 }
 
 func readJSONFile(path string, value any) error {

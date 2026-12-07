@@ -15,6 +15,12 @@ const (
 	noFollowDirectoryFlags = 0
 )
 
+// syncDirectory does nothing here: Windows refuses to flush a directory
+// handle, and the renamed file was flushed before the rename.
+func syncDirectory(string) error {
+	return nil
+}
+
 func directoryIdentity(path string, _ os.FileInfo) string {
 	return path
 }
