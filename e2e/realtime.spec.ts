@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { t } from "../packages/views/i18n";
+import { signOut } from "./support/browser";
 import { controlStack } from "./support/control";
 import { joinAsMember } from "./support/member";
 import { webUrl } from "./support/ports";
@@ -92,7 +93,7 @@ test("logging out in one tab signs the other tab out", async ({ page }) => {
   const socket = await observeRealtime(tab);
   await tab.goto(`/${owner.slug}/issues`);
   await socket.connected();
-  await page.getByRole("button", { name: t("logout"), exact: true }).click();
+  await signOut(page);
   await expect(page).toHaveURL("/login");
   await expect(tab).toHaveURL(/\/login\?next=/);
   await expect(tab.getByLabel(t("email"), { exact: true })).toBeVisible();

@@ -6,7 +6,7 @@ import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { t, type MessageKey } from "../i18n";
 import { useTheme } from "../platform/theme-provider";
 
-const themeOptions = [
+export const themeOptions = [
   { value: "light", label: "themeLight", hint: "themeLightHint", icon: SunIcon },
   { value: "dark", label: "themeDark", hint: "themeDarkHint", icon: MoonIcon },
   { value: "system", label: "themeSystem", hint: "themeSystemHint", icon: MonitorIcon },

@@ -5,8 +5,8 @@ import {
   pluginText, projectsQueryOptions, publishedPluginPagesQueryOptions,
 } from "@baton/core";
 import {
-  Avatar, Badge, BarChartIcon, Button, Callout, ChecklistIcon, ChevronsUpDownIcon, CollapseSidebarIcon,
-  CopyIcon, Drawer, ExpandSidebarIcon, FlowchartIcon, Icon, IconButton, LockIcon, LogoutIcon, Menu, MenuIcon, PlusIcon,
+  Avatar, Badge, BarChartIcon, Callout, ChecklistIcon, ChevronsUpDownIcon, CollapseSidebarIcon,
+  CopyIcon, Drawer, ExpandSidebarIcon, FlowchartIcon, Icon, IconButton, LockIcon, Menu, MenuIcon, PlusIcon,
   ProjectBoardIcon, SearchIcon, SettingsGearIcon, SpeechIcon, StatusDot, TeamIcon, useCopy,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -38,6 +38,7 @@ import { Pins } from "./pins";
 import { useInboxSnoozeWake } from "./use-inbox-snooze-wake";
 import { useSidebar } from "./sidebar-provider";
 import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
+import { useInterfaceLanguage } from "../shared/use-interface-language";
 
 const QuickChatDrawer = lazy(() =>
   import("../chats/quick-chat-drawer").then(({ QuickChatDrawer }) => ({ default: QuickChatDrawer })),
@@ -48,6 +49,7 @@ const CommandPalette = lazy(() =>
 const GlobalCreateIssue = lazy(() =>
   import("../issues/global-create-issue").then(({ GlobalCreateIssue }) => ({ default: GlobalCreateIssue })),
 );
+const AccountMenu = lazy(() => import("./account-menu"));
 const KeyboardShortcutsDialog = lazy(() =>
   import("./keyboard-shortcuts-dialog").then(({ KeyboardShortcutsDialog }) => ({ default: KeyboardShortcutsDialog })),
 );
@@ -148,7 +150,7 @@ function QuickActions({ collapsed, onOpenSearch, onOpenCreate }: {
   );
 }
 
-function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOpenSearch, onOpenCreate }: {
+function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOpenSearch, onOpenCreate, onOpenShortcuts }: {
   id: string;
   collapsed: boolean;
   unreadChatCount: number;
@@ -156,6 +158,7 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
   onCloseDrawer?: () => void;
   onOpenSearch: () => void;
   onOpenCreate: () => void;
+  onOpenShortcuts: () => void;
 }) {
   const { me, logout } = useAuth();
   const api = useApi();
@@ -165,11 +168,14 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
   const { dismissed, reopen } = useOnboardingGuide();
   const [projectsExpanded, setProjectsExpanded] = useState(false);
   const settingsLink = useRef<HTMLAnchorElement>(null);
+  const accountMenuId = useId();
+  const [accountTrigger, setAccountTrigger] = useState<HTMLButtonElement | null>(null);
+  const language = useInterfaceLanguage();
   const reviews = useQuery({ ...myReviewsQuery(api, workspace.id, me.user.id), enabled: !guest });
-  const language = useLanguage();
+  const uiLanguage = useLanguage();
   const published = useQuery({ ...publishedPluginPagesQueryOptions(api, workspace.id), enabled: !guest });
   const extensions = published.data?.plugins.flatMap(plugin => plugin.ui.pages
-    .filter(page => page.mount === "workspace").map(page => ({ pluginId: plugin.id, page, title: pluginText(page.title, language) }))) ?? [];
+    .filter(page => page.mount === "workspace").map(page => ({ pluginId: plugin.id, page, title: pluginText(page.title, uiLanguage) }))) ?? [];
   const inbox = useQuery(inboxCountQueryOptions(api, workspace.id));
   useInboxSnoozeWake(workspace.id, inbox.data?.nextSnoozeWakeAt);
   const projectsQuery = useQuery({ ...projectsQueryOptions(api, workspace.id), enabled: !collapsed && projectsExpanded });
@@ -314,16 +320,36 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
       </nav>
       <div className="grid min-w-0 gap-2 border-t border-divider pt-2.5">
         {logout.isError && <Callout tone="warning" role="alert">{errorMessage(logout.error)}</Callout>}
-        <div className={`flex min-w-0 items-center gap-2 ${collapsed ? "flex-col" : "pl-1"}`}>
+        {language.error !== undefined && <Callout tone="warning" role="alert">{errorMessage(language.error)}</Callout>}
+        <button type="button" aria-label={t("accountMenu", { name: me.user.name })}
+          title={collapsed ? me.user.name : undefined} aria-haspopup="menu" aria-expanded={accountTrigger !== null}
+          aria-controls={accountTrigger ? accountMenuId : undefined}
+          onClick={event => {
+            const button = event.currentTarget;
+            setAccountTrigger(current => (current ? null : button));
+          }}
+          className={`flex min-h-9 w-full min-w-0 cursor-pointer items-center gap-2 rounded-control text-left transition-colors hover:bg-surface-subtle
+            focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action aria-expanded:bg-surface-subtle
+            ${collapsed ? "justify-center px-0" : "px-1.5"}`}>
           <Avatar kind="member" size="xs" name={me.user.name} avatar={me.user.avatar} seed={me.user.id} />
-          {!collapsed && <p title={me.user.name} className="min-w-0 flex-1 truncate text-control font-medium text-ink">{me.user.name}</p>}
-          <Button variant="ghost" size="sm" loading={logout.isPending} onClick={() => logout.mutate()}
-            aria-label={collapsed ? t("logout") : undefined} title={collapsed ? t("logout") : undefined}
-            className={collapsed ? "size-8 px-0!" : "-mr-1"}>
-            <LogoutIcon />
-            {!collapsed && t("logout")}
-          </Button>
-        </div>
+          {!collapsed && <>
+            <span className="min-w-0 flex-1 truncate text-control font-medium text-ink">{me.user.name}</span>
+            <span aria-hidden="true" className="shrink-0 text-muted"><ChevronsUpDownIcon /></span>
+          </>}
+        </button>
+        {accountTrigger && (
+          <Suspense fallback={null}>
+            <AccountMenu id={accountMenuId} user={me.user} trigger={accountTrigger}
+              onDismiss={() => setAccountTrigger(null)}
+              onOpenProfile={() => {
+                push(paths.settingsProfile(workspace.slug));
+                onCloseDrawer?.();
+              }}
+              onChangeLanguage={next => void language.change(next)}
+              onOpenShortcuts={onOpenShortcuts}
+              onSignOut={() => logout.mutate()} />
+          </Suspense>
+        )}
       </div>
     </>
   );
@@ -727,6 +753,13 @@ function AppShellFrame({ children }: { children: ReactNode }) {
     setCreateOpen(true);
   }
 
+  function openShortcuts() {
+    restoreMenuFocus.current = false;
+    setDrawerOpen(false);
+    setPaletteOpen(false);
+    setShortcutsOpen(true);
+  }
+
   function openQuickChat() {
     setPaletteOpen(false);
     if (onChatsRoute) push(paths.chats(workspace.slug));
@@ -867,11 +900,11 @@ function AppShellFrame({ children }: { children: ReactNode }) {
         {drawerOpen ? (
           <Drawer id={drawerId} label={t("navMenu")} closeLabel={t("closeNavMenu")} onClose={closeDrawer}>
             <ShellNav id={navId} collapsed={false} unreadChatCount={chatSummary?.unreadCount ?? 0} onClick={closeOnNavigation} onCloseDrawer={closeDrawer}
-              onOpenSearch={openPalette} onOpenCreate={openCreate} />
+              onOpenSearch={openPalette} onOpenCreate={openCreate} onOpenShortcuts={openShortcuts} />
           </Drawer>
         ) : (
           <div className="hidden flex-1 flex-col gap-4 md:flex">
-            <ShellNav id={navId} collapsed={collapsed} unreadChatCount={chatSummary?.unreadCount ?? 0} onOpenSearch={openPalette} onOpenCreate={openCreate} />
+            <ShellNav id={navId} collapsed={collapsed} unreadChatCount={chatSummary?.unreadCount ?? 0} onOpenSearch={openPalette} onOpenCreate={openCreate} onOpenShortcuts={openShortcuts} />
           </div>
         )}
       </aside>

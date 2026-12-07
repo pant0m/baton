@@ -391,6 +391,13 @@ test("4401 recovers after two network failures using only the session backoff", 
   expect(socket()).not.toBe(expired);
 });
 
+async function signOut() {
+  await act(async () => click(t("accountMenu", { name: me.user.name })));
+  await vi.dynamicImportSettled();
+  await act(async () => { if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0); });
+  await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: t("logout") })));
+}
+
 test.each(["unmount", "workspace change", "sign-out"] as const)(
   "a pending 4401 retry is cancelled on %s", async action => {
     vi.useFakeTimers();
@@ -401,7 +408,7 @@ test.each(["unmount", "workspace change", "sign-out"] as const)(
     else if (action === "workspace change") click("Switch workspace");
     else {
       getMe.mockRejectedValue(new ApiError("Session expired", { status: 401, code: "unauthorized" }));
-      await act(async () => click(t("logout")));
+      await signOut();
     }
     const checks = getMe.mock.calls.length;
     await act(async () => vi.advanceTimersByTimeAsync(50_000));
@@ -422,7 +429,7 @@ test("sign-out closes the workspace socket", async () => {
   const { navigation } = mountRealtime();
   const live = socket();
   act(() => live.open());
-  fireEvent.click(screen.getByRole("button", { name: t("logout") }));
+  await signOut();
   await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login"));
   expect(live.close).toHaveBeenCalledOnce();
   expect(FakeSocket.active.size).toBe(0);

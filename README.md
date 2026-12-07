@@ -230,7 +230,7 @@ Caddy routes `/api/*` (including `/api/realtime` and `/api/daemon/ws` WebSockets
 
 ### Interface language
 
-Baton supports Simplified Chinese and English in the web and desktop apps. On first use, Baton chooses English when your preferred browser or system language starts with `en`, and Simplified Chinese otherwise. Change it in **Settings → Profile → Interface language**. The choice is saved to your account and applies immediately.
+Baton supports Simplified Chinese and English in the web and desktop apps. On first use, Baton chooses English when your preferred browser or system language starts with `en`, and Simplified Chinese otherwise. Change it from the account menu at the bottom of the sidebar (**Interface language**) or in **Settings → Profile → Interface language**. The choice is saved to your account and applies immediately. The same menu holds your profile, the theme (light, dark or follow system), the keyboard shortcuts and **Sign out**.
 
 ### Deleting your account
 
