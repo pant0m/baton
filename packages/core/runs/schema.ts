@@ -160,6 +160,7 @@ export const VerificationCheckResultSchema = z.object({
   output_snippet: z.string().nullish().transform(value => value ?? ""),
   source: z.string().nullish(),
   baseline: z.boolean().nullish(),
+  passed_at_baseline: z.boolean().nullish(),
 }).transform(row => ({
   name: row.name,
   passed: row.passed,
@@ -171,6 +172,8 @@ export const VerificationCheckResultSchema = z.object({
   fromIssue: row.source === "issue",
   /** The check ran before the agent started. */
   baseline: row.source === "issue" && row.baseline === true,
+  /** The issue's done check already passed before the work started, on this run or an earlier one. */
+  passedAtBaseline: row.source === "issue" && row.passed_at_baseline === true,
 }));
 
 const verificationResultsField = z.union([

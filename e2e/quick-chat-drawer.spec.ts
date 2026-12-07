@@ -1,4 +1,5 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { controlStack } from "./support/control";
 import { t } from "../packages/views/i18n";
 import { releasePi, withDaemon, type TestDaemon } from "./support/daemon";
 import { webUrl } from "./support/ports";
@@ -114,6 +115,8 @@ test("the quick-chat drawer chats live from any page, hands off to the full page
   await page.keyboard.insertText("Start the private conversation");
   await editor.press("Enter");
   await expect(editor).toHaveValue("");
+  // The input is disabled while the message goes out; focus comes back so Escape still closes the drawer.
+  await expect(editor).toBeFocused();
   await expect(drawer.getByText(liveReply, { exact: true })).toBeVisible();
   await expect(button(drawer, t("chatStop"))).toBeVisible();
   let runId: string | undefined;
@@ -192,4 +195,73 @@ test("the quick-chat drawer chats live from any page, hands off to the full page
   await expect(launcherOf(page)).toBeHidden();
   await page.keyboard.press("Escape");
   await expect(launcherOf(page)).toBeFocused();
+});
+
+test("the bar's chat history starts empty, queued messages for an offline executor say so, and tabs follow other windows and fit narrow bars", async ({ page, context }) => {
+  await context.route(url => url.origin !== webUrl, route => route.abort());
+  const owner = await workspace(page);
+  let runtimeId = "";
+  await withDaemon(page, owner.id, async daemon => { runtimeId = daemon.runtimeId; });
+  const agent = await created<{ id: string }>(await write(page, "POST", "/api/agents", owner.id, {
+    name: "Offline reviewer", runtime_id: runtimeId, instructions: "Review release work.", max_concurrency: 1,
+  }));
+  await controlStack(`expire-runtime ${owner.id} ${runtimeId}`);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/${owner.slug}/issues`);
+  const bar = barOf(page);
+  const drawer = drawerOf(page);
+  const history = button(bar, t("quickChatHistory"));
+
+  await history.click();
+  await expect(page.getByRole("menu", { name: t("quickChatHistory"), exact: true }).getByText(t("quickChatHistoryEmpty"), { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const titles = ["Quarterly release review with a very long title", "Another long conversation about rollbacks", "Third thread", "Fourth thread"];
+  for (const title of titles) await created(await write(page, "POST", "/api/chats", owner.id, { agent_id: agent.id, title }));
+  await page.reload();
+  await history.click();
+  await page.getByRole("menuitem", { name: titles[0]! }).click();
+  const editor = drawer.getByLabel(t("chatComposerLabel"), { exact: true });
+  await editor.fill("Is anyone there?");
+  await editor.press("Enter");
+  const queue = drawer.getByRole("region", { name: t("chatQueuedCount", { count: 1 }), exact: true });
+  await expect(queue.getByText(t("runWaitRuntimeOffline"), { exact: true })).toBeVisible();
+  await expect(editor).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(history).toBeFocused();
+
+  // A second window of the same browser shows the tab at once, and a tab closed there leaves here.
+  const other = await context.newPage();
+  await other.goto(`/${owner.slug}/issues`);
+  const otherBar = barOf(other);
+  await expect(button(otherBar, titles[0]!)).toBeVisible();
+  await history.click();
+  await page.getByRole("menuitem", { name: titles[1]! }).click();
+  await expect(button(otherBar, titles[1]!)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await button(otherBar, t("quickChatTabClose", { title: titles[1]! })).click();
+  await expect(button(bar, titles[1]!)).toBeHidden();
+  await other.close();
+
+  // Open the rest, then narrow the window: tabs shrink, truncate and never paint over the status or the buttons.
+  for (const title of titles.slice(2)) {
+    await history.click();
+    await page.getByRole("menuitem", { name: title }).click();
+    await page.keyboard.press("Escape");
+  }
+  for (const width of [1024, 900, 768]) {
+    await page.setViewportSize({ width, height: 800 });
+    const group = bar.getByRole("group", { name: t("quickChatTitle"), exact: true });
+    await expect(group).toBeVisible();
+    await expect(bar.getByRole("link").first()).toBeVisible();
+    // Tabs are re-fitted once the bar's new width is measured, so wait for the settled layout.
+    await expect.poll(() => bar.evaluate((element, newLabel) => {
+      const rect = (node: Element) => node.getBoundingClientRect();
+      const statusRight = Math.max(...[...element.querySelectorAll("a")].map(link => rect(link).right));
+      const newLeft = rect([...element.querySelectorAll("button")].find(item => item.textContent?.includes(newLabel))!).left;
+      const tabs = [...element.querySelectorAll("[role=group] button[aria-expanded]")].map(tab => rect(tab));
+      return tabs.length > 0 && tabs.every(tab => tab.left >= statusRight && tab.right <= newLeft);
+    }, t("quickChatNew"))).toBe(true);
+  }
 });

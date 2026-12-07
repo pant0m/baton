@@ -191,6 +191,7 @@ export const chatMessagesEn = {
   shellBarRunsWaiting: "{count} [count|task|tasks] waiting for a runtime",
   quickChatHistory: "Chat history",
   quickChatAllChats: "All chats",
+  quickChatHistoryEmpty: "No chats yet",
   quickChatTabReplying: "Replying",
   quickChatTabUnread: "Unread reply",
   quickChatTabName: "{title}, {status}",

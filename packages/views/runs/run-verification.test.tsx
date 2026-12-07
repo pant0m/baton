@@ -1,5 +1,5 @@
 import { RunContextReceiptSchema, VerificationCheckResultSchema } from "@baton/core";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { RunContextReceipt, RunVerificationResults } from "./run-context-receipt";
@@ -55,6 +55,23 @@ test("verification results mark done checks, leave checks that passed before the
   const failingRegion = within(screen.getByRole("region", { name: t("runVerificationHeading") }));
   const failingBadge = failingRegion.getByText(t("runVerificationSummary", { passed: 1, total: 2 }));
   expect(failingBadge.className).toContain("bg-danger-surface");
+});
+
+test("a later run counts a done check that passed before the work as the header does, without baseline rows of its own", () => {
+  // The server marks lint, which passed before the issue's first run; this run only holds its own attempts.
+  const results = [
+    { name: "unit", passed: true, attempt: 1, source: "issue" },
+    { name: "lint", passed: true, attempt: 1, source: "issue", passed_at_baseline: true },
+    { name: "build", passed: true, attempt: 1 },
+  ].map(row => VerificationCheckResultSchema.parse(row));
+  cleanup();
+  render(<RunVerificationResults results={results} />);
+  const region = within(screen.getByRole("region", { name: t("runVerificationHeading") }));
+  expect(region.getByText(t("runVerificationSummary", { passed: 2, total: 2 }))).toBeTruthy();
+  const rows = region.getAllByRole("row").slice(1);
+  expect(within(rows[0]!).queryByText(t("issueDoneCheckPassedAtBaseline"))).toBeNull();
+  expect(within(rows[1]!).getByText(t("issueDoneCheckPassedAtBaseline"))).toBeTruthy();
+  expect(within(rows[2]!).queryByText(t("issueDoneCheckPassedAtBaseline"))).toBeNull();
 });
 
 test("context receipt renders the previous run's check failure with collapsed output tail", () => {

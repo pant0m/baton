@@ -2,7 +2,7 @@ import { MutationObserver, QueryClient, QueryObserver, onlineManager } from "@ta
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   activeIssueRunsQueryOptions, fallbackRunInput, knownRunTriggerKinds, listRunInputs, RunCompareSchema,
-  RunContextReceiptSchema, RunInputSchema, RunSchema, RunStatusSchema,
+  RunContextReceiptSchema, RunInputSchema, RunSchema, RunStatusSchema, VerificationCheckResultSchema,
   createApiClient, drainRunEvents, issueRunsQueryOptions, runCompareQueryOptions, runEventsQueryOptions,
   runInputsQueryOptions, runQueryOptions, runUsageQueryOptions, runsQueryOptions, useCancelRunMutation,
   useFallbackRunInput, usePurgeRunTranscriptMutation, useRetryRunMutation,
@@ -672,6 +672,15 @@ test("falls back to unknown for future receipt enum values", () => {
   expect(parsed.daemonAck?.workspaceStrategy).toBe("unknown");
 });
 
+test("a verification result carries whether its done check passed before the work, and defaults to false", () => {
+  const wire = { name: "lint", passed: true, source: "issue" };
+  expect(VerificationCheckResultSchema.parse({ ...wire, passed_at_baseline: true }).passedAtBaseline).toBe(true);
+  for (const flag of [false, null]) {
+    expect(VerificationCheckResultSchema.parse({ ...wire, passed_at_baseline: flag }).passedAtBaseline).toBe(false);
+  }
+  expect(VerificationCheckResultSchema.parse(wire).passedAtBaseline).toBe(false);
+});
+
 test("RunSchema and RunContextReceiptSchema parse verification_results and verification fields", () => {
   const wireCheck = {
     name: "unit-tests",
@@ -690,6 +699,7 @@ test("RunSchema and RunContextReceiptSchema parse verification_results and verif
     outputSnippet: "FAIL packages/core",
     fromIssue: false,
     baseline: false,
+    passedAtBaseline: false,
   };
 
   expect(RunSchema.parse({ ...run, verification_results: [wireCheck] }).verificationResults).toEqual([expectedCheck]);
@@ -724,6 +734,7 @@ test("RunSchema and RunContextReceiptSchema parse verification_results and verif
       outputSnippet: "undefined: MissingSymbol",
       fromIssue: true,
       baseline: false,
+      passedAtBaseline: false,
     }],
     changedFiles: ["main.go", "main_test.go"],
   });

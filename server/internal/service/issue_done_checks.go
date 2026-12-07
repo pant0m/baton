@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -179,6 +180,30 @@ func loadBaselinePassedIssueChecks(ctx context.Context, q *db.Queries, issue db.
 		return nil, err
 	}
 	return baselinePassedIssueChecks(checks, baseline), nil
+}
+
+// BaselinePassedDoneChecks names the issue done checks that already passed
+// before the issue's work started, on this run or an earlier one, so the run
+// page leaves them out of its passed count the way the evidence header does.
+func (s *RunService) BaselinePassedDoneChecks(ctx context.Context, run db.Run) (map[string]bool, error) {
+	if !run.IssueID.Valid || run.ChatID.Valid || len(run.VerificationResults) == 0 {
+		return nil, nil
+	}
+	var results []protocol.VerificationCheckResult
+	if err := json.Unmarshal(run.VerificationResults, &results); err != nil {
+		return nil, nil
+	}
+	if !slices.ContainsFunc(results, func(r protocol.VerificationCheckResult) bool { return r.Source == protocol.VerificationSourceIssue }) {
+		return nil, nil
+	}
+	issue, err := s.queries.GetIssue(ctx, db.GetIssueParams{WorkspaceID: run.WorkspaceID, ID: run.IssueID.Bytes})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read issue for baseline-passed checks: %w", err)
+	}
+	return loadBaselinePassedIssueChecks(ctx, s.queries, issue)
 }
 
 // checkDoneChecksWriter refuses guests, and runs writing the done checks of the

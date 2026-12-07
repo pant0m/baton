@@ -114,23 +114,38 @@ func runEvidence(level string) *string {
 	return &level
 }
 
+// runVerificationResult is a verification result as the run page receives it.
+type runVerificationResult struct {
+	protocol.VerificationCheckResult
+	// PassedAtBaseline marks an issue done check that already passed before the issue's work started, on this run or an earlier one.
+	PassedAtBaseline bool `json:"passed_at_baseline"`
+}
+
 // runDetailResponse is the single-run view; list responses omit the receipt to stay small.
 type runDetailResponse struct {
 	runResponse
-	ContextReceipt      *protocol.RunContextReceipt        `json:"context_receipt"`
-	VerificationResults []protocol.VerificationCheckResult `json:"verification_results"`
+	ContextReceipt      *protocol.RunContextReceipt `json:"context_receipt"`
+	VerificationResults []runVerificationResult     `json:"verification_results"`
 }
 
-func toRunDetailResponse(row db.Run) runDetailResponse {
+// toRunDetailResponse builds the single-run view. baselinePassed names the issue done checks that passed before the work started.
+func toRunDetailResponse(row db.Run, baselinePassed map[string]bool) runDetailResponse {
 	verResults := decodeRunVerificationResults(row)
 	receipt := decodeRunContextReceipt(row)
 	if receipt != nil && len(receipt.Verification) == 0 && len(verResults) > 0 {
 		receipt.Verification = verResults
 	}
+	results := make([]runVerificationResult, 0, len(verResults))
+	for _, result := range verResults {
+		results = append(results, runVerificationResult{
+			VerificationCheckResult: result,
+			PassedAtBaseline:        result.Source == protocol.VerificationSourceIssue && baselinePassed[result.Name],
+		})
+	}
 	return runDetailResponse{
 		runResponse:         toRunResponse(row),
 		ContextReceipt:      receipt,
-		VerificationResults: verResults,
+		VerificationResults: results,
 	}
 }
 
@@ -330,7 +345,12 @@ func (h *Handler) getRun(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out := toRunDetailResponse(run)
+	baselinePassed, err := h.runs.BaselinePassedDoneChecks(r.Context(), run)
+	if err != nil {
+		h.internalError(w, "read baseline-passed done checks", err)
+		return
+	}
+	out := toRunDetailResponse(run, baselinePassed)
 	out.RunWait = waits[run.ID]
 	writeJSON(w, http.StatusOK, out)
 }
@@ -410,7 +430,12 @@ func (h *Handler) cancelRun(w http.ResponseWriter, r *http.Request) {
 		h.writeRunError(w, "cancel run", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toRunDetailResponse(run))
+	baselinePassed, err := h.runs.BaselinePassedDoneChecks(r.Context(), run)
+	if err != nil {
+		h.internalError(w, "read baseline-passed done checks", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toRunDetailResponse(run, baselinePassed))
 }
 
 func (h *Handler) listRuns(w http.ResponseWriter, r *http.Request) {

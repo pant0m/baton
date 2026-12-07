@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"baton/server/internal/service"
+	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 	"baton/server/pkg/protocol"
 )
@@ -117,5 +118,60 @@ func TestIssueDoneChecksPermissionsBundleAndResults(t *testing.T) {
 	cleared, err := f.issues.Update(ctx, f.ws, issue.Identifier, service.IssueInput{DoneChecks: &[]protocol.VerificationCheck{}})
 	if err != nil || len(cleared.DoneCheckStatuses) != 0 || cleared.Issue.DoneChecks != nil {
 		t.Fatalf("cleared = %+v, %v", cleared.DoneCheckStatuses, err)
+	}
+}
+
+func TestRunPageNamesDoneChecksThatPassedBeforeTheWork(t *testing.T) {
+	f := newRunFixture(t)
+	ctx := service.WithViewer(service.WithMemberActor(t.Context(), f.owner), f.owner, service.RoleOwner)
+	agent := service.Actor{Type: service.ActorAgent, ID: f.agent}
+	checks := []protocol.VerificationCheck{{Name: "unit", Command: "make test"}, {Name: "lint", Command: "make lint"}}
+	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
+		Title: new("Checked work"), Assignee: &agent, SetAssignee: true, DoneChecks: &checks,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := func(name string, passed, baseline bool, attempt int) protocol.VerificationCheckResult {
+		return protocol.VerificationCheckResult{
+			Name: name, Passed: passed, Attempt: attempt, Source: protocol.VerificationSourceIssue, Baseline: baseline,
+		}
+	}
+	finish := func(bundle *protocol.RunExecutionBundle, results ...protocol.VerificationCheckResult) db.Run {
+		t.Helper()
+		f.startSteerable(t, bundle.Run.ID)
+		req := f.finishRequest("completed", "")
+		req.Verification = results
+		if _, err := f.runs.FinishRun(t.Context(), f.ws, f.owner, bundle.Run.ID, req); err != nil {
+			t.Fatal(err)
+		}
+		row, err := f.runs.Get(ctx, f.ws, bundle.Run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+
+	// The first run sees lint already passing before the work and unit failing.
+	first := finish(f.claimCollaborationRun(t),
+		result("unit", false, true, 0), result("lint", true, true, 0), result("unit", true, false, 1), result("lint", true, false, 1))
+	names, err := f.runs.BaselinePassedDoneChecks(ctx, first)
+	if err != nil || len(names) != 1 || !names["lint"] {
+		t.Fatalf("first run baseline-passed checks = %v, %v", names, err)
+	}
+
+	// A later run carries no baseline rows of its own, yet lint still passed before the work.
+	second := finish(f.mustClaim(t, f.seedRun(t, issue.ID)), result("unit", true, false, 1), result("lint", true, false, 1))
+	names, err = f.runs.BaselinePassedDoneChecks(ctx, second)
+	if err != nil || len(names) != 1 || !names["lint"] {
+		t.Fatalf("later run baseline-passed checks = %v, %v", names, err)
+	}
+	if second.Evidence != service.RunEvidenceChecked || second.EvidenceChecks != 1 {
+		t.Fatalf("later run evidence = %q (%d), want checked (1)", second.Evidence, second.EvidenceChecks)
+	}
+
+	// Runs without done check results never read the issue.
+	if names, err := f.runs.BaselinePassedDoneChecks(ctx, db.Run{}); err != nil || names != nil {
+		t.Fatalf("empty run = %v, %v", names, err)
 	}
 }

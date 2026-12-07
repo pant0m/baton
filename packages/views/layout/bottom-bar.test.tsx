@@ -160,6 +160,32 @@ test("a closed tab comes back when the chat gets a new reply", async () => {
   expect(await within(region).findByRole("button", { name: tabName("Alpha", "unread") })).toBeTruthy();
 });
 
+test("tabs opened or closed in another window of the same browser follow without a reload", async () => {
+  rememberOpened("a");
+  mountShell(paths.issues(workspace.slug), { chats: [wireChat("a", "Alpha"), wireChat("b", "Beta")] });
+  const region = await bar();
+  await within(region).findByRole("button", { name: tabName("Alpha") });
+  expect(within(region).queryByRole("button", { name: tabName("Beta") })).toBeNull();
+
+  // Another window saved its record: the storage event reaches this one.
+  const announce = () => act(() => {
+    window.dispatchEvent(new StorageEvent("storage", { key: "baton.quick-chat-tabs", storageArea: localStorage }));
+  });
+  rememberOpened("a", "b");
+  announce();
+  expect(await within(region).findByRole("button", { name: tabName("Beta") })).toBeTruthy();
+
+  localStorage.setItem("baton.quick-chat-tabs", JSON.stringify({
+    state: { records: { [`${me.user.id}:${workspace.id}`]: {
+      opened: ["b"], closed: [{ chatId: "a", updatedAt: time, running: false, unread: false }],
+    } } },
+    version: 0,
+  }));
+  announce();
+  await waitFor(() => expect(within(region).queryByRole("button", { name: tabName("Alpha") })).toBeNull());
+  expect(within(region).getByRole("button", { name: tabName("Beta") })).toBeTruthy();
+});
+
 test("tabs that do not fit move into the overflow menu", async () => {
   vi.stubGlobal("ResizeObserver", class {
     constructor(private readonly callback: ResizeObserverCallback) {}
@@ -191,10 +217,23 @@ test("the history menu lists recent chats with their state and leads to the chat
   expect(await within(menu).findByRole("menuitem", { name: new RegExp(`Alpha.*${t("quickChatTabReplying")}`, "u") })).toBeTruthy();
   fireEvent.click(within(menu).getByRole("menuitem", { name: "Beta" }));
   expect(await screen.findByRole("heading", { name: "Beta" })).toBeTruthy();
+  // Escape hands focus back to the history button that opened the drawer, not to the menu row that is gone.
+  fireEvent.keyDown(await screen.findByRole("region", { name: t("quickChatTitle") }), { key: "Escape" });
+  expect(drawer()).toBeNull();
+  expect(document.activeElement).toBe(within(region).getByRole("button", { name: t("quickChatHistory") }));
 
   fireEvent.click(within(region).getByRole("button", { name: t("quickChatHistory") }));
   fireEvent.click(within(await screen.findByRole("menu", { name: t("quickChatHistory") })).getByRole("menuitem", { name: t("quickChatAllChats") }));
   expect(navigation.push).toHaveBeenCalledWith(paths.chats(workspace.slug));
+});
+
+test("the history menu says there are no chats instead of opening bare", async () => {
+  mountShell(paths.issues(workspace.slug));
+  const region = await bar();
+  fireEvent.click(within(region).getByRole("button", { name: t("quickChatHistory") }));
+  const menu = await screen.findByRole("menu", { name: t("quickChatHistory") });
+  expect(await within(menu).findByText(t("quickChatHistoryEmpty"))).toBeTruthy();
+  expect(within(menu).getByRole("menuitem", { name: t("quickChatAllChats") })).toBeTruthy();
 });
 
 test("the new chat button opens the agent picker like Shift+Cmd+J", async () => {

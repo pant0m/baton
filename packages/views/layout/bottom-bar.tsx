@@ -14,20 +14,11 @@ import { localBrowserStorage } from "../platform/local-storage";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import type { QuickChatValue } from "../platform/quick-chat";
 import { useWorkspace } from "../platform/workspace-guard";
+import { fitTabs } from "./bottom-bar-fit";
 
-// Tabs have a fixed width so the number that fits follows from the bar's width alone.
-const TAB_WIDTH = 144;
-const TAB_GAP = 4;
-const MORE_WIDTH = 44;
 const DRAWER_WIDTH = 27 * 16;
 const VIEWPORT_MARGIN = 20;
 const noRecord: QuickChatTabRecord = { opened: [], closed: [] };
-
-function tabCapacity(width: number | undefined, total: number) {
-  if (width === undefined) return undefined;
-  if (total * (TAB_WIDTH + TAB_GAP) <= width + TAB_GAP) return total;
-  return Math.max(0, Math.floor((width - MORE_WIDTH + TAB_GAP) / (TAB_WIDTH + TAB_GAP)));
-}
 
 /** Keeps the drawer's right edge in line with the control that opened it while it still fits on screen. */
 function anchorOf(element: HTMLElement) {
@@ -102,6 +93,15 @@ export function BottomBar({ quickChat, showQuickChat, collapsed, chatSummary, ne
     () => tabsStore.getState().records[recordKey] ?? noRecord,
     () => noRecord,
   );
+  // Another window of the same browser writes the record under the same key; take its version instead of the stale one.
+  useEffect(() => {
+    const key = tabsStore.persist.getOptions().name;
+    function onStorage(event: StorageEvent) {
+      if (event.key === key) void tabsStore.persist.rehydrate();
+    }
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [tabsStore]);
   const [historyTrigger, setHistoryTrigger] = useState<HTMLButtonElement | null>(null);
   const hasActivity = (chatSummary?.runningCount ?? 0) + (chatSummary?.unreadCount ?? 0) > 0;
   const listEnabled = showQuickChat && (hasActivity || record.opened.length > 0 || record.closed.length > 0
@@ -121,9 +121,8 @@ export function BottomBar({ quickChat, showQuickChat, collapsed, chatSummary, ne
   const width = useWidth(tabsArea, showQuickChat);
   const activeChatId = quickChat.open ? quickChat.chatId : undefined;
   const all = selectQuickChatTabs({ chats, record, activeChatId });
-  const { visible, overflow, revived } = selectQuickChatTabs({
-    chats, record, activeChatId, capacity: tabCapacity(width, all.visible.length),
-  });
+  const fit = fitTabs(width, all.visible.length);
+  const { visible, overflow, revived } = selectQuickChatTabs({ chats, record, activeChatId, capacity: fit.capacity });
 
   const revivedKey = revived.join(",");
   useEffect(() => {
@@ -145,8 +144,9 @@ export function BottomBar({ quickChat, showQuickChat, collapsed, chatSummary, ne
     if (quickChat.open && quickChat.chatId === chat.id) quickChat.closeDrawer();
   }
 
+  const recentChats = chats.filter(chat => chat.archivedAt === null).slice(0, 10);
   const historyItems: MenuItem[] = [
-    ...chats.filter(chat => chat.archivedAt === null).slice(0, 10).map(chat => ({
+    ...recentChats.map(chat => ({
       id: chat.id,
       label: chatTitle(chat, agents),
       description: chatStatus(chat),
@@ -162,25 +162,25 @@ export function BottomBar({ quickChat, showQuickChat, collapsed, chatSummary, ne
     <section aria-label={t("shellBarLabel")}
       className={`fixed right-0 bottom-0 z-30 hidden h-8 items-center gap-3 border-t border-divider bg-chrome pr-2 pl-3 text-caption
         text-muted md:flex ${collapsed ? "md:left-14" : "md:left-[13.75rem]"}`}>
-      <div className="flex shrink-0 items-center gap-3">
+      <div className="flex min-w-0 shrink items-center gap-3 overflow-hidden whitespace-nowrap">
         {workload.data && (
           <NavigationLink variant="title" href={paths.issuesPreset(workspace.slug, "running")}
-            className="inline-flex items-center gap-1.5 font-normal! text-muted! hover:text-ink!">
+            className="inline-flex shrink-0 items-center gap-1.5 font-normal! text-muted! hover:text-ink!">
             <StatusDot tone={working > 0 ? "busy" : "offline"} />
             <span className="tabular-nums">{t("shellBarAgentsWorking", { count: working })}</span>
           </NavigationLink>
         )}
         {waiting > 0 && (
           <NavigationLink variant="title" href={paths.runtimes(workspace.slug)}
-            className="inline-flex items-center gap-1.5 font-normal! text-warning-ink! hover:text-ink!">
+            className="inline-flex min-w-0 items-center gap-1.5 font-normal! text-warning-ink! hover:text-ink!">
             <StatusDot tone="warning" />
-            <span className="tabular-nums">{t("shellBarRunsWaiting", { count: waiting })}</span>
+            <span className="truncate tabular-nums">{t("shellBarRunsWaiting", { count: waiting })}</span>
           </NavigationLink>
         )}
       </div>
       {showQuickChat && (
         <>
-          <div ref={tabsArea} className="flex min-w-0 flex-1 items-center justify-end gap-1">
+          <div ref={tabsArea} className="flex min-w-[9.25rem] flex-1 items-center justify-end gap-1 overflow-hidden px-0.5">
             {visible.length > 0 && (
               <div role="group" aria-label={t("quickChatTitle")} className="flex min-w-0 items-center gap-1">
                 {visible.map(chat => {
@@ -188,7 +188,7 @@ export function BottomBar({ quickChat, showQuickChat, collapsed, chatSummary, ne
                   const agent = agents?.find(item => item.id === chat.agentId);
                   const active = activeChatId === chat.id;
                   return (
-                    <div key={chat.id} className="group relative flex w-36 shrink-0">
+                    <div key={chat.id} style={{ width: fit.width }} className="group relative flex shrink-0">
                       <button type="button" aria-label={label} title={label} aria-expanded={active}
                         onClick={event => toggleChat(chat.id, event.currentTarget)}
                         className={`flex h-6 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-control pr-6 pl-1 text-left text-caption
@@ -240,6 +240,9 @@ export function BottomBar({ quickChat, showQuickChat, collapsed, chatSummary, ne
             </IconButton>
             {historyTrigger && (
               <Menu label={t("quickChatHistory")} anchor={{ trigger: historyTrigger }} items={historyItems}
+                header={chatsQuery.isSuccess && recentChats.length === 0
+                  ? <p className="text-caption text-muted">{t("quickChatHistoryEmpty")}</p>
+                  : undefined}
                 onDismiss={() => setHistoryTrigger(null)} />
             )}
           </div>

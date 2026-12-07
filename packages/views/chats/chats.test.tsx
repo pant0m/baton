@@ -1042,6 +1042,34 @@ test("the pinned queue offers confirmed send-now for its head and delete keeps t
   expect(composer.value).toBe("保留当前草稿");
 });
 
+test("a queued message whose executor is offline says so next to the message", async () => {
+  const detail = {
+    chat: wireChat(),
+    messages: [
+      wireMessage({ id: "m-q1", turn_seq: 1, run_id: "run-q1", body: "等执行端的消息" }),
+      wireMessage({ id: "m-q2", turn_seq: 2, run_id: "run-q2", body: "等并发的消息" }),
+    ],
+    active_run: null,
+    queued_runs: [
+      wireRun({ id: "run-q1", status: "queued", wait_reason: "runtime_offline" }),
+      wireRun({ id: "run-q2", status: "queued", wait_reason: "agent_at_capacity" }),
+    ],
+    pending_draft_recovery: null,
+  };
+  mountSettings(<ChatDetailPage id="chat-1" />, (path, method) => {
+    if (path === "/api/chats/chat-1" && method === "GET") return Response.json(detail);
+    if (path === "/api/chats/chat-1/wakeups") return Response.json({ wakeups: [] });
+    if (path === "/api/agents") return Response.json({ agents: [boundAgent] });
+    if (path === "/api/runtimes") return Response.json({ runtimes: [runtimeMac] });
+    if (path === "/api/members") return Response.json({ members: memberList });
+    return failure("unexpected", 500);
+  });
+  const queue = await screen.findByRole("region", { name: t("chatQueuedCount", { count: 2 }) });
+  const [offline, other] = within(queue).getAllByRole("listitem");
+  expect(within(offline!).getByText(t("runWaitRuntimeOffline"))).toBeTruthy();
+  expect(within(other!).queryByText(t("runWaitRuntimeOffline"))).toBeNull();
+});
+
 test("409 busy conflict refreshes chat detail, preserves draft and client_op_id, only offers steer when running+steerable, and rotates op_id on edit A->B->A", async () => {
   let activeRun: ReturnType<typeof wireRun> | null = null;
   let sendAttempts = 0;
