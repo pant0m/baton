@@ -38,10 +38,18 @@ type RunEvidenceInput struct {
 	Status         string
 	FailureMessage string
 	Verification   []protocol.VerificationCheckResult
+	// BaselinePassedIssueChecks names issue done checks that already passed at
+	// their baseline on an earlier run while their definition stayed the same.
+	BaselinePassedIssueChecks map[string]bool
 	// IsolatedWorkdir reports that the run worked in its own worktree.
 	IsolatedWorkdir bool
 	// Produced reports a code change, a comment or a deliverable from the run.
 	Produced bool
+}
+
+type verificationCheckKey struct {
+	source string
+	name   string
 }
 
 // RunEvidenceLevel reports what backs a finished issue run and how many
@@ -64,7 +72,7 @@ func RunEvidenceLevel(in RunEvidenceInput) (string, int) {
 	if in.IsolatedWorkdir && !in.Produced {
 		return RunEvidenceNoChange, 0
 	}
-	if passed := passedCheckCount(in.Verification); passed > 0 {
+	if passed := passedCheckCount(in.Verification, in.BaselinePassedIssueChecks); passed > 0 {
 		return RunEvidenceChecked, passed
 	}
 	return RunEvidenceSelfReported, 0
@@ -74,31 +82,59 @@ func isCheckFailureMessage(message string) bool {
 	return message == runVerificationFailed || message == runVerificationRepeated
 }
 
-func passedCheckCount(results []protocol.VerificationCheckResult) int {
-	latest := make(map[string]protocol.VerificationCheckResult, len(results))
+func passedCheckCount(results []protocol.VerificationCheckResult, baselinePassedIssue map[string]bool) int {
+	latest := make(map[verificationCheckKey]protocol.VerificationCheckResult, len(results))
+	var baselinePassed map[verificationCheckKey]bool
 	for _, r := range results {
-		// A baseline ran before the agent started, so it says nothing about the work of this run.
+		key := verificationCheckKey{source: r.Source, name: r.Name}
+		// A check that already passed before the work started proves nothing about the work.
 		if r.Baseline {
+			if r.Passed {
+				if baselinePassed == nil {
+					baselinePassed = make(map[verificationCheckKey]bool)
+				}
+				baselinePassed[key] = true
+			}
 			continue
 		}
-		if prev, ok := latest[r.Name]; !ok || r.Attempt >= prev.Attempt {
-			latest[r.Name] = r
+		if prev, ok := latest[key]; !ok || r.Attempt >= prev.Attempt {
+			latest[key] = r
 		}
 	}
 	count := 0
-	for _, r := range latest {
-		if r.Passed {
-			count++
+	for key, r := range latest {
+		if !r.Passed {
+			continue
 		}
+		if baselinePassed[key] || (key.source == protocol.VerificationSourceIssue && baselinePassedIssue[key.name]) {
+			continue
+		}
+		count++
 	}
 	return count
 }
 
+func hasPassedIssueDoneCheck(results []protocol.VerificationCheckResult) bool {
+	for _, r := range results {
+		if !r.Baseline && r.Source == protocol.VerificationSourceIssue && r.Passed {
+			return true
+		}
+	}
+	return false
+}
+
 // recordRunEvidence stores the evidence level inside the finish transaction,
 // after the run's terminal state and verification results are saved.
-func recordRunEvidence(ctx context.Context, q *db.Queries, run db.Run, req protocol.FinishRunRequest, now time.Time) (db.Run, error) {
+func recordRunEvidence(ctx context.Context, q *db.Queries, issue db.Issue, run db.Run, req protocol.FinishRunRequest, now time.Time) (db.Run, error) {
 	in := RunEvidenceInput{Chat: run.ChatID.Valid, Status: run.Status, FailureMessage: run.FailureMessage, Verification: req.Verification}
 	if run.Status == "completed" {
+		if hasPassedIssueDoneCheck(req.Verification) {
+			baselinePassed, err := loadBaselinePassedIssueChecks(ctx, q, issue)
+			if err != nil {
+				return db.Run{}, err
+			}
+			in.BaselinePassedIssueChecks = baselinePassed
+		}
 		var receipt protocol.RunContextReceipt
 		if json.Unmarshal(run.ContextReceipt, &receipt) == nil && receipt.DaemonAck != nil {
 			in.IsolatedWorkdir = isolatedWorkspaceStrategies[receipt.DaemonAck.WorkspaceStrategy]

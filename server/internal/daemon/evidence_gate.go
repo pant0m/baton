@@ -14,7 +14,7 @@ import (
 
 const FailureCodeVerificationMissing = "verification_missing"
 
-const missingCheckCommandOutput = "No command is configured for this check. Add a verification command to the project resource so Baton can run it on this change."
+const missingCheckCommandOutput = "No command is configured for this check. Add a check command to the project resource or the issue's done checks so Baton can run it on this change."
 
 type requiredEvidenceCheck struct {
 	PluginName string
@@ -24,11 +24,18 @@ type requiredEvidenceCheck struct {
 // enforceRequiredEvidence fails a completed, code-changing run when a bound
 // plugin requires evidence and no command check passed. Runs that changed no
 // code are not affected.
-func (d *daemon) enforceRequiredEvidence(ctx context.Context, work *workspace, outcome *runExecutionOutcome, hooks extractedPluginHooks) {
+func (d *daemon) enforceRequiredEvidence(
+	ctx context.Context,
+	work *workspace,
+	outcome *runExecutionOutcome,
+	hooks extractedPluginHooks,
+	baseline []protocol.VerificationCheckResult,
+	doneChecks []protocol.VerificationCheck,
+) {
 	if len(hooks.RequiredEvidence) == 0 || outcome == nil || outcome.Outcome != "completed" || ctx.Err() != nil {
 		return
 	}
-	if hasPassedCommandCheck(outcome.Verification) {
+	if hasPassedCommandCheck(outcome.Verification, baseline, doneChecks) {
 		return
 	}
 	if !hasWorktreeCodeChanges(ctx, WorkspaceConfig{AllowFileGitURLs: d.cfg.AllowFileGitURLs}, work) {
@@ -51,24 +58,54 @@ func (d *daemon) enforceRequiredEvidence(ctx context.Context, work *workspace, o
 	outcome.Outcome = "failed"
 	outcome.FailureKind = agent.FailurePermanent
 	outcome.FailureCode = FailureCodeVerificationMissing
-	outcome.FailureMessage = fmt.Sprintf("no project verification command checked this code change: %s", strings.Join(names, ", "))
+	outcome.FailureMessage = fmt.Sprintf("no check command (the project's or the issue's) checked this code change: %s", strings.Join(names, ", "))
 	outcome.FinalText = ""
 }
 
-// hasPassedCommandCheck reports whether any check passed on its latest attempt.
-func hasPassedCommandCheck(results []protocol.VerificationCheckResult) bool {
-	latest := make(map[string]protocol.VerificationCheckResult, len(results))
-	for _, r := range results {
-		// A baseline ran before the agent started, so it says nothing about the work of this run.
-		if r.Baseline {
-			continue
+type verificationCheckKey struct {
+	source string
+	name   string
+}
+
+// hasPassedCommandCheck reports whether any check passed on its latest attempt,
+// excluding issue done checks that already passed at their baseline.
+func hasPassedCommandCheck(
+	results []protocol.VerificationCheckResult,
+	baseline []protocol.VerificationCheckResult,
+	doneChecks []protocol.VerificationCheck,
+) bool {
+	var baselinePassed map[verificationCheckKey]bool
+	markBaselinePassed := func(key verificationCheckKey) {
+		if baselinePassed == nil {
+			baselinePassed = make(map[verificationCheckKey]bool)
 		}
-		if prev, ok := latest[r.Name]; !ok || r.Attempt >= prev.Attempt {
-			latest[r.Name] = r
+		baselinePassed[key] = true
+	}
+	for _, r := range baseline {
+		if r.Baseline && r.Passed {
+			markBaselinePassed(verificationCheckKey{source: r.Source, name: r.Name})
 		}
 	}
-	for _, r := range latest {
-		if r.Passed {
+	for _, check := range doneChecks {
+		if check.PassedAtBaseline {
+			markBaselinePassed(verificationCheckKey{source: protocol.VerificationSourceIssue, name: check.Name})
+		}
+	}
+	latest := make(map[verificationCheckKey]protocol.VerificationCheckResult, len(results))
+	for _, r := range results {
+		key := verificationCheckKey{source: r.Source, name: r.Name}
+		if r.Baseline {
+			if r.Passed {
+				markBaselinePassed(key)
+			}
+			continue
+		}
+		if prev, ok := latest[key]; !ok || r.Attempt >= prev.Attempt {
+			latest[key] = r
+		}
+	}
+	for key, r := range latest {
+		if r.Passed && !baselinePassed[key] {
 			return true
 		}
 	}

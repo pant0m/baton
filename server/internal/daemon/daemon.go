@@ -2082,7 +2082,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 					checkWorktreeDelivery()
 				}
 			}
-			d.enforceRequiredEvidence(ctx, work, &outcome, pluginHooks)
+			d.enforceRequiredEvidence(ctx, work, &outcome, pluginHooks, doneCheckBaseline, bundle.DoneChecks)
 		}
 	}
 	outcome.Verification = withBaselineResults(doneCheckBaseline, outcome.Verification)

@@ -30,6 +30,10 @@ type evidenceRun struct {
 // runEvidenceFixture executes one issue run in a local worktree. Each agent
 // turn calls turn with its zero-based index and the working directory.
 func runEvidenceFixture(t *testing.T, plugins []protocol.PluginBundle, policy *protocol.VerificationPolicy, turn func(i int, dir string)) evidenceRun {
+	return runEvidenceBundleFixture(t, plugins, policy, nil, turn)
+}
+
+func runEvidenceBundleFixture(t *testing.T, plugins []protocol.PluginBundle, policy *protocol.VerificationPolicy, customize func(*protocol.RunExecutionBundle), turn func(i int, dir string)) evidenceRun {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX sh verification fixture")
@@ -84,6 +88,9 @@ func runEvidenceFixture(t *testing.T, plugins []protocol.PluginBundle, policy *p
 		Agent:        protocol.AgentExecutionConfig{ID: agentID, Name: "Builder"},
 		Plugins:      plugins,
 		Verification: policy,
+	}
+	if customize != nil {
+		customize(bundle)
 	}
 	d.execute(t.Context(), t.Context(), bundle, time.Now().Add(time.Minute), func(err error) {
 		t.Errorf("unexpected fatal error: %v", err)
@@ -142,6 +149,34 @@ func TestRequiredEvidenceGate(t *testing.T) {
 		got := runEvidenceFixture(t, gatePlugin(), policy, func(_ int, dir string) { writeFile(t, dir, "feature.go", "package x\n") })
 		if got.fin.Outcome != "failed" || got.fin.FailureCode != FailureCodeVerificationMissing {
 			t.Fatalf("finish = %+v, want %s", got.fin, FailureCodeVerificationMissing)
+		}
+	})
+
+	t.Run("done check that already passed at baseline does not satisfy gate", func(t *testing.T) {
+		got := runEvidenceBundleFixture(t, gatePlugin(), nil, func(b *protocol.RunExecutionBundle) {
+			b.DoneCheckBaseline = true
+			b.DoneChecks = []protocol.VerificationCheck{{Name: "readme", Command: "test -f README.md", TimeoutSeconds: 10, When: "always"}}
+		}, func(_ int, dir string) { writeFile(t, dir, "feature.go", "package x\n") })
+		if got.fin.Outcome != "failed" || got.fin.FailureCode != FailureCodeVerificationMissing {
+			t.Fatalf("first run finish = %+v, want %s", got.fin, FailureCodeVerificationMissing)
+		}
+
+		later := runEvidenceBundleFixture(t, gatePlugin(), nil, func(b *protocol.RunExecutionBundle) {
+			b.DoneCheckBaseline = false
+			b.DoneChecks = []protocol.VerificationCheck{{Name: "readme", Command: "test -f README.md", TimeoutSeconds: 10, When: "always", PassedAtBaseline: true}}
+		}, func(_ int, dir string) { writeFile(t, dir, "feature.go", "package x\n") })
+		if later.fin.Outcome != "failed" || later.fin.FailureCode != FailureCodeVerificationMissing {
+			t.Fatalf("later run finish = %+v, want %s", later.fin, FailureCodeVerificationMissing)
+		}
+	})
+
+	t.Run("done check that failed at baseline and passes after work satisfies gate", func(t *testing.T) {
+		got := runEvidenceBundleFixture(t, gatePlugin(), nil, func(b *protocol.RunExecutionBundle) {
+			b.DoneCheckBaseline = true
+			b.DoneChecks = []protocol.VerificationCheck{{Name: "feature", Command: "test -f feature.go", TimeoutSeconds: 10, When: "always"}}
+		}, func(_ int, dir string) { writeFile(t, dir, "feature.go", "package x\n") })
+		if got.fin.Outcome != "completed" {
+			t.Fatalf("finish = %+v, want completed", got.fin)
 		}
 	})
 }

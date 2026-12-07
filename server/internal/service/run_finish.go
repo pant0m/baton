@@ -51,7 +51,7 @@ const (
 	runRateLimited              = "run failed (upstream request rate or concurrency limit reached)"
 	runQuotaExceeded            = "run failed (upstream model quota or billing limit reached)"
 	runVerificationFailed       = "run failed (verification checks failed)"
-	runVerificationMissing      = "run failed (code changed but no project verification command checked it)"
+	runVerificationMissing      = "run failed (code changed but no check command (the project's or the issue's) checked it)"
 	runVerificationRepeated     = "run failed (the same verification failure happened twice)"
 )
 
@@ -535,7 +535,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			}
 		}
 		if issue.ID != uuid.Nil {
-			finished, err = recordRunEvidence(ctx, q, finished, req, now)
+			finished, err = recordRunEvidence(ctx, q, issue, finished, req, now)
 			if err != nil {
 				return err
 			}
