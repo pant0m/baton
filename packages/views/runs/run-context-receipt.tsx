@@ -261,10 +261,11 @@ type CheckKey = string;
 const checkKey = (item: VerificationCheckResult): CheckKey => `${item.fromIssue ? "issue" : "project"}:${item.name}`;
 
 // A check that already passed before the work started proves nothing about the work, so it is not counted.
+// A later run holds no baseline rows of its own; the server marks the checks that passed before the issue's first run.
 function checksPassedBeforeWork(results: readonly VerificationCheckResult[]) {
   const keys = new Set<CheckKey>();
   for (const item of results) {
-    if (item.baseline && item.passed) keys.add(checkKey(item));
+    if ((item.baseline && item.passed) || item.passedAtBaseline) keys.add(checkKey(item));
   }
   return keys;
 }
