@@ -38,9 +38,11 @@ function stripPositionUtilities(className?: string) {
     .join(" ");
 }
 
-export function Menu({ label, icon, items, align, triggerClassName, panelClassName, className, initialFocus, disabled, loading, description, search, anchor, onDismiss }: {
+export function Menu({ label, icon, header, items, align, triggerClassName, panelClassName, className, initialFocus, disabled, loading, description, search, anchor, onDismiss }: {
   label: string;
   icon?: ReactNode;
+  /** Static content above the items; not part of keyboard navigation. */
+  header?: ReactNode;
   items: readonly MenuItem[];
   align?: "start" | "end";
   triggerClassName?: string;
@@ -294,7 +296,11 @@ export function Menu({ label, icon, items, align, triggerClassName, panelClassNa
           </div>
           <div id={id} role="menu" aria-label={label} className="grid gap-px">{rows(visibleItems)}</div>
           {visibleItems.length === 0 && <p role="status" className="px-3 py-2 text-caption text-muted">{search.empty}</p>}
-        </> : rows(visibleItems)}
+        </> : <>
+          {header && <div role="presentation" className="px-2.5 py-2">{header}</div>}
+          {header && <div role="separator" className="my-1 border-t border-divider" />}
+          {rows(visibleItems)}
+        </>}
       </div>
     )}
     {expanded && submenu && "submenu" in submenu && (

@@ -160,6 +160,7 @@ export const commonMessagesEn = {
   sidebarPinsChanged: "The pinned items changed. Try again.",
   realtimeDisconnected: "Live updates disconnected. Reconnecting…",
   logout: "Sign out",
+  accountMenu: "Account menu for {name}",
   save: "Save",
   saving: "Saving…",
   saved: "Saved",

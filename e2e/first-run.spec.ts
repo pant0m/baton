@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { t } from "../packages/views/i18n";
-import { account, createWorkspace, signUp, verifyEmail } from "./support/browser";
+import { account, createWorkspace, signOut, signUp, verifyEmail } from "./support/browser";
 import { openSettings, settingsDialog } from "./support/settings";
 import { expectIssueLayout } from "./support/work";
 
@@ -12,13 +12,13 @@ test("first run creates a workspace, logs out, and returns to it on login", asyn
   await verifyEmail(page, workspace.email);
   await createWorkspace(page, workspace);
 
-  await page.getByRole("button", { name: t("logout") }).click();
+  await signOut(page);
   await expect(page).toHaveURL("/login");
   await verifyEmail(page, workspace.email);
   await expect(page).toHaveURL(`${workspacePath}/issues`);
   await expectIssueLayout(page, "issueBoardView");
 
-  await page.getByRole("button", { name: t("logout") }).click();
+  await signOut(page);
   await expect(page).toHaveURL("/login");
   const settingsPath = `${workspacePath}/settings/tokens?from=e2e`;
   await page.goto(settingsPath);

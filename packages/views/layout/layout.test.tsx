@@ -163,7 +163,7 @@ test("shell shows workspace and user names; logout calls the api and navigates t
     { cachedMe: me },
   );
   expect(await screen.findByText(workspace.name)).toBeTruthy();
-  expect(screen.getByText(me.user.name)).toBeTruthy();
+  expect(screen.getByRole("button", { name: t("accountMenu", { name: me.user.name }) }).textContent).toContain(me.user.name);
   const links = within(screen.getByRole("navigation", { name: t("workspaceNav") })).getAllByRole("link");
   expect(links.map(link => link.getAttribute("href"))).toEqual([
     "/acme-inc/issues", "/acme-inc/projects", "/acme-inc/docs",
@@ -173,7 +173,8 @@ test("shell shows workspace and user names; logout calls the api and navigates t
   expect(screen.queryByRole("link", { name: t("statuses") })).toBeNull();
   expect(screen.queryByRole("link", { name: t("workflows") })).toBeNull();
   expect(screen.getByText("content")).toBeTruthy();
-  click(t("logout"));
+  click(t("accountMenu", { name: me.user.name }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: t("logout") }));
   await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login"));
   expect(api.logout).toHaveBeenCalledTimes(1);
 });
@@ -188,7 +189,8 @@ test("logging out of a guarded workspace redirects directly to login after me re
     },
   );
   await screen.findByText("content");
-  click(t("logout"));
+  click(t("accountMenu", { name: me.user.name }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: t("logout") }));
   await screen.findByRole("status");
   await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login"));
   expect(navigation.replace).toHaveBeenCalledExactlyOnceWith("/login");
@@ -246,7 +248,7 @@ test("the desktop toggle persists collapse and keeps navigation names accessible
   expect(issues.getAttribute("title")).toBe(t("issues"));
   const settings = screen.getByRole("link", { name: t("settings") });
   expect(settings.getAttribute("title")).toBe(t("settings"));
-  expect(screen.getByRole("button", { name: t("logout") })).toBeTruthy();
+  expect(screen.getByRole("button", { name: t("accountMenu", { name: me.user.name }) })).toBeTruthy();
   click(t("expandSidebar"));
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
   expect(JSON.parse(sidebarStorage.getItem("baton.sidebar") ?? "").state.collapsed).toBe(false);
@@ -512,7 +514,7 @@ describe("navigation drawer", () => {
       expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: t("closeNavMenu") }));
       expect(screen.getByRole("complementary")).toBeTruthy();
       expect(screen.getByRole("main")).toBeTruthy();
-      expect(screen.getByRole("button", { name: t("logout") })).toBeTruthy();
+      expect(within(dialog).getByRole("button", { name: t("accountMenu", { name: me.user.name }) })).toBeTruthy();
       close(dialog);
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(trigger.getAttribute("aria-expanded")).toBe("false");

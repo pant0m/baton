@@ -159,6 +159,7 @@ export const commonMessages = {
   sidebarPinsChanged: "置顶列表已变化，请重试。",
   realtimeDisconnected: "实时连接已断开，正在重新连接。恢复连接前，你可能看不到其他人的更改。",
   logout: "退出登录",
+  accountMenu: "{name} 的账号菜单",
   save: "保存",
   saving: "正在保存…",
   saved: "已保存",

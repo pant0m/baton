@@ -35,3 +35,9 @@ export async function signUp(page: Page, workspace: ReturnType<typeof account>) 
   await verifyEmail(page, workspace.email);
   await createWorkspace(page, workspace);
 }
+
+/** Signs out through the account menu at the bottom of the sidebar (interface language: Chinese). */
+export async function signOut(page: Page) {
+  await page.getByRole("button", { name: /的账号菜单$/ }).click();
+  await page.getByRole("menuitem", { name: t("logout"), exact: true }).click();
+}

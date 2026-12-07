@@ -41,4 +41,21 @@ test("switches the mounted interface to English and keeps the account language a
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   const me = await page.request.get("/api/me");
   expect((await me.json()).user.interface_language).toBe("en");
+
+  // The account menu at the bottom of the sidebar changes the same account preference.
+  const accountMenu = () => page.getByRole("button", { name: /^(Account menu for |.+的账号菜单$)/u });
+  const chooseLanguage = async (menuItem: string, choice: string) => {
+    await accountMenu().click();
+    await page.getByRole("menuitem", { name: menuItem, exact: true }).click();
+    await page.getByRole("menuitemradio", { name: choice }).click();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  };
+  await chooseLanguage("Interface language", "Simplified Chinese");
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+  await expect(page.getByRole("complementary").getByRole("link", { name: "任务", exact: true })).toBeVisible();
+  await expect(accountMenu()).toBeFocused();
+  await chooseLanguage("界面语言", "English");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.getByRole("complementary").getByRole("link", { name: "Issues", exact: true })).toBeVisible();
+  expect((await (await page.request.get("/api/me")).json()).user.interface_language).toBe("en");
 });
