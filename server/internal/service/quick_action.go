@@ -431,13 +431,24 @@ func (s *QuickActionService) Run(ctx context.Context, wsID uuid.UUID, issueRef s
 		body = fmt.Sprintf("[@%s](mention://squad/%s)\n\n%s", label, uuid.UUID(qa.TargetSquadID.Bytes).String(), qa.Prompt)
 	}
 
+	// An issue already in the target status only gets the comment: moving it to
+	// where it is would be read as signing its review.
+	move := qa.TargetStatusKey != ""
+	if move {
+		current, err := s.issues.Get(ctx, wsID, issueRef)
+		if err != nil {
+			return RunQuickActionResult{}, err
+		}
+		move = current.StatusKey != qa.TargetStatusKey
+	}
+
 	commentRes, err := s.comments.CreateWithRouting(ctx, wsID, issueRef, actor, CreateCommentInput{Body: body})
 	if err != nil {
 		return RunQuickActionResult{}, err
 	}
 
 	movedStatusKey := ""
-	if qa.TargetStatusKey != "" {
+	if move {
 		commentID := commentRes.Comment.ID
 		if _, err := s.issues.Move(ctx, wsID, issueRef, IssueMoveInput{
 			StatusKey: qa.TargetStatusKey,

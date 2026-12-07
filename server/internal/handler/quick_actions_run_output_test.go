@@ -89,3 +89,35 @@ func TestRunQuickActionReturnsTriggeredRunsAndRunInputs(t *testing.T) {
 		t.Fatalf("agent QA run_inputs = %v, want 1 initial_comment input (%s)", agentRes.RunInputs, body)
 	}
 }
+
+// A quick action that names the status the issue already has posts its comment and moves nothing.
+func TestRunQuickActionOnIssueAlreadyInItsTargetStatus(t *testing.T) {
+	f := runAuthFixture{issueFixture: newIssueFixture(t)}
+	issuePath, _ := f.create(t, `{"title":"Already triaged","status_key":"todo"}`)
+	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/quick-actions",
+		`{"name":"Triage","prompt":"Note for triage","target_status_key":"todo"}`)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create quick action = %d %s", resp.StatusCode, body)
+	}
+	var qa struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &qa); err != nil {
+		t.Fatal(err)
+	}
+	resp, body = workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost,
+		"/api/issues/"+issuePath[1:]+"/quick-actions/"+qa.ID+"/run", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("run quick action on an issue already in its target status = %d %s", resp.StatusCode, body)
+	}
+	var out struct {
+		CommentID      string `json:"comment_id"`
+		MovedStatusKey string `json:"moved_status_key"`
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.CommentID == "" || out.MovedStatusKey != "" {
+		t.Fatalf("result = %+v, want a comment and no move (%s)", out, body)
+	}
+}

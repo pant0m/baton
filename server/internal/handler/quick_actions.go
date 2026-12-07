@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -177,8 +178,13 @@ func (h *Handler) runQuickAction(w http.ResponseWriter, r *http.Request) {
 	viewerID, _ := originatorUserID(r.Context(), member)
 	res, err := h.quickActions.Run(r.Context(), ws.ID, chi.URLParam(r, "issue"), qaID, viewerID, actor)
 	if err != nil {
-		if !writeCollaborationError(w, err) {
+		switch {
+		case writeCollaborationError(w, err):
+		case errors.Is(err, service.ErrQuickActionNotFound), errors.Is(err, service.ErrQuickActionForbidden):
 			h.writeQuickActionError(w, "run quick action", err)
+		default:
+			// The comment and the status change fail the way they do on their own routes.
+			h.writeIssueError(w, "run quick action", err)
 		}
 		return
 	}
