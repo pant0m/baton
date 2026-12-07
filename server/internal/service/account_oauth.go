@@ -361,7 +361,9 @@ func (s *AccountService) exchangeOIDC(ctx context.Context, code, redirectURI str
 	if err := json.Unmarshal(infoBody, &info); err != nil || strings.TrimSpace(info.Sub) == "" {
 		return "", "", "", fmt.Errorf("%w: invalid OIDC userinfo payload", ErrOAuthExchangeFailed)
 	}
-	if info.EmailVerified != nil && !*info.EmailVerified {
+	// A provider that does not say the email is verified is treated like one that says it is not:
+	// the email decides which account the person signs in to.
+	if info.EmailVerified == nil || !*info.EmailVerified {
 		return "", "", "", fmt.Errorf("%w: OIDC email is not verified", ErrOAuthExchangeFailed)
 	}
 	displayName = strings.TrimSpace(info.Name)

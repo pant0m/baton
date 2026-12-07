@@ -53,6 +53,7 @@ func TestOAuthProvidersGitHubAndOIDCFlowsWithSignupEnforcement(t *testing.T) {
 	var oidcURL string
 	oidcEmail := "sso-bob@corp.example"
 	oidcVerified := true
+	oidcOmitVerified := false
 	oidcServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -69,12 +70,16 @@ func TestOAuthProvidersGitHubAndOIDCFlowsWithSignupEnforcement(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"access_token":"oidc_mock_token"}`))
 		case "/userinfo":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			info := map[string]any{
 				"sub":            "oidc-sub-42",
 				"email":          oidcEmail,
 				"email_verified": oidcVerified,
 				"name":           "Bob SSO",
-			})
+			}
+			if oidcOmitVerified {
+				delete(info, "email_verified")
+			}
+			_ = json.NewEncoder(w).Encode(info)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -179,7 +184,21 @@ func TestOAuthProvidersGitHubAndOIDCFlowsWithSignupEnforcement(t *testing.T) {
 		t.Fatalf("disallowed OIDC signup status = %d, want 403", deniedResp.StatusCode)
 	}
 
+	// An email the provider does not say it verified does not sign anyone in: neither a false claim nor a missing one.
 	oidcEmail = "sso-bob@corp.example"
+	for _, unverified := range []func(){func() { oidcVerified = false }, func() { oidcOmitVerified = true }} {
+		unverified()
+		sResp, _ = oidcClient.Get(srv.URL + "/api/auth/oauth/oidc/start")
+		sResp.Body.Close()
+		oLoc, _ = url.Parse(sResp.Header.Get("Location"))
+		unverifiedResp, _ := oidcClient.Get(srv.URL + "/api/auth/oauth/oidc/callback?code=oidc-code-ok&state=" + url.QueryEscape(oLoc.Query().Get("state")))
+		unverifiedResp.Body.Close()
+		if unverifiedResp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("OIDC callback with an unverified email (claim omitted: %v) = %d, want 401", oidcOmitVerified, unverifiedResp.StatusCode)
+		}
+		oidcVerified, oidcOmitVerified = true, false
+	}
+
 	sResp, _ = oidcClient.Get(srv.URL + "/api/auth/oauth/oidc/start")
 	sResp.Body.Close()
 	oLoc, _ = url.Parse(sResp.Header.Get("Location"))
