@@ -16,7 +16,9 @@ import { useDesktopBridge } from "../platform/desktop-bridge";
 import { useNavigation } from "../platform/navigation";
 
 function loginDestination(search: string) {
-  const next = new URLSearchParams(search).get("next");
+  const params = new URLSearchParams(search);
+  // After a sign-out at the identity provider the destination comes back as `state`.
+  const next = params.get("next") ?? params.get("state");
   const localPath = /^\/(?![/\\])/;
   if (!next || !localPath.test(next) || /\p{Cc}/u.test(next)) return "/";
   const pathname = new URL(next, "http://baton.invalid").pathname;

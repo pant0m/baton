@@ -113,8 +113,20 @@ test("switching away from an account the identity provider signed in also signs 
     },
   });
   fireEvent.click(await screen.findByRole("button", { name: t("inviteSwitchAccount") }));
-  await waitFor(() => expect(navigation.redirectExternal).toHaveBeenCalledWith(endSessionUrl));
+  // The provider hands `state` back to the sign-in page, which returns to this invitation.
+  await waitFor(() => expect(navigation.redirectExternal).toHaveBeenCalledWith(`${endSessionUrl}&state=%2Finvite%2Fbati_tok123`));
   expect(navigation.push).not.toHaveBeenCalled();
+});
+
+test("the sign-in page returns to the invitation the provider's sign-out came from", async () => {
+  setup(<LoginPage />, {
+    navigation: { search: "?state=%2Finvite%2Fbati_tok123" },
+    api: {
+      getAuthProviders: vi.fn().mockResolvedValue({ emailCode: false, providers: [{ id: "oidc", name: "Company SSO" }] }),
+    },
+  });
+  const signIn = await screen.findByRole("link", { name: t("loginWithSso", { name: "Company SSO" }) });
+  expect(signIn.getAttribute("href")).toBe("/api/auth/oauth/oidc/start?next=%2Finvite%2Fbati_tok123");
 });
 
 test("LoginPage prefills the email field when ?email= is present in the URL", () => {

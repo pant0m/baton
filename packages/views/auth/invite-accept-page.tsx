@@ -63,7 +63,7 @@ export function InviteAcceptPage({ token }: { token: string }) {
   async function handleSwitchAccount() {
     try {
       // The provider has to forget the account too, or signing in again returns to it.
-      const endSessionUrl = providerSignOutUrl(await logout.mutateAsync(), bridge);
+      const endSessionUrl = providerSignOutUrl(await logout.mutateAsync(), bridge, paths.inviteAccept(token));
       if (endSessionUrl) redirectExternal(endSessionUrl);
       else push(loginHref);
     } catch {
