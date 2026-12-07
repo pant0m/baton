@@ -320,7 +320,7 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
       name: t("chatFollowUpSendAria", { label: "Patch auth middleware" }),
     });
     fireEvent.mouseEnter(chip1SendBtn.parentElement!);
-    const card = screen.getByRole("group", { name: t("chatFollowUpPreviewHeading") });
+    const card = await screen.findByRole("group", { name: t("chatFollowUpPreviewHeading") });
     expect(within(card).getByText(fullPrompt1).closest(".pointer-events-none")).toBeNull();
     expect(within(card).getByRole("button", { name: t("chatFollowUpEdit") })).toBeTruthy();
     expect(within(card).getByRole("button", { name: t("chatSend") })).toBeTruthy();
@@ -340,6 +340,47 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
     fireEvent.keyDown(editInCard, { key: "Escape" });
     expect(screen.queryByText(fullPrompt1)).toBeNull();
     expect(document.activeElement).toBe(chip1SendBtn);
+  });
+
+  it("labels the follow-up row after a divider, also while it loads, and opens a card only for a resting pointer", async () => {
+    let pending = true;
+    currentApi.listChatSuggestions = vi.fn().mockImplementation(async () => pending
+      ? { messageId: "msg-2", canRefresh: false, pending: true, suggestions: [] }
+      : { messageId: "msg-2", canRefresh: true, suggestions: [{ id: "sug-1", label: "Run checks", prompt: "Run the release checks." }] });
+    const queryClient = createTestQueryClient();
+    renderLiveConversation(queryClient);
+
+    const skeleton = await screen.findByTestId("followup-chips-skeleton");
+    const loadingRow = skeleton.closest("[data-followup-row]")!;
+    expect(within(loadingRow as HTMLElement).getByText(t("chatFollowUpGroupLabel"))).toBeTruthy();
+    expect(loadingRow.className).toContain("border-t");
+
+    pending = false;
+    await act(async () => { await queryClient.invalidateQueries(); });
+    const group = await screen.findByRole("group", { name: t("chatFollowUpGroupLabel") });
+    const row = group.closest("[data-followup-row]")!;
+    expect(row.className).toContain("border-t");
+    expect(within(row as HTMLElement).getByText(t("chatFollowUpGroupLabel")).compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING)
+      .toBeTruthy();
+    expect(within(row as HTMLElement).getByRole("button", { name: t("chatFollowUpRefresh") })).toBeTruthy();
+
+    vi.useFakeTimers();
+    try {
+      const chip = within(group).getByRole("button", { name: t("chatFollowUpSendAria", { label: "Run checks" }) });
+      fireEvent.mouseEnter(chip.parentElement!);
+      act(() => { vi.advanceTimersByTime(300); });
+      expect(screen.queryByRole("group", { name: t("chatFollowUpPreviewHeading") })).toBeNull();
+      // Passing over the chip never opens the card.
+      fireEvent.mouseLeave(chip.parentElement!);
+      act(() => { vi.advanceTimersByTime(600); });
+      expect(screen.queryByRole("group", { name: t("chatFollowUpPreviewHeading") })).toBeNull();
+
+      fireEvent.mouseEnter(chip.parentElement!);
+      act(() => { vi.advanceTimersByTime(500); });
+      expect(screen.getByRole("group", { name: t("chatFollowUpPreviewHeading") })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not render follow-up chips when the suggestions response is empty", async () => {
@@ -533,7 +574,7 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
 
     const chip = await screen.findByRole("button", { name: t("chatFollowUpSendAria", { label: "Draft rollout plan" }) });
     fireEvent.mouseEnter(chip.parentElement!);
-    fireEvent.click(within(screen.getByRole("group", { name: t("chatFollowUpPreviewHeading") }))
+    fireEvent.click(within(await screen.findByRole("group", { name: t("chatFollowUpPreviewHeading") }))
       .getByRole("button", { name: t("chatFollowUpEdit") }));
 
     const composerTextarea = screen.getByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
@@ -565,7 +606,7 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
 
     const chip = await screen.findByRole("button", { name: t("chatFollowUpSendAria", { label: "Run checks" }) });
     fireEvent.mouseEnter(chip.parentElement!);
-    fireEvent.click(within(screen.getByRole("group", { name: t("chatFollowUpPreviewHeading") }))
+    fireEvent.click(within(await screen.findByRole("group", { name: t("chatFollowUpPreviewHeading") }))
       .getByRole("button", { name: t("chatSend") }));
     await waitFor(() => expect(sendChatMessage).toHaveBeenCalledTimes(1));
     expect(sendChatMessage.mock.calls[0]?.[1]).toMatchObject({ body: "Run the release checks." });
@@ -574,6 +615,8 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
     const other = screen.getByRole("button", { name: t("chatFollowUpSendAria", { label: "Export report" }) });
     expect((other as HTMLButtonElement).disabled).toBe(true);
     fireEvent.mouseEnter(other.parentElement!);
+    // Longer than the hover delay of an enabled chip.
+    await act(() => new Promise(resolve => setTimeout(resolve, 600)));
     expect(screen.queryByRole("group", { name: t("chatFollowUpPreviewHeading") })).toBeNull();
 
     await act(async () => {
@@ -598,7 +641,7 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
 
     const chip = await screen.findByRole("button", { name: t("chatFollowUpSendAria", { label: "Run checks" }) });
     fireEvent.mouseEnter(chip.parentElement!);
-    const card = screen.getByRole("group", { name: t("chatFollowUpPreviewHeading") });
+    const card = await screen.findByRole("group", { name: t("chatFollowUpPreviewHeading") });
     expect(within(card).queryByRole("button", { name: t("chatFollowUpEdit") })).toBeNull();
     expect(within(card).getByRole("button", { name: t("chatSend") })).toBeTruthy();
     fireEvent.click(chip, { shiftKey: true });
@@ -635,7 +678,7 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
       );
       const chip = await screen.findByRole("button", { name: t("chatFollowUpSendAria", { label: "Run checks" }) });
       fireEvent.mouseEnter(chip.parentElement!);
-      const card = screen.getByRole("group", { name: t("chatFollowUpPreviewHeading") });
+      const card = await screen.findByRole("group", { name: t("chatFollowUpPreviewHeading") });
       await waitFor(() => expect(card.closest<HTMLElement>("[data-followup-card]")!.style.left).toBe("-41px"));
 
       const prompt = within(card).getByText("Run the release checks.");

@@ -1,7 +1,7 @@
 import type { voiceAndSuggestionMessages } from "../voice-and-suggestions";
 
 export const voiceAndSuggestionMessagesEn = {
-  chatFollowUpGroupLabel: "Suggested follow-ups",
+  chatFollowUpGroupLabel: "Follow-ups",
   chatFollowUpPreviewHeading: "Full prompt",
   chatFollowUpSendAria: "Send follow-up immediately: {label}",
   chatFollowUpEdit: "Edit",

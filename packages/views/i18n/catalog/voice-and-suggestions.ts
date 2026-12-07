@@ -1,5 +1,5 @@
 export const voiceAndSuggestionMessages = {
-  chatFollowUpGroupLabel: "后续追问建议",
+  chatFollowUpGroupLabel: "后续提问",
   chatFollowUpPreviewHeading: "完整提示词",
   chatFollowUpSendAria: "直接发送追问：{label}",
   chatFollowUpEdit: "编辑",
