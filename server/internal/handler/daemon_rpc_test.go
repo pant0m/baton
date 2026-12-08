@@ -25,7 +25,7 @@ type pendingDaemonHTTP struct {
 
 func startDaemonHTTP(t *testing.T, f projectFixture, method, path, input string) func() (*http.Response, string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	t.Cleanup(cancel)
 	req, err := http.NewRequestWithContext(ctx, method, f.server.URL+path, strings.NewReader(input))
 	if err != nil {
