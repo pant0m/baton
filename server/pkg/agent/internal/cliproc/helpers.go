@@ -82,31 +82,22 @@ func Run(ctx context.Context, c Command) ([]byte, []byte, error) {
 		ctx, cancel = context.WithTimeout(ctx, c.Timeout)
 		defer cancel()
 	}
-	cmd := exec.Command(c.Binary, c.Args...)
-	cmd.Env, cmd.Dir = c.Env, c.Dir
-	if c.Stdin != "" {
-		cmd.Stdin = strings.NewReader(c.Stdin)
-	}
-	cmd.WaitDelay = time.Second
-	owner := configureLaunch(ctx, cmd)
 	stdout := &limited{limit: c.StdoutLimit}
 	stderr := &limited{limit: c.StderrLimit}
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	err, ctxErr := owner.run(ctx)
+	err, ctxErr := runWithRetry(ctx, func() *processOwner {
+		cmd := exec.Command(c.Binary, c.Args...)
+		cmd.Env, cmd.Dir = c.Env, c.Dir
+		if c.Stdin != "" {
+			cmd.Stdin = strings.NewReader(c.Stdin)
+		}
+		cmd.WaitDelay = time.Second
+		cmd.Stdout, cmd.Stderr = stdout, stderr
+		return configureLaunch(ctx, cmd)
+	})
 	if ctxErr != nil && err != nil {
 		err = errors.Join(ctxErr, err)
 	}
 	return stdout.Bytes(), stderr.Bytes(), err
-}
-
-func (o *processOwner) run(ctx context.Context) (processErr, ctxErr error) {
-	if err := ctx.Err(); err != nil {
-		return err, err
-	}
-	if err := o.cmd.Start(); err != nil {
-		return err, ctx.Err()
-	}
-	return o.wait(ctx)
 }
 
 // Capture runs a short command and returns bounded stdout and stderr.
@@ -535,18 +526,17 @@ func Exec(ctx context.Context, spec agent.CommandSpec) (agent.CommandResult, err
 		execEnv = stripBatonEnv(containerHostEnv())
 	}
 
-	cmd := exec.Command(execBin, execArgs...)
-	cmd.Env = execEnv
-	cmd.Dir = spec.Dir
-	cmd.WaitDelay = 2 * time.Second
-	owner := configureLaunch(ctx, cmd)
-
 	buf := &tailBuffer{limit: max(limit*4, 32768)}
-	cmd.Stdout = buf
-	cmd.Stderr = buf
-
 	started := time.Now()
-	runErr, ctxErr := owner.run(runCtx)
+	runErr, ctxErr := runWithRetry(runCtx, func() *processOwner {
+		cmd := exec.Command(execBin, execArgs...)
+		cmd.Env = execEnv
+		cmd.Dir = spec.Dir
+		cmd.WaitDelay = 2 * time.Second
+		cmd.Stdout = buf
+		cmd.Stderr = buf
+		return configureLaunch(ctx, cmd)
+	})
 	elapsed := time.Since(started).Milliseconds()
 	if elapsed < 0 {
 		elapsed = 0

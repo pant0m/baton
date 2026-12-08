@@ -164,18 +164,16 @@ func Start(ctx context.Context, spec Spec) (agent.Session, error) {
 		}
 	}
 
-	cmd := exec.Command(execBin, execArgs...)
-	cmd.Env, cmd.Dir = execEnv, spec.Dir
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(spec.Stdin), stdout, stderr
-	if spec.StdinFile != nil {
-		cmd.Stdin = spec.StdinFile
-	}
-	cmd.WaitDelay = 4 * time.Second
-	owner := configureLaunch(ctx, cmd)
-	err := ctx.Err()
-	if err == nil {
-		err = cmd.Start()
-	}
+	owner, err := startWithRetry(ctx, func() *processOwner {
+		cmd := exec.Command(execBin, execArgs...)
+		cmd.Env, cmd.Dir = execEnv, spec.Dir
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(spec.Stdin), stdout, stderr
+		if spec.StdinFile != nil {
+			cmd.Stdin = spec.StdinFile
+		}
+		cmd.WaitDelay = 4 * time.Second
+		return configureLaunch(ctx, cmd)
+	})
 	if spec.StdinFile != nil {
 		_ = spec.StdinFile.Close()
 	}
