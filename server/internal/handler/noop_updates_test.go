@@ -7,6 +7,7 @@ import (
 )
 
 func TestNoOpUpdatesPreserveStoredResources(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, _ := f.projectFixture.create(t, `{"name":"Project"}`)
 	resource := f.addResource(t, project, repositoryResource)

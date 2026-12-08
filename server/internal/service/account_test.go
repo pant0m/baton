@@ -56,6 +56,7 @@ func requireInvalidCode(t *testing.T, account *service.AccountService, code stri
 }
 
 func TestVerifyCreatesUserOnFirstLogin(t *testing.T) {
+	t.Parallel()
 	account, _ := newAccount(t)
 	first, isNew := verifyCode(t, account, email, sendCode(t, account, email))
 	if !isNew || first.Name != "alice" || first.Email != email {
@@ -68,6 +69,7 @@ func TestVerifyCreatesUserOnFirstLogin(t *testing.T) {
 }
 
 func TestVerifyNormalizesEmailAndTruncatesDefaultName(t *testing.T) {
+	t.Parallel()
 	account, server := newAccount(t)
 	longLocalPart := strings.Repeat("é", 81)
 	for _, tc := range []struct {
@@ -90,6 +92,7 @@ func TestVerifyNormalizesEmailAndTruncatesDefaultName(t *testing.T) {
 }
 
 func TestDevCodeIsUsedWhenConfigured(t *testing.T) {
+	t.Parallel()
 	account, server := newAccount(t)
 	if got := sendCode(t, account, email); got != "888888" {
 		t.Fatalf("dev code = %q, want 888888", got)
@@ -118,6 +121,7 @@ func randomCodes(t *testing.T, server *testutil.Server) []string {
 }
 
 func TestRandomCodeIsLoggedWhenNoDevCode(t *testing.T) {
+	t.Parallel()
 	account, server := newAccount(t, testutil.WithConfig(func(cfg *config.Config) {
 		cfg.DevVerificationCode = ""
 	}))
@@ -128,6 +132,7 @@ func TestRandomCodeIsLoggedWhenNoDevCode(t *testing.T) {
 }
 
 func TestCodeIsSingleUse(t *testing.T) {
+	t.Parallel()
 	account, _ := newAccount(t)
 	code := sendCode(t, account, email)
 
@@ -157,6 +162,7 @@ func TestCodeIsSingleUse(t *testing.T) {
 }
 
 func TestCodeExpires(t *testing.T) {
+	t.Parallel()
 	account, server := newAccount(t)
 	code := sendCode(t, account, email)
 	server.Clock.Advance(11 * time.Minute)
@@ -164,6 +170,7 @@ func TestCodeExpires(t *testing.T) {
 }
 
 func TestSendCodeCooldownPreservesPendingCode(t *testing.T) {
+	t.Parallel()
 	account, server := newAccount(t, testutil.WithConfig(func(cfg *config.Config) {
 		cfg.DevVerificationCode = ""
 	}))
@@ -189,6 +196,7 @@ func TestSendCodeCooldownPreservesPendingCode(t *testing.T) {
 }
 
 func TestSendCodeRollingHourlyCap(t *testing.T) {
+	t.Parallel()
 	account, server := newAccount(t, testutil.WithConfig(func(cfg *config.Config) {
 		cfg.DevVerificationCode = ""
 	}))
@@ -207,6 +215,7 @@ func TestSendCodeRollingHourlyCap(t *testing.T) {
 }
 
 func TestSendCodeThrottleIsPerEmail(t *testing.T) {
+	t.Parallel()
 	account, _ := newAccount(t, testutil.WithConfig(func(cfg *config.Config) {
 		cfg.DevVerificationCode = ""
 	}))
@@ -216,6 +225,7 @@ func TestSendCodeThrottleIsPerEmail(t *testing.T) {
 }
 
 func TestSendCodeThrottleSkipsDevCode(t *testing.T) {
+	t.Parallel()
 	account, _ := newAccount(t)
 	for range 3 {
 		sendCode(t, account, email)
@@ -232,6 +242,7 @@ func requireRateLimit(t *testing.T, account *service.AccountService, email strin
 }
 
 func TestNewCodeInvalidatesPrevious(t *testing.T) {
+	t.Parallel()
 	account, server := newAccount(t, testutil.WithConfig(func(cfg *config.Config) {
 		cfg.DevVerificationCode = ""
 	}))
@@ -259,6 +270,7 @@ func TestNewCodeInvalidatesPrevious(t *testing.T) {
 }
 
 func TestFiveWrongAttemptsLockTheCode(t *testing.T) {
+	t.Parallel()
 	account, server := newAccount(t)
 	code := sendCode(t, account, email)
 	for range 5 {
@@ -273,6 +285,7 @@ func TestFiveWrongAttemptsLockTheCode(t *testing.T) {
 }
 
 func TestEmailIsCaseInsensitive(t *testing.T) {
+	t.Parallel()
 	account, _ := newAccount(t)
 	user, _ := verifyCode(t, account, "a@X.COM", sendCode(t, account, " A@x.com "))
 	if user.Email != "a@x.com" {
@@ -281,6 +294,7 @@ func TestEmailIsCaseInsensitive(t *testing.T) {
 }
 
 func TestSendCodeRejectsNewEmailWhenSignupClosed(t *testing.T) {
+	t.Parallel()
 	account, server := newAccount(t, testutil.WithConfig(func(cfg *config.Config) { cfg.AllowSignup = false }))
 	if _, err := account.SendCode(t.Context(), email, "zh-CN"); !errors.Is(err, service.ErrSignupNotAllowed) {
 		t.Fatalf("SendCode() error = %v, want ErrSignupNotAllowed", err)
@@ -293,6 +307,7 @@ func TestSendCodeRejectsNewEmailWhenSignupClosed(t *testing.T) {
 }
 
 func TestExistingUserCanLogInWhenSignupClosed(t *testing.T) {
+	t.Parallel()
 	account, server := newAccount(t, testutil.WithConfig(func(cfg *config.Config) { cfg.AllowSignup = false }))
 	existing, err := db.New(server.Pool).CreateUser(t.Context(), db.CreateUserParams{Email: email, Name: "Alice"})
 	if err != nil {
@@ -305,6 +320,7 @@ func TestExistingUserCanLogInWhenSignupClosed(t *testing.T) {
 }
 
 func TestCodePlaintextIsNotStored(t *testing.T) {
+	t.Parallel()
 	account, server := newAccount(t)
 	code := sendCode(t, account, email)
 	var found bool
@@ -320,6 +336,7 @@ func TestCodePlaintextIsNotStored(t *testing.T) {
 }
 
 func TestUpdateNameValidation(t *testing.T) {
+	t.Parallel()
 	account, _ := newAccount(t)
 	for _, name := range []string{"  ", strings.Repeat("字", 81), "Ali\x1bce", "Alice\n"} {
 		_, err := account.UpdateName(t.Context(), uuid.New(), name)
@@ -331,6 +348,7 @@ func TestUpdateNameValidation(t *testing.T) {
 }
 
 func TestConcurrentSendCodeLeavesOneUsableCode(t *testing.T) {
+	t.Parallel()
 	account, server := newAccount(t)
 	const sends = 8
 	start := make(chan struct{})

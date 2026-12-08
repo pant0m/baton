@@ -10,6 +10,7 @@ import (
 )
 
 func TestDocEditFailureMessageMatchesReason(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	created := collaborationFields(t, f, "POST", "/api/docs", `{"title":"Spec","content":"Unique clause.\nDup line.\nDup line."}`, http.StatusCreated)
 	docID := fieldID(t, created["id"])
@@ -68,6 +69,7 @@ func TestDocEditFailureMessageMatchesReason(t *testing.T) {
 }
 
 func TestNonUUIDPathIDsOnProjectRunAgentAndDocRoutesExplainUUIDRequirement(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 
 	cases := []struct {
@@ -134,6 +136,7 @@ func TestNonUUIDPathIDsOnProjectRunAgentAndDocRoutesExplainUUIDRequirement(t *te
 }
 
 func TestUnknownInviteAcceptAndDeclineReturnPlainMessageWithoutInternalPrefix(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	unknownToken := "bati_" + strings.Repeat("a", 40)
 

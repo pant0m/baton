@@ -9,6 +9,7 @@ import (
 )
 
 func TestProjectProgressEndpointAndVisibility(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	outsider, _ := f.member(t, f.ws, "progress-outsider@example.com", "member")
 	allowed, allowedID := f.member(t, f.ws, "progress-member@example.com", "member")

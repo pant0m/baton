@@ -63,6 +63,7 @@ func ownerID(t *testing.T, f projectFixture) uuid.UUID {
 }
 
 func TestUsageSummaryEndpointShapesAndPrivacy(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	bob, bobID := f.member(t, f.ws, "usage-bob@x.com", "member")
 	alice := ownerID(t, f)

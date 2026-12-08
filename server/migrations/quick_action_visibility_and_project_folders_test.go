@@ -15,6 +15,7 @@ import (
 )
 
 func TestQuickActionVisibilityAndProjectFoldersMigrationRoundTrip(t *testing.T) {
+	t.Parallel()
 	files, err := fs.Glob(schema.FS, "*_quick_action_visibility_and_project_folders.up.sql")
 	if err != nil || len(files) != 1 {
 		t.Fatalf("find quick action visibility and project folders migration: %v, %v", files, err)

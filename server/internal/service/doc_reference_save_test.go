@@ -11,6 +11,7 @@ import (
 )
 
 func TestSaveWithStaleDocumentReference(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	owner := service.Actor{Type: service.ActorMember, ID: f.owner}
 	ctx := service.WithMemberActor(t.Context(), f.owner)
@@ -64,6 +65,7 @@ func TestSaveWithStaleDocumentReference(t *testing.T) {
 }
 
 func TestDocumentReferenceVisibilityOnSave(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	owner := service.Actor{Type: service.ActorMember, ID: f.owner}
 	ctx := service.WithMemberActor(t.Context(), f.owner)
@@ -113,6 +115,7 @@ func TestDocumentReferenceVisibilityOnSave(t *testing.T) {
 	}
 }
 func TestPreserveLegacyBodyReferencesOfEveryKind(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
@@ -142,6 +145,7 @@ func TestPreserveLegacyBodyReferencesOfEveryKind(t *testing.T) {
 }
 
 func TestLiveReferencesUseContributorVisibility(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	owner := service.Actor{Type: service.ActorMember, ID: f.owner}
 	ctx := service.WithMemberActor(t.Context(), owner.ID)

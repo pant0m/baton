@@ -10,39 +10,57 @@ import (
 )
 
 // privateProjectFixture holds a workspace where a member keeps a private project
-// and another member stays outside it. Every private record carries a marker word.
+// and another member (plus a non-owner admin) stays outside it. Every private record carries a marker word.
 type privateProjectFixture struct {
 	runAuthFixture
-	outsider   projectFixture
-	outsiderID uuid.UUID
-	insider    projectFixture
-	insiderID  uuid.UUID
-	runtimeID  string
+	outsider        projectFixture
+	outsiderID      uuid.UUID
+	outsiderAdmin   projectFixture
+	outsiderAdminID uuid.UUID
+	insider         projectFixture
+	insiderID       uuid.UUID
+	runtimeID       string
 
-	project, issue, subIssue, run, doc, attachment, squad, agent string
-	publicProject                                                string
-	markers                                                      []string
+	project, issue, subIssue, run, doc, attachment, unboundAttachment, deliverableAttachment, squad, agent string
+	comment, docComment, deliverable, autopilot, wakeup, resource, pr               string
+	publicProject                                                                   string
+	markers                                                                         []string
 }
 
 func (p privateProjectFixture) privateIDs() []string {
-	return []string{p.project, p.issue, p.subIssue, p.run, p.doc, p.attachment}
+	ids := []string{p.project, p.issue, p.subIssue, p.run, p.doc, p.attachment}
+	for _, extra := range []string{p.unboundAttachment, p.deliverableAttachment, p.comment, p.docComment, p.deliverable, p.autopilot, p.wakeup, p.resource, p.pr} {
+		if extra != "" {
+			ids = append(ids, extra)
+		}
+	}
+	return ids
 }
 
 func newPrivateProjectFixture(t *testing.T) privateProjectFixture {
 	t.Helper()
 	p := privateProjectFixture{runAuthFixture: newRunAuthFixture(t)}
 	p.runtimeID = p.bundle.Run.RuntimeID.String()
-	p.markers = []string{"QuartzProjectMarker", "TopazIssueMarker", "JasperSubIssueMarker", "GarnetFailureMarker", "AmberDocMarker", "BerylAttachmentMarker", "CitrineCommentMarker", "OpalTranscriptMarker"}
+	p.markers = []string{
+		"QuartzProjectMarker", "TopazIssueMarker", "JasperSubIssueMarker", "GarnetFailureMarker",
+		"AmberDocMarker", "BerylAttachmentMarker", "CitrineCommentMarker", "OpalTranscriptMarker",
+		"PearlUnboundMarker", "PeridotDocCommentMarker", "RubyDeliverableMarker", "SapphireAutopilotMarker",
+		"EmeraldWakeupMarker", "TurquoiseResourceMarker", "ObsidianPRMarker",
+	}
 	p.insider, p.insiderID = p.member(t, p.ws, "insider-vis@example.com", "admin")
 	p.outsider, p.outsiderID = p.member(t, p.ws, "outsider-vis@example.com", "member")
+	p.outsiderAdmin, p.outsiderAdminID = p.member(t, p.ws, "outsider-admin-vis@example.com", "admin")
 
 	p.agent = createAgent(t, p.projectFixture, fmt.Sprintf(`{"name":"VisWorker","runtime_id":%q}`, p.runtimeID))
 	leader := createAgent(t, p.projectFixture, fmt.Sprintf(`{"name":"VisLeader","runtime_id":%q}`, p.runtimeID))
 	p.squad = fieldID(t, nestedFields(t, collaborationFields(t, p.projectFixture, "POST", "/api/squads", squadRequestBody("VisSquad", leader), http.StatusCreated)["squad"])["id"])
-	collaborationFields(t, p.projectFixture, "PATCH", "/api/members/"+p.insiderID.String(), `{"role":"member"}`, http.StatusOK)
 
 	p.publicProject = fieldID(t, collaborationFields(t, p.projectFixture, "POST", "/api/projects", `{"name":"OpenProject","visibility":"workspace"}`, http.StatusCreated)["id"])
 	p.project = fieldID(t, collaborationFields(t, p.insider, "POST", "/api/projects", `{"name":"QuartzProjectMarker","visibility":"private"}`, http.StatusCreated)["id"])
+	p.autopilot = fieldID(t, collaborationFields(t, p.insider, "POST", "/api/autopilots", fmt.Sprintf(
+		`{"name":"SapphireAutopilotMarker","trigger_kind":"schedule","cron_expression":"0 9 * * *","timezone":"UTC","project_id":%q,"assignee_type":"agent","assignee_id":%q,"issue_title_template":"SapphireAutopilotMarker task"}`, p.project, p.agent), http.StatusCreated)["id"])
+	collaborationFields(t, p.projectFixture, "PATCH", "/api/members/"+p.insiderID.String(), `{"role":"member"}`, http.StatusOK)
+
 	p.issue = fieldID(t, collaborationFields(t, p.insider, "POST", "/api/issues", fmt.Sprintf(
 		`{"title":"TopazIssueMarker","project_id":%q,"status_key":"in_progress","assignee":{"type":"squad","id":%q}}`, p.project, p.squad), http.StatusCreated)["id"])
 	p.subIssue = fieldID(t, collaborationFields(t, p.insider, "POST", "/api/issues", fmt.Sprintf(
@@ -59,8 +77,19 @@ func newPrivateProjectFixture(t *testing.T) privateProjectFixture {
 		t.Fatal(err)
 	}
 	p.doc = fieldID(t, collaborationFields(t, p.insider, "POST", "/api/docs", fmt.Sprintf(`{"title":"AmberDocMarker","content":"AmberDocMarker body","project_id":%q}`, p.project), http.StatusCreated)["id"])
+	p.docComment = fieldID(t, collaborationFields(t, p.insider, "POST", "/api/docs/"+p.doc+"/comments", `{"body":"PeridotDocCommentMarker"}`, http.StatusCreated)["id"])
 	p.attachment = uploadAttachment(t, p.insider, "beryl.txt", []byte("BerylAttachmentMarker"))
-	collaborationFields(t, p.insider, "POST", "/api/issues/"+p.issue+"/comments", fmt.Sprintf(`{"body":"CitrineCommentMarker","attachment_ids":[%q]}`, p.attachment), http.StatusCreated)
+	p.unboundAttachment = uploadAttachment(t, p.insider, "pearl.txt", []byte("PearlUnboundMarker"))
+	p.comment = fieldID(t, nestedFields(t, collaborationFields(t, p.insider, "POST", "/api/issues/"+p.issue+"/comments", fmt.Sprintf(`{"body":"CitrineCommentMarker","attachment_ids":[%q]}`, p.attachment), http.StatusCreated)["comment"])["id"])
+	p.deliverableAttachment = uploadAttachment(t, p.insider, "ruby.txt", []byte("RubyDeliverableMarker"))
+	p.deliverable = fieldID(t, collaborationFields(t, p.insider, "POST", "/api/issues/"+p.issue+"/deliverables", fmt.Sprintf(
+		`{"title":"RubyDeliverableMarker","attachment_id":%q}`, p.deliverableAttachment), http.StatusCreated)["id"])
+	p.wakeup = fieldID(t, collaborationFields(t, p.insider, "POST", "/api/issues/"+p.issue+"/wakeups", fmt.Sprintf(
+		`{"agent_id":%q,"delay_minutes":60,"prompt":"EmeraldWakeupMarker"}`, p.agent), http.StatusCreated)["id"])
+	p.resource = fieldID(t, collaborationFields(t, p.insider, "POST", "/api/projects/"+p.project+"/resources",
+		`{"kind":"repository","ref":{"url":"https://github.com/acme/turquoise.git"},"label":"TurquoiseResourceMarker"}`, http.StatusCreated)["id"])
+	p.pr = fieldID(t, collaborationFields(t, p.insider, "POST", "/api/issues/"+p.issue+"/pull-requests",
+		`{"url":"https://github.com/acme/private-repo/pull/42","title":"ObsidianPRMarker"}`, http.StatusCreated)["id"])
 	finishOpenRuns(t, p.server.Pool, p.ws)
 	return p
 }

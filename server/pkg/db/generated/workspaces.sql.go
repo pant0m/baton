@@ -98,6 +98,17 @@ func (q *Queries) GetWorkspaceBySlug(ctx context.Context, slug string) (Workspac
 	return i, err
 }
 
+const initWorkspaceIssueCounter = `-- name: InitWorkspaceIssueCounter :exec
+INSERT INTO workspace_issue_counters (workspace_id, issue_counter)
+VALUES ($1, 0)
+ON CONFLICT (workspace_id) DO NOTHING
+`
+
+func (q *Queries) InitWorkspaceIssueCounter(ctx context.Context, workspaceID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, initWorkspaceIssueCounter, workspaceID)
+	return err
+}
+
 const isWorkspaceDeleted = `-- name: IsWorkspaceDeleted :one
 SELECT EXISTS (SELECT 1 FROM workspaces WHERE id = $1 AND deleted_at IS NOT NULL)
 `
@@ -150,6 +161,45 @@ func (q *Queries) ListSweepWorkspaceIDs(ctx context.Context) ([]uuid.UUID, error
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUsersWithNoOtherActiveWorkspaces = `-- name: ListUsersWithNoOtherActiveWorkspaces :many
+SELECT m.user_id
+FROM members m
+WHERE m.workspace_id = $1
+  AND m.user_id <> $2
+  AND NOT EXISTS (
+      SELECT 1
+      FROM members other
+      JOIN workspaces w ON w.id = other.workspace_id AND w.deleted_at IS NULL
+      WHERE other.user_id = m.user_id AND other.workspace_id <> $1
+  )
+ORDER BY m.user_id
+`
+
+type ListUsersWithNoOtherActiveWorkspacesParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ActorID     uuid.UUID `json:"actor_id"`
+}
+
+func (q *Queries) ListUsersWithNoOtherActiveWorkspaces(ctx context.Context, arg ListUsersWithNoOtherActiveWorkspacesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listUsersWithNoOtherActiveWorkspaces, arg.WorkspaceID, arg.ActorID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

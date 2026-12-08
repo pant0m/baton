@@ -39,6 +39,19 @@ func lockIssueForUpdate(ctx context.Context, q *db.Queries, row db.Issue, parent
 	if len(ids) != 2 {
 		return db.Issue{}, ErrValidation{Field: "parent_id", Message: "parent must be an issue in this workspace"}
 	}
+	parentRow, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: parentID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.Issue{}, ErrValidation{Field: "parent_id", Message: "parent must be an issue in this workspace"}
+	}
+	if err != nil {
+		return db.Issue{}, fmt.Errorf("read locked parent issue: %w", err)
+	}
+	if err := checkIssueVisible(ctx, q, wsID, parentRow); err != nil {
+		if errors.Is(err, ErrIssueNotFound) {
+			return db.Issue{}, ErrValidation{Field: "parent_id", Message: "parent must be an issue in this workspace"}
+		}
+		return db.Issue{}, err
+	}
 	cycle, err := q.WouldCreateIssueParentCycle(ctx, db.WouldCreateIssueParentCycleParams{
 		WorkspaceID: wsID, IssueID: row.ID, ParentID: parentID,
 	})

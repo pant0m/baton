@@ -40,6 +40,7 @@ cat >>` + filepath.Join(dir, "stdin.txt") + "\n"
 }
 
 func TestListModelsAsksTheCLI(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	models := strings.ReplaceAll(listedModels, "\n", "")
 	a := fakeClaude(t, answerScript(dir, `success "$id" '"response":{"models":`+models+`}' #`))
@@ -79,6 +80,7 @@ func TestListModelsAsksTheCLI(t *testing.T) {
 }
 
 func TestListModelsDiscoveryFailures(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		script  string
 		timeout time.Duration
@@ -143,6 +145,7 @@ exec sleep 30
 }
 
 func TestCLIModelNeverPassesDefault(t *testing.T) {
+	t.Parallel()
 	for _, model := range []string{"default", " default ", "anthropic/default"} {
 		if got := cliModel(model); got != "" {
 			t.Fatalf("cliModel(%q) = %q", model, got)
@@ -152,6 +155,7 @@ func TestCLIModelNeverPassesDefault(t *testing.T) {
 
 // Claude Code lists models the account could use with a newer CLI as disabled rows with its own reason.
 func TestListModelsKeepsDisabledModelsApart(t *testing.T) {
+	t.Parallel()
 	models := `[{"value":"opus","displayName":"Opus","resolvedModel":"claude-opus-5-5"},` +
 		`{"value":"claude-fable-5-2","displayName":"Fable 5.2","description":"Requires a newer version of Claude Code. Run claude update.","disabled":true},` +
 		`{"value":"claude-odd","displayName":"Odd","disabled":true},` +
@@ -174,6 +178,7 @@ func TestListModelsKeepsDisabledModelsApart(t *testing.T) {
 }
 
 func TestListModelsWithOnlyDisabledModelsIsNotACatalog(t *testing.T) {
+	t.Parallel()
 	models := `[{"value":"claude-fable-5-2","displayName":"Fable 5.2","description":"Requires a newer version","disabled":true}]`
 	a := fakeClaude(t, answerScript(t.TempDir(), `success "$id" '"response":{"models":`+models+`}' #`))
 	if out, err := a.ListModels(t.Context(), agent.ListModelsOptions{}); err == nil {

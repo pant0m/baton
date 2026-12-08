@@ -10,6 +10,7 @@ import (
 )
 
 func TestStateConflictMessagesIncludeStateIDsAndNextStep(t *testing.T) {
+	t.Parallel()
 	t.Run("run not retryable when running", func(t *testing.T) {
 		f := newRunFixture(t)
 		issue := f.createRunIssue(t, "todo")

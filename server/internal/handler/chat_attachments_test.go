@@ -28,6 +28,7 @@ func sendChatAttachment(t *testing.T, f projectFixture, chat, id, text string) m
 }
 
 func TestChatAttachmentBindingAndRecovery(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	other, _ := f.member(t, f.ws, "chat-files-member@example.test", "member")
 	foreign := f.projectFixture

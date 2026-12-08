@@ -10,6 +10,7 @@ import (
 )
 
 func TestRealtimeEncoderDropsChatEventsWithoutAnAudience(t *testing.T) {
+	t.Parallel()
 	chatID := uuid.New()
 	owner := uuid.New()
 	for _, event := range []service.Event{

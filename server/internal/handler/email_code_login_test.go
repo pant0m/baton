@@ -8,6 +8,7 @@ import (
 )
 
 func TestTurningOffEmailCodeSignInRefusesCodesButNotAccountDeletion(t *testing.T) {
+	t.Parallel()
 	provider := newFakeOIDCProvider(t)
 	off := oidcServer(t, provider.URL, func(cfg *config.Config) { cfg.DisableEmailCodeLogin = true })
 	resp, body := authRequest(t, http.DefaultClient, off, http.MethodGet, "/api/auth/providers", "", "")

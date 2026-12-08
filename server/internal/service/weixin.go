@@ -538,7 +538,7 @@ func (s *WeixinService) PollQRLogin(ctx context.Context, wsID, agentID, ownerUse
 		if agent.ArchivedAt.Valid {
 			return WeixinQRPollResult{}, ErrAgentAlreadyArchived
 		}
-		tokenEnc, err := EncryptWeixinToken(s.jwtSecret, payload.BotToken)
+		tokenEnc, err := encryptWorkspaceSecretString(ctx, s.queries, wsID, s.jwtSecret, s.now(), payload.BotToken)
 		if err != nil {
 			return WeixinQRPollResult{}, fmt.Errorf("encrypt weixin bot token: %w", err)
 		}
@@ -789,7 +789,7 @@ type ilinkOutboundMessage struct {
 }
 
 func (s *WeixinService) pollChannelLoop(ctx context.Context, row db.AgentMessagingChannel) {
-	botToken, err := DecryptWeixinToken(s.jwtSecret, row.BotTokenEnc)
+	botToken, err := decryptWorkspaceSecretString(ctx, s.queries, row.WorkspaceID, s.jwtSecret, row.BotTokenEnc)
 	if err != nil {
 		s.logger.Warn("weixin bot token decrypt failed", "channel_id", row.ID, "error", err)
 		_ = s.queries.UpdateMessagingChannelStatus(ctx, db.UpdateMessagingChannelStatusParams{

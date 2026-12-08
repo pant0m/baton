@@ -91,6 +91,7 @@ func (f multiAgentSquadFixture) claimByRunID(t *testing.T, wantRunID uuid.UUID) 
 }
 
 func TestSquadParallelReviewFanoutAndSynthesis(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 
@@ -213,6 +214,7 @@ func TestSquadParallelReviewFanoutAndSynthesis(t *testing.T) {
 }
 
 func TestSquadParallelReviewFallbackWhenNoMembers(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 
@@ -243,6 +245,7 @@ func TestSquadParallelReviewFallbackWhenNoMembers(t *testing.T) {
 }
 
 func TestSquadMakerCheckerFullLoop(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 

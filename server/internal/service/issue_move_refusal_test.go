@@ -13,6 +13,7 @@ import (
 )
 
 func TestIssueMoveRunForbiddenReasons(t *testing.T) {
+	t.Parallel()
 	f := newSquadChildrenFixture(t)
 	memberCtx := service.WithMemberActor(t.Context(), f.owner)
 	other, err := f.issues.Create(memberCtx, f.ws, f.actor, service.IssueInput{
@@ -189,6 +190,7 @@ func TestIssueMoveRunForbiddenReasons(t *testing.T) {
 }
 
 func TestDeliveryRequiredErrorIsEnglishAndExplainsReviewSteps(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	parent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{

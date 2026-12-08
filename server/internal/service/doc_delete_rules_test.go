@@ -13,6 +13,7 @@ import (
 )
 
 func TestDocAndFolderDeletePermissionRules(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
 	agents := service.NewAgentService(f.pool, f.q, statusClock)
@@ -42,18 +43,20 @@ func TestDocAndFolderDeletePermissionRules(t *testing.T) {
 	}
 	agentAActor := service.Actor{Type: service.ActorAgent, ID: agentA.ID}
 	agentBActor := service.Actor{Type: service.ActorAgent, ID: agentB.ID}
-	agentACtx := service.WithRunPrincipal(t.Context(), service.RunPrincipal{
+	issueA := f.createRunIssue(t, "backlog")
+	issueB := f.createRunIssue(t, "backlog")
+	agentACtx := seedActiveDocRunCtx(t, f.pool, t.Context(), service.RunPrincipal{
 		WorkspaceID:   f.ws,
 		AgentID:       agentA.ID,
 		TriggerUserID: memberAID,
-		IssueID:       uuid.New(),
-	}, "test")
-	agentBCtx := service.WithRunPrincipal(t.Context(), service.RunPrincipal{
+		IssueID:       issueA.ID,
+	})
+	agentBCtx := seedActiveDocRunCtx(t, f.pool, t.Context(), service.RunPrincipal{
 		WorkspaceID:   f.ws,
 		AgentID:       agentB.ID,
 		TriggerUserID: memberBID,
-		IssueID:       uuid.New(),
-	}, "test")
+		IssueID:       issueB.ID,
+	})
 
 	// 1. Member-authored doc: other member is forbidden; creator succeeds.
 	docByA, err := docs.Create(memberACtx, f.ws, memberAActor, service.CreateDocInput{Title: "By A"})
@@ -136,6 +139,7 @@ func TestDocAndFolderDeletePermissionRules(t *testing.T) {
 }
 
 func TestDocAndCommentDeleteCancelsActiveDiscussionRuns(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)

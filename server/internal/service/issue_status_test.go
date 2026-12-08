@@ -11,6 +11,7 @@ import (
 )
 
 func TestIssuesOnWorkflowStepCountDefaultAndExplicitProjects(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx, q := t.Context(), db.New(f.pool)
 	projects := service.NewProjectService(f.pool, q, statusClock, nil)
@@ -46,6 +47,7 @@ func TestIssuesOnWorkflowStepCountDefaultAndExplicitProjects(t *testing.T) {
 }
 
 func TestExplicitIssuePositionRequiresStatusChange(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	s := service.NewIssueService(f.pool, db.New(f.pool), statusClock, f.statuses, nil)

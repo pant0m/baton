@@ -96,11 +96,13 @@ func assertBuiltins(t *testing.T, rows []service.Status, now time.Time) {
 }
 
 func TestNewWorkspaceGetsSevenBuiltins(t *testing.T) {
+	t.Parallel()
 	statuses, wsID := statusFixture(t)
 	assertBuiltins(t, listStatuses(t, statuses, wsID), statusNow)
 }
 
 func TestMigrationBackfillsExistingWorkspaces(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewEmptyDB(t)
 	legacy := fstest.MapFS{}
 	names, err := fs.Glob(schema.FS, "00[1-7]_*.up.sql")
@@ -153,6 +155,7 @@ func createStatus(t *testing.T, statuses *service.StatusService, wsID uuid.UUID,
 }
 
 func TestCreateCustomStatus(t *testing.T) {
+	t.Parallel()
 	statuses, wsID := statusFixture(t)
 	defaultColor := listStatuses(t, statuses, wsID)[2].Color
 	got := createStatus(t, statuses, wsID, "  QA Review ")
@@ -178,6 +181,7 @@ func requireStatusValidation(t *testing.T, err error, field string) {
 }
 
 func TestNameSluggingOntoBuiltinKeyIsRejected(t *testing.T) {
+	t.Parallel()
 	statuses, wsID := statusFixture(t)
 	for _, name := range []string{"In Progress", "Todo", "In-Progress", "TODO!", "done", "started", "unstarted", "closed"} {
 		t.Run(name, func(t *testing.T) {
@@ -188,6 +192,7 @@ func TestNameSluggingOntoBuiltinKeyIsRejected(t *testing.T) {
 }
 
 func TestDuplicateNameIsRejectedCaseInsensitively(t *testing.T) {
+	t.Parallel()
 	statuses, wsID := statusFixture(t)
 	first := createStatus(t, statuses, wsID, "Quality Assurance")
 	second := createStatus(t, statuses, wsID, "QA")
@@ -198,6 +203,7 @@ func TestDuplicateNameIsRejectedCaseInsensitively(t *testing.T) {
 }
 
 func TestRenameKeepsKey(t *testing.T) {
+	t.Parallel()
 	statuses, wsID := statusFixture(t)
 	status := createStatus(t, statuses, wsID, "QA")
 	renamed, err := statuses.Rename(t.Context(), wsID, status.Key, "QA Review")
@@ -207,6 +213,7 @@ func TestRenameKeepsKey(t *testing.T) {
 }
 
 func TestBuiltinsAreImmutable(t *testing.T) {
+	t.Parallel()
 	statuses, wsID := statusFixture(t)
 	ctx := t.Context()
 	_, renameErr := statuses.Rename(ctx, wsID, "todo", "Renamed")
@@ -221,6 +228,7 @@ func TestBuiltinsAreImmutable(t *testing.T) {
 }
 
 func TestReorderNeedsTheCompleteSet(t *testing.T) {
+	t.Parallel()
 	statuses, wsID := statusFixture(t)
 	custom := createStatus(t, statuses, wsID, "QA")
 	original := listStatuses(t, statuses, wsID)
@@ -241,6 +249,7 @@ func TestReorderNeedsTheCompleteSet(t *testing.T) {
 }
 
 func TestArchivedKeyStaysReserved(t *testing.T) {
+	t.Parallel()
 	statuses, wsID := statusFixture(t)
 	status := createStatus(t, statuses, wsID, "qa")
 	if err := statuses.Archive(t.Context(), wsID, status.Key); err != nil {
@@ -258,6 +267,7 @@ func TestArchivedKeyStaysReserved(t *testing.T) {
 }
 
 func TestStatusesAreWorkspaceScoped(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
 	workspaces := service.NewWorkspaceService(pool, q, statusClock)
@@ -282,6 +292,7 @@ func TestStatusesAreWorkspaceScoped(t *testing.T) {
 }
 
 func TestConcurrentCreateWithSameStatusName(t *testing.T) {
+	t.Parallel()
 	statuses, wsID := statusFixture(t)
 	start := make(chan struct{})
 	results := make(chan error, 2)
@@ -308,6 +319,7 @@ func TestConcurrentCreateWithSameStatusName(t *testing.T) {
 }
 
 func TestRenameStatusCanDeriveReservedKey(t *testing.T) {
+	t.Parallel()
 	statuses, wsID := statusFixture(t)
 	status := createStatus(t, statuses, wsID, "QA")
 	got, err := statuses.Rename(t.Context(), wsID, status.Key, "Started")
@@ -319,6 +331,7 @@ func TestRenameStatusCanDeriveReservedKey(t *testing.T) {
 }
 
 func TestStatusColorsAreNormalized(t *testing.T) {
+	t.Parallel()
 	statuses, wsID := statusFixture(t)
 	created, err := statuses.Create(t.Context(), wsID, service.CreateStatusInput{Name: "QA", Category: "started", Color: "#aabbcc"})
 	if err != nil || created.Color != "#AABBCC" {
@@ -357,6 +370,7 @@ func waitForStatusRowLock(t *testing.T, ctx context.Context, pool *pgxpool.Pool,
 }
 
 func TestArchiveAndStatusReferencesSerialize(t *testing.T) {
+	t.Parallel()
 	for _, archiveFirst := range []bool{false, true} {
 		name := "reference first"
 		if archiveFirst {

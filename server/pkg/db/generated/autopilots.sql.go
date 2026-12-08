@@ -339,6 +339,25 @@ func (q *Queries) GetAutopilotByWebhookToken(ctx context.Context, webhookToken s
 	return i, err
 }
 
+const hasEnabledAgentAutopilot = `-- name: HasEnabledAgentAutopilot :one
+SELECT EXISTS (
+    SELECT 1 FROM autopilots
+    WHERE workspace_id = $1 AND assignee_type = 'agent' AND assignee_id = $2::uuid AND enabled
+)
+`
+
+type HasEnabledAgentAutopilotParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+}
+
+func (q *Queries) HasEnabledAgentAutopilot(ctx context.Context, arg HasEnabledAgentAutopilotParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasEnabledAgentAutopilot, arg.WorkspaceID, arg.AgentID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertAutopilotRun = `-- name: InsertAutopilotRun :one
 INSERT INTO autopilot_runs (
     workspace_id, autopilot_id, source, trigger_source, status,
@@ -612,6 +631,37 @@ func (q *Queries) ListEnabledEventAutopilots(ctx context.Context, workspaceID uu
 	return items, nil
 }
 
+const lockAgentAutopilots = `-- name: LockAgentAutopilots :many
+SELECT id FROM autopilots
+WHERE workspace_id = $1 AND assignee_type = 'agent' AND assignee_id = $2::uuid AND enabled
+ORDER BY id FOR UPDATE
+`
+
+type LockAgentAutopilotsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+}
+
+func (q *Queries) LockAgentAutopilots(ctx context.Context, arg LockAgentAutopilotsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockAgentAutopilots, arg.WorkspaceID, arg.AgentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockAutopilot = `-- name: LockAutopilot :one
 SELECT id, workspace_id, name, description, trigger_kind, enabled, cron_expression, timezone, webhook_token, payload_filter_path, payload_filter_value, project_id, assignee_type, assignee_id, issue_title_template, issue_description_template, last_run_at, next_run_at, run_count, created_by, created_at, updated_at, conditions, execution_mode, run_chat_id FROM autopilots
 WHERE workspace_id = $1 AND id = $2
@@ -654,6 +704,70 @@ func (q *Queries) LockAutopilot(ctx context.Context, arg LockAutopilotParams) (A
 		&i.RunChatID,
 	)
 	return i, err
+}
+
+const pauseAndClearProjectAutopilots = `-- name: PauseAndClearProjectAutopilots :many
+UPDATE autopilots SET enabled = FALSE, next_run_at = NULL, project_id = NULL, updated_at = $1
+WHERE workspace_id = $2 AND project_id = $3::uuid
+RETURNING id
+`
+
+type PauseAndClearProjectAutopilotsParams struct {
+	UpdatedAt   time.Time `json:"updated_at"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ProjectID   uuid.UUID `json:"project_id"`
+}
+
+func (q *Queries) PauseAndClearProjectAutopilots(ctx context.Context, arg PauseAndClearProjectAutopilotsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, pauseAndClearProjectAutopilots, arg.UpdatedAt, arg.WorkspaceID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const pauseAutopilotsByIDs = `-- name: PauseAutopilotsByIDs :many
+UPDATE autopilots SET enabled = FALSE, next_run_at = NULL, updated_at = $1
+WHERE workspace_id = $2 AND id = ANY($3::uuid[]) AND enabled
+RETURNING id
+`
+
+type PauseAutopilotsByIDsParams struct {
+	UpdatedAt   time.Time   `json:"updated_at"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	Ids         []uuid.UUID `json:"ids"`
+}
+
+func (q *Queries) PauseAutopilotsByIDs(ctx context.Context, arg PauseAutopilotsByIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, pauseAutopilotsByIDs, arg.UpdatedAt, arg.WorkspaceID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const pauseProjectAutopilots = `-- name: PauseProjectAutopilots :many

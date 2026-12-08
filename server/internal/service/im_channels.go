@@ -314,7 +314,7 @@ func (s *IMChannelService) UpsertChannel(
 			if trimmed == "" {
 				botTokenEnc = ""
 			} else {
-				enc, encErr := EncryptWeixinToken(s.jwtSecret, trimmed)
+				enc, encErr := encryptWorkspaceSecretString(ctx, q, wsID, s.jwtSecret, s.now(), trimmed)
 				if encErr != nil {
 					return fmt.Errorf("encrypt IM bot token: %w", encErr)
 				}
@@ -329,7 +329,7 @@ func (s *IMChannelService) UpsertChannel(
 			if trimmed == "" {
 				signingSecretEnc = ""
 			} else {
-				enc, encErr := EncryptWeixinToken(s.jwtSecret, trimmed)
+				enc, encErr := encryptWorkspaceSecretString(ctx, q, wsID, s.jwtSecret, s.now(), trimmed)
 				if encErr != nil {
 					return fmt.Errorf("encrypt IM signing secret: %w", encErr)
 				}
@@ -425,7 +425,7 @@ func (s *IMChannelService) HandleInbound(ctx context.Context, req IMInboundReque
 
 	signingSecret := ""
 	if row.SigningSecretEnc != "" {
-		decrypted, decErr := DecryptWeixinToken(s.jwtSecret, row.SigningSecretEnc)
+		decrypted, decErr := decryptWorkspaceSecretString(ctx, s.queries, row.WorkspaceID, s.jwtSecret, row.SigningSecretEnc)
 		if decErr != nil {
 			return IMInboundResponse{}, ErrIMSignatureInvalid
 		}
@@ -499,7 +499,7 @@ func (s *IMChannelService) slackBotUserID(ctx context.Context, row db.AgentMessa
 	if cached, ok := s.slackBots.Load(key); ok {
 		return cached.(string)
 	}
-	token, err := DecryptWeixinToken(s.jwtSecret, row.BotTokenEnc)
+	token, err := decryptWorkspaceSecretString(ctx, s.queries, row.WorkspaceID, s.jwtSecret, row.BotTokenEnc)
 	if err != nil {
 		return ""
 	}
@@ -1212,7 +1212,7 @@ func (s *IMChannelService) deliverOutboundReply(
 func (s *IMChannelService) postIMReply(ctx context.Context, row db.AgentMessagingChannel, externalThreadKey, sessionWebhook, reply string) error {
 	botToken := ""
 	if row.BotTokenEnc != "" {
-		dec, err := DecryptWeixinToken(s.jwtSecret, row.BotTokenEnc)
+		dec, err := decryptWorkspaceSecretString(ctx, s.queries, row.WorkspaceID, s.jwtSecret, row.BotTokenEnc)
 		if err != nil {
 			return fmt.Errorf("decrypt bot token: %w", err)
 		}

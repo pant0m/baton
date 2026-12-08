@@ -94,6 +94,7 @@ func loginClientForEmail(t *testing.T, server *testutil.Server, email string) (*
 }
 
 func TestSendCodeReturnsDevCodeInDevelopment(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	resp, body := authRequest(t, http.DefaultClient, server, http.MethodPost, "/api/auth/send-code",
 		`{"email":"alice@x.com"}`, "")
@@ -101,6 +102,7 @@ func TestSendCodeReturnsDevCodeInDevelopment(t *testing.T) {
 }
 
 func TestSendCodeOmitsDevCodeInProduction(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) {
 		cfg.Env = "production"
 		cfg.DevVerificationCode = ""
@@ -111,6 +113,7 @@ func TestSendCodeOmitsDevCodeInProduction(t *testing.T) {
 }
 
 func TestDevelopmentWithoutFixedCodeLogsVerificationCode(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) {
 		cfg.DevVerificationCode = ""
 	}))
@@ -123,6 +126,7 @@ func TestDevelopmentWithoutFixedCodeLogsVerificationCode(t *testing.T) {
 }
 
 func TestFixedCodeRequiresLoopbackRequestHosts(t *testing.T) {
+	t.Parallel()
 	const misdirected = `{"error":{"code":"misdirected_request","message":"this development server only answers on a loopback host"}}`
 	const sendCode = "/api/auth/send-code"
 	for _, tc := range []struct {
@@ -168,6 +172,7 @@ func TestFixedCodeRequiresLoopbackRequestHosts(t *testing.T) {
 }
 
 func TestThrottledSendPreservesCode(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) {
 		cfg.DevVerificationCode = ""
 	}))
@@ -195,6 +200,7 @@ func TestThrottledSendPreservesCode(t *testing.T) {
 }
 
 func TestJSONRoutesRequireJSONContentType(t *testing.T) {
+	t.Parallel()
 	const unsupported = `{"error":{"code":"unsupported_media_type","message":"content type must be application/json"}}`
 	server := testutil.NewServer(t)
 	for _, route := range []struct {
@@ -246,6 +252,7 @@ func TestJSONRoutesRequireJSONContentType(t *testing.T) {
 }
 
 func TestAuthRejectsInvalidEmailWithoutWriting(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	const validation = `{"error":{"code":"validation","message":"email must be a valid address","field":"email"}}`
 	for _, email := range []string{
@@ -280,6 +287,7 @@ func TestAuthRejectsInvalidEmailWithoutWriting(t *testing.T) {
 }
 
 func TestAuthResponseShapes(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -310,6 +318,7 @@ func TestAuthResponseShapes(t *testing.T) {
 }
 
 func TestVerifySetsBothCookies(t *testing.T) {
+	t.Parallel()
 	for _, secure := range []bool{false, true} {
 		scheme := "http"
 		if secure {
@@ -351,6 +360,7 @@ func TestVerifySetsBothCookies(t *testing.T) {
 }
 
 func TestVerifyFailuresAreIdentical(t *testing.T) {
+	t.Parallel()
 	const wrong = `{"email":"alice@x.com","code":"000000"}`
 	const expected = `{"error":{"code":"invalid_code","message":"invalid or expired code"}}`
 	for _, state := range []string{"wrong", "expired", "consumed", "locked", "missing"} {
@@ -387,6 +397,7 @@ func TestVerifyFailuresAreIdentical(t *testing.T) {
 }
 
 func TestSignupNotAllowedIs403(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) { cfg.AllowSignup = false }))
 	resp, body := authRequest(t, http.DefaultClient, server, http.MethodPost, "/api/auth/send-code",
 		`{"email":"alice@x.com"}`, "")
@@ -396,6 +407,7 @@ func TestSignupNotAllowedIs403(t *testing.T) {
 }
 
 func TestVerifyRejectsNewEmailWhenSignupClosed(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) { cfg.AllowSignup = false }))
 	q := db.New(server.Pool)
 	now := server.Clock.Now()
@@ -417,6 +429,7 @@ func TestVerifyRejectsNewEmailWhenSignupClosed(t *testing.T) {
 }
 
 func TestLogoutWithoutCSRFLeavesSessionWorking(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, _ := loginClient(t, server)
 	resp, body := authRequest(t, client, server, http.MethodPost, "/api/auth/logout", "", "")
@@ -429,6 +442,7 @@ func TestLogoutWithoutCSRFLeavesSessionWorking(t *testing.T) {
 }
 
 func TestLogoutClearsCookies(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	server.Clock.Advance(400 * time.Hour)
@@ -448,6 +462,7 @@ func TestLogoutClearsCookies(t *testing.T) {
 }
 
 func TestMeListsNoWorkspacesForNewUser(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, _ := loginClient(t, server)
 	resp, body := authRequest(t, client, server, http.MethodGet, "/api/me", "", "")
@@ -460,6 +475,7 @@ func TestMeListsNoWorkspacesForNewUser(t *testing.T) {
 }
 
 func TestVerifyWhenDatabaseIsDownIs500WithErrorShape(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	server.Pool.Close()
 	resp, body := verifyLoginCode(t, http.DefaultClient, server)
@@ -469,6 +485,7 @@ func TestVerifyWhenDatabaseIsDownIs500WithErrorShape(t *testing.T) {
 }
 
 func TestSendCodeIncludesValidationField(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	resp, body := authRequest(t, http.DefaultClient, server, http.MethodPost, "/api/auth/send-code", `{"email":"invalid"}`, "")
 	checkJSON(t, resp.StatusCode, resp.Header, body, http.StatusBadRequest,
@@ -476,6 +493,7 @@ func TestSendCodeIncludesValidationField(t *testing.T) {
 }
 
 func TestJSONBodyReadDeadline(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServerWithJSONReadTimeout(t, 100*time.Millisecond)
 	client := &http.Client{Transport: &http.Transport{}}
 	defer client.CloseIdleConnections()

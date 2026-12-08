@@ -57,6 +57,7 @@ STREAM
 }
 
 func TestListModelsCapsTheList(t *testing.T) {
+	t.Parallel()
 	models := make([]map[string]string, maxListedModels+5)
 	for i := range models {
 		models[i] = map[string]string{"provider": "p", "id": fmt.Sprintf("m-%04d", i)}
@@ -107,6 +108,7 @@ echo '{"id":"1","type":"response","command":"get_available_models","success":fal
 }
 
 func TestListModelsValidOutputSurvivesNonzeroExit(t *testing.T) {
+	t.Parallel()
 	a := fakePi(t, `/bin/cat >/dev/null
 echo '{"id":"1","type":"response","command":"get_available_models","success":true,"data":{"models":[{"provider":"p","id":"m"}]}}'
 exit 1
@@ -118,6 +120,7 @@ exit 1
 }
 
 func TestListModelsTimeout(t *testing.T) {
+	t.Parallel()
 	a := fakePi(t, "exec /bin/sleep 30\n")
 	start := time.Now()
 	if _, err := a.ListModels(t.Context(), agent.ListModelsOptions{Timeout: 200 * time.Millisecond}); err == nil {

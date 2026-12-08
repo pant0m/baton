@@ -7,6 +7,7 @@ import (
 )
 
 func TestRequeueUndeliveredRunClearsContextReceipt(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	issue := f.createRunIssue(t, "todo")
 	id := f.seedRun(t, issue.ID)

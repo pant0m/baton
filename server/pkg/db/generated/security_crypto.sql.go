@@ -23,6 +23,9 @@ SELECT (
         SELECT env, headers FROM mcp_servers WHERE mcp_servers.workspace_id = $1
         UNION ALL SELECT env, headers FROM agent_private_mcp_servers WHERE agent_private_mcp_servers.workspace_id = $1
       ) s CROSS JOIN LATERAL jsonb_object_keys(coalesce(nullif(s.env, 'null'), '{}') || coalesce(nullif(s.headers, 'null'), '{}')) keys)
+    + (SELECT coalesce(sum(num_nonnulls(nullif(bot_token_enc, ''), nullif(signing_secret_enc, ''))), 0)
+       FROM agent_messaging_channels WHERE agent_messaging_channels.workspace_id = $1)
+    + (SELECT count(*) FROM message_issue_drafts WHERE message_issue_drafts.workspace_id = $1 AND reply_context_enc <> '')
 )::bigint
 `
 

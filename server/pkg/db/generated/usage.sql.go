@@ -464,9 +464,10 @@ func (q *Queries) UsageByAgentForIssues(ctx context.Context, arg UsageByAgentFor
 	return items, nil
 }
 
-const usageByModel = `-- name: UsageByModel :many
-WITH matched AS (
-    SELECT r.id, r.workspace_id, r.started_at, r.finished_at FROM runs r
+const usageSummaryRows = `-- name: UsageSummaryRows :many
+WITH matched AS MATERIALIZED (
+    SELECT r.id, r.workspace_id, r.agent_id, r.status, r.created_at, r.started_at, r.finished_at
+    FROM runs r
     WHERE r.workspace_id = $1
         AND ($2::timestamptz IS NULL OR r.created_at >= $2::timestamptz)
         AND CASE WHEN $3::uuid IS NULL THEN r.issue_id IS NOT NULL
@@ -478,153 +479,48 @@ WITH matched AS (
             $3::uuid IS NOT NULL
             OR NOT $4::boolean
             OR (NOT EXISTS (SELECT 1 FROM issues i0 WHERE i0.workspace_id = r.workspace_id AND i0.id = r.issue_id)
-                AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest'))
+                AND NOT $5::boolean)
             OR EXISTS (
                 SELECT 1 FROM issues i
                 LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
                 WHERE i.workspace_id = r.workspace_id AND i.id = r.issue_id
                     AND (
-                        (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest')
+                        (NOT $5::boolean
                             AND (i.project_id IS NULL
                                 OR p.visibility = 'workspace'
-                                OR (p.creator_type = 'member' AND p.creator_id = $5::uuid)
-                                OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)))
+                                OR (p.creator_type = 'member' AND p.creator_id = $6::uuid)
+                                OR COALESCE(p.lead_type = 'member' AND p.lead_id = $6::uuid, FALSE)))
                         OR (p.id IS NOT NULL AND EXISTS (
                             SELECT 1 FROM project_members pm
-                            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $5::uuid
+                            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $6::uuid
                         ))
                     )
             )
         )
-)
-SELECT
-    u.provider,
-    u.model,
-    count(DISTINCT u.run_id)::bigint AS run_count,
-    COALESCE(sum(CASE WHEN m.started_at IS NOT NULL AND m.finished_at IS NOT NULL
-        THEN GREATEST(0, (EXTRACT(EPOCH FROM (m.finished_at - m.started_at)) * 1000))::bigint
-        ELSE 0 END), 0)::bigint AS duration_ms,
-    sum(u.input_tokens)::bigint AS input_tokens,
-    sum(u.output_tokens)::bigint AS output_tokens,
-    sum(u.cache_read_tokens)::bigint AS cache_read_tokens,
-    sum(u.cache_write_tokens)::bigint AS cache_write_tokens,
-    sum(u.total_tokens)::bigint AS total_tokens,
-    COALESCE(sum(
+), matched_usage AS MATERIALIZED (
+    SELECT
+        u.run_id,
+        u.provider,
+        u.model,
+        u.input_tokens,
+        u.output_tokens,
+        u.cache_read_tokens,
+        u.cache_write_tokens,
+        u.total_tokens,
+        m.started_at,
+        m.finished_at,
         CASE WHEN rmp.id IS NOT NULL THEN
             ((u.input_tokens::double precision * rmp.input_per_1m
             + u.output_tokens::double precision * rmp.output_per_1m
             + u.cache_read_tokens::double precision * rmp.cache_read_per_1m
             + u.cache_write_tokens::double precision * rmp.cache_write_per_1m) / 1000000.0)
         ELSE u.cost_usd
-        END
-    ), 0)::double precision AS cost_usd,
-    count(
-        CASE WHEN rmp.id IS NOT NULL THEN 1.0::double precision ELSE u.cost_usd END
-    )::bigint AS cost_reported_rows,
-    count(*)::bigint AS cost_total_rows
-FROM run_usage u
-JOIN matched m ON m.workspace_id = u.workspace_id AND m.id = u.run_id
-LEFT JOIN runtime_model_pricing rmp
-    ON rmp.workspace_id = u.workspace_id AND rmp.provider = u.provider AND rmp.model = u.model
-GROUP BY u.provider, u.model
-ORDER BY total_tokens DESC, u.provider ASC, u.model ASC
-`
-
-type UsageByModelParams struct {
-	WorkspaceID  uuid.UUID          `json:"workspace_id"`
-	Since        pgtype.Timestamptz `json:"since"`
-	ChatOwner    pgtype.UUID        `json:"chat_owner"`
-	FilterViewer bool               `json:"filter_viewer"`
-	ViewerUserID uuid.UUID          `json:"viewer_user_id"`
-}
-
-type UsageByModelRow struct {
-	Provider         string  `json:"provider"`
-	Model            string  `json:"model"`
-	RunCount         int64   `json:"run_count"`
-	DurationMs       int64   `json:"duration_ms"`
-	InputTokens      int64   `json:"input_tokens"`
-	OutputTokens     int64   `json:"output_tokens"`
-	CacheReadTokens  int64   `json:"cache_read_tokens"`
-	CacheWriteTokens int64   `json:"cache_write_tokens"`
-	TotalTokens      int64   `json:"total_tokens"`
-	CostUsd          float64 `json:"cost_usd"`
-	CostReportedRows int64   `json:"cost_reported_rows"`
-	CostTotalRows    int64   `json:"cost_total_rows"`
-}
-
-func (q *Queries) UsageByModel(ctx context.Context, arg UsageByModelParams) ([]UsageByModelRow, error) {
-	rows, err := q.db.Query(ctx, usageByModel,
-		arg.WorkspaceID,
-		arg.Since,
-		arg.ChatOwner,
-		arg.FilterViewer,
-		arg.ViewerUserID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []UsageByModelRow{}
-	for rows.Next() {
-		var i UsageByModelRow
-		if err := rows.Scan(
-			&i.Provider,
-			&i.Model,
-			&i.RunCount,
-			&i.DurationMs,
-			&i.InputTokens,
-			&i.OutputTokens,
-			&i.CacheReadTokens,
-			&i.CacheWriteTokens,
-			&i.TotalTokens,
-			&i.CostUsd,
-			&i.CostReportedRows,
-			&i.CostTotalRows,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const usageDaily = `-- name: UsageDaily :many
-WITH matched AS (
-    SELECT r.id, r.workspace_id, r.created_at, r.started_at, r.finished_at FROM runs r
-    WHERE r.workspace_id = $1
-        AND ($2::timestamptz IS NULL OR r.created_at >= $2::timestamptz)
-        AND CASE WHEN $3::uuid IS NULL THEN r.issue_id IS NOT NULL
-            ELSE r.chat_id IS NOT NULL AND EXISTS (
-                SELECT 1 FROM chats c
-                WHERE c.workspace_id = r.workspace_id AND c.id = r.chat_id AND c.owner_user_id = $3::uuid
-            ) END
-        AND (
-            $3::uuid IS NOT NULL
-            OR NOT $4::boolean
-            OR (NOT EXISTS (SELECT 1 FROM issues i0 WHERE i0.workspace_id = r.workspace_id AND i0.id = r.issue_id)
-                AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest'))
-            OR EXISTS (
-                SELECT 1 FROM issues i
-                LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
-                WHERE i.workspace_id = r.workspace_id AND i.id = r.issue_id
-                    AND (
-                        (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $5::uuid AND gm.role = 'guest')
-                            AND (i.project_id IS NULL
-                                OR p.visibility = 'workspace'
-                                OR (p.creator_type = 'member' AND p.creator_id = $5::uuid)
-                                OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)))
-                        OR (p.id IS NOT NULL AND EXISTS (
-                            SELECT 1 FROM project_members pm
-                            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $5::uuid
-                        ))
-                    )
-            )
-        )
-), usage_by_run AS (
+        END AS effective_cost_usd
+    FROM run_usage u
+    JOIN matched m ON m.workspace_id = u.workspace_id AND m.id = u.run_id
+    LEFT JOIN runtime_model_pricing rmp
+        ON rmp.workspace_id = u.workspace_id AND rmp.provider = u.provider AND rmp.model = u.model
+), usage_by_run AS MATERIALIZED (
     SELECT
         u.run_id,
         COALESCE(sum(u.input_tokens), 0)::bigint AS input_tokens,
@@ -632,27 +528,66 @@ WITH matched AS (
         COALESCE(sum(u.cache_read_tokens), 0)::bigint AS cache_read_tokens,
         COALESCE(sum(u.cache_write_tokens), 0)::bigint AS cache_write_tokens,
         COALESCE(sum(u.total_tokens), 0)::bigint AS total_tokens,
-        COALESCE(sum(
-            CASE WHEN rmp.id IS NOT NULL THEN
-                ((u.input_tokens::double precision * rmp.input_per_1m
-                + u.output_tokens::double precision * rmp.output_per_1m
-                + u.cache_read_tokens::double precision * rmp.cache_read_per_1m
-                + u.cache_write_tokens::double precision * rmp.cache_write_per_1m) / 1000000.0)
-            ELSE u.cost_usd
-            END
-        ), 0)::double precision AS cost_usd,
-        count(
-            CASE WHEN rmp.id IS NOT NULL THEN 1.0::double precision ELSE u.cost_usd END
-        )::bigint AS cost_reported_rows
-    FROM run_usage u
-    JOIN matched m ON m.workspace_id = u.workspace_id AND m.id = u.run_id
-    LEFT JOIN runtime_model_pricing rmp
-        ON rmp.workspace_id = u.workspace_id AND rmp.provider = u.provider AND rmp.model = u.model
+        COALESCE(sum(u.effective_cost_usd), 0)::double precision AS cost_usd,
+        count(u.effective_cost_usd)::bigint AS cost_reported_rows,
+        count(*)::bigint AS cost_total_rows
+    FROM matched_usage u
     GROUP BY u.run_id
+), matched_totals AS (
+    SELECT
+        count(*)::bigint AS run_count,
+        (count(*) FILTER (WHERE status = 'completed'))::bigint AS completed_runs,
+        (count(*) FILTER (WHERE status = 'failed'))::bigint AS failed_runs,
+        (count(*) FILTER (WHERE status = 'cancelled'))::bigint AS cancelled_runs,
+        COALESCE(sum(CASE WHEN started_at IS NOT NULL AND finished_at IS NOT NULL
+            THEN GREATEST(0, (EXTRACT(EPOCH FROM (finished_at - started_at)) * 1000))::bigint
+            ELSE 0 END), 0)::bigint AS duration_ms
+    FROM matched
+), usage_totals AS (
+    SELECT
+        COALESCE(sum(input_tokens), 0)::bigint AS input_tokens,
+        COALESCE(sum(output_tokens), 0)::bigint AS output_tokens,
+        COALESCE(sum(cache_read_tokens), 0)::bigint AS cache_read_tokens,
+        COALESCE(sum(cache_write_tokens), 0)::bigint AS cache_write_tokens,
+        COALESCE(sum(total_tokens), 0)::bigint AS total_tokens,
+        COALESCE(sum(effective_cost_usd), 0)::double precision AS cost_usd,
+        count(effective_cost_usd)::bigint AS cost_reported_rows,
+        count(*)::bigint AS cost_total_rows
+    FROM matched_usage
 )
 SELECT
+    'totals'::text AS section,
+    ''::text AS day,
+    ''::text AS provider,
+    ''::text AS model,
+    '00000000-0000-0000-0000-000000000000'::uuid AS agent_id,
+    mt.run_count,
+    mt.completed_runs,
+    mt.failed_runs,
+    mt.cancelled_runs,
+    mt.duration_ms,
+    ut.input_tokens,
+    ut.output_tokens,
+    ut.cache_read_tokens,
+    ut.cache_write_tokens,
+    ut.total_tokens,
+    ut.cost_usd,
+    ut.cost_reported_rows,
+    ut.cost_total_rows,
+    0::bigint AS cost_missing_runs
+FROM matched_totals mt
+CROSS JOIN usage_totals ut
+UNION ALL
+SELECT
+    'daily'::text AS section,
     to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')::text AS day,
+    ''::text AS provider,
+    ''::text AS model,
+    '00000000-0000-0000-0000-000000000000'::uuid AS agent_id,
     count(*)::bigint AS run_count,
+    0::bigint AS completed_runs,
+    0::bigint AS failed_runs,
+    0::bigint AS cancelled_runs,
     COALESCE(sum(CASE WHEN m.started_at IS NOT NULL AND m.finished_at IS NOT NULL
         THEN GREATEST(0, (EXTRACT(EPOCH FROM (m.finished_at - m.started_at)) * 1000))::bigint
         ELSE 0 END), 0)::bigint AS duration_ms,
@@ -662,52 +597,122 @@ SELECT
     COALESCE(sum(u.cache_write_tokens), 0)::bigint AS cache_write_tokens,
     COALESCE(sum(u.total_tokens), 0)::bigint AS total_tokens,
     COALESCE(sum(u.cost_usd), 0)::double precision AS cost_usd,
-    COALESCE(sum(u.cost_reported_rows), 0)::bigint AS cost_reported_rows
+    COALESCE(sum(u.cost_reported_rows), 0)::bigint AS cost_reported_rows,
+    0::bigint AS cost_total_rows,
+    0::bigint AS cost_missing_runs
 FROM matched m
 LEFT JOIN usage_by_run u ON u.run_id = m.id
-GROUP BY day
-ORDER BY day
+GROUP BY to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')
+UNION ALL
+SELECT
+    'model'::text AS section,
+    ''::text AS day,
+    u.provider::text AS provider,
+    u.model::text AS model,
+    '00000000-0000-0000-0000-000000000000'::uuid AS agent_id,
+    count(DISTINCT u.run_id)::bigint AS run_count,
+    0::bigint AS completed_runs,
+    0::bigint AS failed_runs,
+    0::bigint AS cancelled_runs,
+    COALESCE(sum(CASE WHEN u.started_at IS NOT NULL AND u.finished_at IS NOT NULL
+        THEN GREATEST(0, (EXTRACT(EPOCH FROM (u.finished_at - u.started_at)) * 1000))::bigint
+        ELSE 0 END), 0)::bigint AS duration_ms,
+    sum(u.input_tokens)::bigint AS input_tokens,
+    sum(u.output_tokens)::bigint AS output_tokens,
+    sum(u.cache_read_tokens)::bigint AS cache_read_tokens,
+    sum(u.cache_write_tokens)::bigint AS cache_write_tokens,
+    sum(u.total_tokens)::bigint AS total_tokens,
+    COALESCE(sum(u.effective_cost_usd), 0)::double precision AS cost_usd,
+    count(u.effective_cost_usd)::bigint AS cost_reported_rows,
+    count(*)::bigint AS cost_total_rows,
+    0::bigint AS cost_missing_runs
+FROM matched_usage u
+GROUP BY u.provider, u.model
+UNION ALL
+SELECT
+    'agent'::text AS section,
+    ''::text AS day,
+    ''::text AS provider,
+    ''::text AS model,
+    m.agent_id::uuid AS agent_id,
+    count(*)::bigint AS run_count,
+    (count(*) FILTER (WHERE m.status = 'completed'))::bigint AS completed_runs,
+    (count(*) FILTER (WHERE m.status = 'failed'))::bigint AS failed_runs,
+    0::bigint AS cancelled_runs,
+    COALESCE(sum(CASE WHEN m.started_at IS NOT NULL AND m.finished_at IS NOT NULL
+        THEN GREATEST(0, (EXTRACT(EPOCH FROM (m.finished_at - m.started_at)) * 1000))::bigint
+        ELSE 0 END), 0)::bigint AS duration_ms,
+    0::bigint AS input_tokens,
+    0::bigint AS output_tokens,
+    0::bigint AS cache_read_tokens,
+    0::bigint AS cache_write_tokens,
+    COALESCE(sum(u.total_tokens), 0)::bigint AS total_tokens,
+    COALESCE(sum(u.cost_usd), 0)::double precision AS cost_usd,
+    COALESCE(sum(u.cost_reported_rows), 0)::bigint AS cost_reported_rows,
+    COALESCE(sum(u.cost_total_rows), 0)::bigint AS cost_total_rows,
+    (count(*) FILTER (WHERE COALESCE(u.cost_reported_rows, 0) = 0))::bigint AS cost_missing_runs
+FROM matched m
+LEFT JOIN usage_by_run u ON u.run_id = m.id
+GROUP BY m.agent_id
 `
 
-type UsageDailyParams struct {
-	WorkspaceID  uuid.UUID          `json:"workspace_id"`
-	Since        pgtype.Timestamptz `json:"since"`
-	ChatOwner    pgtype.UUID        `json:"chat_owner"`
-	FilterViewer bool               `json:"filter_viewer"`
-	ViewerUserID uuid.UUID          `json:"viewer_user_id"`
+type UsageSummaryRowsParams struct {
+	WorkspaceID   uuid.UUID          `json:"workspace_id"`
+	Since         pgtype.Timestamptz `json:"since"`
+	ChatOwner     pgtype.UUID        `json:"chat_owner"`
+	FilterViewer  bool               `json:"filter_viewer"`
+	ViewerIsGuest bool               `json:"viewer_is_guest"`
+	ViewerUserID  uuid.UUID          `json:"viewer_user_id"`
 }
 
-type UsageDailyRow struct {
-	Day              string  `json:"day"`
-	RunCount         int64   `json:"run_count"`
-	DurationMs       int64   `json:"duration_ms"`
-	InputTokens      int64   `json:"input_tokens"`
-	OutputTokens     int64   `json:"output_tokens"`
-	CacheReadTokens  int64   `json:"cache_read_tokens"`
-	CacheWriteTokens int64   `json:"cache_write_tokens"`
-	TotalTokens      int64   `json:"total_tokens"`
-	CostUsd          float64 `json:"cost_usd"`
-	CostReportedRows int64   `json:"cost_reported_rows"`
+type UsageSummaryRowsRow struct {
+	Section          string    `json:"section"`
+	Day              string    `json:"day"`
+	Provider         string    `json:"provider"`
+	Model            string    `json:"model"`
+	AgentID          uuid.UUID `json:"agent_id"`
+	RunCount         int64     `json:"run_count"`
+	CompletedRuns    int64     `json:"completed_runs"`
+	FailedRuns       int64     `json:"failed_runs"`
+	CancelledRuns    int64     `json:"cancelled_runs"`
+	DurationMs       int64     `json:"duration_ms"`
+	InputTokens      int64     `json:"input_tokens"`
+	OutputTokens     int64     `json:"output_tokens"`
+	CacheReadTokens  int64     `json:"cache_read_tokens"`
+	CacheWriteTokens int64     `json:"cache_write_tokens"`
+	TotalTokens      int64     `json:"total_tokens"`
+	CostUsd          float64   `json:"cost_usd"`
+	CostReportedRows int64     `json:"cost_reported_rows"`
+	CostTotalRows    int64     `json:"cost_total_rows"`
+	CostMissingRuns  int64     `json:"cost_missing_runs"`
 }
 
-func (q *Queries) UsageDaily(ctx context.Context, arg UsageDailyParams) ([]UsageDailyRow, error) {
-	rows, err := q.db.Query(ctx, usageDaily,
+func (q *Queries) UsageSummaryRows(ctx context.Context, arg UsageSummaryRowsParams) ([]UsageSummaryRowsRow, error) {
+	rows, err := q.db.Query(ctx, usageSummaryRows,
 		arg.WorkspaceID,
 		arg.Since,
 		arg.ChatOwner,
 		arg.FilterViewer,
+		arg.ViewerIsGuest,
 		arg.ViewerUserID,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []UsageDailyRow{}
+	items := []UsageSummaryRowsRow{}
 	for rows.Next() {
-		var i UsageDailyRow
+		var i UsageSummaryRowsRow
 		if err := rows.Scan(
+			&i.Section,
 			&i.Day,
+			&i.Provider,
+			&i.Model,
+			&i.AgentID,
 			&i.RunCount,
+			&i.CompletedRuns,
+			&i.FailedRuns,
+			&i.CancelledRuns,
 			&i.DurationMs,
 			&i.InputTokens,
 			&i.OutputTokens,
@@ -716,6 +721,8 @@ func (q *Queries) UsageDaily(ctx context.Context, arg UsageDailyParams) ([]Usage
 			&i.TotalTokens,
 			&i.CostUsd,
 			&i.CostReportedRows,
+			&i.CostTotalRows,
+			&i.CostMissingRuns,
 		); err != nil {
 			return nil, err
 		}

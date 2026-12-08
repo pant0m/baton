@@ -1557,6 +1557,11 @@ type WorkspaceInvite struct {
 	DeclinedAt  pgtype.Timestamptz `json:"declined_at"`
 }
 
+type WorkspaceIssueCounter struct {
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	IssueCounter int32     `json:"issue_counter"`
+}
+
 type WorkspaceUsageBudget struct {
 	WorkspaceID  uuid.UUID     `json:"workspace_id"`
 	Period       string        `json:"period"`

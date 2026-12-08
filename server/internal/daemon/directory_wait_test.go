@@ -12,6 +12,7 @@ import (
 )
 
 func TestDirectoryWaitReportsHolderAndClearsOnAcquisition(t *testing.T) {
+	t.Parallel()
 	var locks DirLocks
 	dir := t.TempDir()
 	holder, waiter := uuid.New(), uuid.New()

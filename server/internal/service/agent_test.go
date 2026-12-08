@@ -17,6 +17,7 @@ import (
 )
 
 func TestAgentArchiveHookAndNameReuse(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	s := service.NewAgentService(f.pool, q, statusClock)
@@ -65,6 +66,7 @@ func TestAgentArchiveHookAndNameReuse(t *testing.T) {
 }
 
 func TestAgentEnvironmentMergeAndRuntimeWorkspace(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	s := service.NewAgentService(f.pool, q, statusClock)

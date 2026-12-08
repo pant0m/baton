@@ -34,6 +34,7 @@ func readTestFile(t *testing.T, dir, name string) []byte {
 }
 
 func TestPrepareRunEnv(t *testing.T) {
+	t.Parallel()
 	local, repo := t.TempDir(), t.TempDir()
 	writeTestFile(t, local, "mcp.json", "\xEF\xBB\xBF"+`{"autoEnableCodemode":true,"mcpServers":{
 		"only-local":{"command":"local"},
@@ -147,6 +148,7 @@ func TestPrepareRunEnv(t *testing.T) {
 }
 
 func TestPrepareRunEnvSupportsSSETransport(t *testing.T) {
+	t.Parallel()
 	a := Adapter{LocalUserConfigDir: t.TempDir()}
 	dir, cleanup, secrets, err := a.PrepareRunEnv(agent.RunOptions{
 		WorkDir: t.TempDir(),

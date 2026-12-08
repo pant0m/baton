@@ -10,6 +10,7 @@ import (
 )
 
 func TestDocDiscussionRoutingQueueAndLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
@@ -102,6 +103,7 @@ func TestDocDiscussionRoutingQueueAndLifecycle(t *testing.T) {
 }
 
 func TestDocThreadNotificationPrecedence(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
 	inbox := service.NewInboxService(f.pool, f.q, statusClock)
@@ -144,6 +146,7 @@ func TestDocThreadNotificationPrecedence(t *testing.T) {
 }
 
 func TestDocDiscussionUsesLastAgentCommentAndChecksRuntime(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
@@ -180,6 +183,7 @@ func TestDocDiscussionUsesLastAgentCommentAndChecksRuntime(t *testing.T) {
 }
 
 func TestDocCarrierRechecksTriggerVisibilityAtClaim(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
@@ -217,6 +221,7 @@ func TestDocCarrierRechecksTriggerVisibilityAtClaim(t *testing.T) {
 }
 
 func TestDocumentBodyMentionsCreateNoInboxItemOrRun(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	inbox := service.NewInboxService(f.pool, f.q, statusClock)
@@ -243,6 +248,7 @@ func TestDocumentBodyMentionsCreateNoInboxItemOrRun(t *testing.T) {
 }
 
 func TestDiscussionCodeExampleHasNoRecipients(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	docs := service.NewDocService(f.pool, f.q, service.NewChatService(f.pool, f.q, statusClock, f.runs), nil, statusClock)
@@ -267,6 +273,7 @@ func TestDiscussionCodeExampleHasNoRecipients(t *testing.T) {
 }
 
 func TestDiscussionPromptQuotesEveryMemberLine(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	docs := service.NewDocService(f.pool, f.q, service.NewChatService(f.pool, f.q, statusClock, f.runs), nil, statusClock)
@@ -292,6 +299,7 @@ func TestDiscussionPromptQuotesEveryMemberLine(t *testing.T) {
 }
 
 func TestDiscussionWakesOnlyRenderedUnquotedMentions(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	docs := service.NewDocService(f.pool, f.q, service.NewChatService(f.pool, f.q, statusClock, f.runs), nil, statusClock)
@@ -310,6 +318,7 @@ func TestDiscussionWakesOnlyRenderedUnquotedMentions(t *testing.T) {
 
 // Owning a document does not make every discussion on it the owner's to answer.
 func TestDocOwnerOutsideAThreadGetsNoNotice(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
 	inbox := service.NewInboxService(f.pool, f.q, statusClock)

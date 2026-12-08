@@ -132,6 +132,24 @@ func (s *RunService) publishCancelled(actor Actor, row db.Run, audiences ...*uui
 	}
 }
 
+func (s *RunService) publishCancelledInProject(actor Actor, row db.Run, projectID *uuid.UUID) {
+	if s == nil {
+		return
+	}
+	if !s.canPublishRun(row, nil) {
+		return
+	}
+	s.publishProjectEvent(row.WorkspaceID, actor, projectID, EventRunChanged, RunChanged{
+		ID: row.ID, Scope: runScope(row), IssueID: pgconv.PtrUUID(row.IssueID), ChatID: pgconv.PtrUUID(row.ChatID),
+		SquadID: pgconv.PtrUUID(row.SquadID), AgentID: row.AgentID, RuntimeID: pgconv.PtrUUID(row.RuntimeID),
+		Status: row.Status, Steerable: row.Steerable, RunMode: row.RunMode, Silent: row.SilentCheckinAt.Valid,
+		TranscriptPurged: row.TranscriptPurgedAt.Valid,
+	})
+	if s.OnRunCancelled != nil && row.RuntimeID.Valid && row.ClaimedAt.Valid {
+		s.OnRunCancelled(row.WorkspaceID, row.RuntimeID.Bytes, row.ID)
+	}
+}
+
 func activeRun(status string) bool {
 	return status == "claimed" || status == "running"
 }

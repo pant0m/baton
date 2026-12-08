@@ -61,6 +61,7 @@ func assertPinOrder(t *testing.T, rows []map[string]json.RawMessage, ids ...json
 }
 
 func TestPinAndListInOrder(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	pins := pinFixture{f.projectFixture}
 	issuePath, issue := f.create(t, `{"title":"Fix it"}`)
@@ -103,6 +104,7 @@ func TestPinAndListInOrder(t *testing.T) {
 }
 
 func TestPinsArePerUser(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	issuePath, issue := f.create(t, `{"title":"Personal"}`)
 	owner := pinFixture{f.projectFixture}
@@ -129,6 +131,7 @@ func TestPinsArePerUser(t *testing.T) {
 }
 
 func TestDuplicatePinIs409(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	_, issue := f.create(t, `{"title":"Only once"}`)
 	pins := pinFixture{f.projectFixture}
@@ -139,6 +142,7 @@ func TestDuplicatePinIs409(t *testing.T) {
 }
 
 func TestPinTargetMustExistInWorkspace(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	pins := pinFixture{f.projectFixture}
 	other := issueFixture{projectFixture{f.server, f.client, f.csrf, f.otherWorkspace(t)}}
@@ -157,6 +161,7 @@ func TestPinTargetMustExistInWorkspace(t *testing.T) {
 }
 
 func TestReorderNeedsTheCompleteSet(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	pins := pinFixture{f.projectFixture}
 	_, issue := f.create(t, `{"title":"First"}`)
@@ -188,6 +193,7 @@ func seedPins(t *testing.T, f issueFixture, count int) {
 }
 
 func TestPinLimit(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	seedPins(t, f, 50)
 	pins := pinFixture{f.projectFixture}
@@ -229,6 +235,7 @@ func TestPinLimit(t *testing.T) {
 }
 
 func TestDeletedTargetDropsPin(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	member, _ := f.member(t, f.ws, "deleted-pin-target@x.com", "member")
 	owner, other := pinFixture{f.projectFixture}, pinFixture{member}
@@ -260,6 +267,7 @@ func TestDeletedTargetDropsPin(t *testing.T) {
 }
 
 func TestUnpin(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	pins := pinFixture{f.projectFixture}
 	issuePath, issue := f.create(t, `{"title":"Unpin this"}`)
@@ -284,6 +292,7 @@ func TestUnpin(t *testing.T) {
 }
 
 func TestPinInputValidationAndCSRF(t *testing.T) {
+	t.Parallel()
 	f := pinFixture{newProjectFixture(t)}
 	for _, tc := range []struct{ method, path, input, field string }{
 		{"POST", "", `{"item_type":"ticket","item_id":"invalid"}`, "item_type"},
@@ -304,6 +313,7 @@ func TestPinInputValidationAndCSRF(t *testing.T) {
 }
 
 func TestListPinsHidesDanglingRowsWithoutWriting(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	pins := pinFixture{f.projectFixture}
 	itemID, pinID := uuid.New(), uuid.New()
@@ -494,6 +504,7 @@ func releasePinRaceGate(t *testing.T, ctx context.Context, tx pgx.Tx) {
 }
 
 func TestConcurrentPinCreateAndTargetDelete(t *testing.T) {
+	t.Parallel()
 	for _, target := range []struct{ kind, lockCreate, lockDelete string }{
 		{"issue", "LockPinIssueTarget", "LockIssueAndChildren"},
 		{"project", "LockPinProjectTarget", "LockProjectForWrite"},
@@ -549,6 +560,7 @@ func TestConcurrentPinCreateAndTargetDelete(t *testing.T) {
 }
 
 func TestConcurrentPinReorderAndTargetDelete(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	pins := pinFixture{f.projectFixture}
 	path, issue := f.create(t, `{"title":"Delete while reordering"}`)
@@ -568,6 +580,7 @@ func TestConcurrentPinReorderAndTargetDelete(t *testing.T) {
 }
 
 func TestConcurrentPinUniqueIndexFallback(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	pins := pinFixture{f.projectFixture}
 	path, issue := f.create(t, `{"title":"Unique index fallback"}`)
@@ -589,6 +602,7 @@ func TestConcurrentPinUniqueIndexFallback(t *testing.T) {
 }
 
 func TestConcurrentPinCreatesRejectDuplicate(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	_, issue := f.create(t, `{"title":"Concurrent duplicate"}`)
 	pins := pinFixture{f.projectFixture}
@@ -599,6 +613,7 @@ func TestConcurrentPinCreatesRejectDuplicate(t *testing.T) {
 }
 
 func TestConcurrentPinCreatesEnforceLimit(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	seedPins(t, f, 49)
 	pins := pinFixture{f.projectFixture}
@@ -631,6 +646,7 @@ func assertPinCreateRace(t *testing.T, results []pinResult, conflict string) map
 }
 
 func TestConcurrentPinReorderAndCreate(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	pins := pinFixture{f.projectFixture}
 	_, one := f.create(t, `{"title":"First"}`)

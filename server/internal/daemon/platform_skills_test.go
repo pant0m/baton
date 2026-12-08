@@ -19,6 +19,7 @@ import (
 )
 
 func TestClaimAdvertisesSkillBundleAndPlatformCapabilities(t *testing.T) {
+	t.Parallel()
 	runID := uuid.New()
 	var gotClaim protocol.ClaimRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +52,7 @@ func TestClaimAdvertisesSkillBundleAndPlatformCapabilities(t *testing.T) {
 }
 
 func TestCollectRunSkillsAndRefsDeduplicateWithoutEmbeddedFallback(t *testing.T) {
+	t.Parallel()
 	builtin := protocol.SkillBundle{
 		ID:          protocol.ChiefOfStaffSkillID,
 		Name:        protocol.ChiefOfStaffSkillName,
@@ -103,6 +105,7 @@ func TestCollectRunSkillsAndRefsDeduplicateWithoutEmbeddedFallback(t *testing.T)
 }
 
 func TestSkillRefCacheHitMissAndHashVerification(t *testing.T) {
+	t.Parallel()
 	workDir := t.TempDir()
 	root, err := os.OpenRoot(workDir)
 	if err != nil {
@@ -241,6 +244,7 @@ func TestSkillRefCacheHitMissAndHashVerification(t *testing.T) {
 }
 
 func TestNewDaemonAgainstOldServerRunsWithoutChiefSkillAndLogsOnce(t *testing.T) {
+	t.Parallel()
 	workDir := t.TempDir()
 	root, err := os.OpenRoot(workDir)
 	if err != nil {
@@ -290,6 +294,7 @@ func TestNewDaemonAgainstOldServerRunsWithoutChiefSkillAndLogsOnce(t *testing.T)
 }
 
 func TestDaemonResolveRunSkillsOverHTTPWithCache(t *testing.T) {
+	t.Parallel()
 	runID1, runID2 := uuid.New(), uuid.New()
 	rtID := uuid.New()
 
@@ -372,6 +377,7 @@ func TestDaemonResolveRunSkillsOverHTTPWithCache(t *testing.T) {
 }
 
 func TestSkillResolveErrorClassification(t *testing.T) {
+	t.Parallel()
 	if !isTransientSkillResolveError(errSkillResolveMismatch) {
 		t.Fatal("errSkillResolveMismatch must be transient")
 	}

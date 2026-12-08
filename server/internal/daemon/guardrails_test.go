@@ -17,6 +17,7 @@ import (
 )
 
 func TestBudgetTracker(t *testing.T) {
+	t.Parallel()
 	maxTokens := int64(1000)
 	maxCost := 0.50
 	tracker := NewBudgetTracker(&maxTokens, &maxCost)
@@ -78,6 +79,7 @@ func toolStartPayload(t *testing.T, name, rawArgs string) json.RawMessage {
 }
 
 func TestDoomLoopDetectorPatternsAndCanonicalJSON(t *testing.T) {
+	t.Parallel()
 	det := NewDoomLoopDetector(true)
 
 	// 4 identical calls with reordered JSON keys and varying whitespace must hash identically and trip on the 4th.
@@ -133,6 +135,7 @@ func toolEndPayload(t *testing.T, isErr bool, snakeCase bool) json.RawMessage {
 }
 
 func TestDoomLoopDetectorV2EditChurnAndErrorStreak(t *testing.T) {
+	t.Parallel()
 	// 1. Same-target edit churn: 6 consecutive write/edit calls on the same file with differing arguments trips on the 6th.
 	det := NewDoomLoopDetector(true)
 	editPayloads := []json.RawMessage{
@@ -289,6 +292,7 @@ func (s *fakeGuardrailSession) steeredMessages() []string {
 }
 
 func TestRunGuardrailsSteerOnceThenTerminateOnSecondDoomLoop(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	sess := newFakeGuardrailSession(true)
 	g := NewRunGuardrails(protocol.AgentExecutionConfig{DoomLoopProtection: true}, sess, sess)
@@ -330,6 +334,7 @@ func TestRunGuardrailsSteerOnceThenTerminateOnSecondDoomLoop(t *testing.T) {
 }
 
 func TestRunGuardrailsNonSteerableTerminatesImmediately(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	sess := newFakeGuardrailSession(false)
 	g := NewRunGuardrails(protocol.AgentExecutionConfig{DoomLoopProtection: true}, sess, nil)
@@ -372,6 +377,7 @@ func (a staticSessionAdapter) ProviderStatus(context.Context, agent.ProviderStat
 }
 
 func TestDaemonExecuteReportsBudgetAndDoomLoopFailureCodes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		wantCode string

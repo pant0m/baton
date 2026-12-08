@@ -345,6 +345,109 @@ func (s *IssueService) PersonalizeIssueForUser(ctx context.Context, wsID, userID
 	return out
 }
 
+// PersonalizeIssueForUsers computes viewer-specific Subscribed, Unread, Reactions, and
+// duplicate visibility for all connected recipients in one batched read query instead of
+// N per-recipient database round-trips.
+func (s *IssueService) PersonalizeIssueForUsers(ctx context.Context, wsID uuid.UUID, userIDs []uuid.UUID, row Issue) map[uuid.UUID]Issue {
+	out := make(map[uuid.UUID]Issue, len(userIDs))
+	if len(userIDs) == 0 {
+		return out
+	}
+
+	dupsSource := row.allDuplicates
+	if dupsSource == nil {
+		dupsSource = row.Duplicates
+	}
+	hasPrivateDup := false
+	for _, item := range dupsSource {
+		if item.IsPrivate && item.ProjectID.Valid {
+			hasPrivateDup = true
+			break
+		}
+	}
+
+	dupReaders := make(map[uuid.UUID]map[uuid.UUID]bool)
+	if hasPrivateDup {
+		for _, item := range dupsSource {
+			if !item.IsPrivate || !item.ProjectID.Valid {
+				continue
+			}
+			if _, ok := dupReaders[item.ID]; ok {
+				continue
+			}
+			readers, err := s.queries.ConnectedIssueReaders(ctx, db.ConnectedIssueReadersParams{
+				WorkspaceID: wsID,
+				IssueID:     item.ID,
+				UserIds:     userIDs,
+			})
+			allowed := make(map[uuid.UUID]bool, len(readers))
+			if err == nil {
+				for _, uid := range readers {
+					allowed[uid] = true
+				}
+			}
+			dupReaders[item.ID] = allowed
+		}
+	}
+
+	readByUser := make(map[uuid.UUID]time.Time, len(userIDs))
+	readsFailed := false
+	if readRows, err := s.queries.ListIssueReadsForUsers(ctx, db.ListIssueReadsForUsersParams{
+		WorkspaceID: wsID,
+		IssueID:     row.ID,
+		UserIds:     userIDs,
+	}); err == nil {
+		for _, r := range readRows {
+			readByUser[r.UserID] = r.LastReadAt
+		}
+	} else {
+		readsFailed = true
+	}
+
+	for _, userID := range userIDs {
+		item := row
+		item.Reactions = PersonalizeIssueReactions(item.Reactions, userID)
+		if len(dupsSource) == 0 {
+			item.Duplicates = []IssueDuplicateSummary{}
+		} else if !hasPrivateDup {
+			dups := make([]IssueDuplicateSummary, len(dupsSource))
+			copy(dups, dupsSource)
+			item.Duplicates = dups
+		} else if userID == uuid.Nil {
+			item.Duplicates = FilterPublicIssueDuplicates(dupsSource)
+		} else {
+			dups := make([]IssueDuplicateSummary, 0, len(dupsSource))
+			for _, d := range dupsSource {
+				if !d.IsPrivate || !d.ProjectID.Valid || dupReaders[d.ID][userID] {
+					dups = append(dups, d)
+				}
+			}
+			item.Duplicates = dups
+		}
+		if userID == uuid.Nil {
+			item.Subscribed = false
+			item.SubscribedByAgent = false
+			item.Unread = false
+			out[userID] = item
+			continue
+		}
+		item.Subscribed = slices.Contains(item.SubscriberIDs, userID)
+		item.SubscribedByAgent = slices.Contains(item.AgentSubscriberIDs, userID)
+		untouchedOwn := item.CreatorType == ActorMember &&
+			item.CreatorID == userID &&
+			item.UpdatedAt.Equal(item.CreatedAt)
+		if untouchedOwn || readsFailed {
+			item.Unread = false
+		} else if lastRead, hasRead := readByUser[userID]; hasRead {
+			item.Unread = lastRead.Before(item.UpdatedAt)
+		} else {
+			item.Unread = true
+		}
+		out[userID] = item
+	}
+	return out
+}
+
 func autoSubscribeIssueCreate(ctx context.Context, q *db.Queries, row db.Issue, now time.Time) error {
 	var userIDs []uuid.UUID
 	add := func(id uuid.UUID) {

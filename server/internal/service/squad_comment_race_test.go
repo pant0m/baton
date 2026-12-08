@@ -10,6 +10,7 @@ import (
 )
 
 func TestLeaderCommentChecksParentAfterLock(t *testing.T) {
+	t.Parallel()
 	f := newSquadChildrenFixture(t)
 	ctx, cancel := context.WithTimeout(f.leaderCtx, 5*time.Second)
 	defer cancel()

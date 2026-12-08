@@ -160,8 +160,8 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		// Rank 1: workspaces
-		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+		// Rank 1: workspaces (shared)
+		if err := lockIssueWorkspaceShare(ctx, q, wsID); err != nil {
 			return err
 		}
 		workspace, err := issueWorkspace(ctx, q, wsID)
@@ -237,12 +237,25 @@ func (s *IssueService) PublishIssueBundle(ctx context.Context, wsID, userID, cha
 			}
 		}
 
-		// Lock the existing chat before actors. All issues in the bundle are new.
+		// Lock the existing chat before actors, then re-check the message receipt under
+		// the chat lock so concurrent bundle publishes for the same message serialize.
 		chat, err := q.LockChat(ctx, db.LockChatParams{WorkspaceID: wsID, OwnerUserID: userID, ID: chatID})
 		if err != nil {
 			return chatLookupError(err)
 		}
 		receiptAudience = chatAudience(chat)
+		owned, err = q.GetOwnedChatIssueReceipt(ctx, db.GetOwnedChatIssueReceiptParams{
+			WorkspaceID: wsID,
+			OwnerUserID: userID,
+			ChatID:      chatID,
+			MessageID:   in.SourceMessageID,
+		})
+		if err != nil {
+			return chatLookupError(err)
+		}
+		if owned.PublishedIssueID.Valid && !owned.IssueDeleted {
+			return ErrValidation{Field: "source_message_id", Message: "this chat message has already published an issue"}
+		}
 
 		if assignee != nil {
 			setIssueAssignee(&parentRow, assignee)

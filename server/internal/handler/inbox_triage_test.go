@@ -34,6 +34,7 @@ func inboxArchivedAt(t *testing.T, f projectFixture, id uuid.UUID) *time.Time {
 }
 
 func TestInboxSnoozeAcceptsAPickedTimeWithinAYear(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	item := seedInboxItem(t, f, f.ws, f.userID(t), nil, false)
 	now := f.server.Clock.Now()
@@ -55,6 +56,7 @@ func TestInboxSnoozeAcceptsAPickedTimeWithinAYear(t *testing.T) {
 }
 
 func TestInboxArchiveAllTouchesOnlyTheCallersItemsInTheRequestedTab(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	owner := f.userID(t)
 	_, member := f.member(t, f.ws, "inbox-archive-all@example.test", "member")
@@ -103,6 +105,7 @@ func TestInboxArchiveAllTouchesOnlyTheCallersItemsInTheRequestedTab(t *testing.T
 }
 
 func TestInboxItemsSayWhetherTheMemberFollowsTheIssue(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/issues", `{"title":"Followed issue"}`)
 	issueID := strings.Trim(string(projectFields(t, resp, body, http.StatusCreated)["id"]), `"`)
@@ -135,6 +138,7 @@ func TestInboxItemsSayWhetherTheMemberFollowsTheIssue(t *testing.T) {
 }
 
 func TestFinishingAnIssueArchivesTheActingMembersNotifications(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	owner := f.userID(t)
 	_, member := f.member(t, f.ws, "inbox-auto-archive@example.test", "member")

@@ -37,6 +37,7 @@ func assertRemapConflict(t *testing.T, resp *http.Response, body, statuses strin
 }
 
 func TestPreviewListsOnlyStatusesMissingFromTarget(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, _ := f.projectFixture.create(t, `{"name":"Project"}`)
 	target := remapTarget(t, f, replacementWorkflowBody)
@@ -68,6 +69,7 @@ func TestPreviewListsOnlyStatusesMissingFromTarget(t *testing.T) {
 }
 
 func TestSwitchRequiresACompleteRemap(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, _ := f.projectFixture.create(t, `{"name":"Project"}`)
 	target := remapTarget(t, f, replacementWorkflowBody)
@@ -99,6 +101,7 @@ func TestSwitchRequiresACompleteRemap(t *testing.T) {
 }
 
 func TestSwitchMovesIssuesAtomically(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, _ := f.projectFixture.create(t, `{"name":"Project"}`)
 	target := remapTarget(t, f, replacementWorkflowBody)
@@ -122,6 +125,7 @@ func TestSwitchMovesIssuesAtomically(t *testing.T) {
 }
 
 func TestSwitchDoesNotHandOffOrReassign(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	_, handler := f.member(t, f.ws, "remap-handler@example.com", "member")
 	_, assignee := f.member(t, f.ws, "remap-assignee@example.com", "member")
@@ -138,6 +142,7 @@ func TestSwitchDoesNotHandOffOrReassign(t *testing.T) {
 }
 
 func TestSwitchWritesActivityWithReason(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	lead, leadID := f.member(t, f.ws, "remap-auditor@example.com", "member")
 	project, _ := f.projectFixture.create(t, fmt.Sprintf(`{"name":"Project","lead":{"type":"member","id":%q}}`, leadID))
@@ -160,6 +165,7 @@ func TestSwitchWritesActivityWithReason(t *testing.T) {
 }
 
 func TestRemappedIssuesKeepRelativeOrderOnTop(t *testing.T) {
+	t.Parallel()
 	for _, rebalance := range []bool{false, true} {
 		t.Run(fmt.Sprintf("rebalance=%t", rebalance), func(t *testing.T) {
 			f := newIssueFixture(t)
@@ -195,6 +201,7 @@ func TestRemappedIssuesKeepRelativeOrderOnTop(t *testing.T) {
 }
 
 func TestIssuesWithStatusInBothWorkflowsAreUntouched(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	projectID, _ := f.projectWithWorkflow(t, workflowBody)
 	project := "/" + projectID
@@ -217,6 +224,7 @@ func TestIssuesWithStatusInBothWorkflowsAreUntouched(t *testing.T) {
 }
 
 func TestOnlyAdminsOrMemberLeadMaySwitch(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	lead, leadID := f.member(t, f.ws, "project-lead@example.com", "member")
 	regular, _ := f.member(t, f.ws, "project-creator@example.com", "member")
@@ -243,6 +251,7 @@ func TestOnlyAdminsOrMemberLeadMaySwitch(t *testing.T) {
 }
 
 func TestRemovingAStepWithIssuesNeedsRemap(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, workflow := f.projectWithWorkflow(t, workflowBody)
 	first := projectCard(t, f, project, "in_review")
@@ -263,6 +272,7 @@ func TestRemovingAStepWithIssuesNeedsRemap(t *testing.T) {
 }
 
 func TestRemovingAStepOnlyAffectsProjectsUsingTheWorkflow(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, workflow := f.projectWithWorkflow(t, workflowBody)
 	other, _ := f.projectFixture.create(t, `{"name":"Same workflow"}`)
@@ -287,6 +297,7 @@ func TestRemovingAStepOnlyAffectsProjectsUsingTheWorkflow(t *testing.T) {
 }
 
 func TestSwitchBackToDefault(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, _ := f.projectWithWorkflow(t, workflowBody)
 	defaultID, err := db.New(f.server.Pool).GetDefaultWorkflowID(t.Context(), f.ws)
@@ -345,6 +356,7 @@ func forceRemapOrder(t *testing.T, f issueFixture, holdSQL string, holdID string
 }
 
 func TestWorkflowRemapConcurrentSwitchAndBoardMove(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, _ := f.projectWithWorkflow(t, workflowBody)
 	target := remapTarget(t, f, replacementWorkflowBody)
@@ -362,6 +374,7 @@ func TestWorkflowRemapConcurrentSwitchAndBoardMove(t *testing.T) {
 }
 
 func TestWorkflowRemapConcurrentSwitches(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, _ := f.projectWithWorkflow(t, workflowBody)
 	first := remapTarget(t, f, strings.ReplaceAll(strings.Replace(workflowBody, "Delivery", "First", 1), "in_review", "in_progress"))
@@ -380,6 +393,7 @@ func TestWorkflowRemapConcurrentSwitches(t *testing.T) {
 }
 
 func TestWorkflowRemapConcurrentEditAndCreate(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, workflow := f.projectWithWorkflow(t, workflowBody)
 	card := projectCard(t, f, project, "in_review")
@@ -395,6 +409,7 @@ func TestWorkflowRemapConcurrentEditAndCreate(t *testing.T) {
 }
 
 func TestWorkflowRemapConcurrentBoardMoveBeforeSwitch(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, _ := f.projectWithWorkflow(t, workflowBody)
 	target := remapTarget(t, f, replacementWorkflowBody)
@@ -410,6 +425,7 @@ func TestWorkflowRemapConcurrentBoardMoveBeforeSwitch(t *testing.T) {
 }
 
 func TestWorkflowRemapConcurrentCreateBeforeEdit(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, workflow := f.projectWithWorkflow(t, workflowBody)
 	update := strings.TrimSuffix(replacementWorkflowBody, "}") + `,"remap":{"in_review":"done"}}`

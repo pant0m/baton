@@ -54,6 +54,7 @@ func (f projectFixture) create(t *testing.T, input string) (string, map[string]j
 }
 
 func TestCreateProjectDefaults(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	_, fields := f.create(t, `{"name":"  Releases  "}`)
 	q := db.New(f.server.Pool)
@@ -83,6 +84,7 @@ func TestCreateProjectDefaults(t *testing.T) {
 }
 
 func TestProjectValidation(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	for _, tc := range []struct{ field, input string }{
 		{"name", `{"name":" "}`},
@@ -130,6 +132,7 @@ func (f projectFixture) member(t *testing.T, ws uuid.UUID, email, role string) (
 }
 
 func TestLeadMustBeAMember(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	_, outsider := f.member(t, f.otherWorkspace(t), "project-outsider@x.com", "member")
 	var rejected string
@@ -158,6 +161,7 @@ func TestLeadMustBeAMember(t *testing.T) {
 }
 
 func TestUpdateIsPartialAndNullClearsDates(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	path, original := f.create(t, `{"name":"A","start_date":"2026-02-05","target_date":"2026-03-05","description":"Original","priority":"high"}`)
 	resp, body := f.request(t, http.MethodPatch, path, `{"name":"B","start_date":null}`)
@@ -173,6 +177,7 @@ func TestUpdateIsPartialAndNullClearsDates(t *testing.T) {
 }
 
 func TestDeleteProjectRequiresCreatorOrAdmin(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	creator, _ := f.member(t, f.ws, "project-creator@x.com", "member")
 	member, _ := f.member(t, f.ws, "project-noncreator@x.com", "member")
@@ -202,6 +207,7 @@ func TestDeleteProjectRequiresCreatorOrAdmin(t *testing.T) {
 }
 
 func TestProjectsAreWorkspaceScoped(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	path, _ := f.create(t, `{"name":"A"}`)
 	resource := f.addResource(t, path, repositoryResource)
@@ -239,6 +245,7 @@ func (f projectFixture) addResource(t *testing.T, path, input string) string {
 }
 
 func TestAddRepositoryResource(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	path, _ := f.create(t, `{"name":"A"}`)
 	resources := path + "/resources"
@@ -270,6 +277,7 @@ func TestAddRepositoryResource(t *testing.T) {
 }
 
 func TestRepositoryUrlValidation(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	path, _ := f.create(t, `{"name":"A"}`)
 	resources := path + "/resources"
@@ -359,6 +367,7 @@ func resourceInput(kind string, ref map[string]string) string {
 }
 
 func TestRepositoryGitRefValidation(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	path, _ := f.create(t, `{"name":"A"}`)
 	for i, ref := range []string{"", "main", "refs/heads/feature_1.2-beta", "9topic", strings.Repeat("r", 200)} {
@@ -379,6 +388,7 @@ func TestRepositoryGitRefValidation(t *testing.T) {
 }
 
 func TestRepositoryCredentialsCannotBeStored(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	path, _ := f.create(t, `{"name":"A"}`)
 	id := f.addResource(t, path, repositoryResource)
@@ -412,6 +422,7 @@ func TestRepositoryCredentialsCannotBeStored(t *testing.T) {
 }
 
 func TestLocalDirectoryInputValidation(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	path, _ := f.create(t, `{"name":"A"}`)
 	resources := path + "/resources"
@@ -468,6 +479,7 @@ func TestLocalDirectoryInputValidation(t *testing.T) {
 }
 
 func TestResourceLabelAndPositionValidation(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	path, _ := f.create(t, `{"name":"A"}`)
 	resources := path + "/resources"
@@ -509,6 +521,7 @@ func TestResourceLabelAndPositionValidation(t *testing.T) {
 }
 
 func TestProjectWriteIndexSizeErrors(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	path, _ := f.create(t, `{"name":"A"}`)
 	resources := path + "/resources"
@@ -544,6 +557,7 @@ func TestProjectWriteIndexSizeErrors(t *testing.T) {
 }
 
 func TestProjectJSONTypeErrors(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	path, _ := f.create(t, `{"name":"A"}`)
 	id := f.addResource(t, path, repositoryResource)
@@ -572,6 +586,7 @@ func TestProjectJSONTypeErrors(t *testing.T) {
 }
 
 func TestLocalDirectoryRules(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	path, _ := f.create(t, `{"name":"A"}`)
 	for _, tc := range []struct{ field, ref string }{
@@ -609,6 +624,7 @@ func TestLocalDirectoryRules(t *testing.T) {
 }
 
 func TestDuplicateResourceIs409(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	path, _ := f.create(t, `{"name":"A"}`)
 	f.addResource(t, path, repositoryResource)
@@ -618,6 +634,7 @@ func TestDuplicateResourceIs409(t *testing.T) {
 }
 
 func TestResourceKindCannotChange(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	path, _ := f.create(t, `{"name":"A"}`)
 	res := f.addResource(t, path, repositoryResource)
@@ -628,6 +645,7 @@ func TestResourceKindCannotChange(t *testing.T) {
 }
 
 func TestWorkflowUsedByProjectCannotBeDeleted(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	path, _ := f.create(t, `{"name":"A"}`)
 	workflow := createWorkflowViaHTTP(t, f.client, f.server, f.ws, f.csrf)
@@ -653,6 +671,7 @@ func TestWorkflowUsedByProjectCannotBeDeleted(t *testing.T) {
 }
 
 func TestProjectResponseShape(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	_, fields := f.create(t, `{"name":"A"}`)
 	assertWorkflowKeys(t, fields, "id", "name", "icon", "description", "status", "priority", "visibility", "member_count", "lead",
@@ -673,6 +692,7 @@ func TestProjectResponseShape(t *testing.T) {
 }
 
 func TestProjectLeadChangeAuthorization(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	creator, _ := f.member(t, f.ws, "lead-creator@example.com", "member")
 	lead, leadID := f.member(t, f.ws, "lead-current@example.com", "member")
@@ -722,6 +742,7 @@ func TestProjectLeadChangeAuthorization(t *testing.T) {
 }
 
 func TestPrivateProjectDeleteRequiresVisibilityAcknowledgement(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	path, _ := f.create(t, `{"name":"Private","visibility":"private"}`)
 	for _, endpoint := range []string{"docs", "issues"} {

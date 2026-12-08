@@ -288,26 +288,34 @@ func (s *VCSPRService) LinkManual(ctx context.Context, wsID uuid.UUID, issueRef 
 	if state == "merged" {
 		mergedAt = pgconv.Timestamptz(now)
 	}
-	saved, err := s.q.UpsertIssuePullRequest(ctx, db.UpsertIssuePullRequestParams{
-		WorkspaceID:  wsID,
-		IssueID:      issue.ID,
-		Provider:     provider,
-		RepoFullName: repoFullName,
-		Number:       number,
-		Title:        title,
-		Url:          parsed.URL,
-		HeadBranch:   headBranch,
-		State:        state,
-		CiStatus:     ciStatus,
-		Additions:    max(int32(0), in.Additions),
-		Deletions:    max(int32(0), in.Deletions),
-		ChangedFiles: max(int32(0), in.ChangedFiles),
-		LinkSource:   "manual",
-		MergedAt:     mergedAt,
-		CreatedAt:    now,
-	})
-	if err != nil {
-		return PullRequestView{}, fmt.Errorf("upsert issue pull request: %w", err)
+	var saved db.IssuePullRequest
+	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		var err error
+		saved, err = q.UpsertIssuePullRequest(ctx, db.UpsertIssuePullRequestParams{
+			WorkspaceID:  wsID,
+			IssueID:      issue.ID,
+			Provider:     provider,
+			RepoFullName: repoFullName,
+			Number:       number,
+			Title:        title,
+			Url:          parsed.URL,
+			HeadBranch:   headBranch,
+			State:        state,
+			CiStatus:     ciStatus,
+			Additions:    max(int32(0), in.Additions),
+			Deletions:    max(int32(0), in.Deletions),
+			ChangedFiles: max(int32(0), in.ChangedFiles),
+			LinkSource:   "manual",
+			MergedAt:     mergedAt,
+			CreatedAt:    now,
+		})
+		if err != nil {
+			return fmt.Errorf("upsert issue pull request: %w", err)
+		}
+		return fenceRunTokenWrite(ctx, q, wsID, s.now)
+	}); err != nil {
+		return PullRequestView{}, err
 	}
 	s.publish(wsID, actor, EventIssuePRChanged, issue.ID)
 	return toPullRequestView(saved), nil
@@ -363,16 +371,22 @@ func (s *VCSPRService) Delete(ctx context.Context, wsID uuid.UUID, issueRef stri
 	if err != nil {
 		return err
 	}
-	affected, err := s.q.DeleteIssuePullRequest(ctx, db.DeleteIssuePullRequestParams{
-		WorkspaceID: wsID,
-		IssueID:     issue.ID,
-		ID:          prID,
-	})
-	if err != nil {
-		return fmt.Errorf("delete issue pull request: %w", err)
-	}
-	if affected == 0 {
-		return ErrPullRequestNotFound
+	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		affected, err := q.DeleteIssuePullRequest(ctx, db.DeleteIssuePullRequestParams{
+			WorkspaceID: wsID,
+			IssueID:     issue.ID,
+			ID:          prID,
+		})
+		if err != nil {
+			return fmt.Errorf("delete issue pull request: %w", err)
+		}
+		if affected == 0 {
+			return ErrPullRequestNotFound
+		}
+		return fenceRunTokenWrite(ctx, q, wsID, s.now)
+	}); err != nil {
+		return err
 	}
 	s.publish(wsID, actor, EventIssuePRChanged, issue.ID)
 	return nil

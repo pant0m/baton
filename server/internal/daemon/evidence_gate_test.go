@@ -115,7 +115,9 @@ func writeFile(t *testing.T, dir, name, body string) {
 }
 
 func TestRequiredEvidenceGate(t *testing.T) {
+	t.Parallel()
 	t.Run("code change without a command check fails", func(t *testing.T) {
+		t.Parallel()
 		got := runEvidenceFixture(t, gatePlugin(), nil, func(_ int, dir string) { writeFile(t, dir, "feature.go", "package x\n") })
 		if got.fin.Outcome != "failed" || got.fin.FailureKind != agent.FailurePermanent || got.fin.FailureCode != FailureCodeVerificationMissing {
 			t.Fatalf("finish = %+v, want permanent %s", got.fin, FailureCodeVerificationMissing)
@@ -130,6 +132,7 @@ func TestRequiredEvidenceGate(t *testing.T) {
 	})
 
 	t.Run("run without code changes completes", func(t *testing.T) {
+		t.Parallel()
 		got := runEvidenceFixture(t, gatePlugin(), nil, nil)
 		if got.fin.Outcome != "completed" {
 			t.Fatalf("finish = %+v, want completed", got.fin)
@@ -137,6 +140,7 @@ func TestRequiredEvidenceGate(t *testing.T) {
 	})
 
 	t.Run("passing project command check completes", func(t *testing.T) {
+		t.Parallel()
 		policy := &protocol.VerificationPolicy{BlockOnFailure: true, Checks: []protocol.VerificationCheck{{Name: "unit", Command: "true", TimeoutSeconds: 10}}}
 		got := runEvidenceFixture(t, gatePlugin(), policy, func(_ int, dir string) { writeFile(t, dir, "feature.go", "package x\n") })
 		if got.fin.Outcome != "completed" {
@@ -145,6 +149,7 @@ func TestRequiredEvidenceGate(t *testing.T) {
 	})
 
 	t.Run("advisory failure is not evidence", func(t *testing.T) {
+		t.Parallel()
 		policy := &protocol.VerificationPolicy{Checks: []protocol.VerificationCheck{{Name: "unit", Command: "exit 1", TimeoutSeconds: 10}}}
 		got := runEvidenceFixture(t, gatePlugin(), policy, func(_ int, dir string) { writeFile(t, dir, "feature.go", "package x\n") })
 		if got.fin.Outcome != "failed" || got.fin.FailureCode != FailureCodeVerificationMissing {
@@ -153,6 +158,7 @@ func TestRequiredEvidenceGate(t *testing.T) {
 	})
 
 	t.Run("done check that already passed at baseline does not satisfy gate", func(t *testing.T) {
+		t.Parallel()
 		got := runEvidenceBundleFixture(t, gatePlugin(), nil, func(b *protocol.RunExecutionBundle) {
 			b.DoneCheckBaseline = true
 			b.DoneChecks = []protocol.VerificationCheck{{Name: "readme", Command: "test -f README.md", TimeoutSeconds: 10, When: "always"}}
@@ -171,6 +177,7 @@ func TestRequiredEvidenceGate(t *testing.T) {
 	})
 
 	t.Run("done check that failed at baseline and passes after work satisfies gate", func(t *testing.T) {
+		t.Parallel()
 		got := runEvidenceBundleFixture(t, gatePlugin(), nil, func(b *protocol.RunExecutionBundle) {
 			b.DoneCheckBaseline = true
 			b.DoneChecks = []protocol.VerificationCheck{{Name: "feature", Command: "test -f feature.go", TimeoutSeconds: 10, When: "always"}}
@@ -182,6 +189,7 @@ func TestRequiredEvidenceGate(t *testing.T) {
 }
 
 func TestVerificationRepairStopsOnRepeatedFailure(t *testing.T) {
+	t.Parallel()
 	policy := func(command string) *protocol.VerificationPolicy {
 		return &protocol.VerificationPolicy{MaxRepairAttempts: 2, BlockOnFailure: true, Checks: []protocol.VerificationCheck{
 			{Name: "unit", Command: command, TimeoutSeconds: 10},
@@ -189,6 +197,7 @@ func TestVerificationRepairStopsOnRepeatedFailure(t *testing.T) {
 	}
 
 	t.Run("same failure twice stops repairing", func(t *testing.T) {
+		t.Parallel()
 		// The timestamp differs on every attempt; the fingerprint ignores it.
 		got := runEvidenceFixture(t, nil, policy(`echo "[$(cat stamp.txt)] want 3, got 2"; exit 1`), func(i int, dir string) {
 			writeFile(t, dir, "stamp.txt", []string{"10:15:30.120", "10:16:02.981", "10:17:44.003"}[i]+"\n")
@@ -205,6 +214,7 @@ func TestVerificationRepairStopsOnRepeatedFailure(t *testing.T) {
 	})
 
 	t.Run("different failures continue to the cap", func(t *testing.T) {
+		t.Parallel()
 		got := runEvidenceFixture(t, nil, policy(`echo "failing case $(cat attempt.txt)"; exit 1`), func(i int, dir string) {
 			writeFile(t, dir, "attempt.txt", strings.Repeat("x", i+1)+"\n")
 		})
@@ -221,6 +231,7 @@ func TestVerificationRepairStopsOnRepeatedFailure(t *testing.T) {
 }
 
 func TestIssuePromptCarriesThePreviousCheckFailure(t *testing.T) {
+	t.Parallel()
 	bundle := &protocol.RunExecutionBundle{
 		Run:   protocol.RunDescriptor{Scope: "issue", TriggerKind: "retry"},
 		Issue: protocol.IssueSnapshot{Identifier: "BAT-7", Title: "Fix parsing"},

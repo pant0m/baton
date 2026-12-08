@@ -19,6 +19,7 @@ func parentBody(path string) string {
 }
 
 func TestSetAndClearParent(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, _ := f.projectFixture.create(t, `{"name":"Parent project"}`)
 	parent, _ := f.create(t, fmt.Sprintf(`{"title":"Parent","project_id":"%s"}`, project[1:]))
@@ -40,6 +41,7 @@ func TestSetAndClearParent(t *testing.T) {
 }
 
 func TestSelfParentIsRejected(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	child, _ := f.create(t, `{"title":"Child"}`)
 	resp, body := f.request(t, "PATCH", child, parentBody(child))
@@ -51,6 +53,7 @@ func TestSelfParentIsRejected(t *testing.T) {
 }
 
 func TestDeepCycleIsRejected(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	root, original := f.create(t, `{"title":"Root"}`)
 	chain := []string{root}
@@ -73,6 +76,7 @@ func TestDeepCycleIsRejected(t *testing.T) {
 }
 
 func TestParentInOtherWorkspaceIsRejected(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	child, _ := f.create(t, `{"title":"Child"}`)
 	other := f
@@ -92,6 +96,7 @@ func TestParentInOtherWorkspaceIsRejected(t *testing.T) {
 }
 
 func TestChildrenListedByNumberWithCounts(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	parent, root := f.create(t, `{"title":"Parent"}`)
 	done, _ := f.create(t, fmt.Sprintf(`{"title":"Done","status_key":"done","parent_id":"%s"}`, parent[1:]))
@@ -137,6 +142,7 @@ func childrenRows(t *testing.T, resp *http.Response, body string) []map[string]j
 }
 
 func TestChildrenAreCappedAndWorkspaceScoped(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	parent, _ := f.create(t, `{"title":"Parent"}`)
 	other := f
@@ -172,6 +178,7 @@ func TestChildrenAreCappedAndWorkspaceScoped(t *testing.T) {
 }
 
 func TestDeletingParentDetachesChildren(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	parent, _ := f.create(t, `{"title":"Parent"}`)
 	child, _ := f.create(t, fmt.Sprintf(`{"title":"Child","parent_id":"%s"}`, parent[1:]))
@@ -189,6 +196,7 @@ func TestDeletingParentDetachesChildren(t *testing.T) {
 }
 
 func TestParentAndChildStatusAreIndependent(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	parent, _ := f.create(t, `{"title":"Parent"}`)
 	child, _ := f.create(t, `{"title":"Child","status_key":"in_review"}`)
@@ -200,6 +208,7 @@ func TestParentAndChildStatusAreIndependent(t *testing.T) {
 }
 
 func TestConcurrentMutualReparenting(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	a, _ := f.create(t, `{"title":"A"}`)
 	b, _ := f.create(t, `{"title":"B"}`)
@@ -240,6 +249,7 @@ func TestConcurrentMutualReparenting(t *testing.T) {
 }
 
 func TestParentChangeTakesWorkspaceRowLock(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	parent, _ := f.create(t, `{"title":"Parent"}`)
 	child, _ := f.create(t, `{"title":"Child"}`)

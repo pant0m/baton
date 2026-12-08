@@ -28,6 +28,7 @@ func parseRecords(t *testing.T, records ...string) parsed {
 }
 
 func TestRedactAcrossContentBlocks(t *testing.T) {
+	t.Parallel()
 	s := parseRecords(t,
 		`{"type":"message_start","message":{"role":"assistant"}}`,
 		`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"before split-"}}`,
@@ -111,6 +112,7 @@ func TestRedactAcrossContentBlocks(t *testing.T) {
 }
 
 func TestStreamCurrentResponseCompletion(t *testing.T) {
+	t.Parallel()
 	const first = `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"first"}]}}`
 	const latest = `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"latest"}]}}`
 	const settle = `{"type":"agent_settled"}`
@@ -141,6 +143,7 @@ func TestStreamCurrentResponseCompletion(t *testing.T) {
 }
 
 func TestUsageWithOversizedMessageEnd(t *testing.T) {
+	t.Parallel()
 	const start = `{"type":"message_start","message":{"role":"assistant","provider":"p","model":"m"}}`
 	s := parseRecords(t, start,
 		`{"type":"message_update","usage":{"input":10,"output":5,"totalTokens":15,"cost":{"total":0.01}}}`,
@@ -162,6 +165,7 @@ func TestUsageWithOversizedMessageEnd(t *testing.T) {
 }
 
 func TestToolEndReportsTruncation(t *testing.T) {
+	t.Parallel()
 	for _, result := range []string{
 		`{"truncated":true}`, `{"details":{"truncated":true}}`, `{"details":{"truncation":{"truncated":true,"split-secret":1}}}`,
 	} {

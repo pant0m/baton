@@ -89,6 +89,7 @@ func dataURI(mime string, raw []byte) string {
 }
 
 func TestValidateAvatarValidCases(t *testing.T) {
+	t.Parallel()
 	png1 := dataURI("image/png", makePNG(t, 1, 1))
 	png256 := dataURI("image/png", makePNG(t, 256, 256))
 	jpg64 := dataURI("image/jpeg", makeJPEG(t, 64, 64))
@@ -137,6 +138,7 @@ func TestValidateAvatarValidCases(t *testing.T) {
 }
 
 func TestValidateAvatarRejectsInvalidInputs(t *testing.T) {
+	t.Parallel()
 	validPNG := makePNG(t, 32, 32)
 	validJPEG := makeJPEG(t, 32, 32)
 

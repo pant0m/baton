@@ -18,6 +18,7 @@ import (
 )
 
 func TestPersistentProcessMultiTurnAndGroupTermination(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	scriptPath := filepath.Join(dir, "worker.sh")
 	cleanedFile := filepath.Join(dir, "cleaned")
@@ -105,14 +106,17 @@ wait
 }
 
 func TestVerificationReleasesBackgroundServerPort(t *testing.T) {
+	t.Parallel()
 	backgroundServerPort(t, false, false)
 }
 
 func TestAgentExitReleasesBackgroundServerPort(t *testing.T) {
+	t.Parallel()
 	backgroundServerPort(t, true, false)
 }
 
 func TestDetachedBackgroundServerPort(t *testing.T) {
+	t.Parallel()
 	for _, cli := range []bool{false, true} {
 		t.Run(strconv.FormatBool(cli), func(t *testing.T) { backgroundServerPort(t, cli, true) })
 	}
@@ -186,6 +190,7 @@ func assertPortReleased(t *testing.T, dir string) {
 }
 
 func TestConcurrentPersistentTurnsOwnDetachedServers(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("Node required")
 	}
@@ -231,6 +236,7 @@ func TestConcurrentPersistentTurnsOwnDetachedServers(t *testing.T) {
 }
 
 func TestCompletedAgentKeepsVerdictDuringDetachedCleanup(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("Node required")
 	}
@@ -252,6 +258,7 @@ func TestCompletedAgentKeepsVerdictDuringDetachedCleanup(t *testing.T) {
 }
 
 func TestPersistentTurnKeepsStdioHelpers(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("Node required")
 	}
@@ -318,6 +325,7 @@ let lazy;
 }
 
 func TestWrappedToolKeepsWarmSession(t *testing.T) {
+	t.Parallel()
 	p, err := StartPersistent(PersistentSpec{Binary: "/bin/sh", Args: []string{"-c",
 		`mkfifo input output; sh -c 'cat <input >output &'; exec 3>input 4<output; while read x; do echo "$x" >&3; read y <&4; echo "$y"; done`}, Dir: t.TempDir()})
 	if err != nil {

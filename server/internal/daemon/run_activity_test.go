@@ -46,6 +46,7 @@ func waitForActiveRuns(t *testing.T, dataDir string, want int) runActivityReport
 }
 
 func TestRunActivityReportsCountAndRemovesFileOnClose(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	at := time.Date(2026, 12, 5, 8, 0, 0, 0, time.FixedZone("UTC+8", 8*3600))
 	activity, err := startRunActivity(dir, 4242, func() time.Time { return at }, io.Discard)
@@ -85,6 +86,7 @@ func TestRunActivityReportsCountAndRemovesFileOnClose(t *testing.T) {
 }
 
 func TestDaemonLoopCountsClaimedRunsUntilTheyEnd(t *testing.T) {
+	t.Parallel()
 	runID := uuid.New()
 	var claims atomic.Int32
 	d := newRunTestDaemon(t, "exec /bin/sleep 30", runID, func(action string, w http.ResponseWriter, r *http.Request) {

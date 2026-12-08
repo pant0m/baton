@@ -19,6 +19,7 @@ import (
 )
 
 func TestProjectlessIssueUsesDefaultWorkflowReviewWithoutHandoff(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	reviewer := createWorkspaceUser(t, f.q, "reviewer@example.test")
@@ -104,6 +105,7 @@ func TestProjectlessIssueUsesDefaultWorkflowReviewWithoutHandoff(t *testing.T) {
 }
 
 func TestReviewRoundsFreezeDeliveryEnforceAllMovesAndSerializeDecisions(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	reviewer := createWorkspaceUser(t, f.q, "reviewer@example.test")
@@ -224,6 +226,7 @@ func TestReviewRoundsFreezeDeliveryEnforceAllMovesAndSerializeDecisions(t *testi
 }
 
 func TestReviewGateWithBlockedIssues(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	flow := workflowInput("Release review", "in_progress", "in_review", "blocked")
@@ -318,6 +321,7 @@ func TestReviewGateWithBlockedIssues(t *testing.T) {
 }
 
 func TestRunReviewRequiresThisRunsSignedDeliveryAndLateFailurePreservesGate(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	flow := workflowInput("Review in progress", "in_progress")
@@ -395,6 +399,7 @@ func TestRunReviewRequiresThisRunsSignedDeliveryAndLateFailurePreservesGate(t *t
 }
 
 func TestReviewApprovalExpiresAfterWorkflowSwitchAndRejectedVersionCannotBeResubmitted(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	flow := workflowInput("Quality gate", "in_progress", "in_review")
@@ -475,6 +480,7 @@ func TestReviewApprovalExpiresAfterWorkflowSwitchAndRejectedVersionCannotBeResub
 }
 
 func TestReviewAllowsEarlyProjectChangesAndFreezesExplicitMemberDelivery(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	reviewer := createWorkspaceUser(t, f.q, "checker@example.test")
@@ -604,6 +610,7 @@ func TestReviewAllowsEarlyProjectChangesAndFreezesExplicitMemberDelivery(t *test
 }
 
 func TestReviewEnablingAWorkflowPreservesAlreadyCompletedProjectHistory(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
@@ -641,6 +648,7 @@ func TestReviewEnablingAWorkflowPreservesAlreadyCompletedProjectHistory(t *testi
 }
 
 func TestRunReviewTrackingMigrationLeavesHistoricalDeliveryUnknown(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	agent := service.Actor{Type: "agent", ID: f.agent}
@@ -676,6 +684,7 @@ func lenMust[T any](rows []T, err error) int {
 }
 
 func TestReviewRejectsWorkCompletedOutsideTheProjectAndReturnedUnsigned(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	reviewer := createWorkspaceUser(t, f.q, "gatekeeper@example.test")
@@ -736,6 +745,7 @@ func TestReviewRejectsWorkCompletedOutsideTheProjectAndReturnedUnsigned(t *testi
 }
 
 func TestTwoReturnsBeforeClaim(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	reviewer := createWorkspaceUser(t, f.q, "reviewer@example.test")

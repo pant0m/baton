@@ -67,6 +67,7 @@ func (h *Handler) revokeSession(w http.ResponseWriter, r *http.Request) {
 			middleware.SetAuthCookie(w, h.deps.Config, middleware.CSRFCookieName, "", now)
 		}
 		h.deps.Realtime.DisconnectUser(user.ID)
+		h.closeLiveSocketsForUser(user.ID, id)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -78,6 +79,9 @@ func (h *Handler) revokeOtherSessions(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.internalError(w, "revoke other sessions", err)
 		return
+	}
+	if revoked > 0 {
+		h.closeOtherLiveSocketsForUser(user.ID, currentID)
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Revoked int `json:"revoked"`

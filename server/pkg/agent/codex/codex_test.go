@@ -86,6 +86,7 @@ func containsRun(args, want []string) bool {
 }
 
 func TestProbe(t *testing.T) {
+	t.Parallel()
 	a := fakeCodex(t, `test "$1" = --version; printf 'codex-cli 0.171.0-alpha.13.2\n'`)
 	info, err := a.Probe(t.Context())
 	if err != nil || info != (agent.ProbeInfo{CLIKind: "codex", Version: "0.171.0-alpha.13.2", Available: true}) {
@@ -116,6 +117,7 @@ printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":100,"cached_inpu
 `
 
 func TestStartStreamsEventsAndUsage(t *testing.T) {
+	t.Parallel()
 	a := fakeCodex(t, streamScript)
 	dir := t.TempDir()
 	s, err := a.Start(t.Context(), agent.RunOptions{
@@ -199,6 +201,7 @@ func TestStartStreamsEventsAndUsage(t *testing.T) {
 }
 
 func TestResumeArgs(t *testing.T) {
+	t.Parallel()
 	a := fakeCodex(t, `printf '%s\n' "$@" > args.txt
 /bin/cat > /dev/null
 printf '%s\n' '{"type":"thread.started","thread_id":"thread-9"}' '{"type":"item.completed","item":{"id":"m","type":"agent_message","text":"ok"}}' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'
@@ -218,6 +221,7 @@ printf '%s\n' '{"type":"thread.started","thread_id":"thread-9"}' '{"type":"item.
 }
 
 func TestRunFailures(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct{ script, kind, message string }{
 		"turn failed": {`printf '%s\n' '{"type":"thread.started","thread_id":"t"}' '{"type":"turn.failed","error":{"message":"401 Unauthorized: s3cr3t-value"}}'; exit 1`,
 			agent.FailurePermanent, "401 Unauthorized: [REDACTED]"},
@@ -250,6 +254,7 @@ func TestRunFailures(t *testing.T) {
 }
 
 func TestMCPEnvConflictRejected(t *testing.T) {
+	t.Parallel()
 	a := fakeCodex(t, "exit 0\n")
 	_, err := a.Start(t.Context(), agent.RunOptions{WorkDir: t.TempDir(),
 		EnvVars:      map[string]string{"SHARED": "agent-value"},
@@ -260,6 +265,7 @@ func TestMCPEnvConflictRejected(t *testing.T) {
 }
 
 func TestCancelTerminatesProcessGroup(t *testing.T) {
+	t.Parallel()
 	a := fakeCodex(t, `
 trap 'exit 0' TERM
 (
@@ -339,6 +345,7 @@ var wantCodexModels = []protocol.RuntimeModel{
 }
 
 func TestListModels(t *testing.T) {
+	t.Parallel()
 	a := fakeCodex(t, `test "$#" = 2 && test "$1 $2" = 'debug models' || exit 2
 exec /bin/cat testdata/models.json`)
 	out, err := a.ListModels(t.Context(), agent.ListModelsOptions{})
@@ -385,6 +392,7 @@ func TestListModelsLargeOutput(t *testing.T) {
 }
 
 func TestListModelsErrors(t *testing.T) {
+	t.Parallel()
 	for name, script := range map[string]string{
 		"unsupported command": `printf 'private-cli-output\n' >&2; exit 2`,
 		"invalid JSON":        `printf 'private-cli-output\n'`,
@@ -404,6 +412,7 @@ func TestListModelsErrors(t *testing.T) {
 }
 
 func TestListModelsTimeout(t *testing.T) {
+	t.Parallel()
 	a := fakeCodex(t, `exec /bin/sleep 30`)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -414,6 +423,7 @@ func TestListModelsTimeout(t *testing.T) {
 }
 
 func TestProviderStatus(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		script, status, authType, reason string
 		modelsFail                       bool
@@ -449,6 +459,7 @@ func TestProviderStatus(t *testing.T) {
 }
 
 func TestCodexXMLSkillsCatalogSSEAndAutoBatonMCP(t *testing.T) {
+	t.Parallel()
 	a := fakeCodex(t, `
 printf '%s\n' "$@" > args.txt
 /bin/cat > prompt.txt
@@ -496,6 +507,7 @@ printf '%s\n' '{"type":"thread.started","thread_id":"t-xml"}' '{"type":"item.com
 }
 
 func TestStructuredProviderFailureSurvivesAdapter(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ raw, want string }{
 		{`{"status":403,"code":"rate_limit_exceeded","message":"forbidden"}`, agent.FailureTransient},
 		{`{"status_code":429,"type":"insufficient_quota","message":"稍后再试"}`, agent.FailurePermanent},

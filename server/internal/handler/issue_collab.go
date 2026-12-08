@@ -36,11 +36,15 @@ func (h *Handler) issueTicket(w http.ResponseWriter, r *http.Request) {
 		}
 		epoch = s.Epoch
 	}
-	h.writeCollabTicket(w, map[string]any{
+	claims := map[string]any{
 		"kind": collabKindIssue, "doc": id, "workspace": ws.ID, "type": "member",
 		"id": user.ID, "name": user.Name, "avatar": user.Avatar, "epoch": epoch,
 		"exp": h.deps.Now().Add(5 * time.Minute).Unix(),
-	})
+	}
+	if sid, ok := middleware.SessionIDFrom(r.Context()); ok && sid != uuid.Nil {
+		claims["sid"] = sid
+	}
+	h.writeCollabTicket(w, claims)
 }
 
 // collabIssue serves the sidecar's calls for issue description sessions.
@@ -64,7 +68,7 @@ func (h *Handler) collabIssue(w http.ResponseWriter, r *http.Request) {
 	if socketID := r.Header.Get("X-Baton-Socket"); action == "load" || socketID != "" {
 		t, ok := h.collabClaims(r.Header.Get("X-Baton-Ticket"))
 		entry, found := h.liveSockets.Load(socketID)
-		if !ok || !found || t.kind() != collabKindIssue || t.Workspace != ws || t.Doc != id || t.ID != user || t.Exp <= h.deps.Now().Unix() {
+		if !ok || !found || t.kind() != collabKindIssue || t.Workspace != ws || t.Doc != id || t.ID != user || t.Exp <= h.deps.Now().Unix() || !h.collabSessionActive(ctx, t) {
 			http.Error(w, "rejected", 403)
 			return
 		}
@@ -103,7 +107,7 @@ func (h *Handler) collabIssue(w http.ResponseWriter, r *http.Request) {
 		verified := map[uuid.UUID]bool{}
 		for _, proof := range in.Proofs {
 			t, ok := h.collabClaims(proof.Token)
-			if !ok || t.kind() != collabKindIssue || t.Workspace != ws || t.Doc != id || t.Epoch != in.Epoch || proof.AcceptedAt <= 0 || proof.AcceptedAt/1000 >= t.Exp {
+			if !ok || t.kind() != collabKindIssue || t.Workspace != ws || t.Doc != id || t.Epoch != in.Epoch || proof.AcceptedAt <= 0 || proof.AcceptedAt/1000 >= t.Exp || !h.collabSessionActive(ctx, t) {
 				http.Error(w, "invalid ticket", 403)
 				return
 			}

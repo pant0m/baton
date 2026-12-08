@@ -161,21 +161,6 @@ func (q *Queries) PluginDataUsageExceptKey(ctx context.Context, arg PluginDataUs
 	return i, err
 }
 
-const purgeWorkspacePluginData = `-- name: PurgeWorkspacePluginData :execrows
-WITH locked AS MATERIALIZED (
-    SELECT id FROM plugin_data d WHERE d.workspace_id = $1 ORDER BY id LIMIT 500 FOR UPDATE
-)
-DELETE FROM plugin_data d WHERE d.workspace_id = $1 AND d.id IN (SELECT id FROM locked)
-`
-
-func (q *Queries) PurgeWorkspacePluginData(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, purgeWorkspacePluginData, workspaceID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const putPluginData = `-- name: PutPluginData :exec
 INSERT INTO plugin_data (workspace_id, plugin_id, project_id, key, value, size_bytes)
 VALUES ($1, $2, $3::uuid, $4, $5, $6)

@@ -188,73 +188,50 @@ func (s *DashboardService) Summary(ctx context.Context, wsID uuid.UUID, rangeKey
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	start := today.AddDate(0, 0, -(days - 1))
 	filterViewer, viewerUserID := viewerProjectFilter(ctx)
+	isGuest := viewerIsGuest(ctx)
 
-	var (
-		totalsRow  db.DashboardTotalsRow
-		dailyRows  []db.DashboardDailyRow
-		leaderRows []db.DashboardLeaderboardRow
-		failedRows []db.DashboardFailedRunsRow
-	)
+	if projectID != nil {
+		proj, pErr := s.queries.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: *projectID})
+		if errors.Is(pErr, pgx.ErrNoRows) {
+			return DashboardSummary{}, ErrProjectNotFound
+		}
+		if pErr != nil {
+			return DashboardSummary{}, fmt.Errorf("load dashboard project: %w", pErr)
+		}
+		if err := ensureProjectVisible(ctx, s.queries, proj, ErrProjectNotFound); err != nil {
+			return DashboardSummary{}, err
+		}
+	}
 
-	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		q := s.queries.WithTx(tx)
-		if projectID != nil {
-			proj, pErr := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: *projectID})
-			if errors.Is(pErr, pgx.ErrNoRows) {
-				return ErrProjectNotFound
-			}
-			if pErr != nil {
-				return fmt.Errorf("load dashboard project: %w", pErr)
-			}
-			if err := ensureProjectVisible(ctx, q, proj, ErrProjectNotFound); err != nil {
-				return err
-			}
-		}
-		var qErr error
-		totalsRow, qErr = q.DashboardTotals(ctx, db.DashboardTotalsParams{
-			WorkspaceID:  wsID,
-			Since:        start,
-			ProjectID:    projParam,
-			FilterViewer: filterViewer,
-			ViewerUserID: viewerUserID,
-		})
-		if qErr != nil {
-			return fmt.Errorf("dashboard totals: %w", qErr)
-		}
-		dailyRows, qErr = q.DashboardDaily(ctx, db.DashboardDailyParams{
-			WorkspaceID:  wsID,
-			Since:        start,
-			ProjectID:    projParam,
-			FilterViewer: filterViewer,
-			ViewerUserID: viewerUserID,
-		})
-		if qErr != nil {
-			return fmt.Errorf("dashboard daily: %w", qErr)
-		}
-		leaderRows, qErr = q.DashboardLeaderboard(ctx, db.DashboardLeaderboardParams{
-			WorkspaceID:  wsID,
-			Since:        start,
-			ProjectID:    projParam,
-			FilterViewer: filterViewer,
-			ViewerUserID: viewerUserID,
-		})
-		if qErr != nil {
-			return fmt.Errorf("dashboard leaderboard: %w", qErr)
-		}
-		failedRows, qErr = q.DashboardFailedRuns(ctx, db.DashboardFailedRunsParams{
-			WorkspaceID:  wsID,
-			Since:        start,
-			ProjectID:    projParam,
-			FilterViewer: filterViewer,
-			ViewerUserID: viewerUserID,
-		})
-		if qErr != nil {
-			return fmt.Errorf("dashboard failed runs: %w", qErr)
-		}
-		return nil
+	summaryRows, err := s.queries.DashboardSummaryRows(ctx, db.DashboardSummaryRowsParams{
+		WorkspaceID:   wsID,
+		Since:         start,
+		ProjectID:     projParam,
+		FilterViewer:  filterViewer,
+		ViewerIsGuest: isGuest,
+		ViewerUserID:  viewerUserID,
 	})
 	if err != nil {
-		return DashboardSummary{}, err
+		return DashboardSummary{}, fmt.Errorf("dashboard summary: %w", err)
+	}
+
+	var (
+		totalsRow  db.DashboardSummaryRowsRow
+		dailyRows  []db.DashboardSummaryRowsRow
+		leaderRows []db.DashboardSummaryRowsRow
+		failedRows []db.DashboardSummaryRowsRow
+	)
+	for _, row := range summaryRows {
+		switch row.Section {
+		case "totals":
+			totalsRow = row
+		case "daily":
+			dailyRows = append(dailyRows, row)
+		case "leaderboard":
+			leaderRows = append(leaderRows, row)
+		case "failed":
+			failedRows = append(failedRows, row)
+		}
 	}
 
 	out := DashboardSummary{
@@ -275,7 +252,7 @@ func (s *DashboardService) Summary(ctx context.Context, wsID uuid.UUID, rangeKey
 		ErrorsByAgent:    []DashboardAgentError{},
 	}
 
-	byDay := make(map[string]db.DashboardDailyRow, len(dailyRows))
+	byDay := make(map[string]db.DashboardSummaryRowsRow, len(dailyRows))
 	for _, r := range dailyRows {
 		byDay[r.Day] = r
 	}
@@ -316,6 +293,18 @@ func (s *DashboardService) Summary(ctx context.Context, wsID uuid.UUID, rangeKey
 			CostUSD:        r.CostUsd,
 		})
 	}
+	slices.SortFunc(out.Leaderboard, func(a, b DashboardLeaderboardItem) int {
+		if c := cmp.Compare(b.CompletedRuns, a.CompletedRuns); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(b.RunCount, a.RunCount); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(b.TotalTokens, a.TotalTokens); c != 0 {
+			return c
+		}
+		return slices.Compare(a.AgentID[:], b.AgentID[:])
+	})
 
 	if len(failedRows) > 0 {
 		type catAgg struct {
@@ -331,16 +320,18 @@ func (s *DashboardService) Summary(ctx context.Context, wsID uuid.UUID, rangeKey
 
 		catMap := make(map[string]*catAgg)
 		agentMap := make(map[uuid.UUID]*agentErrAgg)
-		totalFailed := int64(len(failedRows))
+		var totalFailed int64
 
 		for _, fr := range failedRows {
+			count := fr.RunCount
+			totalFailed += count
 			cat := CategorizeRunFailure(fr.FailureKind, fr.FailureMessage)
 			ca := catMap[cat]
 			if ca == nil {
 				ca = &catAgg{latestAt: fr.FailedAt}
 				catMap[cat] = ca
 			}
-			ca.count++
+			ca.count += count
 			if fr.FailedAt.After(ca.latestAt) {
 				ca.latestAt = fr.FailedAt
 			}
@@ -354,13 +345,13 @@ func (s *DashboardService) Summary(ctx context.Context, wsID uuid.UUID, rangeKey
 				}
 				agentMap[fr.AgentID] = aa
 			}
-			aa.total++
+			aa.total += count
 			aca := aa.byCat[cat]
 			if aca == nil {
 				aca = &catAgg{latestAt: fr.FailedAt}
 				aa.byCat[cat] = aca
 			}
-			aca.count++
+			aca.count += count
 			if fr.FailedAt.After(aca.latestAt) {
 				aca.latestAt = fr.FailedAt
 			}

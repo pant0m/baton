@@ -9,6 +9,7 @@ import (
 )
 
 func TestChatIssueReceiptIsAtomicOwnerScopedAndSurvivesResponseLoss(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	chats, chat := newRunChat(t, f)
 	ctx := t.Context()
@@ -56,6 +57,7 @@ func TestChatIssueReceiptIsAtomicOwnerScopedAndSurvivesResponseLoss(t *testing.T
 }
 
 func TestChatIssueDeletedRequiresAnExplicitReplacementOfTheCurrentReceipt(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	chats, chat := newRunChat(t, f)
 	ctx := t.Context()

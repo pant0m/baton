@@ -41,6 +41,7 @@ func (c *capturedEventCollector) reset() {
 }
 
 func TestStartRunAutoAdvancesTodoIssueAndRecordsActivityAndEvents(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 
@@ -133,6 +134,7 @@ func TestStartRunAutoAdvancesTodoIssueAndRecordsActivityAndEvents(t *testing.T) 
 }
 
 func TestStartRunAutoAdvanceRebalancesInProgressColumnWhenNeeded(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 
@@ -171,6 +173,7 @@ func TestStartRunAutoAdvanceRebalancesInProgressColumnWhenNeeded(t *testing.T) {
 }
 
 func TestStartRunAutoAdvanceSkipsGuestSquadRun(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 
@@ -211,6 +214,7 @@ func TestStartRunAutoAdvanceSkipsGuestSquadRun(t *testing.T) {
 }
 
 func TestStartRunAutoAdvanceRespectsCustomWorkflowsAndGates(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 
 	t.Run("custom workflow without in_progress step", func(t *testing.T) {
@@ -365,6 +369,7 @@ func TestStartRunAutoAdvanceRespectsCustomWorkflowsAndGates(t *testing.T) {
 }
 
 func TestStartRunAutoAdvanceDoesNotMoveNonTodoStatuses(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"in_review", "done", "backlog", "in_progress"} {
 		t.Run(status, func(t *testing.T) {
 			f := newRunFixture(t)
@@ -396,6 +401,7 @@ func TestStartRunAutoAdvanceDoesNotMoveNonTodoStatuses(t *testing.T) {
 }
 
 func TestCommentAutoAssignUnassignedIssue(t *testing.T) {
+	t.Parallel()
 	t.Run("member @squad on unassigned todo sets squad assignee and dispatches owner leader", func(t *testing.T) {
 		f := newRunFixture(t)
 		ctx := t.Context()
@@ -592,6 +598,7 @@ func TestCommentAutoAssignUnassignedIssue(t *testing.T) {
 }
 
 func TestCommentSquadAutoAssignSerializesWithSquadArchive(t *testing.T) {
+	t.Parallel()
 	for _, archiveFirst := range []bool{false, true} {
 		t.Run(map[bool]string{false: "comment first", true: "archive first"}[archiveFirst], func(t *testing.T) {
 			f := newRunFixture(t)

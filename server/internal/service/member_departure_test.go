@@ -13,6 +13,7 @@ import (
 )
 
 func TestMemberDepartureSettlesWorkspaceResources(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	user := createWorkspaceUser(t, f.q, "departing@example.com")
@@ -165,6 +166,7 @@ func TestMemberDepartureSettlesWorkspaceResources(t *testing.T) {
 }
 
 func TestMemberDepartureDetachesNamedAgentForRemainingViewers(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	departing := createWorkspaceUser(t, f.q, "machine-owner@example.test")
@@ -237,6 +239,7 @@ func TestMemberDepartureDetachesNamedAgentForRemainingViewers(t *testing.T) {
 }
 
 func TestAccountDepartureHandsReviewsToEachWorkspaceOwner(t *testing.T) {
+	t.Parallel()
 	f := newAccountDeletionFixture(t)
 	ctx := t.Context()
 	statuses := service.NewStatusService(f.pool, f.q, f.clock.Now, service.StatusUsage{})

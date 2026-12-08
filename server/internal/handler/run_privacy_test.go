@@ -118,6 +118,7 @@ func assertToolDetailsShown(t *testing.T, who, body string) {
 }
 
 func TestRunToolDetailsVisibilityHTTP(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	member, _ := f.member(t, f.ws, "tool-reader@example.com", "member")
 	admin, _ := f.member(t, f.ws, "tool-admin@example.com", "admin")
@@ -176,6 +177,7 @@ func TestRunToolDetailsVisibilityHTTP(t *testing.T) {
 }
 
 func TestRunTranscriptPurgeHTTP(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	member, _ := f.member(t, f.ws, "purge-member@example.com", "member")
 	admin, adminID := f.member(t, f.ws, "purge-admin@example.com", "admin")
@@ -261,6 +263,7 @@ func TestRunTranscriptPurgeHTTP(t *testing.T) {
 }
 
 func TestChatRunTranscriptPurgeAndToolDetailsHTTP(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	member, _ := f.member(t, f.ws, "chat-tool-member@example.com", "member")
 	admin, _ := f.member(t, f.ws, "chat-tool-admin@example.com", "admin")

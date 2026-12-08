@@ -11,6 +11,7 @@ import (
 )
 
 func TestStatusNotInWorkflowListsWorkflowStatusKeys(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	q := db.New(f.pool)

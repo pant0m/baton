@@ -13,6 +13,7 @@ import (
 )
 
 func TestRunTokenChatHistoryAndSilentWakeupCheckin(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	otherMember, _ := f.member(t, f.ws, "other-chat-reader@example.com", "member")
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
@@ -209,6 +210,7 @@ func TestRunTokenChatHistoryAndSilentWakeupCheckin(t *testing.T) {
 }
 
 func TestSilentWakeupCheckinRefusesExpiredDeadlineAndMarksRunChangedSilent(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
 	rt := registerTestDaemon(t, f.projectFixture, f.pat, testDaemonRegistration())

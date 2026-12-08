@@ -22,6 +22,7 @@ import (
 )
 
 func TestWebSocketReconnectDispatchAndSupersession(t *testing.T) {
+	t.Parallel()
 	root, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -118,6 +119,7 @@ func TestWebSocketReconnectDispatchAndSupersession(t *testing.T) {
 }
 
 func TestSocketFrameEscapingAndOversizeFallback(t *testing.T) {
+	t.Parallel()
 	const limit = 1024
 	response := frame(protocol.TypeRPCResponse, "read-skill", rpcResult(strings.Repeat("<>&", 200)))
 	raw, err := encodeSocketFrame(response, limit)
@@ -142,6 +144,7 @@ func TestSocketFrameEscapingAndOversizeFallback(t *testing.T) {
 }
 
 func TestDaemonBrowseFIFOAndShutdown(t *testing.T) {
+	t.Parallel()
 	root, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -216,6 +219,7 @@ func TestDaemonBrowseFIFOAndShutdown(t *testing.T) {
 }
 
 func TestSocketLargeSkillResponseSurvivesBackpressure(t *testing.T) {
+	t.Parallel()
 	base, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

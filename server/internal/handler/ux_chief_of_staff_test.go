@@ -14,6 +14,7 @@ import (
 )
 
 func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	member, memberID := f.member(t, f.ws, "cos-member@example.com", "member")
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
@@ -287,6 +288,7 @@ func TestChiefOfStaffRunTokenPermissionsAndBoundaries(t *testing.T) {
 }
 
 func TestSquadBriefPreviewAndMeAboutMeHTTP(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	pat := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
 	rt := registerTestDaemon(t, f.projectFixture, pat, testDaemonRegistration())
@@ -380,6 +382,7 @@ func TestSquadBriefPreviewAndMeAboutMeHTTP(t *testing.T) {
 }
 
 func TestChiefSecurityAndAssignBoundaries(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	member, _ := f.member(t, f.ws, "chief-sec-member@example.com", "member")
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token

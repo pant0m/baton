@@ -73,6 +73,7 @@ func issueNumbers(rows []map[string]json.RawMessage) []int {
 }
 
 func TestCreateIssueDefaultsAndNumbering(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	_, first := f.create(t, `{"title":" First "}`)
 	_, second := f.create(t, `{"title":"Second"}`)
@@ -98,6 +99,7 @@ func TestCreateIssueDefaultsAndNumbering(t *testing.T) {
 }
 
 func TestConcurrentCreatesGetDistinctConsecutiveNumbers(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	var wg sync.WaitGroup
 	start := make(chan struct{})
@@ -128,6 +130,7 @@ func TestConcurrentCreatesGetDistinctConsecutiveNumbers(t *testing.T) {
 }
 
 func TestFailedCreateDoesNotBurnANumber(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	f.create(t, `{"title":"One"}`)
 	for _, body := range []string{`{"title":""}`, `{"title":"Invalid status","status_key":"unknown"}`} {
@@ -141,6 +144,7 @@ func TestFailedCreateDoesNotBurnANumber(t *testing.T) {
 }
 
 func TestDeletedNumberIsNotReused(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Gone"}`)
 	resp, body := f.request(t, "DELETE", path, "")
@@ -152,6 +156,7 @@ func TestDeletedNumberIsNotReused(t *testing.T) {
 }
 
 func TestTitleRules(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	for _, title := range []string{"", "  ", strings.Repeat("界", 201), "bad\nname"} {
 		resp, body := f.request(t, "POST", "", fmt.Sprintf(`{"title":%s}`, jsonString(title)))
@@ -165,6 +170,7 @@ func TestTitleRules(t *testing.T) {
 }
 
 func TestIssueDoneChecksRoute(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	for _, input := range []string{
 		`{"title":"A","done_checks":[{"name":"unit","command":"make test","when":"always"}]}`,
@@ -207,6 +213,7 @@ func jsonString(value string) string {
 }
 
 func TestNewIssueGoesToTopOfItsColumn(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	f.create(t, `{"title":"Old"}`)
 	_, row := f.create(t, `{"title":"New"}`)
@@ -218,6 +225,7 @@ func TestNewIssueGoesToTopOfItsColumn(t *testing.T) {
 }
 
 func TestIdentifierAndUUIDBothResolve(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	f.create(t, `{"title":"First"}`)
 	id, _ := f.create(t, `{"title":"Second"}`)
@@ -237,6 +245,7 @@ func TestIdentifierAndUUIDBothResolve(t *testing.T) {
 }
 
 func TestPartialUpdateAndNullClears(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	parent, _ := f.create(t, `{"title":"Parent"}`)
 	project, _ := f.projectFixture.create(t, `{"name":"P"}`)
@@ -251,6 +260,7 @@ func TestPartialUpdateAndNullClears(t *testing.T) {
 }
 
 func TestStaleRevisionIsRejected(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"First"}`)
 	f.write(t, "PATCH", path, `{"title":"Second","description":"current","revision":1}`, 200)
@@ -279,6 +289,7 @@ func TestStaleRevisionIsRejected(t *testing.T) {
 }
 
 func TestRevisionNotRequiredForNonTextFields(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"First"}`)
 	for _, input := range []string{`{"priority":"high"}`, `{"priority":"low","revision":0}`} {
@@ -303,6 +314,7 @@ func assertIssueUpdatedAt(t *testing.T, f issueFixture, row map[string]json.RawM
 }
 
 func TestPriorityChangeDoesNotConflictWithDescriptionEdit(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, original := f.create(t, `{"title":"Issue","description":"Original"}`)
 	f.write(t, "PATCH", path, `{"priority":"high"}`, 200)
@@ -313,6 +325,7 @@ func TestPriorityChangeDoesNotConflictWithDescriptionEdit(t *testing.T) {
 }
 
 func TestConcurrentIssuePatchesPreserveBothChanges(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	var wg sync.WaitGroup
@@ -335,6 +348,7 @@ func TestConcurrentIssuePatchesPreserveBothChanges(t *testing.T) {
 }
 
 func TestIssuePatchWithoutPlacementChangeDoesNotLockWorkspace(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	tx, err := f.server.Pool.Begin(t.Context())
@@ -364,6 +378,7 @@ func TestIssuePatchWithoutPlacementChangeDoesNotLockWorkspace(t *testing.T) {
 }
 
 func TestIssuePatchRechecksPlacementAfterWaitingForIssueLock(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	f.create(t, `{"title":"Top of todo"}`)
@@ -397,6 +412,7 @@ func TestIssuePatchRechecksPlacementAfterWaitingForIssueLock(t *testing.T) {
 }
 
 func TestAssigneeMustBeAnEligibleWorkspaceActor(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	_, outside := f.member(t, f.otherWorkspace(t), "issue-outside@x.com", "member")
 	for _, kind := range []string{"member", "agent", "squad", "other"} {
@@ -406,6 +422,7 @@ func TestAssigneeMustBeAnEligibleWorkspaceActor(t *testing.T) {
 }
 
 func TestDeleteRequiresCreatorOrAdmin(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Parent"}`)
 	child, _ := f.create(t, fmt.Sprintf(`{"title":"Child","parent_id":"%s"}`, path[1:]))
@@ -430,6 +447,7 @@ func TestDeleteRequiresCreatorOrAdmin(t *testing.T) {
 }
 
 func TestIssuesAreWorkspaceScoped(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Private"}`)
 	other := f
@@ -447,6 +465,7 @@ func TestIssuesAreWorkspaceScoped(t *testing.T) {
 }
 
 func TestIssuePatchRejectsAssigneeFromAnotherWorkspace(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	_, outsider := f.member(t, f.otherWorkspace(t), "issue-patch-outsider@x.com", "member")
 	path, _ := f.create(t, `{"title":"Issue"}`)
@@ -455,6 +474,7 @@ func TestIssuePatchRejectsAssigneeFromAnotherWorkspace(t *testing.T) {
 }
 
 func TestIssueProjectMustExistInItsWorkspace(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	other := f.projectFixture
 	other.ws = f.otherWorkspace(t)
@@ -478,6 +498,7 @@ func TestIssueProjectMustExistInItsWorkspace(t *testing.T) {
 }
 
 func TestIssueIdentifierIsScopedWhenWorkspacePrefixesCollide(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	other := f
 	other.ws = f.otherWorkspace(t)
@@ -498,6 +519,7 @@ func TestIssueIdentifierIsScopedWhenWorkspacePrefixesCollide(t *testing.T) {
 }
 
 func TestIssueListRejectsForeignAndMalformedCursors(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	other := f
 	other.ws = f.otherWorkspace(t)
@@ -518,6 +540,7 @@ func TestIssueListRejectsForeignAndMalformedCursors(t *testing.T) {
 }
 
 func TestListFiltersAndSorts(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	p, _ := f.projectFixture.create(t, `{"name":"Project"}`)
 	_, member := f.member(t, f.ws, "issue-filter-member@x.com", "member")
@@ -560,6 +583,7 @@ func TestListFiltersAndSorts(t *testing.T) {
 }
 
 func TestIssueCursorStabilityForEverySort(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	f.create(t, `{"title":"1","status_key":"todo","priority":"urgent"}`)
 	f.create(t, `{"title":"2","status_key":"done","priority":"urgent"}`)
@@ -629,6 +653,7 @@ func TestIssueCursorStabilityForEverySort(t *testing.T) {
 }
 
 func TestChildTakesParentProjectOnceAtCreate(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	p, _ := f.projectFixture.create(t, `{"name":"A"}`)
 	parent, _ := f.create(t, fmt.Sprintf(`{"title":"Parent","project_id":"%s"}`, p[1:]))
@@ -646,6 +671,7 @@ func TestChildTakesParentProjectOnceAtCreate(t *testing.T) {
 }
 
 func TestProjectProgress(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	p, empty := f.projectFixture.create(t, `{"name":"A"}`)
 	issueField(t, empty, "progress", `{"done":0,"total":0,"cancelled":0,"percent":0}`)
@@ -664,6 +690,7 @@ func TestProjectProgress(t *testing.T) {
 }
 
 func TestDeletingProjectDetachesIssues(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	p, _ := f.projectFixture.create(t, `{"name":"A"}`)
 	path, _ := f.create(t, fmt.Sprintf(`{"title":"Issue","project_id":"%s"}`, p[1:]))
@@ -679,6 +706,7 @@ func TestDeletingProjectDetachesIssues(t *testing.T) {
 }
 
 func TestIssueWritesUseAuthenticatedMemberActor(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	const input = `{"title":"From bearer token"}`
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.server.URL+"/api/issues", strings.NewReader(input))
@@ -704,6 +732,7 @@ func TestIssueWritesUseAuthenticatedMemberActor(t *testing.T) {
 }
 
 func TestIssueDateOrder(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	resp, body := f.request(t, "POST", "", `{"title":"Reversed","start_date":"2026-12-03","due_date":"2026-12-02"}`)
 	assertStatusError(t, resp, body, 400, "validation", "due_date")
@@ -721,6 +750,7 @@ func TestIssueDateOrder(t *testing.T) {
 }
 
 func TestListIssuesByAssigneeAcrossPages(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, _ := f.projectFixture.create(t, `{"name":"Mixed"}`)
 	_, member := f.member(t, f.ws, "mixed-assignees@x.com", "member")
@@ -763,6 +793,7 @@ func TestListIssuesByAssigneeAcrossPages(t *testing.T) {
 }
 
 func TestIssueListTimeWindowAndAfterQueryParams(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	pat := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
 	f.server.Clock.Advance(-(90*24 + 12) * time.Hour)

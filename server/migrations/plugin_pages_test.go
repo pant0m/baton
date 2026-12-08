@@ -11,6 +11,7 @@ import (
 )
 
 func TestPluginPagesMigration(t *testing.T) {
+	t.Parallel()
 	files, err := fs.Glob(schema.FS, "???_plugin_pages.up.sql")
 	if err != nil || len(files) != 1 {
 		t.Fatalf("locate plugin pages migration: %v (%v)", files, err)

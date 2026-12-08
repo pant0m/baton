@@ -450,19 +450,6 @@ func (q *Queries) MarkPersonalAppRefreshFailed(ctx context.Context, arg MarkPers
 	return err
 }
 
-const purgeWorkspaceAppConnections = `-- name: PurgeWorkspaceAppConnections :execrows
-WITH batch AS (SELECT mcp_personal_connections.id FROM mcp_personal_connections WHERE mcp_personal_connections.workspace_id=$1 ORDER BY mcp_personal_connections.id LIMIT 500)
-DELETE FROM mcp_personal_connections WHERE mcp_personal_connections.workspace_id=$1 AND id IN (SELECT id FROM batch)
-`
-
-func (q *Queries) PurgeWorkspaceAppConnections(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, purgeWorkspaceAppConnections, workspaceID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const savePersonalAppConnection = `-- name: SavePersonalAppConnection :exec
 INSERT INTO mcp_personal_connections (workspace_id,mcp_server_id,user_id,allow_shared_machines,secret_key_version,access_token_enc,refresh_token_enc,expires_at)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)

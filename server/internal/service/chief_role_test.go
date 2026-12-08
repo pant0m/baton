@@ -6,6 +6,7 @@ import (
 )
 
 func TestChiefBuiltinInstructionsUseCurrentName(t *testing.T) {
+	t.Parallel()
 	got := ChiefBuiltinInstructions("  接力官  ")
 	if !strings.HasPrefix(got, "你是「接力官」，这个工作区的总控。") || strings.Contains(got, "{name}") {
 		t.Fatalf("unexpected text: %.80q", got)
@@ -21,6 +22,7 @@ func TestChiefBuiltinInstructionsUseCurrentName(t *testing.T) {
 }
 
 func TestChiefBuiltinInstructionsTreatNameLiterally(t *testing.T) {
+	t.Parallel()
 	name := "{name} %s `x`"
 	// Plain replacement: the inserted name is not expanded again and no verb is interpreted.
 	if got, want := ChiefBuiltinInstructions(name), strings.ReplaceAll(chiefRoleText, "{name}", name); got != want {
@@ -29,6 +31,7 @@ func TestChiefBuiltinInstructionsTreatNameLiterally(t *testing.T) {
 }
 
 func TestChiefBuiltinInstructionsKeepDelegatedReviewInChat(t *testing.T) {
+	t.Parallel()
 	got := ChiefBuiltinInstructions("")
 	for _, want := range []string{
 		"--summary", "review-decided", "mention://issue/", "不得声称任务已关闭",
@@ -43,6 +46,7 @@ func TestChiefBuiltinInstructionsKeepDelegatedReviewInChat(t *testing.T) {
 }
 
 func TestComposeChiefInstructionsOmitsEmptyNotes(t *testing.T) {
+	t.Parallel()
 	for _, notes := range []string{"", "  \n\t "} {
 		if got := composeChiefInstructions("接力官", notes); got != ChiefBuiltinInstructions("接力官") {
 			t.Fatalf("notes %q added text", notes)
@@ -55,6 +59,7 @@ func TestComposeChiefInstructionsOmitsEmptyNotes(t *testing.T) {
 }
 
 func TestChiefDefaults(t *testing.T) {
+	t.Parallel()
 	if ChiefOfStaffDefaultName != "接力官" ||
 		ChiefOfStaffDefaultDescription != "工作区总控：负责理解目标、导入项目、组建多角色智能体团队与协作小队，并协调任务派发与验收。" {
 		t.Fatal("unexpected defaults")

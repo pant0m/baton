@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"baton/server/pkg/agent"
 	"baton/server/pkg/protocol"
 	"github.com/google/uuid"
+	toml "github.com/pelletier/go-toml/v2"
 )
 
 const (
@@ -108,6 +110,19 @@ func sanitizeEnvLogBytes(raw []byte, trimmedHead bool, redactor *agent.Redactor)
 	return text
 }
 
+type rawEnvironmentFile struct {
+	Environments map[string]rawEnvironmentEntry `toml:"environments"`
+}
+
+type rawEnvironmentEntry struct {
+	Label   string `toml:"label"`
+	Kind    string `toml:"kind"`
+	Command string `toml:"command"`
+	Cwd     string `toml:"cwd"`
+	Port    int    `toml:"port"`
+	URL     string `toml:"url"`
+}
+
 // ParseEnvironmentSpecs parses a `.baton/environments.toml` document declaring
 // `[environments.<name>]` sections.
 func ParseEnvironmentSpecs(data []byte) ([]protocol.DeclaredEnvironmentSpec, error) {
@@ -118,283 +133,85 @@ func ParseEnvironmentSpecs(data []byte) ([]protocol.DeclaredEnvironmentSpec, err
 	if strings.ContainsRune(content, 0) {
 		return nil, errors.New("environments.toml contains null bytes")
 	}
-	content = strings.ReplaceAll(content, "\r\n", "\n")
-	lines := strings.Split(content, "\n")
 
-	var specs []protocol.DeclaredEnvironmentSpec
-	indexByName := make(map[string]int)
-	currentIdx := -1
-	inOtherSection := false
-
-	for lineIdx := 0; lineIdx < len(lines); lineIdx++ {
-		line := strings.TrimSpace(stripTOMLComment(lines[lineIdx]))
-		if line == "" {
-			continue
-		}
-		if strings.HasPrefix(line, "[") {
-			if !strings.HasSuffix(line, "]") || strings.HasPrefix(line, "[[") {
-				return nil, fmt.Errorf("line %d: invalid section header", lineIdx+1)
-			}
-			header := strings.TrimSpace(line[1 : len(line)-1])
-			name, isEnv, err := parseEnvironmentSectionHeader(header)
-			if err != nil {
-				return nil, fmt.Errorf("line %d: %w", lineIdx+1, err)
-			}
-			if !isEnv {
-				inOtherSection = true
-				currentIdx = -1
-				continue
-			}
-			inOtherSection = false
-			if _, exists := indexByName[name]; exists {
-				return nil, fmt.Errorf("line %d: duplicate environment %q", lineIdx+1, name)
-			}
-			indexByName[name] = len(specs)
-			currentIdx = len(specs)
-			specs = append(specs, protocol.DeclaredEnvironmentSpec{
-				Name: name,
-				Kind: "web",
-			})
-			continue
-		}
-		if inOtherSection {
-			continue
-		}
-		if currentIdx < 0 {
-			return nil, fmt.Errorf("line %d: key-value outside [environments.<name>] section", lineIdx+1)
-		}
-		eq := strings.IndexByte(line, '=')
-		if eq <= 0 {
-			return nil, fmt.Errorf("line %d: expected key = value", lineIdx+1)
-		}
-		key := strings.TrimSpace(line[:eq])
-		rawVal := strings.TrimSpace(lines[lineIdx])
-		rawEq := strings.IndexByte(rawVal, '=')
-		valPart := strings.TrimSpace(rawVal[rawEq+1:])
-
-		var strVal string
-		var intVal int
-		var err error
-
-		switch key {
-		case "label", "kind", "command", "cwd", "url":
-			strVal, lineIdx, err = parseTOMLStringValue(valPart, lines, lineIdx)
-			if err != nil {
-				return nil, fmt.Errorf("line %d (%s): %w", lineIdx+1, key, err)
-			}
-		case "port":
-			cleanPort := strings.TrimSpace(stripTOMLComment(valPart))
-			cleanPort = strings.ReplaceAll(cleanPort, "_", "")
-			intVal, err = strconv.Atoi(cleanPort)
-			if err != nil || intVal < 0 || intVal > 65535 {
-				return nil, fmt.Errorf("line %d: port must be an integer between 0 and 65535", lineIdx+1)
-			}
-		default:
-			// Skip unknown string/scalar value gracefully if well-formed.
-			if strings.HasPrefix(valPart, "\"") || strings.HasPrefix(valPart, "'") {
-				_, lineIdx, err = parseTOMLStringValue(valPart, lines, lineIdx)
-				if err != nil {
-					return nil, fmt.Errorf("line %d (%s): %w", lineIdx+1, key, err)
-				}
-			}
-			continue
-		}
-
-		spec := &specs[currentIdx]
-		switch key {
-		case "label":
-			spec.Label = strings.TrimSpace(strVal)
-		case "kind":
-			k := strings.ToLower(strings.TrimSpace(strVal))
-			if k == "" {
-				k = "web"
-			}
-			if !envSpecKindPattern.MatchString(k) {
-				return nil, fmt.Errorf("line %d: invalid environment kind %q", lineIdx+1, strVal)
-			}
-			spec.Kind = k
-		case "command":
-			spec.Command = strings.TrimSpace(strVal)
-		case "cwd":
-			spec.Cwd = strings.TrimSpace(strVal)
-		case "port":
-			spec.Port = intVal
-		case "url":
-			spec.URL = strings.TrimSpace(strVal)
-		}
+	var doc rawEnvironmentFile
+	if err := toml.Unmarshal([]byte(content), &doc); err != nil {
+		return nil, fmt.Errorf("parse environments.toml: %w", err)
+	}
+	if len(doc.Environments) == 0 {
+		return []protocol.DeclaredEnvironmentSpec{}, nil
 	}
 
-	for _, s := range specs {
-		if strings.TrimSpace(s.Command) == "" {
-			return nil, fmt.Errorf("environment %q is missing a non-empty command", s.Name)
+	names := orderedEnvironmentNames(content, doc.Environments)
+	specs := make([]protocol.DeclaredEnvironmentSpec, 0, len(names))
+	for _, name := range names {
+		if !envSpecNamePattern.MatchString(name) {
+			return nil, fmt.Errorf("invalid environment name %q", name)
 		}
-	}
-	if specs == nil {
-		specs = []protocol.DeclaredEnvironmentSpec{}
+		entry := doc.Environments[name]
+		if entry.Port < 0 || entry.Port > 65535 {
+			return nil, fmt.Errorf("environment %q: port must be an integer between 0 and 65535", name)
+		}
+		kind := strings.ToLower(strings.TrimSpace(entry.Kind))
+		if kind == "" {
+			kind = "web"
+		}
+		if !envSpecKindPattern.MatchString(kind) {
+			return nil, fmt.Errorf("environment %q: invalid environment kind %q", name, entry.Kind)
+		}
+		cmd := strings.TrimSpace(entry.Command)
+		if cmd == "" {
+			return nil, fmt.Errorf("environment %q is missing a non-empty command", name)
+		}
+		specs = append(specs, protocol.DeclaredEnvironmentSpec{
+			Name:    name,
+			Label:   strings.TrimSpace(entry.Label),
+			Kind:    kind,
+			Command: cmd,
+			Cwd:     strings.TrimSpace(entry.Cwd),
+			Port:    entry.Port,
+			URL:     strings.TrimSpace(entry.URL),
+		})
 	}
 	return specs, nil
 }
 
-func parseEnvironmentSectionHeader(header string) (name string, isEnv bool, err error) {
-	const prefix = "environments."
-	if !strings.HasPrefix(header, prefix) {
-		return "", false, nil
-	}
-	rest := strings.TrimSpace(header[len(prefix):])
-	if rest == "" {
-		return "", false, errors.New("missing environment name")
-	}
-	if (strings.HasPrefix(rest, "\"") && strings.HasSuffix(rest, "\"") && len(rest) >= 2) ||
-		(strings.HasPrefix(rest, "'") && strings.HasSuffix(rest, "'") && len(rest) >= 2) {
-		rest = rest[1 : len(rest)-1]
-	}
-	if !envSpecNamePattern.MatchString(rest) {
-		return "", false, fmt.Errorf("invalid environment name %q", rest)
-	}
-	return rest, true, nil
-}
-
-func stripTOMLComment(s string) string {
-	var inDouble, inSingle, escaped bool
-	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		if escaped {
-			escaped = false
+// orderedEnvironmentNames preserves the declaration order of `[environments.<name>]`
+// headers from the source document and appends any inline-table entries sorted by name.
+func orderedEnvironmentNames(content string, envs map[string]rawEnvironmentEntry) []string {
+	ordered := make([]string, 0, len(envs))
+	seen := make(map[string]bool, len(envs))
+	for line := range strings.SplitSeq(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "[[") {
 			continue
 		}
-		if inDouble {
-			if ch == '\\' {
-				escaped = true
-			} else if ch == '"' {
-				inDouble = false
-			}
+		end := strings.IndexByte(trimmed, ']')
+		if end <= 1 {
 			continue
 		}
-		if inSingle {
-			if ch == '\'' {
-				inSingle = false
-			}
+		header := strings.TrimSpace(trimmed[1:end])
+		rest, ok := strings.CutPrefix(header, "environments.")
+		if !ok {
 			continue
 		}
-		switch ch {
-		case '"':
-			inDouble = true
-		case '\'':
-			inSingle = true
-		case '#':
-			return s[:i]
+		rest = strings.TrimSpace(rest)
+		if len(rest) >= 2 && ((rest[0] == '"' && rest[len(rest)-1] == '"') || (rest[0] == '\'' && rest[len(rest)-1] == '\'')) {
+			rest = rest[1 : len(rest)-1]
+		}
+		if _, exists := envs[rest]; exists && !seen[rest] {
+			seen[rest] = true
+			ordered = append(ordered, rest)
 		}
 	}
-	return s
-}
-
-func parseTOMLStringValue(valPart string, lines []string, lineIdx int) (string, int, error) {
-	if strings.HasPrefix(valPart, `"""`) {
-		rest := valPart[3:]
-		var b strings.Builder
-		for {
-			if end := strings.Index(rest, `"""`); end >= 0 {
-				b.WriteString(rest[:end])
-				tail := strings.TrimSpace(stripTOMLComment(rest[end+3:]))
-				if tail != "" {
-					return "", lineIdx, errors.New("unexpected trailing tokens after multiline string")
-				}
-				out, err := unescapeTOMLBasic(strings.TrimPrefix(b.String(), "\n"))
-				return out, lineIdx, err
-			}
-			b.WriteString(rest)
-			b.WriteByte('\n')
-			lineIdx++
-			if lineIdx >= len(lines) {
-				return "", lineIdx - 1, errors.New("unterminated multiline string")
-			}
-			rest = lines[lineIdx]
+	var remainder []string
+	for name := range envs {
+		if !seen[name] {
+			remainder = append(remainder, name)
 		}
 	}
-	if strings.HasPrefix(valPart, `'''`) {
-		rest := valPart[3:]
-		var b strings.Builder
-		for {
-			if end := strings.Index(rest, `'''`); end >= 0 {
-				b.WriteString(rest[:end])
-				tail := strings.TrimSpace(stripTOMLComment(rest[end+3:]))
-				if tail != "" {
-					return "", lineIdx, errors.New("unexpected trailing tokens after multiline literal string")
-				}
-				return strings.TrimPrefix(b.String(), "\n"), lineIdx, nil
-			}
-			b.WriteString(rest)
-			b.WriteByte('\n')
-			lineIdx++
-			if lineIdx >= len(lines) {
-				return "", lineIdx - 1, errors.New("unterminated multiline literal string")
-			}
-			rest = lines[lineIdx]
-		}
-	}
-	cleaned := strings.TrimSpace(stripTOMLComment(valPart))
-	if strings.HasPrefix(cleaned, `"`) {
-		if len(cleaned) < 2 || !strings.HasSuffix(cleaned, `"`) {
-			return "", lineIdx, errors.New("unterminated quoted string")
-		}
-		out, err := unescapeTOMLBasic(cleaned[1 : len(cleaned)-1])
-		return out, lineIdx, err
-	}
-	if strings.HasPrefix(cleaned, `'`) {
-		if len(cleaned) < 2 || !strings.HasSuffix(cleaned, `'`) {
-			return "", lineIdx, errors.New("unterminated literal string")
-		}
-		return cleaned[1 : len(cleaned)-1], lineIdx, nil
-	}
-	return "", lineIdx, errors.New("expected quoted string")
-}
-
-func unescapeTOMLBasic(s string) (string, error) {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		if ch != '\\' {
-			if ch == '"' {
-				return "", errors.New("unescaped quote inside string")
-			}
-			b.WriteByte(ch)
-			continue
-		}
-		i++
-		if i >= len(s) {
-			return "", errors.New("dangling escape sequence")
-		}
-		switch s[i] {
-		case 'b':
-			b.WriteByte('\b')
-		case 't':
-			b.WriteByte('\t')
-		case 'n':
-			b.WriteByte('\n')
-		case 'f':
-			b.WriteByte('\f')
-		case 'r':
-			b.WriteByte('\r')
-		case '"':
-			b.WriteByte('"')
-		case '\\':
-			b.WriteByte('\\')
-		case 'u':
-			if i+4 >= len(s) {
-				return "", errors.New("short unicode escape")
-			}
-			code, err := strconv.ParseUint(s[i+1:i+5], 16, 32)
-			if err != nil {
-				return "", errors.New("invalid unicode escape")
-			}
-			b.WriteRune(rune(code))
-			i += 4
-		default:
-			return "", fmt.Errorf("unsupported escape \\%c", s[i])
-		}
-	}
-	return b.String(), nil
+	slices.Sort(remainder)
+	return append(ordered, remainder...)
 }
 
 // LoadWorkdirEnvironmentSpecs reads `.baton/environments.toml` from a verified workdir.
@@ -489,6 +306,7 @@ func resolveIssueEnvironmentRoot(cfg Config, issueID uuid.UUID, projectID *uuid.
 		wtBase, err := canonicalPath(filepath.Join(cfg.DataDir, "worktrees"))
 		if err == nil {
 			for _, candidate := range []string{
+				filepath.Join(wtBase, projectID.String(), "slot-"+issueID.String(), localWorktreeDirName),
 				filepath.Join(wtBase, projectID.String(), issueID.String(), localWorktreeDirName),
 				filepath.Join(wtBase, projectID.String(), issueID.String()),
 			} {

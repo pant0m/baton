@@ -61,6 +61,7 @@ func registerTestRuntime(t *testing.T, svc *service.RuntimeService, wsID, ownerI
 }
 
 func TestPerHarnessChatSwitchingSerializationAndDeltaSync(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)
@@ -310,6 +311,7 @@ func TestPerHarnessChatSwitchingSerializationAndDeltaSync(t *testing.T) {
 }
 
 func TestV110IssueActivitySeqAndDeltaSync(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)
@@ -526,6 +528,7 @@ func TestV110IssueActivitySeqAndDeltaSync(t *testing.T) {
 }
 
 func TestV110PeerAskReplyLifecycleGuardrailsAndHooks(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)
@@ -944,6 +947,7 @@ func TestV110PeerAskReplyLifecycleGuardrailsAndHooks(t *testing.T) {
 }
 
 func TestV110HeartbeatTokenSlidingRenewalAndCheckpointContinuations(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)

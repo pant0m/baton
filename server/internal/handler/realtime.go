@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -119,13 +121,103 @@ func (h *Handler) realtimeOriginAllowed(r *http.Request) bool {
 	return origins[0] == config.Origin(app)
 }
 
+const maxWorkspaceRealtimeQueue = 2048
+
+type dispatchedEvent struct {
+	event  service.Event
+	maxSeq uint64
+}
+
+type workspaceEventQueue struct {
+	events  []dispatchedEvent
+	running bool
+}
+
+// realtimeDispatcher executes realtime fanout and DB visibility checks off the
+// HTTP write path while preserving strict per-workspace FIFO ordering and
+// causal connection cutoffs (sockets opened after Publish never receive older events).
+type realtimeDispatcher struct {
+	mu     sync.Mutex
+	closed bool
+	queues map[uuid.UUID]*workspaceEventQueue
+	wg     sync.WaitGroup
+	handle func(service.Event, uint64)
+	logger *slog.Logger
+}
+
+func newRealtimeDispatcher(handle func(service.Event, uint64), logger *slog.Logger) *realtimeDispatcher {
+	return &realtimeDispatcher{
+		queues: make(map[uuid.UUID]*workspaceEventQueue),
+		handle: handle,
+		logger: logger,
+	}
+}
+
+func (d *realtimeDispatcher) Enqueue(event service.Event, maxSeq uint64) {
+	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return
+	}
+	q := d.queues[event.WorkspaceID]
+	if q == nil {
+		q = &workspaceEventQueue{}
+		d.queues[event.WorkspaceID] = q
+	}
+	if len(q.events) >= maxWorkspaceRealtimeQueue {
+		d.mu.Unlock()
+		if d.logger != nil {
+			d.logger.Warn("realtime dispatch queue saturated; running synchronously", "workspace_id", event.WorkspaceID, "type", event.Type)
+		}
+		d.handle(event, maxSeq)
+		return
+	}
+	q.events = append(q.events, dispatchedEvent{event: event, maxSeq: maxSeq})
+	if !q.running {
+		q.running = true
+		d.wg.Add(1)
+		go d.runWorkspace(event.WorkspaceID, q)
+	}
+	d.mu.Unlock()
+}
+
+func (d *realtimeDispatcher) runWorkspace(wsID uuid.UUID, q *workspaceEventQueue) {
+	defer d.wg.Done()
+	for {
+		d.mu.Lock()
+		if len(q.events) == 0 {
+			q.running = false
+			delete(d.queues, wsID)
+			d.mu.Unlock()
+			return
+		}
+		item := q.events[0]
+		q.events[0] = dispatchedEvent{}
+		q.events = q.events[1:]
+		if len(q.events) == 0 {
+			q.events = nil
+		}
+		d.mu.Unlock()
+		d.handle(item.event, item.maxSeq)
+	}
+}
+
+func (d *realtimeDispatcher) Close() {
+	d.mu.Lock()
+	d.closed = true
+	d.mu.Unlock()
+	d.wg.Wait()
+}
+
 type realtimePublisher struct {
-	runs     *service.RunService
-	hub      *realtime.Hub
-	webhooks *service.WebhookService
-	docs     *service.DocService
-	issues   *service.IssueService
-	logger   *slog.Logger
+	runs       *service.RunService
+	hub        *realtime.Hub
+	webhooks   *service.WebhookService
+	docs       *service.DocService
+	issues     *service.IssueService
+	projects   *service.ProjectService
+	logger     *slog.Logger
+	dispatcher *realtimeDispatcher
 }
 
 func personalizeCommentForUser(row service.Comment, userID uuid.UUID) service.Comment {
@@ -142,6 +234,18 @@ func personalizeCommentForUser(row service.Comment, userID uuid.UUID) service.Co
 }
 
 func (p realtimePublisher) Publish(event service.Event) {
+	if p.dispatcher != nil {
+		maxSeq := uint64(math.MaxUint64)
+		if p.hub != nil {
+			maxSeq = p.hub.CurrentSeq()
+		}
+		p.dispatcher.Enqueue(event, maxSeq)
+		return
+	}
+	p.publishSync(event, math.MaxUint64)
+}
+
+func (p realtimePublisher) publishSync(event service.Event, maxSeq uint64) {
 	// Defense in depth: realtimePayload checks every assertion, but a response
 	// converter bug must not take down the publishing goroutine.
 	defer func() {
@@ -163,7 +267,7 @@ func (p realtimePublisher) Publish(event service.Event) {
 			p.logger.Error("invalid document event", "type", event.Type)
 			return
 		}
-		connected := p.hub.ConnectedUserIDs(event.WorkspaceID)
+		connected := p.hub.ConnectedUserIDsUpTo(event.WorkspaceID, maxSeq)
 		if len(connected) == 0 {
 			return
 		}
@@ -176,7 +280,7 @@ func (p realtimePublisher) Publish(event service.Event) {
 		}
 		for _, reader := range readers {
 			event.UserID = &reader
-			p.publishWire(event)
+			p.publishWire(event, maxSeq)
 		}
 		return
 	}
@@ -210,7 +314,7 @@ func (p realtimePublisher) Publish(event service.Event) {
 			}
 			p.webhooks.Enqueue(neutral)
 		}
-		recipients := p.hub.ConnectedUserIDs(event.WorkspaceID)
+		recipients := p.hub.ConnectedUserIDsUpTo(event.WorkspaceID, maxSeq)
 		if len(recipients) == 0 {
 			return
 		}
@@ -228,12 +332,16 @@ func (p realtimePublisher) Publish(event service.Event) {
 			p.logger.Error("resolve realtime issue readers", "error", err)
 			return
 		}
+		var personalizedIssues map[uuid.UUID]service.Issue
+		if issueVal, ok := event.Value.(service.Issue); ok && p.issues != nil && len(recipients) > 0 {
+			personalizedIssues = p.issues.PersonalizeIssueForUsers(ctx, event.WorkspaceID, recipients, issueVal)
+		}
 		for _, recipientID := range recipients {
 			userEvent := event
 			switch val := event.Value.(type) {
 			case service.Issue:
-				if p.issues != nil {
-					userEvent.Value = p.issues.PersonalizeIssueForUser(ctx, event.WorkspaceID, recipientID, val)
+				if personalized, ok := personalizedIssues[recipientID]; ok {
+					userEvent.Value = personalized
 				} else {
 					val.Subscribed = slices.Contains(val.SubscriberIDs, recipientID)
 					val.Reactions = service.PersonalizeIssueReactions(val.Reactions, recipientID)
@@ -257,14 +365,14 @@ func (p realtimePublisher) Publish(event service.Event) {
 				p.logger.Error("encode personalized realtime frame", "type", event.Type, "error", err)
 				continue
 			}
-			p.hub.Publish(wire.WorkspaceID, &target, frame)
+			p.hub.PublishUpTo(wire.WorkspaceID, &target, maxSeq, frame)
 		}
 		return
 	}
-	p.publishWire(event)
+	p.publishWire(event, maxSeq)
 }
 
-func (p realtimePublisher) publishWire(event service.Event) {
+func (p realtimePublisher) publishWire(event service.Event, maxSeq uint64) {
 	payload, err := realtimePayload(event)
 	if err != nil {
 		p.logger.Error("encode realtime event", "type", event.Type, "error", err)
@@ -284,23 +392,173 @@ func (p realtimePublisher) publishWire(event service.Event) {
 		return
 	}
 	if wire.Type == service.EventPersonalInvitesChanged {
-		p.hub.PublishUser(*wire.UserID, frame)
+		p.hub.PublishUserUpTo(*wire.UserID, maxSeq, frame)
 		return
 	}
-	p.hub.Publish(wire.WorkspaceID, wire.UserID, frame)
+	if wire.UserID == nil && !event.Shared {
+		if projectID, ok := realtimeEventProjectID(event); ok && p.projects != nil {
+			p.publishScopedToReaders(event, wire, frame, maxSeq, func(ctx context.Context, users []uuid.UUID) ([]uuid.UUID, error) {
+				return p.projects.ConnectedReaders(ctx, wire.WorkspaceID, projectID, users)
+			})
+			// Guest clients rely on a payload-stripped project:updated hint to refetch
+			// their accessible project list when access or project metadata changes.
+			if event.Type == service.EventProjectUpdated {
+				p.publishToGuests(event, wire, maxSeq)
+			}
+			if p.webhooks != nil {
+				p.webhooks.Enqueue(event)
+			}
+			return
+		}
+		if !event.ProjectScoped {
+			if issueID, ok := realtimeEventIssueID(event); ok && p.issues != nil {
+				p.publishScopedToReaders(event, wire, frame, maxSeq, func(ctx context.Context, users []uuid.UUID) ([]uuid.UUID, error) {
+					return p.issues.ConnectedReaders(ctx, wire.WorkspaceID, issueID, users)
+				})
+				if p.webhooks != nil {
+					p.webhooks.Enqueue(event)
+				}
+				return
+			}
+		}
+	}
+	p.hub.PublishUpTo(wire.WorkspaceID, wire.UserID, maxSeq, frame)
 	if wire.UserID == nil {
-		p.publishToGuests(event, wire)
+		p.publishToGuests(event, wire, maxSeq)
 	}
 	if p.webhooks != nil && wire.UserID == nil && !event.Shared {
 		p.webhooks.Enqueue(event)
 	}
 }
 
+func (p realtimePublisher) publishScopedToReaders(
+	event service.Event,
+	wire realtime.Event,
+	frame []byte,
+	maxSeq uint64,
+	resolve func(ctx context.Context, users []uuid.UUID) ([]uuid.UUID, error),
+) {
+	connected := p.hub.ConnectedUserIDsUpTo(wire.WorkspaceID, maxSeq)
+	if len(connected) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	readers, err := resolve(ctx, connected)
+	if err != nil {
+		p.logger.Error("resolve realtime scoped readers", "type", event.Type, "error", err)
+		return
+	}
+	if len(readers) == 0 {
+		return
+	}
+	restrictedSet := make(map[uuid.UUID]struct{})
+	for _, uid := range p.hub.RestrictedUserIDsUpTo(wire.WorkspaceID, maxSeq) {
+		restrictedSet[uid] = struct{}{}
+	}
+	var guestFrame []byte
+	guestAllowed := false
+	// ProjectUpdated guest hints are delivered via publishToGuests (payload-stripped)
+	// so guests are not notified twice.
+	if len(restrictedSet) > 0 && event.Type != service.EventProjectUpdated {
+		if gw, ok := guestRealtimeWire(event, wire); ok {
+			if encoded, encErr := gw.Encode(); encErr == nil {
+				guestFrame = encoded
+				guestAllowed = true
+			} else {
+				p.logger.Error("encode scoped guest realtime event", "type", event.Type, "error", encErr)
+			}
+		}
+	}
+	for _, reader := range readers {
+		target := reader
+		if _, restricted := restrictedSet[target]; restricted {
+			if guestAllowed {
+				p.hub.PublishUpTo(wire.WorkspaceID, &target, maxSeq, guestFrame)
+			}
+			continue
+		}
+		p.hub.PublishUpTo(wire.WorkspaceID, &target, maxSeq, frame)
+	}
+}
+
+// realtimeEventProjectID returns the project scope of a workspace-wide event when
+// delivery must respect private-project membership.
+func realtimeEventProjectID(event service.Event) (uuid.UUID, bool) {
+	if event.ProjectID != nil && *event.ProjectID != uuid.Nil {
+		return *event.ProjectID, true
+	}
+	switch value := event.Value.(type) {
+	case service.Project:
+		if event.Type == service.EventProjectCreated || event.Type == service.EventProjectUpdated {
+			return value.ID, true
+		}
+	case uuid.UUID:
+		if event.Type == service.EventProjectResourceChanged {
+			return value, true
+		}
+	}
+	return uuid.Nil, false
+}
+
+// realtimeEventIssueID returns the issue scope of a workspace-wide event whose
+// delivery must follow private-project visibility.
+func realtimeEventIssueID(event service.Event) (uuid.UUID, bool) {
+	switch value := event.Value.(type) {
+	case service.RunInputChanged:
+		if value.IssueID != nil && *value.IssueID != uuid.Nil {
+			return *value.IssueID, true
+		}
+	case service.RunChanged:
+		if value.IssueID != nil && *value.IssueID != uuid.Nil {
+			return *value.IssueID, true
+		}
+	case service.RunEventCreated:
+		if value.IssueID != nil && *value.IssueID != uuid.Nil {
+			return *value.IssueID, true
+		}
+	case service.IssueDeliverableChanged:
+		if value.IssueID != uuid.Nil {
+			return value.IssueID, true
+		}
+	case service.CommentReactionChanged:
+		if value.IssueID != uuid.Nil {
+			return value.IssueID, true
+		}
+	case service.CommentDeletion:
+		if value.IssueID != uuid.Nil {
+			return value.IssueID, true
+		}
+	case service.IssueSubscriberChanged:
+		if value.IssueID != uuid.Nil {
+			return value.IssueID, true
+		}
+	case service.WakeupChanged:
+		if value.IssueID != nil && *value.IssueID != uuid.Nil {
+			return *value.IssueID, true
+		}
+	case service.PeerAskChanged:
+		if value.IssueID != uuid.Nil {
+			return value.IssueID, true
+		}
+	case uuid.UUID:
+		switch event.Type {
+		case service.EventActivityCreated,
+			service.EventIssueAttachmentsChanged,
+			service.EventIssuePRChanged,
+			service.EventIssueEnvironmentChanged,
+			service.EventIssueReadChanged:
+			return value, true
+		}
+	}
+	return uuid.Nil, false
+}
+
 // publishToGuests forwards a workspace-wide event to guest connections when it
 // only tells clients what to refetch. Events about chats, agents' inputs,
 // runtimes and workspace settings never reach guests, and project events lose
 // their payload because a guest may not see the project.
-func (p realtimePublisher) publishToGuests(event service.Event, wire realtime.Event) {
+func (p realtimePublisher) publishToGuests(event service.Event, wire realtime.Event, maxSeq uint64) {
 	wire, ok := guestRealtimeWire(event, wire)
 	if !ok {
 		return
@@ -312,11 +570,11 @@ func (p realtimePublisher) publishToGuests(event service.Event, wire realtime.Ev
 	}
 	issueID, scoped := guestEventIssue(event)
 	if !scoped {
-		p.hub.PublishRestricted(wire.WorkspaceID, frame)
+		p.hub.PublishRestrictedUpTo(wire.WorkspaceID, maxSeq, frame)
 		return
 	}
 	// An event about one issue reaches only the guests who may read it.
-	guests := p.hub.RestrictedUserIDs(wire.WorkspaceID)
+	guests := p.hub.RestrictedUserIDsUpTo(wire.WorkspaceID, maxSeq)
 	if len(guests) == 0 || p.issues == nil {
 		return
 	}
@@ -328,7 +586,7 @@ func (p realtimePublisher) publishToGuests(event service.Event, wire realtime.Ev
 		return
 	}
 	for _, reader := range readers {
-		p.hub.Publish(wire.WorkspaceID, &reader, frame)
+		p.hub.PublishUpTo(wire.WorkspaceID, &reader, maxSeq, frame)
 	}
 }
 

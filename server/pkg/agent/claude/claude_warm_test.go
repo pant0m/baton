@@ -94,6 +94,7 @@ func waitPIDDead(t *testing.T, pid int) {
 }
 
 func TestWarmPoolReusesExactPIDRotatesTokenComputesUsageDeltaAndEvictsOnMismatch(t *testing.T) {
+	t.Parallel()
 	recordDir := t.TempDir()
 	workDir := t.TempDir()
 	adapter := fakeClaude(t, multiTurnHelperScript)
@@ -282,6 +283,7 @@ func TestWarmPoolReusesExactPIDRotatesTokenComputesUsageDeltaAndEvictsOnMismatch
 }
 
 func TestWarmPoolErrorAndCancelCleanUpWithoutParkingAndEphemeralSkipsPool(t *testing.T) {
+	t.Parallel()
 	recordDir := t.TempDir()
 	workDir := t.TempDir()
 	adapter := fakeClaude(t, multiTurnHelperScript)
@@ -381,6 +383,7 @@ func TestWarmPoolErrorAndCancelCleanUpWithoutParkingAndEphemeralSkipsPool(t *tes
 }
 
 func TestWarmCancelAndTimeoutReapChildren(t *testing.T) {
+	t.Parallel()
 	const children = `
 worker() {
   trap 'echo terminated > "$RECORD_DIR/$1.terminated"; exit 0' TERM
@@ -440,6 +443,7 @@ while [ ! -e "$RECORD_DIR/helper.ready" ] || [ ! -e "$RECORD_DIR/orphan.ready" ]
 }
 
 func TestWrappedHelperReusesCLI(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	// Force a nonzero exit on stdin close so retirement cannot pass by luck.
 	adapter := fakeClaude(t, `sh -c 'sleep 20 </dev/null >/dev/null 2>&1 &'
@@ -465,6 +469,7 @@ func TestWrappedHelperReusesCLI(t *testing.T) {
 }
 
 func TestWarmResumeUnconfirmedIDAndFreshFallback(t *testing.T) {
+	t.Parallel()
 	t.Run("unconfirmed_dead_resume_never_reported_when_all_attempts_fail", func(t *testing.T) {
 		adapter := fakeClaude(t, `
 printf 'No conversation found with session ID dead-sess\n' >&2
@@ -555,6 +560,7 @@ done
 }
 
 func TestClaudeWarmFingerprintCoversAllConfigDimensions(t *testing.T) {
+	t.Parallel()
 	adapter := fakeClaude(t, `
 printf '{"type":"system","subtype":"init","session_id":"claude-fp-sess","model":"claude-sonnet-4-6"}\n'
 while IFS= read -r line; do

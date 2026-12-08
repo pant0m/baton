@@ -1139,8 +1139,8 @@ func (s *RunService) WakePeerAskers(ctx context.Context, wsID, issueID uuid.UUID
 
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		// Rank 1: workspaces
-		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+		// Rank 1: workspaces (shared)
+		if err := lockIssueWorkspaceShare(ctx, q, wsID); err != nil {
 			return err
 		}
 

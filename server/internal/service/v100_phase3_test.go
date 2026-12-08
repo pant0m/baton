@@ -32,6 +32,7 @@ func addPhase3Member(t *testing.T, f runFixture, email, role string) uuid.UUID {
 }
 
 func TestV100Phase3CommentResolveAndReactionsNoAgentRun(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	now := statusNow
 	var mu sync.Mutex
@@ -170,6 +171,7 @@ func TestV100Phase3CommentResolveAndReactionsNoAgentRun(t *testing.T) {
 }
 
 func TestV100Phase3SubscribersUnreadDatesGanttAndDuplicateAutoCancel(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	now := statusNow
 	var mu sync.Mutex
@@ -362,6 +364,7 @@ func TestV100Phase3SubscribersUnreadDatesGanttAndDuplicateAutoCancel(t *testing.
 }
 
 func TestV100Phase3BatchUpdateAndDeletePartialSkip(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	now := statusNow
 	clock := func() time.Time { return now }
@@ -471,6 +474,7 @@ func TestV100Phase3BatchUpdateAndDeletePartialSkip(t *testing.T) {
 }
 
 func TestV100Phase3WakeupLifecycleSchedulerConcurrencyAndOrphanCleanup(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	now := statusNow
 	var mu sync.Mutex

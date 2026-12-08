@@ -9,6 +9,7 @@ import (
 )
 
 func TestChatPlatformInstructionsAndModePrompts(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		chief      bool
@@ -144,6 +145,7 @@ func TestChatPlatformInstructionsAndModePrompts(t *testing.T) {
 }
 
 func TestChatModeScopeAndMissingSnapshot(t *testing.T) {
+	t.Parallel()
 	bundle := &protocol.RunExecutionBundle{
 		Agent: protocol.AgentExecutionConfig{IsChiefOfStaff: true, Instructions: "Original instructions."},
 		PlatformInstructions: &protocol.PlatformInstructions{
@@ -164,6 +166,7 @@ func TestChatModeScopeAndMissingSnapshot(t *testing.T) {
 }
 
 func TestChatPromptRendersRequestedSkillRef(t *testing.T) {
+	t.Parallel()
 	bundle := &protocol.RunExecutionBundle{
 		Run: protocol.RunDescriptor{Scope: "chat"},
 		Chat: &protocol.ChatExecutionSnapshot{
@@ -189,6 +192,7 @@ func TestChatPromptRendersRequestedSkillRef(t *testing.T) {
 }
 
 func TestWorkspaceDocumentInstructionsInEveryRunScope(t *testing.T) {
+	t.Parallel()
 	for _, scope := range []string{"chat", "issue"} {
 		got := buildRunInstructions(&protocol.RunExecutionBundle{}, scope)
 		for _, part := range []string{"mention://doc/<id>", "baton doc get", "baton doc edit", "baton doc update", "upgrade the Baton CLI"} {

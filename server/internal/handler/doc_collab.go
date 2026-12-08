@@ -48,7 +48,11 @@ func (h *Handler) docTicket(w http.ResponseWriter, r *http.Request) {
 		}
 		epoch = s.Epoch
 	}
-	h.writeCollabTicket(w, map[string]any{"doc": id, "workspace": ws.ID, "type": "member", "id": user.ID, "name": user.Name, "avatar": user.Avatar, "epoch": epoch, "exp": exp})
+	claims := map[string]any{"doc": id, "workspace": ws.ID, "type": "member", "id": user.ID, "name": user.Name, "avatar": user.Avatar, "epoch": epoch, "exp": exp}
+	if sid, ok := middleware.SessionIDFrom(r.Context()); ok && sid != uuid.Nil {
+		claims["sid"] = sid
+	}
+	h.writeCollabTicket(w, claims)
 }
 
 func (h *Handler) writeCollabTicket(w http.ResponseWriter, claims map[string]any) {
@@ -244,7 +248,7 @@ func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
 	if socketID := r.Header.Get("X-Baton-Socket"); action == "load" || socketID != "" {
 		t, ok := h.collabClaims(r.Header.Get("X-Baton-Ticket"))
 		entry, found := h.liveSockets.Load(socketID)
-		if !ok || !found || t.kind() != collabKindDoc || t.Workspace != ws || t.Doc != id || t.ID != user || t.Exp <= h.deps.Now().Unix() {
+		if !ok || !found || t.kind() != collabKindDoc || t.Workspace != ws || t.Doc != id || t.ID != user || t.Exp <= h.deps.Now().Unix() || !h.collabSessionActive(ctx, t) {
 			http.Error(w, "rejected", 403)
 			return
 		}
@@ -291,7 +295,7 @@ func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
 		verified := map[uuid.UUID]bool{}
 		for _, proof := range in.Proofs {
 			t, ok := h.collabClaims(proof.Token)
-			if !ok || t.kind() != collabKindDoc || t.Workspace != ws || t.Doc != id || t.Epoch != in.Epoch || proof.AcceptedAt <= 0 || proof.AcceptedAt/1000 >= t.Exp {
+			if !ok || t.kind() != collabKindDoc || t.Workspace != ws || t.Doc != id || t.Epoch != in.Epoch || proof.AcceptedAt <= 0 || proof.AcceptedAt/1000 >= t.Exp || !h.collabSessionActive(ctx, t) {
 				http.Error(w, "invalid ticket", 403)
 				return
 			}
@@ -438,6 +442,67 @@ func (h *Handler) checkLiveRooms(ws uuid.UUID, kind string, id uuid.UUID) {
 	})
 }
 
+// collabSessionActive checks that a ticket minted for a browser session still
+// maps to an active (non-revoked, unexpired) user_sessions row.
+func (h *Handler) collabSessionActive(ctx context.Context, t liveTicket) bool {
+	if t.SessionID == uuid.Nil || h.account == nil {
+		return true
+	}
+	return h.account.IsSessionActive(ctx, t.ID, t.SessionID, h.deps.Now())
+}
+
+// closeLiveSocketsForUser closes open collab sockets belonging to userID.
+// When sessionID is non-nil, only rooms bound to that session are closed;
+// when keepSessionID is non-nil (for "revoke other sessions"), rooms bound
+// to keepSessionID are spared.
+func (h *Handler) closeLiveSocketsForUser(userID, sessionID uuid.UUID) {
+	if userID == uuid.Nil {
+		return
+	}
+	h.liveSockets.Range(func(_, value any) bool {
+		socket := value.(*liveSocket)
+		if sessionID == uuid.Nil {
+			if socket.memberID() == userID {
+				socket.close("session_revoked")
+			}
+			return true
+		}
+		for name, t := range socket.openRooms() {
+			if t.ID == userID && t.SessionID == sessionID {
+				socket.closeRoom(name, "session_revoked")
+			}
+		}
+		return true
+	})
+}
+
+func (h *Handler) closeOtherLiveSocketsForUser(userID, keepSessionID uuid.UUID) {
+	if userID == uuid.Nil {
+		return
+	}
+	h.liveSockets.Range(func(_, value any) bool {
+		socket := value.(*liveSocket)
+		for name, t := range socket.openRooms() {
+			if t.ID == userID && (keepSessionID == uuid.Nil || t.SessionID != keepSessionID) {
+				socket.closeRoom(name, "session_revoked")
+			}
+		}
+		return true
+	})
+}
+
+func (h *Handler) closeLiveSocketsForWorkspace(wsID, userID uuid.UUID) {
+	h.liveSockets.Range(func(_, value any) bool {
+		socket := value.(*liveSocket)
+		for name, t := range socket.openRooms() {
+			if t.Workspace == wsID && (userID == uuid.Nil || t.ID == userID) {
+				socket.closeRoom(name, "rejected")
+			}
+		}
+		return true
+	})
+}
+
 // Check the same grant on each outbound frame and on post-commit ACL events.
 func (h *Handler) checkLiveRoom(socket *liveSocket, name string, t *liveTicket) bool {
 	if t == nil {
@@ -446,6 +511,10 @@ func (h *Handler) checkLiveRoom(socket *liveSocket, name string, t *liveTicket) 
 	ctx, cancel := context.WithTimeout(context.Background(), 4500*time.Millisecond)
 	defer cancel()
 	reason := "rejected"
+	if !h.collabSessionActive(ctx, *t) {
+		socket.closeRoom(name, "session_revoked")
+		return false
+	}
 	viewer, err := h.docs.CollabViewer(ctx, t.Workspace, t.ID)
 	if err == nil {
 		head, e := h.collabHead(viewer, t.kind(), t.Workspace, t.Doc)
@@ -474,6 +543,7 @@ const (
 // Doc tickets carry no kind, as before issue descriptions joined.
 type liveTicket struct {
 	Workspace, Doc, Epoch, ID uuid.UUID
+	SessionID                 uuid.UUID `json:"sid,omitempty"`
 	Type                      string
 	Kind                      string
 	Exp                       int64

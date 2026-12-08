@@ -43,6 +43,7 @@ func readBudget(t *testing.T, f projectFixture, method, input string) (budgetRes
 }
 
 func TestUsageBudgetEndpoint(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	admin, _ := f.member(t, f.ws, "budget-admin@x.com", "admin")
 	member, memberID := f.member(t, f.ws, "budget-member@x.com", "member")

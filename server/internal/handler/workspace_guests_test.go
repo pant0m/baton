@@ -78,6 +78,7 @@ func sortedIDs(ids ...string) []string {
 }
 
 func TestGuestInviteValidation(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, _ := f.projectFixture.create(t, `{"name":"Portal"}`)
 	project = strings.TrimPrefix(project, "/")
@@ -105,6 +106,7 @@ func TestGuestInviteValidation(t *testing.T) {
 }
 
 func TestGuestSeesOnlyGrantedProjects(t *testing.T) {
+	t.Parallel()
 	f := newGuestFixture(t)
 	members := collaborationFields(t, f.projectFixture, "GET", "/api/members", "", 200)
 	for _, row := range attachmentRows(t, members["members"]) {
@@ -178,6 +180,7 @@ func TestGuestSeesOnlyGrantedProjects(t *testing.T) {
 }
 
 func TestGuestCannotInvokeAgents(t *testing.T) {
+	t.Parallel()
 	f := newGuestFixture(t)
 	squad := collaborationFields(t, f.projectFixture, "POST", "/api/squads", squadRequestBody("Crew", f.agent), 201)
 	squadID := fieldID(t, nestedFields(t, squad["squad"])["id"])
@@ -271,6 +274,7 @@ func TestGuestCannotInvokeAgents(t *testing.T) {
 }
 
 func TestGuestForbiddenSurfaces(t *testing.T) {
+	t.Parallel()
 	f := newGuestFixture(t)
 	for _, tc := range []struct{ method, path, body string }{
 		{"GET", "/api/chats", ""},
@@ -311,6 +315,7 @@ func TestGuestForbiddenSurfaces(t *testing.T) {
 }
 
 func TestGuestDirectoryFollowsProjectGrants(t *testing.T) {
+	t.Parallel()
 	f := newGuestFixture(t)
 	otherAgent := createAgent(t, f.projectFixture, `{"name":"Internal builder"}`)
 	f.create(t, fmt.Sprintf(`{"title":"Internal","project_id":%q,"assignee":{"type":"agent","id":%q}}`, f.hidden, otherAgent))
@@ -349,6 +354,7 @@ func TestGuestDirectoryFollowsProjectGrants(t *testing.T) {
 }
 
 func TestProjectLeadMustBeTransferredBeforeRemoval(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	lead, leadID := f.member(t, f.ws, "lead@example.com", "member")
 	project, _ := f.projectFixture.create(t, fmt.Sprintf(`{"name":"Private","visibility":"private","lead":{"type":"member","id":%q}}`, leadID))
@@ -365,6 +371,7 @@ func TestProjectLeadMustBeTransferredBeforeRemoval(t *testing.T) {
 }
 
 func TestGuestRunsHideMachineDetails(t *testing.T) {
+	t.Parallel()
 	f := newGuestFixture(t)
 	issue, _ := f.create(t, fmt.Sprintf(`{"title":"Agent task","project_id":%q}`, f.shared))
 	issueID := strings.TrimPrefix(issue, "/")
@@ -416,6 +423,7 @@ func TestGuestRunsHideMachineDetails(t *testing.T) {
 }
 
 func TestGuestProjectGrantsAndPromotion(t *testing.T) {
+	t.Parallel()
 	f := newGuestFixture(t)
 	path := "/api/members/" + f.guestID.String() + "/projects"
 	got := collaborationFields(t, f.projectFixture, "GET", path, "", 200)
@@ -464,6 +472,7 @@ func TestGuestProjectGrantsAndPromotion(t *testing.T) {
 }
 
 func TestDepartureImpactPermissionsAndCounts(t *testing.T) {
+	t.Parallel()
 	f := newGuestFixture(t)
 	_, target := f.member(t, f.ws, "departing@example.com", "member")
 	admin, _ := f.member(t, f.ws, "admin@example.com", "admin")
@@ -492,6 +501,7 @@ func TestDepartureImpactPermissionsAndCounts(t *testing.T) {
 }
 
 func TestRemovedGuestLosesProjectAccess(t *testing.T) {
+	t.Parallel()
 	f := newGuestFixture(t)
 	resp, body := collaborationRequest(t, f.projectFixture, "DELETE", "/api/members/"+f.guestID.String(), "")
 	if resp.StatusCode != http.StatusNoContent {
@@ -516,6 +526,7 @@ func TestRemovedGuestLosesProjectAccess(t *testing.T) {
 }
 
 func TestGuestSeesOnlyFoldersOfTheirProjects(t *testing.T) {
+	t.Parallel()
 	f := newGuestFixture(t)
 	folder := func(name, project string) string {
 		t.Helper()
@@ -535,6 +546,7 @@ func TestGuestSeesOnlyFoldersOfTheirProjects(t *testing.T) {
 }
 
 func TestGuestDownloadsDeliverablesOfTheirProjectsOnly(t *testing.T) {
+	t.Parallel()
 	f := newGuestFixture(t)
 	link := func(project string) string {
 		t.Helper()
@@ -559,6 +571,7 @@ func TestGuestDownloadsDeliverablesOfTheirProjectsOnly(t *testing.T) {
 }
 
 func TestGuestRealtimeCarriesOnlyTheirProjects(t *testing.T) {
+	t.Parallel()
 	f := newGuestFixture(t)
 	conn := openRealtime(t, f.guest)
 	collaborationFields(t, f.projectFixture, "PATCH", "/api/projects/"+f.hidden, `{"name":"Secret codename"}`, 200)

@@ -34,6 +34,7 @@ func decodeIssueReactions(t *testing.T, raw json.RawMessage) []issueReactionSumm
 }
 
 func TestIssueReactionsEndpointsAndPermissions(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	peerFixture, peerID := f.member(t, f.ws, "issue-react-peer@example.com", "member")
 	peer := issueFixture{peerFixture}
@@ -143,6 +144,7 @@ func TestIssueReactionsEndpointsAndPermissions(t *testing.T) {
 }
 
 func TestIssueReactionsChiefAndChatRunAndPrivateProject(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	member, _ := f.member(t, f.ws, "issue-react-member@example.com", "member")
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
@@ -202,6 +204,7 @@ func TestIssueReactionsChiefAndChatRunAndPrivateProject(t *testing.T) {
 }
 
 func TestIssueReactionsRealtimePersonalization(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	peerFixture, _ := f.member(t, f.ws, "react-rt-peer@example.com", "member")
 	peer := issueFixture{peerFixture}

@@ -64,6 +64,7 @@ func viewFilters(t *testing.T, fields map[string]json.RawMessage) map[string]jso
 }
 
 func TestIssueViewCRUD(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	owner := f.userID(t)
 	if names := f.viewNames(t, ""); len(names) != 0 {
@@ -131,6 +132,7 @@ func TestIssueViewCRUD(t *testing.T) {
 }
 
 func TestIssueViewVisibility(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	owner := f.userID(t)
 	other, _ := f.member(t, f.ws, "view-reader@x.com", "admin")
@@ -183,6 +185,7 @@ func TestIssueViewVisibility(t *testing.T) {
 }
 
 func TestSharedIssueViewRemainsAvailableAfterMemberDeparture(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	author, authorID := f.member(t, f.ws, "view-author@x.com", "member")
 	// Another membership keeps the author signed in, so the view's own checks answer.
@@ -212,6 +215,7 @@ func TestSharedIssueViewRemainsAvailableAfterMemberDeparture(t *testing.T) {
 }
 
 func TestIssueViewNamesAreUniquePerOwnerAndScope(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	other, _ := f.member(t, f.ws, "view-namesake@x.com", "member")
 	projectPath, _ := f.create(t, `{"name":"Atlas"}`)
@@ -236,6 +240,7 @@ func TestIssueViewNamesAreUniquePerOwnerAndScope(t *testing.T) {
 }
 
 func TestIssueViewValidation(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	id, _ := f.createView(t, `{"name":"Valid","layout":"board","filters":{}}`)
 	missing := uuid.NewString()
@@ -303,6 +308,7 @@ func seedViews(t *testing.T, f projectFixture, owner uuid.UUID, count int) {
 }
 
 func TestIssueViewLimitPerMember(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	owner := f.userID(t)
 	other, _ := f.member(t, f.ws, "view-collector@x.com", "member")
@@ -338,6 +344,7 @@ func TestIssueViewLimitPerMember(t *testing.T) {
 }
 
 func TestIssueViewDropsReferencesThatNoLongerExist(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	projectPath, _ := f.create(t, `{"name":"Atlas"}`)
 	projectID := strings.TrimPrefix(projectPath, "/")
@@ -391,6 +398,7 @@ func TestIssueViewDropsReferencesThatNoLongerExist(t *testing.T) {
 }
 
 func TestIssueViewsAreScopedToTheirPage(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	atlasPath, _ := f.create(t, `{"name":"Atlas"}`)
 	borealPath, _ := f.create(t, `{"name":"Boreal"}`)
@@ -447,6 +455,7 @@ func TestIssueViewsAreScopedToTheirPage(t *testing.T) {
 }
 
 func TestIssueViewEventReachesOnlyThoseWhoCanSeeTheView(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	member, _ := f.member(t, f.ws, "realtime-view@example.com", "member")
 	owner := openRealtime(t, f)
@@ -474,6 +483,7 @@ func TestIssueViewEventReachesOnlyThoseWhoCanSeeTheView(t *testing.T) {
 }
 
 func TestIssueViewTimeWindowFilters(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	labelID, _ := f.createLabel(t, `{"name":"Urgent","color":"#ff0000"}`)
 

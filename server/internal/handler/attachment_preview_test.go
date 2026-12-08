@@ -46,6 +46,7 @@ func decodePreview(t *testing.T, resp *http.Response, body string) attachmentPre
 }
 
 func TestAttachmentPreviewReturnsTextAsJSON(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	for _, tc := range []struct{ name, stored, contents, kind string }{
 		{"notes.txt", "notes.txt", "Release notes\n", "text"},
@@ -78,6 +79,7 @@ func TestAttachmentPreviewReturnsTextAsJSON(t *testing.T) {
 }
 
 func TestAttachmentPreviewTruncatesOnARuneBoundary(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	const limit = 64 << 10
 	for _, tc := range []struct {
@@ -107,6 +109,7 @@ func TestAttachmentPreviewTruncatesOnARuneBoundary(t *testing.T) {
 }
 
 func TestAttachmentPreviewRejectsBinaryAndOtherFormats(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	for _, tc := range []struct{ name, contents string }{
 		{"nul.txt", "text\x00more"},
@@ -127,6 +130,7 @@ func TestAttachmentPreviewRejectsBinaryAndOtherFormats(t *testing.T) {
 }
 
 func TestAttachmentPreviewFollowsDownloadAuthorization(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	id := uploadAttachment(t, f, "private.txt", []byte("private"))
 	other, _ := f.member(t, f.otherWorkspace(t), "preview-outsider@x.com", "member")

@@ -116,13 +116,15 @@ type CommentDeletion struct {
 }
 
 type Event struct {
-	Type        string
-	WorkspaceID uuid.UUID
-	Actor       Actor
-	UserID      *uuid.UUID
-	Shared      bool // workspace-visible chat event
-	SkipWebhook bool
-	Value       any
+	Type          string
+	WorkspaceID   uuid.UUID
+	Actor         Actor
+	UserID        *uuid.UUID
+	ProjectID     *uuid.UUID // optional project scope for private-project realtime filtering
+	ProjectScoped bool       // true when ProjectID (possibly nil = workspace-level) already resolves audience
+	Shared        bool       // workspace-visible chat event
+	SkipWebhook   bool
+	Value         any
 }
 
 // Publisher queues a best-effort notification. Services call it after a successful commit.
@@ -167,6 +169,17 @@ func (s eventSource) publishScoped(wsID uuid.UUID, actor Actor, audience *uuid.U
 func (s eventSource) publishByContext(ctx context.Context, wsID uuid.UUID, kind string, value any) {
 	actor, _ := ActorFromContext(ctx)
 	s.publish(wsID, actor, kind, value)
+}
+
+func (s eventSource) publishProjectEvent(wsID uuid.UUID, actor Actor, projectID *uuid.UUID, kind string, value any) {
+	if s.publisher != nil {
+		s.publisher.Publish(Event{Type: kind, WorkspaceID: wsID, Actor: actor, ProjectID: projectID, ProjectScoped: true, Value: value})
+	}
+}
+
+func (s eventSource) publishProjectScoped(ctx context.Context, wsID uuid.UUID, projectID *uuid.UUID, kind string, value any) {
+	actor, _ := ActorFromContext(ctx)
+	s.publishProjectEvent(wsID, actor, projectID, kind, value)
 }
 
 func (s eventSource) publishPin(wsID, userID uuid.UUID) {

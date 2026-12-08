@@ -8,6 +8,7 @@ import (
 )
 
 func TestGuestTextChecksOnlyNewAgentMentions(t *testing.T) {
+	t.Parallel()
 	guest, member := uuid.New(), uuid.New()
 	agent := "[@Builder](mention://agent/" + uuid.NewString() + ")"
 	squad := "[@Crew](mention://squad/" + uuid.NewString() + ")"
@@ -42,6 +43,7 @@ func TestGuestTextChecksOnlyNewAgentMentions(t *testing.T) {
 }
 
 func TestGuestProjectListValidation(t *testing.T) {
+	t.Parallel()
 	a, b := uuid.New(), uuid.New()
 	ids, err := guestProjectIDs(RoleGuest, []uuid.UUID{b, a, b})
 	if err != nil || len(ids) != 2 {

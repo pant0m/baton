@@ -24,6 +24,7 @@ type uploadReadFunc func([]byte) (int, error)
 func (f uploadReadFunc) Read(p []byte) (int, error) { return f(p) }
 
 func TestUploadIdleDeadlineStartsAtEachRead(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		w := &uploadDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
 		body := &attachmentUploadBody{

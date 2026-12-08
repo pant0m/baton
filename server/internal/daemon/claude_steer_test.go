@@ -250,6 +250,7 @@ func (h *steerHarness) inputWrites() int {
 }
 
 func TestDaemonClaudeAcknowledgedInputIsNotResentAfterReconnect(t *testing.T) {
+	t.Parallel()
 	h := startSteerHarness(t, "replay", true)
 	registration := receive(t, h.registered)
 	if len(registration.Runtimes) != 1 || registration.Runtimes[0].CLIKind != "claude" || !registration.Runtimes[0].Capabilities.MidRunInput {
@@ -318,6 +319,7 @@ type takeUpAckSession struct {
 func (s takeUpAckSession) AcksSteerOnTakeUp() bool { return s.deferred }
 
 func TestSteerWaitFollowsHowTheEngineAcknowledges(t *testing.T) {
+	t.Parallel()
 	if got := steerWait(promptAckSession{}); got != steerAckTimeout {
 		t.Errorf("prompt acknowledgement wait = %s, want %s", got, steerAckTimeout)
 	}

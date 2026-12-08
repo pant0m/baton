@@ -31,6 +31,7 @@ func requireV090Validation(t *testing.T, err error, field string) {
 }
 
 func TestV090IssueTypesWorkflowFieldsAndOwner(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	q := db.New(f.pool)
@@ -221,6 +222,7 @@ func TestV090IssueTypesWorkflowFieldsAndOwner(t *testing.T) {
 }
 
 func TestV090SummonIsAtomicAndIndependentOfIssuePlacement(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
@@ -395,6 +397,7 @@ func TestV090SummonIsAtomicAndIndependentOfIssuePlacement(t *testing.T) {
 }
 
 func TestV090WorkloadFindsLatestVisibleRun(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	other := uuid.New()
@@ -448,6 +451,7 @@ func TestV090WorkloadFindsLatestVisibleRun(t *testing.T) {
 }
 
 func TestV090ProjectlessTypeWorkflowHandoffAndDeletionGuard(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	input := workflowInput("Type handoff")
@@ -499,6 +503,7 @@ func TestV090ProjectlessTypeWorkflowHandoffAndDeletionGuard(t *testing.T) {
 }
 
 func TestV090TypeWorkflowMigrationUsesEachIssuesFallback(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	typWorkflow := f.create(t, workflowInput("Override", "in_progress"))
@@ -608,6 +613,7 @@ func TestV090TypeWorkflowMigrationUsesEachIssuesFallback(t *testing.T) {
 }
 
 func TestV090TypeWorkflowReviewMigration(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	reviewer := createWorkspaceUser(t, f.q, "v090-reviewer@example.test")
@@ -711,6 +717,7 @@ func TestV090TypeWorkflowReviewMigration(t *testing.T) {
 }
 
 func TestV090IssueTypeDefaultAssigneeActiveActorInvariants(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	squads := service.NewSquadService(f.pool, f.q, statusClock)
@@ -843,6 +850,7 @@ func TestV090IssueTypeDefaultAssigneeActiveActorInvariants(t *testing.T) {
 }
 
 func TestV090PublishIssueBundleCustomFields(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
@@ -956,6 +964,7 @@ func TestV090PublishIssueBundleCustomFields(t *testing.T) {
 }
 
 func TestV090MemberRemovalSerializesReferenceWrites(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx, cancel := context.WithTimeout(service.WithMemberActor(t.Context(), f.owner), 15*time.Second)
 	defer cancel()
@@ -1059,6 +1068,7 @@ func TestV090MemberRemovalSerializesReferenceWrites(t *testing.T) {
 }
 
 func TestV090SummonConcurrentIssueChatAndRunWrites(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx, cancel := context.WithTimeout(service.WithMemberActor(t.Context(), f.owner), 20*time.Second)
 	defer cancel()

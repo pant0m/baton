@@ -22,6 +22,7 @@ import (
 )
 
 func TestOrphanSweepRemovesOnlyOldUnbound(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	dir := t.TempDir()
@@ -129,6 +130,7 @@ func (s *retryAttachmentStore) Put(ctx context.Context, key string, input io.Rea
 }
 
 func TestAttachmentDrainRetriesFailedDeletion(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	dir := t.TempDir()
@@ -178,6 +180,7 @@ func TestAttachmentDrainRetriesFailedDeletion(t *testing.T) {
 }
 
 func TestFailedAttachmentWriteClearsReservation(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	files, err := storage.NewLocal(t.TempDir())
@@ -202,6 +205,7 @@ func TestFailedAttachmentWriteClearsReservation(t *testing.T) {
 }
 
 func TestAttachmentWorkerDrainsStartupAndKicks(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	dir := t.TempDir()
@@ -275,6 +279,7 @@ func (s pausedAttachmentStore) Put(ctx context.Context, key string, body io.Read
 }
 
 func TestConcurrentAttachmentFinalizationQueuesAfterReservationRemoval(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	dir := t.TempDir()
@@ -332,6 +337,7 @@ func TestConcurrentAttachmentFinalizationQueuesAfterReservationRemoval(t *testin
 }
 
 func TestAttachmentMaintenanceFindsWorkWithoutWorkspaceRow(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	dir := t.TempDir()
@@ -377,6 +383,7 @@ func TestAttachmentMaintenanceFindsWorkWithoutWorkspaceRow(t *testing.T) {
 }
 
 func TestDownloadableAttachmentRequiresReadableDocument(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	files, err := storage.NewLocal(t.TempDir())
@@ -448,6 +455,7 @@ func TestDownloadableAttachmentRequiresReadableDocument(t *testing.T) {
 }
 
 func TestDocumentAttachmentLifetime(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"explicit", "cleanup", "last reference"} {
 		t.Run(path, func(t *testing.T) {
 			f := newRunFixture(t)
@@ -524,6 +532,7 @@ func TestDocumentAttachmentLifetime(t *testing.T) {
 }
 
 func TestPlantedAndLiveDocumentAttachmentGrants(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	files, err := storage.NewLocal(t.TempDir())

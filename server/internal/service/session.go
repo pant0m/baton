@@ -78,6 +78,18 @@ func (s *AccountService) CreateSession(ctx context.Context, userID uuid.UUID, au
 	return sess, nil
 }
 
+func (s *AccountService) IsSessionActive(ctx context.Context, userID, sessionID uuid.UUID, now time.Time) bool {
+	if s == nil || s.queries == nil || userID == uuid.Nil || sessionID == uuid.Nil {
+		return true
+	}
+	_, err := s.queries.GetActiveUserSession(ctx, db.GetActiveUserSessionParams{
+		ID:     sessionID,
+		UserID: userID,
+		Now:    now,
+	})
+	return err == nil
+}
+
 func (s *AccountService) ValidateSession(ctx context.Context, userID, sessionID uuid.UUID, now time.Time) error {
 	sess, err := s.queries.GetActiveUserSession(ctx, db.GetActiveUserSessionParams{
 		ID:     sessionID,

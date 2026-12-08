@@ -11,6 +11,7 @@ import (
 )
 
 func TestRunOriginUserMigration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	files, err := fs.Glob(schema.FS, "???_run_origin_user.up.sql")

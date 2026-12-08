@@ -9,6 +9,7 @@ import (
 )
 
 func TestMemberAndSquadWorkloadRespectViewerAccess(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	viewer, viewerID := f.member(t, f.ws, "workload-viewer@example.com", "member")
 	guest, _ := f.member(t, f.ws, "workload-guest@example.com", "guest")

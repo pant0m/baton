@@ -291,6 +291,10 @@ WHERE workspace_id = @workspace_id AND agent_id = @agent_id AND issue_id = @issu
 DELETE FROM agent_issue_sessions
 WHERE workspace_id = @workspace_id AND agent_id = @agent_id AND issue_id = @issue_id AND runtime_id = @runtime_id;
 
+-- name: DeleteAgentIssueSessionsByRuntime :exec
+DELETE FROM agent_issue_sessions
+WHERE workspace_id = @workspace_id AND runtime_id = @runtime_id;
+
 -- name: ExtendRunTokensExpiry :exec
 UPDATE run_tokens
 SET expires_at = GREATEST(expires_at, @min_expires_at::timestamptz)
@@ -317,13 +321,31 @@ INSERT INTO runs (
 RETURNING *;
 
 -- name: GetLatestFinishedIssueRunEvidence :one
-SELECT id, status, evidence
-FROM runs
-WHERE workspace_id = @workspace_id
-    AND issue_id = sqlc.arg(issue_id)::uuid
-    AND chat_id IS NULL
-    AND status IN ('completed', 'failed', 'cancelled')
-ORDER BY finished_at DESC NULLS LAST, created_at DESC, id DESC
+SELECT r.id, r.status, r.evidence
+FROM runs r
+WHERE r.workspace_id = @workspace_id
+    AND r.issue_id = sqlc.arg(issue_id)::uuid
+    AND r.chat_id IS NULL
+    AND r.status IN ('completed', 'failed', 'cancelled')
+    AND NOT EXISTS (
+        SELECT 1 FROM issue_reviews rv
+        WHERE rv.workspace_id = r.workspace_id
+          AND rv.issue_id = r.issue_id
+          AND rv.state = 'returned'
+          AND COALESCE(rv.decided_at, rv.submitted_at) >= COALESCE(r.finished_at, r.updated_at, r.created_at)
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM issue_activities act
+        JOIN issue_statuses st_from ON st_from.workspace_id = act.workspace_id AND st_from.key = act.details->>'from'
+        JOIN issue_statuses st_to ON st_to.workspace_id = act.workspace_id AND st_to.key = act.details->>'to'
+        WHERE act.workspace_id = r.workspace_id
+          AND act.issue_id = r.issue_id
+          AND act.action = 'status_changed'
+          AND st_from.category = 'done'
+          AND st_to.category <> 'done'
+          AND act.created_at >= COALESCE(r.finished_at, r.updated_at, r.created_at)
+    )
+ORDER BY r.finished_at DESC NULLS LAST, r.created_at DESC, r.id DESC
 LIMIT 1;
 
 -- name: SetRunPendingCompletion :one

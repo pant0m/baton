@@ -14,6 +14,7 @@ import (
 )
 
 func TestWakeupRulesMigrationRoundTrip(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	files, err := fs.Glob(schema.FS, "???_wakeup_rules.up.sql")

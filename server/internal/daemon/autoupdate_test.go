@@ -18,6 +18,7 @@ import (
 )
 
 func TestDaemonAutoUpdateDrainsActiveRunBeforeRestart(t *testing.T) {
+	t.Parallel()
 	runID, runtimeID, agentID, workspaceID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	work, err := canonicalPath(t.TempDir())
 	if err != nil {

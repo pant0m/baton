@@ -13,6 +13,7 @@ import (
 )
 
 func TestDelegatedIssueCreationMigration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	files, err := fs.Glob(schema.FS, "???_delegated_issue_creation.up.sql")

@@ -120,6 +120,7 @@ func (h *imHarness) draft(sender, command string) uuid.UUID {
 }
 
 func TestMessageDraftInboxItemSettles(t *testing.T) {
+	t.Parallel()
 	h := newIMHarness(t, "slack", service.UpsertIMChannelInput{})
 	ctx := t.Context()
 	h.bind("U1", h.f.owner)

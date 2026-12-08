@@ -12,6 +12,7 @@ import (
 )
 
 func TestIssueDoneChecksPermissionsBundleAndResults(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithViewer(service.WithMemberActor(t.Context(), f.owner), f.owner, service.RoleOwner)
 	agent := service.Actor{Type: service.ActorAgent, ID: f.agent}
@@ -122,6 +123,7 @@ func TestIssueDoneChecksPermissionsBundleAndResults(t *testing.T) {
 }
 
 func TestRunPageNamesDoneChecksThatPassedBeforeTheWork(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithViewer(service.WithMemberActor(t.Context(), f.owner), f.owner, service.RoleOwner)
 	agent := service.Actor{Type: service.ActorAgent, ID: f.agent}

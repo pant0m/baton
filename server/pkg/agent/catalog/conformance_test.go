@@ -256,6 +256,7 @@ func canonical(t *testing.T, n protocol.NormalizedRunEvent) string {
 }
 
 func TestAdaptersEmitTheCanonicalRunEventContract(t *testing.T) {
+	t.Parallel()
 	full := summary{
 		reply: "Hello\n\nBye", thinking: "plan", toolDone: true, turnEnded: true,
 		tools: []toolStep{{kind: protocol.EventKindToolStart, callID: "call-1"}, {kind: protocol.EventKindToolEnd, callID: "call-1"}},
@@ -350,6 +351,7 @@ func TestAdaptersEmitTheCanonicalRunEventContract(t *testing.T) {
 }
 
 func TestResumeFailureBeforeOutputFallsBackToFreshAcrossAdapters(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"claude", "codex", "grok", "pi", "antigravity", "praisonai", "gemini"} {
 		t.Run(kind, func(t *testing.T) {
 			body := replyScripts[kind]

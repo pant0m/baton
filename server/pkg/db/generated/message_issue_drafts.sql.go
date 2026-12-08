@@ -216,6 +216,39 @@ func (q *Queries) LockMessageIssueDraft(ctx context.Context, arg LockMessageIssu
 	return i, err
 }
 
+const lockWorkspaceMessageDraftSecretsForRotation = `-- name: LockWorkspaceMessageDraftSecretsForRotation :many
+SELECT id, reply_context_enc
+FROM message_issue_drafts
+WHERE workspace_id = $1 AND reply_context_enc <> ''
+ORDER BY id ASC
+FOR UPDATE
+`
+
+type LockWorkspaceMessageDraftSecretsForRotationRow struct {
+	ID              uuid.UUID `json:"id"`
+	ReplyContextEnc string    `json:"reply_context_enc"`
+}
+
+func (q *Queries) LockWorkspaceMessageDraftSecretsForRotation(ctx context.Context, workspaceID uuid.UUID) ([]LockWorkspaceMessageDraftSecretsForRotationRow, error) {
+	rows, err := q.db.Query(ctx, lockWorkspaceMessageDraftSecretsForRotation, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockWorkspaceMessageDraftSecretsForRotationRow{}
+	for rows.Next() {
+		var i LockWorkspaceMessageDraftSecretsForRotationRow
+		if err := rows.Scan(&i.ID, &i.ReplyContextEnc); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const settleMessageDraftInbox = `-- name: SettleMessageDraftInbox :exec
 UPDATE inbox_items SET read_at = coalesce(read_at, $1),
     issue_id = $2::uuid,
@@ -242,5 +275,22 @@ func (q *Queries) SettleMessageDraftInbox(ctx context.Context, arg SettleMessage
 		arg.UserID,
 		arg.DraftID,
 	)
+	return err
+}
+
+const updateMessageDraftReplyContextEnc = `-- name: UpdateMessageDraftReplyContextEnc :exec
+UPDATE message_issue_drafts
+SET reply_context_enc = $1
+WHERE workspace_id = $2 AND id = $3
+`
+
+type UpdateMessageDraftReplyContextEncParams struct {
+	ReplyContextEnc string    `json:"reply_context_enc"`
+	WorkspaceID     uuid.UUID `json:"workspace_id"`
+	ID              uuid.UUID `json:"id"`
+}
+
+func (q *Queries) UpdateMessageDraftReplyContextEnc(ctx context.Context, arg UpdateMessageDraftReplyContextEncParams) error {
+	_, err := q.db.Exec(ctx, updateMessageDraftReplyContextEnc, arg.ReplyContextEnc, arg.WorkspaceID, arg.ID)
 	return err
 }

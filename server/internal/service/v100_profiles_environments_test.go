@@ -34,6 +34,7 @@ func (h *fakeEnvRPCHub) CallRPC(_ context.Context, _ protocol.RuntimeTarget, met
 }
 
 func TestV100RuntimeProfilesSecurityImmutabilityAndDaemonResolve(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	now := statusNow
@@ -252,6 +253,7 @@ func TestV100RuntimeProfilesSecurityImmutabilityAndDaemonResolve(t *testing.T) {
 }
 
 func TestV100IssueEnvironmentsLifecycleLogsFallbackAndCleanup(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	now := statusNow

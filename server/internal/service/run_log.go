@@ -26,9 +26,10 @@ import (
 var ErrEventSequenceConflict = errors.New("event sequence already has different content")
 
 type RunEventCreated struct {
-	RunID  uuid.UUID  `json:"run_id"`
-	ChatID *uuid.UUID `json:"chat_id"`
-	Seq    int64      `json:"seq"`
+	RunID   uuid.UUID  `json:"run_id"`
+	IssueID *uuid.UUID `json:"-"`
+	ChatID  *uuid.UUID `json:"chat_id"`
+	Seq     int64      `json:"seq"`
 }
 
 type RunEventPage struct {
@@ -66,7 +67,7 @@ func (s *RunService) IngestEvents(ctx context.Context, wsID, owner, runID uuid.U
 		}
 	}
 
-	inserted := make([]int64, 0, len(req.Events))
+	var inserted []int64
 	var ack int64
 	var row db.Run
 	var audience *uuid.UUID
@@ -78,38 +79,52 @@ func (s *RunService) IngestEvents(ctx context.Context, wsID, owner, runID uuid.U
 			return err
 		}
 		now := s.now()
-		for _, event := range req.Events {
+		seqs := make([]int64, len(req.Events))
+		kinds := make([]string, len(req.Events))
+		payloads := make([]string, len(req.Events))
+		createdAts := make([]time.Time, len(req.Events))
+		for i, event := range req.Events {
 			created := event.CreatedAt
 			if created.IsZero() {
 				created = now
 			}
-			n, err := q.InsertRunEvent(ctx, db.InsertRunEventParams{
-				WorkspaceID: wsID, RunID: runID, Seq: event.Seq, Kind: event.Kind, Payload: event.Payload, CreatedAt: created,
+			seqs[i] = event.Seq
+			kinds[i] = event.Kind
+			payloads[i] = string(event.Payload)
+			createdAts[i] = created
+		}
+		inserted, err = q.InsertRunEventsBatch(ctx, db.InsertRunEventsBatchParams{
+			WorkspaceID: wsID,
+			RunID:       runID,
+			Seqs:        seqs,
+			Kinds:       kinds,
+			Payloads:    payloads,
+			CreatedAts:  createdAts,
+		})
+		if err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22") {
+				return ErrValidation{Field: "events", Message: "event payload cannot be stored as JSON"}
+			}
+			return fmt.Errorf("insert run events batch: %w", err)
+		}
+		if len(inserted) < len(req.Events) {
+			conflict, err := q.HasConflictingRunEvents(ctx, db.HasConflictingRunEventsParams{
+				WorkspaceID: wsID,
+				RunID:       runID,
+				Seqs:        seqs,
+				Kinds:       kinds,
+				Payloads:    payloads,
 			})
 			if err != nil {
-				var pgErr *pgconn.PgError
-				if errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22") {
-					return ErrValidation{Field: "events", Message: "event payload cannot be stored as JSON"}
-				}
-				return fmt.Errorf("insert run event: %w", err)
+				return fmt.Errorf("compare replayed run events: %w", err)
 			}
-			if n > 0 {
-				inserted = append(inserted, event.Seq)
-				continue
-			}
-			same, err := q.MatchesRunEvent(ctx, db.MatchesRunEventParams{
-				WorkspaceID: wsID, RunID: runID, Seq: event.Seq, Kind: event.Kind, Payload: event.Payload,
-			})
-			if err != nil {
-				return fmt.Errorf("compare replayed run event: %w", err)
-			}
-			if !same {
+			if conflict {
 				return ErrEventSequenceConflict
 			}
 		}
 		ack = run.AckedSeq
 		if slices.Contains(inserted, ack+1) {
-			var err error
 			ack, err = q.AdvanceRunEventAck(ctx, db.AdvanceRunEventAckParams{
 				WorkspaceID: wsID, RunID: runID, AfterSeq: ack,
 			})
@@ -122,10 +137,10 @@ func (s *RunService) IngestEvents(ctx context.Context, wsID, owner, runID uuid.U
 	if err != nil {
 		return protocol.EventsBatchResponse{}, err
 	}
-	for _, seq := range inserted {
-		if s.canPublishRun(row, audience) {
-			s.publishScoped(wsID, Actor{Type: ActorMember, ID: owner}, audience, EventRunEventCreated, RunEventCreated{RunID: runID, ChatID: pgconv.PtrUUID(row.ChatID), Seq: seq})
-		}
+	if len(inserted) > 0 && s.canPublishRun(row, audience) {
+		s.publishScoped(wsID, Actor{Type: ActorMember, ID: owner}, audience, EventRunEventCreated, RunEventCreated{
+			RunID: runID, IssueID: pgconv.PtrUUID(row.IssueID), ChatID: pgconv.PtrUUID(row.ChatID), Seq: slices.Max(inserted),
+		})
 	}
 	return protocol.EventsBatchResponse{Inserted: len(inserted), AckedSeq: ack}, nil
 }

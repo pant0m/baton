@@ -218,9 +218,11 @@ WHERE a.id = $2 AND a.size > 0 AND a.chat_id IS NULL
   AND ($3::uuid IS NULL OR a.workspace_id = $3)
   AND (m.user_id IS NOT NULL OR a.workspace_id = $3)
   AND (
-    ((m.user_id IS NOT NULL AND (m.role <> 'guest' OR a.uploader_type = 'member' AND a.uploader_id = m.user_id))
+    ((m.user_id IS NOT NULL AND a.uploader_type = 'member' AND a.uploader_id = m.user_id)
       OR (a.uploader_type = 'agent' AND a.uploader_id = $4::uuid))
-      AND a.issue_id IS NULL AND NOT a.used_in_document AND NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
+      AND a.issue_id IS NULL AND NOT a.used_in_document
+      AND NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
+      AND NOT EXISTS (SELECT 1 FROM issue_deliverable_versions v WHERE v.workspace_id = a.workspace_id AND v.attachment_id = a.id)
     OR EXISTS (
         SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id AND doc_readable_by(r.workspace_id,r.doc_id,$1::uuid)
     )

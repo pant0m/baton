@@ -37,6 +37,7 @@ func daemonJSONRequest(t *testing.T, serverURL string, wsID uuid.UUID, pat, meth
 }
 
 func TestV080FailoverRoutingAndRunResponseHTTP(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
 
@@ -118,6 +119,7 @@ func TestV080FailoverRoutingAndRunResponseHTTP(t *testing.T) {
 }
 
 func TestV080ReviewDiffLineCommentsAndSubtaskGraphHTTP(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	member, _ := f.member(t, f.ws, "review-member@example.com", "member")
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
@@ -262,6 +264,7 @@ func TestV080ReviewDiffLineCommentsAndSubtaskGraphHTTP(t *testing.T) {
 }
 
 func TestV080GitPluginRoutesRunCompareAndChatBundleHTTP(t *testing.T) {
+	t.Parallel()
 	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 	commitSHA := "1234567890abcdef1234567890abcdef12345678"
 	mockGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

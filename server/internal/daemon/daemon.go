@@ -279,21 +279,34 @@ func probeAvailableAdapters(ctx context.Context, cfg Config, redactor *agent.Red
 	if err != nil {
 		return nil, nil, err
 	}
+	type probeOutcome struct {
+		probe agent.ProbeInfo
+		err   error
+	}
+	outcomes := make([]probeOutcome, len(adapters))
+	var probeWG sync.WaitGroup
+	for i, adapter := range adapters {
+		probeWG.Go(func() {
+			probe, probeErr := adapter.Probe(ctx)
+			if probeErr == nil && !probe.Available {
+				probeErr = fmt.Errorf("%s CLI reported it is unavailable", adapter.Kind())
+			}
+			outcomes[i] = probeOutcome{probe: probe, err: probeErr}
+		})
+	}
+	probeWG.Wait()
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
 	var available []agent.Adapter
 	var probes []agent.ProbeInfo
 	var probeErrs []error
-	for _, adapter := range adapters {
-		probe, err := adapter.Probe(ctx)
-		if ctx.Err() != nil {
-			return nil, nil, ctx.Err()
-		}
-		if err == nil && !probe.Available {
-			err = fmt.Errorf("%s CLI reported it is unavailable", adapter.Kind())
-		}
-		if err != nil {
-			probeErrs = append(probeErrs, err)
+	for i, adapter := range adapters {
+		res := outcomes[i]
+		if res.err != nil {
+			probeErrs = append(probeErrs, res.err)
 			if len(adapters) > 1 {
-				msg := fmt.Sprintf("skipping %s runtime: %v", adapter.Kind(), err)
+				msg := fmt.Sprintf("skipping %s runtime: %v", adapter.Kind(), res.err)
 				if redactor != nil {
 					msg = redactor.RedactString(msg)
 				}
@@ -301,9 +314,9 @@ func probeAvailableAdapters(ctx context.Context, cfg Config, redactor *agent.Red
 			}
 			continue
 		}
-		probe.CLIKind = adapter.Kind()
+		res.probe.CLIKind = adapter.Kind()
 		available = append(available, adapter)
-		probes = append(probes, probe)
+		probes = append(probes, res.probe)
 	}
 	if len(available) == 0 {
 		if len(probeErrs) == 1 {
@@ -1608,6 +1621,9 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 	}()
 	discardWorktree := func() {
 		if work.localWorktree != nil {
+			if work.localWorktree.reusable && hold.Pool() != nil && bundle.Run.SessionID != "" {
+				hold.Pool().Evict(warmpool.SessionKey(d.adapter.Kind(), bundle.Run.SessionID))
+			}
 			cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			defer cancel()
 			work.localWorktree.discard(withDirectoryWait(cleanCtx, runID, nil))
@@ -1775,7 +1791,7 @@ func (d *daemon) runSession(parent, ctx context.Context, ar *activeRun, bundle *
 		// its process without waiting for the reply to FinishRun.
 		WarmPool:         hold.Pool(),
 		WarmHold:         hold,
-		EphemeralWorkDir: work.localWorktree != nil,
+		EphemeralWorkDir: work.localWorktree != nil && !work.localWorktree.reusable,
 		BatonEnv: agent.BatonRunEnv{
 			CLIPath: batonCLIPath(), AttachmentDir: attachmentDir,
 			APIURL: d.cfg.APIURL, RunToken: bundle.RunToken, RunID: runID.String(),

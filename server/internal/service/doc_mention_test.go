@@ -12,6 +12,7 @@ import (
 )
 
 func TestChatDocReferenceContextAndVisibility(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
@@ -104,6 +105,7 @@ func TestChatDocReferenceContextAndVisibility(t *testing.T) {
 }
 
 func TestIssueDescriptionAndTriggerCommentReferenceCurrentDocs(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
@@ -139,6 +141,7 @@ func TestIssueDescriptionAndTriggerCommentReferenceCurrentDocs(t *testing.T) {
 }
 
 func TestStoredDocumentLabelsRespectMarkdownBoundaries(t *testing.T) {
+	t.Parallel()
 	href := "](mention://doc/" + uuid.NewString() + ")"
 	old := "[Old\\] title" + href
 	canonical := "[doc" + href
@@ -153,6 +156,7 @@ func TestStoredDocumentLabelsRespectMarkdownBoundaries(t *testing.T) {
 }
 
 func TestChatPrivateIssueAndProjectReferences(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ownerCtx := service.WithViewer(service.WithMemberActor(t.Context(), f.owner), f.owner, service.RoleOwner)
 	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)

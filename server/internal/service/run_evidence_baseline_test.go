@@ -7,6 +7,7 @@ import (
 )
 
 func TestBaselineResultsAreNotEvidence(t *testing.T) {
+	t.Parallel()
 	baseline := protocol.VerificationCheckResult{Name: "tests", Passed: true, Baseline: true, Source: "issue"}
 	rerun := protocol.VerificationCheckResult{Name: "tests", Passed: true, Source: "issue", Attempt: 1}
 	if level, n := RunEvidenceLevel(RunEvidenceInput{Status: "completed", Verification: []protocol.VerificationCheckResult{baseline}}); level != RunEvidenceSelfReported || n != 0 {

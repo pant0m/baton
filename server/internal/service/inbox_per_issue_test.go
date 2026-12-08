@@ -57,6 +57,7 @@ func notifyIssue(t *testing.T, inbox *service.InboxService, ws, user, issue uuid
 }
 
 func TestNewNotificationsWaitWithASnoozedIssue(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	inbox := service.NewInboxService(f.pool, f.q, statusClock)
 	ctx := t.Context()
@@ -120,6 +121,7 @@ func TestNewNotificationsWaitWithASnoozedIssue(t *testing.T) {
 }
 
 func TestBlockersFinishingBringsASnoozedIssueBack(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	inbox := service.NewInboxService(f.pool, f.q, statusClock)
 	f.runs.Inbox = inbox
@@ -143,6 +145,7 @@ func TestBlockersFinishingBringsASnoozedIssueBack(t *testing.T) {
 }
 
 func TestStartingAnAgentArchivesOnlyTheActingMembersNotifications(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	inbox := service.NewInboxService(f.pool, f.q, statusClock)
 	other := createWorkspaceUser(t, f.q, "inbox-trigger-other@example.test")
@@ -178,6 +181,7 @@ func TestStartingAnAgentArchivesOnlyTheActingMembersNotifications(t *testing.T) 
 }
 
 func TestAReviewRequestWakesASnoozedIssueAndWaitsForTheDecision(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	inbox := service.NewInboxService(f.pool, f.q, statusClock)
 	f.issues.Inbox = inbox

@@ -25,6 +25,7 @@ func writeFakeCLI(t *testing.T, script string) string {
 }
 
 func TestCustomArgsCannotOverrideManagedFlags(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{
 		{"--dangerously-skip-permissions"},
 		{"--output-format", "text"},
@@ -51,6 +52,7 @@ func TestCustomArgsCannotOverrideManagedFlags(t *testing.T) {
 }
 
 func TestCredentialsNeverEnterArgv(t *testing.T) {
+	t.Parallel()
 	_, err := Adapter{BinaryPath: "/nonexistent/agy"}.Start(t.Context(), agent.RunOptions{
 		WorkDir: t.TempDir(),
 		Prompt:  "p",
@@ -63,6 +65,7 @@ func TestCredentialsNeverEnterArgv(t *testing.T) {
 }
 
 func TestProbeStartStreamAndRedaction(t *testing.T) {
+	t.Parallel()
 	workDir := t.TempDir()
 	argsFile := filepath.Join(workDir, "args.txt")
 	binary := writeFakeCLI(t, `
@@ -175,6 +178,7 @@ JSON
 }
 
 func TestStreamErrorReturnsFailure(t *testing.T) {
+	t.Parallel()
 	binary := writeFakeCLI(t, `
 cat <<'JSON'
 {"event":"result","result":{"conversation_id":"","status":"ERROR","response":"","error":"invalid model selection: unknown model","finished_reason":"error"}}
@@ -198,6 +202,7 @@ exit 1
 }
 
 func TestListModelsProviderStatusAndDraft(t *testing.T) {
+	t.Parallel()
 	binary := writeFakeCLI(t, `
 if [ "$1" = "models" ]; then
   echo "Fetching available models..."
@@ -236,6 +241,7 @@ JSON
 }
 
 func TestProviderStatusNotReadyWhenUnauthenticated(t *testing.T) {
+	t.Parallel()
 	binary := writeFakeCLI(t, `
 echo "Error: not logged in (HTTP 401)" >&2
 exit 1
@@ -250,6 +256,7 @@ exit 1
 }
 
 func TestAntigravityHookRelaySteerableSession(t *testing.T) {
+	t.Parallel()
 	workDir := t.TempDir()
 	hookReplyPath := filepath.Join(t.TempDir(), "agy_hook_reply.json")
 
@@ -364,6 +371,7 @@ sys.stdout.flush()
 }
 
 func TestModelCheckFormMatchesTheAntigravityArguments(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ model, level, wantModel, wantLevel string }{
 		{" gemini-3-pro ", "minimal", "gemini-3-pro", "low"},
 		{"gemini-3-pro", "max", "gemini-3-pro", "max"},

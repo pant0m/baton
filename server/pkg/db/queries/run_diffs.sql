@@ -25,6 +25,15 @@ RETURNING *;
 SELECT * FROM run_diffs
 WHERE workspace_id = $1 AND run_id = $2 AND cumulative = @cumulative;
 
+-- name: ListRunDiffStatsByRunIDs :many
+SELECT
+    run_id,
+    total_additions,
+    total_deletions,
+    COALESCE(CASE WHEN jsonb_typeof(files_json) = 'array' THEN jsonb_array_length(files_json) ELSE 0 END, 0)::int AS file_count
+FROM run_diffs
+WHERE workspace_id = @workspace_id AND run_id = ANY(@run_ids::uuid[]) AND NOT cumulative;
+
 -- name: GetPreviousReviewCumulativeDiff :one
 SELECT d.* FROM issue_reviews r
 JOIN run_diffs d ON d.workspace_id = r.workspace_id AND d.issue_id = r.issue_id

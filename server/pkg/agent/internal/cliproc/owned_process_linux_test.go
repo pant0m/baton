@@ -9,6 +9,7 @@ import (
 )
 
 func TestCloseReapsDetachedChildWithEmptyEnvAndLiveParent(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("Node required")
 	}
@@ -48,6 +49,7 @@ setInterval(()=>{},1000);`
 }
 
 func TestProcNamespaceMustAgreeWithPidfd(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		status string
 		want   bool

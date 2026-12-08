@@ -7,6 +7,7 @@ import (
 )
 
 func TestIssueViewsIncludeCountsAndExtendedDisplayFilters(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	owner := f.userID(t)
 
@@ -69,6 +70,7 @@ func TestIssueViewsIncludeCountsAndExtendedDisplayFilters(t *testing.T) {
 }
 
 func TestIssueViewsReadCardDisplayPreferences(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	id, _ := f.createView(t, `{"name":"Metadata only","layout":"board","filters":{"card_properties":[],"card_updated_at":true}}`)
 	resp, body := f.viewRequest(t, "GET", "/"+id, "")
@@ -78,6 +80,7 @@ func TestIssueViewsReadCardDisplayPreferences(t *testing.T) {
 }
 
 func TestProjectActivitiesEndpoint(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	projPath, _ := f.projectFixture.create(t, `{"name":"AlphaProj"}`)
 	projID := strings.TrimPrefix(projPath, "/")

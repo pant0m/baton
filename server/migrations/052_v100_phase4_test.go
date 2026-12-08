@@ -11,6 +11,7 @@ import (
 )
 
 func TestV100Phase4Migration052RoundTrips(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	if _, err := migrations.Up(ctx, pool, migrationsThrough(t, 51)); err != nil {

@@ -13,6 +13,7 @@ func pageWithBlock(block string) string {
 }
 
 func TestUnknownPageBlocksGetTypeIndependentSafetyChecks(t *testing.T) {
+	t.Parallel()
 	nested := `{"v":1}`
 	for range 9 {
 		nested = `{"v":` + nested + `}`
@@ -38,6 +39,7 @@ func TestUnknownPageBlocksGetTypeIndependentSafetyChecks(t *testing.T) {
 }
 
 func TestPageManifestErrorsCarryAReasonCode(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		raw, reason string
 		params      map[string]int
@@ -59,6 +61,7 @@ func TestPageManifestErrorsCarryAReasonCode(t *testing.T) {
 }
 
 func TestPluginDataRejectsDuplicateKeysAtAnyDepth(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{`{"value":1,"value":2}`, `[{"a":1},{"b":{"c":1,"c":2}}]`, `{"x":[{"y":{"z":1,"z":1}}]}`} {
 		_, err := pluginDataValue(json.RawMessage(raw))
 		var validation ErrValidation

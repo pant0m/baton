@@ -208,6 +208,7 @@ func sameJSON(t *testing.T, got json.RawMessage, want string) bool {
 }
 
 func TestMigration037NormalizesRunEvents(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	if _, err := migrations.Up(ctx, pool, migrationsThrough(t, 36)); err != nil {

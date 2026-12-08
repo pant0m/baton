@@ -35,6 +35,7 @@ func createTestSquad(t *testing.T, squads *service.SquadService, ws, owner, lead
 }
 
 func TestSquadCRUD(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	squads := service.NewSquadService(f.pool, f.q, statusClock)
@@ -103,6 +104,7 @@ func TestSquadCRUD(t *testing.T) {
 }
 
 func TestSquadValidation(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	squads := service.NewSquadService(f.pool, f.q, statusClock)
@@ -184,6 +186,7 @@ func assertSquadRun(t *testing.T, f runFixture, id uuid.UUID, status string, squ
 }
 
 func TestSquadUpdateFencesClaimForEvictedMember(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx, cancel := context.WithTimeout(service.WithMemberActor(t.Context(), f.owner), 5*time.Second)
 	defer cancel()
@@ -256,6 +259,7 @@ func assignIssueToSquad(t *testing.T, f runFixture, issue, squad uuid.UUID) {
 }
 
 func TestSquadArchiveTransfersReferencesAndFencesRuns(t *testing.T) {
+	t.Parallel()
 	for _, active := range []bool{true, false} {
 		name := "active leader"
 		if !active {
@@ -352,6 +356,7 @@ func TestSquadArchiveTransfersReferencesAndFencesRuns(t *testing.T) {
 }
 
 func TestSquadArchiveSerializesWithWorkflowUpdate(t *testing.T) {
+	t.Parallel()
 	for _, archiveFirst := range []bool{true, false} {
 		name := "workflow update wins"
 		if archiveFirst {
@@ -412,6 +417,7 @@ func TestSquadArchiveSerializesWithWorkflowUpdate(t *testing.T) {
 }
 
 func TestSquadArchiveWaitsForConcurrentLeaderArchive(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx, cancel := context.WithTimeout(service.WithMemberActor(t.Context(), f.owner), 5*time.Second)
 	defer cancel()
@@ -447,6 +453,7 @@ func TestSquadArchiveWaitsForConcurrentLeaderArchive(t *testing.T) {
 }
 
 func TestSquadOwnedIssueEditsDoNotWaitForWorkspaceLock(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx, cancel := context.WithTimeout(service.WithMemberActor(t.Context(), f.owner), 5*time.Second)
 	defer cancel()
@@ -499,6 +506,7 @@ func assertSquadInputFailures(t *testing.T, f runFixture, run uuid.UUID, reason 
 }
 
 func TestClaimCompensationUsesCommittedSquadState(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		leader bool
@@ -599,6 +607,7 @@ func TestClaimCompensationUsesCommittedSquadState(t *testing.T) {
 }
 
 func TestSquadLeaderChangePreservesMembersAndRetargetsLeaderRoleRuns(t *testing.T) {
+	t.Parallel()
 	seedKindRun := func(t *testing.T, f runFixture, issue, squad, agent uuid.UUID, kind string, triggerCtx string) uuid.UUID {
 		t.Helper()
 		var id uuid.UUID

@@ -17,6 +17,7 @@ import (
 )
 
 func TestRunSweeperRecoversStaleAndMissedGenerationAndAnnouncesOffline(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	var elapsed atomic.Int64
 	now := func() time.Time { return statusClock().Add(time.Duration(elapsed.Load())) }
@@ -80,6 +81,7 @@ func TestRunSweeperRecoversStaleAndMissedGenerationAndAnnouncesOffline(t *testin
 }
 
 func TestRunSweeperRecoversImmediatelyAfterRegistration(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	runtimes := service.NewRuntimeService(f.pool, f.q, statusClock)
 	sweeper := service.NewRunSweeper(f.runs, runtimes, nil, time.Hour, 0)
@@ -142,6 +144,7 @@ func waitForRecoveredRun(t *testing.T, f runFixture, id uuid.UUID, reason string
 }
 
 func TestRunSweeperGenerationReplacementKeepsChatEventsPrivate(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	chats, chat := newRunChat(t, f)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

@@ -18,6 +18,7 @@ import (
 )
 
 func TestWithIssueDoneChecks(t *testing.T) {
+	t.Parallel()
 	done := []protocol.VerificationCheck{{Name: "unit", Command: "make test", TimeoutSeconds: 30, When: "always"}}
 	if got := withIssueDoneChecks(nil, nil); got != nil {
 		t.Fatalf("no checks = %+v", got)
@@ -37,6 +38,7 @@ func TestWithIssueDoneChecks(t *testing.T) {
 }
 
 func TestWithBaselineResultsKeepsBaselineWithinLimit(t *testing.T) {
+	t.Parallel()
 	baseline := []protocol.VerificationCheckResult{{Name: "unit", Baseline: true, Source: protocol.VerificationSourceIssue}}
 	var results []protocol.VerificationCheckResult
 	for i := range maxVerificationResults {
@@ -49,6 +51,7 @@ func TestWithBaselineResultsKeepsBaselineWithinLimit(t *testing.T) {
 }
 
 func TestIssueDoneChecksRunBaselineThenBlockAndRepair(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX sh verification command fixture")
 	}
@@ -149,6 +152,7 @@ func TestIssueDoneChecksRunBaselineThenBlockAndRepair(t *testing.T) {
 }
 
 func TestRunPromptListsDoneChecks(t *testing.T) {
+	t.Parallel()
 	bundle := &protocol.RunExecutionBundle{
 		Run:        protocol.RunDescriptor{ID: uuid.New(), Scope: "issue"},
 		Issue:      protocol.IssueSnapshot{ID: uuid.New(), Identifier: "BAT-7", Title: "Fix login", Description: "Fix it."},

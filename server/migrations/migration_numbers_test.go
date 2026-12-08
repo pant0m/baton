@@ -41,6 +41,7 @@ func migrationNumberProblems(fsys fs.FS) ([]string, error) {
 }
 
 func TestMigrationNumbersAreUniqueAndContiguous(t *testing.T) {
+	t.Parallel()
 	problems, err := migrationNumberProblems(schema.FS)
 	if err != nil {
 		t.Fatal(err)
@@ -51,6 +52,7 @@ func TestMigrationNumbersAreUniqueAndContiguous(t *testing.T) {
 }
 
 func TestMigrationNumberCheckFindsCollisions(t *testing.T) {
+	t.Parallel()
 	fsys := fstest.MapFS{
 		"001_init.up.sql": {}, "001_init.down.sql": {},
 		"002_alpha.up.sql": {}, "002_alpha.down.sql": {},

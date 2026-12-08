@@ -40,6 +40,7 @@ func fakeKimi(t *testing.T, script string) (agent.Adapter, string) {
 }
 
 func TestKimiListModelsReadsOnlyTheModelSection(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
@@ -72,6 +73,7 @@ func TestKimiListModelsReadsOnlyTheModelSection(t *testing.T) {
 }
 
 func TestKimiListModelsFailures(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		script  string
 		timeout time.Duration

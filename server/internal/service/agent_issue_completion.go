@@ -225,27 +225,59 @@ func resolveAgentCompletionReviewer(ctx context.Context, q *db.Queries, issue db
 	return uuid.Nil, "", ErrReviewRequired
 }
 
+// checkAgentIssueCreateCompletion prevents a run token from creating a top-level
+// issue directly in a done status when workspace completion policy or human
+// delivery review applies.
+func checkAgentIssueCreateCompletion(ctx context.Context, q *db.Queries, workspace db.Workspace, row db.Issue, steps []Step, step Step) error {
+	if _, isRun := RunPrincipalFrom(ctx); !isRun || row.ParentID.Valid || step.Category != "done" {
+		return nil
+	}
+	if existing, err := deliveryReviewer(ctx, q, row, steps); err != nil {
+		return err
+	} else if existing != nil {
+		return ErrReviewRequired
+	}
+	level := NormalizeAgentIssueCompletion(workspace.AgentIssueCompletion)
+	gated, rule := ShouldGateAgentIssueCompletion(level, true, false, true, step.Category, false, "")
+	if !gated {
+		return nil
+	}
+	reviewerID, reviewerName, err := resolveAgentCompletionReviewer(ctx, q, row)
+	if err != nil {
+		return err
+	}
+	return &AgentCompletionReviewRequiredError{
+		IssueIdentifier: workspace.IssuePrefix,
+		Rule:            rule,
+		ReviewerID:      reviewerID,
+		ReviewerName:    reviewerName,
+	}
+}
+
 // planAgentIssueCompletion runs while the workspace lock is held and before
 // locking issue_statuses or issues, so redirecting done -> in_review locks only
 // the effective target status and target column.
 func planAgentIssueCompletion(ctx context.Context, q *db.Queries, workspace db.Workspace, before db.Issue, in IssueInput) (*agentCompletionPlan, error) {
 	principal, isRun := RunPrincipalFrom(ctx)
-	if !isRun || in.StatusKey == nil || *in.StatusKey == before.StatusKey {
+	if !isRun {
 		return nil, nil
 	}
 	parentID := before.ParentID
 	if in.ParentID != nil {
 		parentID = *in.ParentID
 	}
+	detachingToTopLevel := before.ParentID.Valid && !parentID.Valid
+	statusChanging := in.StatusKey != nil && *in.StatusKey != before.StatusKey
+	if !statusChanging && !detachingToTopLevel {
+		return nil, nil
+	}
 	if parentID.Valid {
 		return nil, nil
 	}
 	level := NormalizeAgentIssueCompletion(workspace.AgentIssueCompletion)
-	if level == AgentIssueCompletionAllowed {
-		return nil, nil
-	}
 
 	candidate := before
+	candidate.ParentID = parentID
 	if in.ProjectID != nil {
 		candidate.ProjectID = *in.ProjectID
 	}
@@ -264,9 +296,15 @@ func planAgentIssueCompletion(ctx context.Context, q *db.Queries, workspace db.W
 	if err != nil {
 		return nil, err
 	}
-	requestedKey := *in.StatusKey
+	requestedKey := before.StatusKey
+	if in.StatusKey != nil {
+		requestedKey = *in.StatusKey
+	}
 	requestedStep, ok := findIssueStep(steps, requestedKey)
 	if !ok || requestedStep.Category != "done" {
+		return nil, nil
+	}
+	if !detachingToTopLevel && level == AgentIssueCompletionAllowed {
 		return nil, nil
 	}
 
@@ -276,6 +314,26 @@ func planAgentIssueCompletion(ctx context.Context, q *db.Queries, workspace db.W
 	}
 	if len(rounds) > 0 && rounds[0].State == "pending" {
 		return nil, nil
+	}
+	// Promoting an already-done sub-issue to top-level must not bypass either a
+	// workflow review gate, delivery review, or workspace completion policy.
+	if detachingToTopLevel {
+		hasApprovedReview := len(rounds) > 0 && rounds[0].State == "approved"
+		if !hasApprovedReview {
+			if slices.ContainsFunc(steps, func(s Step) bool {
+				return s.RequiresReview && s.StatusKey != requestedStep.StatusKey && s.Position < requestedStep.Position
+			}) {
+				return nil, ErrReviewRequired
+			}
+			if existing, err := deliveryReviewer(ctx, q, candidate, steps); err != nil {
+				return nil, err
+			} else if existing != nil {
+				return nil, ErrReviewRequired
+			}
+		}
+		if level == AgentIssueCompletionAllowed {
+			return nil, nil
+		}
 	}
 	memberReviewApplies := slices.ContainsFunc(steps, func(s Step) bool {
 		return s.RequiresReview && s.StatusKey != requestedStep.StatusKey && s.Position < requestedStep.Position
@@ -699,7 +757,7 @@ func (s *RunService) settleNoReviewStepPendingCompletion(ctx context.Context, ws
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		notifiedUsers = nil
 		q := s.queries.WithTx(tx)
-		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+		if err := lockIssueWorkspaceShare(ctx, q, wsID); err != nil {
 			return err
 		}
 		ws, err := issueWorkspace(ctx, q, wsID)

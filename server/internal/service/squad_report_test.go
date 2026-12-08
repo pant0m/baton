@@ -10,6 +10,7 @@ import (
 )
 
 func TestSquadFinalReportReachesIssueSubscribersOnce(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	inbox := service.NewInboxService(f.pool, f.q, statusClock)

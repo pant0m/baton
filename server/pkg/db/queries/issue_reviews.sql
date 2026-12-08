@@ -9,6 +9,7 @@ SELECT * FROM issue_reviews WHERE workspace_id = @workspace_id AND issue_id = @i
 
 -- name: ListMyPendingReviews :many
 SELECT r.id, r.issue_id, r.round_no, i.title, i.number, w.issue_prefix, r.submitted_by_type, r.submitted_by_id,
+    r.status_key, r.delivery, r.submitted_at, i.assignee_type, i.assignee_id, i.updated_at AS issue_updated_at,
     COALESCE(jsonb_array_length(d.files_json),0)::int AS file_count,
     COALESCE(d.total_additions,0)::int AS additions, COALESCE(d.total_deletions,0)::int AS deletions
 FROM issue_reviews r

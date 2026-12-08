@@ -24,6 +24,7 @@ import (
 )
 
 func TestWeixinTokenEncryptionRoundTrip(t *testing.T) {
+	t.Parallel()
 	secret := []byte("0123456789abcdef0123456789abcdef")
 	plain := "ilink_bot_secret_token_987654321"
 	enc1, err := service.EncryptWeixinToken(secret, plain)
@@ -53,6 +54,7 @@ func TestWeixinTokenEncryptionRoundTrip(t *testing.T) {
 }
 
 func TestWeixinGenerateQRSVGAndChunking(t *testing.T) {
+	t.Parallel()
 	svg, err := service.GenerateQRSVG("https://weixin.qq.com/x/baton-test")
 	if err != nil {
 		t.Fatalf("GenerateQRSVG: %v", err)
@@ -94,6 +96,7 @@ type fakeILinkSend struct {
 }
 
 func TestWeixinQRFlowAndBridgeEndToEnd(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
 	clock := &testutil.Clock{}

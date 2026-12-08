@@ -14,6 +14,7 @@ import (
 )
 
 func TestIssueCIStatusAndAutoFixLoop(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 
@@ -134,6 +135,7 @@ func TestIssueCIStatusAndAutoFixLoop(t *testing.T) {
 }
 
 func TestIssueCIStatusWithSquadAssigneeLockOrder(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	squads := service.NewSquadService(f.pool, f.q, statusClock)
@@ -179,6 +181,7 @@ func TestIssueCIStatusWithSquadAssigneeLockOrder(t *testing.T) {
 }
 
 func TestAgentGuardrailFieldsAndPublicFailureCodes(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 
@@ -280,6 +283,7 @@ func TestAgentGuardrailFieldsAndPublicFailureCodes(t *testing.T) {
 }
 
 func TestIssueCIFixStopsOnTheSameFailureTwice(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	f.issues.Runs.Inbox = service.NewInboxService(f.pool, f.q, statusClock)

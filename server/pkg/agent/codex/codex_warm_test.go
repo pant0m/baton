@@ -30,6 +30,7 @@ func writeMockAppServer(t *testing.T, body string) string {
 }
 
 func TestCodexWarmSessionPoolReuseEnvRotationAndUsageDelta(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	bin := writeMockAppServer(t, `
 state_dir = `+strconv.Quote(stateDir)+`
@@ -238,6 +239,7 @@ for raw in sys.stdin:
 }
 
 func TestCodexWarmSteerAndCancelInterrupt(t *testing.T) {
+	t.Parallel()
 	interruptFile := filepath.Join(t.TempDir(), "interrupted.txt")
 	bin := writeMockAppServer(t, `
 if sys.argv[1:] == ["app-server", "--help"]:
@@ -322,6 +324,7 @@ for raw in sys.stdin:
 }
 
 func TestCodexWarmFallsBackToExecWhenAppServerUnsupported(t *testing.T) {
+	t.Parallel()
 	execCountFile := filepath.Join(t.TempDir(), "exec_count.txt")
 	a := fakeCodex(t, `
 if [ "${1-}" = "app-server" ]; then
@@ -358,6 +361,7 @@ printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":5,"cached_input_
 }
 
 func TestCodexWarmFingerprintCoversSkillsMCPPluginsAndEnvKeys(t *testing.T) {
+	t.Parallel()
 	pidsFile := filepath.Join(t.TempDir(), "pids.txt")
 	bin := writeMockAppServer(t, `
 if sys.argv[1:] == ["--version"]:
@@ -519,6 +523,7 @@ for raw in sys.stdin:
 }
 
 func TestCodexWarmUsageLimitExceededClassifiesAsPermanentQuotaFailure(t *testing.T) {
+	t.Parallel()
 	bin := writeMockAppServer(t, `
 import signal
 

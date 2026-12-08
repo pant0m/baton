@@ -26,6 +26,7 @@ import (
 )
 
 func TestV080FailoverRoutingValidationOfflineSkipAnd3HopCap(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	now := statusClock()
@@ -222,6 +223,7 @@ func TestV080FailoverRoutingValidationOfflineSkipAnd3HopCap(t *testing.T) {
 }
 
 func TestV080RunDiffLineCommentsReturnHandoffAndDeleteCleanup(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 
@@ -398,6 +400,7 @@ func TestV080RunDiffLineCommentsReturnHandoffAndDeleteCleanup(t *testing.T) {
 }
 
 func TestV080SubtaskGraphAndSquadActiveGraph(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	squads := service.NewSquadService(f.pool, f.q, statusClock)
@@ -538,6 +541,7 @@ func TestV080SubtaskGraphAndSquadActiveGraph(t *testing.T) {
 }
 
 func TestV080GitPluginPreviewInstallSyncAndSecurityGates(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 
@@ -751,6 +755,7 @@ func TestV080GitPluginPreviewInstallSyncAndSecurityGates(t *testing.T) {
 }
 
 func TestV080RunCompareAndPrivateChatIsolation(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 
@@ -878,6 +883,7 @@ func (c *captureEventPublisher) Publish(ev service.Event) {
 }
 
 func TestV080ChatSynthesisAndAtomicIssueBundleWithPrivateIsolation(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	pub := &captureEventPublisher{}
@@ -1012,6 +1018,7 @@ func TestV080ChatSynthesisAndAtomicIssueBundleWithPrivateIsolation(t *testing.T)
 }
 
 func TestV080QAFinding4RebindAgentClaimsOrdinaryQueuedRun(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	rtSvc := service.NewRuntimeService(f.pool, f.q, statusClock)
@@ -1092,6 +1099,7 @@ func TestV080QAFinding4RebindAgentClaimsOrdinaryQueuedRun(t *testing.T) {
 }
 
 func TestV080QAFinding5DeleteAndOfflineFallbackRuntimeRecoversQueuedRoutedRuns(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	now := statusClock()
@@ -1300,6 +1308,7 @@ func TestV080QAFinding5DeleteAndOfflineFallbackRuntimeRecoversQueuedRoutedRuns(t
 }
 
 func TestV080QAFinding6ParallelReviewSynthesisWaitsForFallbackReviewer(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 
@@ -1432,6 +1441,7 @@ func TestV080QAFinding6ParallelReviewSynthesisWaitsForFallbackReviewer(t *testin
 }
 
 func TestV080QAFinding7FailoverValidationUsesEffectiveModels(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	rtSvc := service.NewRuntimeService(f.pool, f.q, statusClock)
@@ -1498,6 +1508,7 @@ func TestV080QAFinding7FailoverValidationUsesEffectiveModels(t *testing.T) {
 }
 
 func TestV080QAFinding8ReviewDiffSnapshotPinningAndCommentAlignment(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	t0 := statusClock()
@@ -1663,6 +1674,7 @@ func TestV080QAFinding8ReviewDiffSnapshotPinningAndCommentAlignment(t *testing.T
 }
 
 func TestV080QAFinding9RunDiffRedactsAllCredentialFamilies(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	issue := f.createRunIssue(t, "in_progress")
@@ -1723,6 +1735,7 @@ func TestV080QAFinding9RunDiffRedactsAllCredentialFamilies(t *testing.T) {
 }
 
 func TestV080QAFinding10ReturnReviewChecksInlineCommentsInsideLock(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 
@@ -1818,6 +1831,7 @@ func TestV080QAFinding10ReturnReviewChecksInlineCommentsInsideLock(t *testing.T)
 }
 
 func TestV080QAFinding12ActiveSquadParentGraphNotHiddenByNewerLeafIssues(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	t0 := statusClock()
@@ -1871,6 +1885,7 @@ func TestV080QAFinding12ActiveSquadParentGraphNotHiddenByNewerLeafIssues(t *test
 }
 
 func TestV080QAFinding13ManifestMCPServersEnforcesTrustGate(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
@@ -1972,6 +1987,7 @@ func TestV080QAFinding13ManifestMCPServersEnforcesTrustGate(t *testing.T) {
 }
 
 func TestV080QAFinding14GitPluginExpectedCommitSHAPinning(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
@@ -2058,6 +2074,7 @@ func TestV080QAFinding14GitPluginExpectedCommitSHAPinning(t *testing.T) {
 }
 
 func TestV080QAFinding15GitLabRecursiveTreePagination(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
@@ -2138,6 +2155,7 @@ func TestV080QAFinding15GitLabRecursiveTreePagination(t *testing.T) {
 }
 
 func TestV080QAFinding16RunCompareHandlesOver500Events(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	issue := f.createRunIssue(t, "in_progress")
@@ -2223,6 +2241,7 @@ func TestV080QAFinding16RunCompareHandlesOver500Events(t *testing.T) {
 }
 
 func TestV080QAFinding17ChatSynthesisPreservesDepsWhenBlankStepsSkipped(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)

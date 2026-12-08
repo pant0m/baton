@@ -47,6 +47,7 @@ func createWorkflowViaHTTP(t *testing.T, client *http.Client, server *testutil.S
 }
 
 func TestMemberCannotWriteWorkflows(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	owner, ownerCSRF := loginClient(t, server)
 	wsID := createStatusWorkspace(t, server, owner, ownerCSRF)
@@ -87,6 +88,7 @@ func assertWorkflowKeys(t *testing.T, obj map[string]json.RawMessage, want ...st
 }
 
 func TestWorkflowResponseShape(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	wsID := createStatusWorkspace(t, server, client, csrf)
@@ -119,6 +121,7 @@ func TestWorkflowResponseShape(t *testing.T) {
 }
 
 func TestWorkflowConflicts(t *testing.T) {
+	t.Parallel()
 	checks := service.WorkflowUsage{
 		IssuesOnStep: func(_ context.Context, _ pgx.Tx, _, _ uuid.UUID, key string) (int, error) {
 			if key == "in_review" {
@@ -174,6 +177,7 @@ func TestWorkflowConflicts(t *testing.T) {
 }
 
 func TestWorkflowEndpointsScopeAndReplace(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	wsID := createStatusWorkspace(t, server, client, csrf)
@@ -217,6 +221,7 @@ func TestWorkflowEndpointsScopeAndReplace(t *testing.T) {
 }
 
 func TestWorkflowSquadHandlerRequiresID(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	wsID := createStatusWorkspace(t, server, client, csrf)
@@ -226,6 +231,7 @@ func TestWorkflowSquadHandlerRequiresID(t *testing.T) {
 }
 
 func TestWorkflowAcceptsLongInstructions(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	wsID := createStatusWorkspace(t, server, client, csrf)
@@ -262,6 +268,7 @@ func TestWorkflowAcceptsLongInstructions(t *testing.T) {
 }
 
 func TestWorkflowMalformedAndOversizedJSON(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	wsID := createStatusWorkspace(t, server, client, csrf)
@@ -275,6 +282,7 @@ func TestWorkflowMalformedAndOversizedJSON(t *testing.T) {
 }
 
 func TestWorkflowControlCharacters(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	wsID := createStatusWorkspace(t, server, client, csrf)
@@ -299,6 +307,7 @@ func TestWorkflowControlCharacters(t *testing.T) {
 }
 
 func TestWorkflowHandoffValidationBody(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	wsID := createStatusWorkspace(t, server, client, csrf)
@@ -323,6 +332,7 @@ func TestWorkflowHandoffValidationBody(t *testing.T) {
 }
 
 func TestWorkflowOmittedHandlerAndMemberWireShape(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	wsID := createStatusWorkspace(t, server, client, csrf)
@@ -356,6 +366,7 @@ func TestWorkflowOmittedHandlerAndMemberWireShape(t *testing.T) {
 }
 
 func TestWorkflowKeepsStoredHandlerAfterMemberLeaves(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	_, member := f.member(t, f.ws, "departed-handler@example.com", "member")
 	withMember := func(id uuid.UUID) string {
@@ -384,6 +395,7 @@ func TestWorkflowKeepsStoredHandlerAfterMemberLeaves(t *testing.T) {
 }
 
 func TestWorkflowRemovedTransitionTargetReportsReferringIndex(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	path := createWorkflowViaHTTP(t, f.client, f.server, f.ws, f.csrf)
 	for _, field := range []string{"next_status_key", "back_status_key"} {
@@ -395,6 +407,7 @@ func TestWorkflowRemovedTransitionTargetReportsReferringIndex(t *testing.T) {
 }
 
 func TestWorkflowRequestIndexesMalformedStepFields(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	path := createWorkflowViaHTTP(t, f.client, f.server, f.ws, f.csrf)
 	for _, tc := range []struct{ field, input string }{

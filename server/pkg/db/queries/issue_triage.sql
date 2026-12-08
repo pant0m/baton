@@ -19,6 +19,14 @@ ORDER BY s.issue_id, s.created_at ASC, s.user_id ASC;
 DELETE FROM issue_subscribers
 WHERE workspace_id = @workspace_id AND issue_id = @issue_id;
 
+-- name: DeleteIssueSubscribersForProjectUser :exec
+DELETE FROM issue_subscribers
+WHERE issue_subscribers.workspace_id = @workspace_id
+  AND issue_subscribers.user_id = @user_id
+  AND issue_subscribers.issue_id IN (
+      SELECT i.id FROM issues i WHERE i.workspace_id = @workspace_id AND i.project_id = @project_id::uuid
+  );
+
 -- name: UpsertIssueRead :one
 INSERT INTO issue_reads (workspace_id, issue_id, user_id, last_read_at)
 VALUES (@workspace_id, @issue_id, @user_id, @now)
@@ -30,6 +38,11 @@ RETURNING last_read_at;
 SELECT issue_id, last_read_at
 FROM issue_reads
 WHERE workspace_id = @workspace_id AND user_id = @user_id AND issue_id = ANY(@issue_ids::uuid[]);
+
+-- name: ListIssueReadsForUsers :many
+SELECT user_id, last_read_at
+FROM issue_reads
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND user_id = ANY(@user_ids::uuid[]);
 
 -- name: DeleteIssueReadsByIssue :exec
 DELETE FROM issue_reads

@@ -30,6 +30,7 @@ func assertNoPrivateData(t *testing.T, p privateProjectFixture, label, body stri
 }
 
 func TestRunComparisonFollowsIssueVisibility(t *testing.T) {
+	t.Parallel()
 	p := newPrivateProjectFixture(t)
 	own := fieldID(t, collaborationFields(t, p.outsider, "POST", "/api/issues", fmt.Sprintf(
 		`{"title":"Own work","project_id":%q,"assignee":{"type":"agent","id":%q}}`, p.publicProject, p.agent), http.StatusCreated)["id"])
@@ -57,6 +58,7 @@ func TestRunComparisonFollowsIssueVisibility(t *testing.T) {
 }
 
 func TestSquadGraphsShowOnlyVisibleIssues(t *testing.T) {
+	t.Parallel()
 	p := newPrivateProjectFixture(t)
 	resp, body := collaborationRequest(t, p.outsider, "GET", "/api/squads/"+p.squad+"/active-graph", "")
 	var graph struct {
@@ -88,6 +90,7 @@ func TestSquadGraphsShowOnlyVisibleIssues(t *testing.T) {
 }
 
 func TestAgentWorkloadCountsOnlyVisibleRuns(t *testing.T) {
+	t.Parallel()
 	p := newPrivateProjectFixture(t)
 	read := func(body string) map[string]json.RawMessage {
 		var out struct {
@@ -128,6 +131,7 @@ func TestAgentWorkloadCountsOnlyVisibleRuns(t *testing.T) {
 }
 
 func TestUsageAnalyticsCountsOnlyVisibleRuns(t *testing.T) {
+	t.Parallel()
 	p := newPrivateProjectFixture(t)
 	runCount := func(f projectFixture, path string) int64 {
 		resp, body := collaborationRequest(t, f, "GET", path, "")
@@ -159,6 +163,7 @@ func TestUsageAnalyticsCountsOnlyVisibleRuns(t *testing.T) {
 }
 
 func TestProjectRoutesAnswerHiddenLikeMissing(t *testing.T) {
+	t.Parallel()
 	p := newPrivateProjectFixture(t)
 	missing := uuid.NewString()
 	for _, sub := range []string{"", "/activities", "/progress", "/members", "/resources", "/subscription", "/workflow-preview"} {
@@ -178,6 +183,7 @@ func TestProjectRoutesAnswerHiddenLikeMissing(t *testing.T) {
 }
 
 func TestRuntimeMetricsCountOnlyVisibleRuns(t *testing.T) {
+	t.Parallel()
 	p := newPrivateProjectFixture(t)
 	if _, err := p.server.Pool.Exec(t.Context(), `UPDATE runtimes SET sharing_mode = 'workspace' WHERE workspace_id = $1 AND id = $2`, p.ws, p.runtimeID); err != nil {
 		t.Fatal(err)
@@ -204,24 +210,40 @@ func TestRuntimeMetricsCountOnlyVisibleRuns(t *testing.T) {
 }
 
 func TestAutopilotRunsShowOnlyVisibleIssues(t *testing.T) {
+	t.Parallel()
 	p := newPrivateProjectFixture(t)
 	autopilot := fieldID(t, collaborationFields(t, p.projectFixture, "POST", "/api/autopilots", fmt.Sprintf(
 		`{"name":"Private report","trigger_kind":"webhook","project_id":%q,"issue_title_template":"Report","assignee_type":"agent","assignee_id":%q}`, p.project, p.agent), http.StatusCreated)["id"])
 	run := collaborationFields(t, p.projectFixture, "POST", "/api/autopilots/"+autopilot+"/trigger", `{}`, http.StatusCreated)
 	issue := fieldID(t, run["issue_id"])
 	p.markers = append(p.markers, issue)
+	// An autopilot bound to a private project is itself hidden from outsiders (INV-05).
 	resp, body := collaborationRequest(t, p.outsider, "GET", "/api/autopilots/"+autopilot+"/runs", "")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("outsider autopilot runs = %d %s", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("outsider private autopilot runs = %d %s, want 404", resp.StatusCode, body)
 	}
 	assertNoPrivateData(t, p, "autopilot runs", body)
 	resp, body = collaborationRequest(t, p.insider, "GET", "/api/autopilots/"+autopilot+"/runs", "")
 	if resp.StatusCode != http.StatusOK || !strings.Contains(body, issue) {
 		t.Fatalf("project member autopilot runs = %d %s", resp.StatusCode, body)
 	}
+	// A workspace-level autopilot (no project_id) remains visible to outsiders,
+	// while any run whose created issue is later moved into a private project stays hidden.
+	sharedAP := fieldID(t, collaborationFields(t, p.projectFixture, "POST", "/api/autopilots", fmt.Sprintf(
+		`{"name":"Shared report","trigger_kind":"webhook","issue_title_template":"SharedReport","assignee_type":"agent","assignee_id":%q}`, p.agent), http.StatusCreated)["id"])
+	sharedRun := collaborationFields(t, p.projectFixture, "POST", "/api/autopilots/"+sharedAP+"/trigger", `{}`, http.StatusCreated)
+	movedIssue := fieldID(t, sharedRun["issue_id"])
+	collaborationFields(t, p.projectFixture, "PATCH", "/api/issues/"+movedIssue, fmt.Sprintf(`{"project_id":%q}`, p.project), http.StatusOK)
+	p.markers = append(p.markers, movedIssue)
+	resp, body = collaborationRequest(t, p.outsider, "GET", "/api/autopilots/"+sharedAP+"/runs", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("outsider shared autopilot runs = %d %s", resp.StatusCode, body)
+	}
+	assertNoPrivateData(t, p, "shared autopilot runs", body)
 }
 
 func TestMemberOverviewCountsOnlyVisibleActiveRuns(t *testing.T) {
+	t.Parallel()
 	p := newPrivateProjectFixture(t)
 	if _, err := p.server.Pool.Exec(t.Context(), `UPDATE runs SET status = 'running', finished_at = NULL WHERE workspace_id = $1 AND id = $2`, p.ws, p.run); err != nil {
 		t.Fatal(err)
@@ -255,6 +277,7 @@ func TestMemberOverviewCountsOnlyVisibleActiveRuns(t *testing.T) {
 }
 
 func TestDeliverableDownloadFollowsIssueVisibility(t *testing.T) {
+	t.Parallel()
 	p := newPrivateProjectFixture(t)
 	token := p.chainedOutsiderRun(t)
 	delivery := fieldID(t, collaborationFields(t, p.insider, "POST", "/api/issues/"+p.issue+"/deliverables",

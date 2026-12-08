@@ -33,6 +33,7 @@ func assertCreateWorkspaceError(t *testing.T, status int, body string, wantStatu
 }
 
 func TestCreateWorkspaceEndpoint(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	resp, body := authRequest(t, client, server, http.MethodPost, "/api/workspaces", createWorkspaceJSON, csrf)
@@ -56,6 +57,7 @@ func TestCreateWorkspaceEndpoint(t *testing.T) {
 }
 
 func TestCreateWorkspaceResponseUsesIssuePrefixField(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	resp, body := authRequest(t, client, server, http.MethodPost, "/api/workspaces",
@@ -71,6 +73,7 @@ func TestCreateWorkspaceResponseUsesIssuePrefixField(t *testing.T) {
 }
 
 func TestGetWorkspaceUsesMembershipRole(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, _ := loginClient(t, server)
 	q := db.New(server.Pool)
@@ -100,6 +103,7 @@ func TestGetWorkspaceUsesMembershipRole(t *testing.T) {
 }
 
 func TestCreateWorkspaceWithoutCSRFIs403(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, _ := loginClient(t, server)
 	resp, body := authRequest(t, client, server, http.MethodPost, "/api/workspaces", createWorkspaceJSON, "")
@@ -123,6 +127,7 @@ func TestCreateWorkspaceWithoutCSRFIs403(t *testing.T) {
 }
 
 func TestTakenSlugIs409(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	resp, body := authRequest(t, client, server, http.MethodPost, "/api/workspaces", createWorkspaceJSON, csrf)
@@ -134,6 +139,7 @@ func TestTakenSlugIs409(t *testing.T) {
 }
 
 func TestReservedSlugIs400(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	resp, body := authRequest(t, client, server, http.MethodPost, "/api/workspaces", `{"name":"Acme","slug":"login"}`, csrf)
@@ -141,6 +147,7 @@ func TestReservedSlugIs400(t *testing.T) {
 }
 
 func TestCreateWorkspaceRequiresJSONContentType(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/api/workspaces", strings.NewReader(createWorkspaceJSON))
@@ -153,6 +160,7 @@ func TestCreateWorkspaceRequiresJSONContentType(t *testing.T) {
 }
 
 func TestUpdateWorkspaceName(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	conn := openRealtime(t, f)
 	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPatch, "/api/workspace", `{"name":"  Renamed Inc  "}`)
@@ -194,6 +202,7 @@ func TestUpdateWorkspaceName(t *testing.T) {
 }
 
 func TestUpdateWorkspaceAgentIssueCompletion(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	conn := openRealtime(t, f.projectFixture)
 
@@ -236,6 +245,7 @@ func TestUpdateWorkspaceAgentIssueCompletion(t *testing.T) {
 }
 
 func TestDeleteWorkspaceEndpoint(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	const path = "/api/workspace"
 	const confirm = `{"confirm_slug":"acme-inc"}`

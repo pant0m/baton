@@ -12,6 +12,7 @@ import (
 )
 
 func TestAutopilotRunOnlyHTTP(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	otherAdmin, _ := f.member(t, f.ws, "other-ap-admin@example.com", "admin")
 	pat := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token

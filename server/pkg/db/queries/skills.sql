@@ -46,6 +46,11 @@ DELETE FROM skills WHERE workspace_id = $1 AND id = $2;
 -- name: ListSkillFiles :many
 SELECT * FROM skill_files WHERE workspace_id = $1 AND skill_id = $2 ORDER BY rel_path;
 
+-- name: ListSkillFilesBySkillIDs :many
+SELECT * FROM skill_files
+WHERE workspace_id = @workspace_id AND skill_id = ANY(@skill_ids::uuid[])
+ORDER BY skill_id, rel_path;
+
 -- name: UpsertSkillFile :one
 INSERT INTO skill_files (workspace_id, skill_id, rel_path, content, size_bytes, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $6)

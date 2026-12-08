@@ -11,6 +11,7 @@ import (
 )
 
 func TestUserInterfaceLanguageMigration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	files, err := fs.Glob(schema.FS, "???_user_interface_language.up.sql")

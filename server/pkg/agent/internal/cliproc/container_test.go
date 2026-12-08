@@ -29,6 +29,7 @@ func (p *lineCaptureParser) Verdict(_ *cliproc.Emitter, waitErr error, stderr st
 }
 
 func TestStartContainerUsesEnvFileRewritesLocalhostAndStripsSecretsFromArgv(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell fake docker script requires POSIX sh")
 	}
@@ -160,6 +161,7 @@ printf 'api=%s\n' "$BATON_API_URL"
 }
 
 func TestCancelledContainerStopsItsExactID(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fixture")
 	}
@@ -205,6 +207,7 @@ exec sleep 60
 }
 
 func TestFailedDockerClientStopsRecordedID(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fixture")
 	}
@@ -237,6 +240,7 @@ exit 1
 }
 
 func TestFailedContainerStopRetainsFullID(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fixture")
 	}

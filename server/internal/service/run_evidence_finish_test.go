@@ -42,6 +42,7 @@ func (f runFixture) finishEvidenceRun(t *testing.T, runID uuid.UUID, req protoco
 }
 
 func TestFinishRunStoresEvidenceLevel(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 
 	t.Run("passed checks", func(t *testing.T) {
@@ -130,6 +131,7 @@ func TestFinishRunStoresEvidenceLevel(t *testing.T) {
 }
 
 func TestNextRunCarriesThePreviousCheckFailure(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 
@@ -186,6 +188,7 @@ func TestNextRunCarriesThePreviousCheckFailure(t *testing.T) {
 }
 
 func TestRepeatedCheckFailureNotifiesWithExpectedAndActual(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	f.runs.Inbox = service.NewInboxService(f.pool, f.q, statusClock)
@@ -213,6 +216,7 @@ func TestRepeatedCheckFailureNotifiesWithExpectedAndActual(t *testing.T) {
 }
 
 func TestBaselinePassedDoneCheckDoesNotEarnCheckedAcrossRunsOrCompletionGate(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	f.issues.Runs = f.runs
 	f.issues.Inbox = service.NewInboxService(f.pool, f.q, statusClock)

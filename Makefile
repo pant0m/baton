@@ -85,8 +85,8 @@ check:
 	pnpm typecheck
 	pnpm lint
 	pnpm test
-	pnpm build
-	GO="$(GO)" pnpm test:e2e
+	BATON_API_URL="http://$(BATON_HOST):$${BATON_E2E_SERVER_PORT:-18080}" pnpm build
+	GO="$(GO)" BATON_E2E_SKIP_BUILD=1 pnpm test:e2e
 
 web-dev:
 	pnpm --filter @baton/web dev

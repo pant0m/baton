@@ -83,6 +83,7 @@ func inboxState(t *testing.T, f projectFixture, id uuid.UUID) (read, archived, s
 }
 
 func TestInboxListsOneRowPerIssue(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	owner := f.userID(t)
 	_, member := f.member(t, f.ws, "inbox-rows@example.test", "member")
@@ -128,6 +129,7 @@ func TestInboxListsOneRowPerIssue(t *testing.T) {
 }
 
 func TestInboxActionsCoverTheMembersNotificationsOnTheIssue(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	owner := f.userID(t)
 	_, member := f.member(t, f.ws, "inbox-actions@example.test", "member")
@@ -203,6 +205,7 @@ func TestInboxActionsCoverTheMembersNotificationsOnTheIssue(t *testing.T) {
 }
 
 func TestInboxHidesIssuesTheMemberCannotSee(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	guestFixture, guest := f.member(t, f.ws, "inbox-guest@example.test", "guest")
 	issue := f.createInboxIssue(t, "Private plan")
@@ -221,6 +224,7 @@ func TestInboxHidesIssuesTheMemberCannotSee(t *testing.T) {
 }
 
 func TestAutoArchiveFollowsTheMembersSetting(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	owner := f.userID(t)
 	seed := inboxSeed{f, f.ws}
@@ -271,6 +275,7 @@ func TestAutoArchiveFollowsTheMembersSetting(t *testing.T) {
 }
 
 func TestAPageOfInboxRowsCountsIssuesNotNotifications(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	owner := f.userID(t)
 	busy, quiet, third := f.createInboxIssue(t, "Busy"), f.createInboxIssue(t, "Quiet"), f.createInboxIssue(t, "Third")

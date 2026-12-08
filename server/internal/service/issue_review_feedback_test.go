@@ -8,6 +8,7 @@ import (
 )
 
 func TestLegacyReturnRetainsDeletedLineComments(t *testing.T) {
+	t.Parallel()
 	deleted := db.ReviewLineComment{FilePath: "old.go", LineSide: "old", LineNumber: 3, Body: "Keep historical details", CodeSnippet: "deleted source"}
 	live := db.ReviewLineComment{FilePath: "new.go", LineSide: "new", LineNumber: 8, Body: "Fix live code"}
 	legacy := "Fix tests\n\n" + formatReviewLineCommentsMarkdown([]db.ReviewLineComment{deleted, live})
@@ -26,6 +27,7 @@ func TestLegacyReturnRetainsDeletedLineComments(t *testing.T) {
 }
 
 func TestAuthoredMarkdownRoundTrip(t *testing.T) {
+	t.Parallel()
 	authored := "### Inline Code Review Comments\n- `[file.go:L3]` (new): This heading is part of my rationale."
 	copy := db.ReviewLineComment{FilePath: "file.go", LineSide: "new", LineNumber: 3, Body: "This heading is part of my rationale."}
 	if got := normalizeReviewReason(structuredReturnPrefix+authored, []db.ReviewLineComment{copy}); got != authored {
@@ -36,6 +38,7 @@ func TestAuthoredMarkdownRoundTrip(t *testing.T) {
 	}
 }
 func TestTruncatedLegacyTail(t *testing.T) {
+	t.Parallel()
 	var all []db.ReviewLineComment
 	for i := range 12 {
 		body := strings.Repeat("x", 2100)

@@ -19,6 +19,7 @@ type backfilledChief struct {
 }
 
 func TestBackfillChiefOfStaff(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	if _, err := migrations.Up(ctx, pool, migrationsThrough(t, 77)); err != nil {

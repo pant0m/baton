@@ -461,6 +461,7 @@ func (q *Queries) ListLatestIssueReview(ctx context.Context, arg ListLatestIssue
 
 const listMyPendingReviews = `-- name: ListMyPendingReviews :many
 SELECT r.id, r.issue_id, r.round_no, i.title, i.number, w.issue_prefix, r.submitted_by_type, r.submitted_by_id,
+    r.status_key, r.delivery, r.submitted_at, i.assignee_type, i.assignee_id, i.updated_at AS issue_updated_at,
     COALESCE(jsonb_array_length(d.files_json),0)::int AS file_count,
     COALESCE(d.total_additions,0)::int AS additions, COALESCE(d.total_deletions,0)::int AS deletions
 FROM issue_reviews r
@@ -480,17 +481,23 @@ type ListMyPendingReviewsParams struct {
 }
 
 type ListMyPendingReviewsRow struct {
-	ID              uuid.UUID `json:"id"`
-	IssueID         uuid.UUID `json:"issue_id"`
-	RoundNo         int32     `json:"round_no"`
-	Title           string    `json:"title"`
-	Number          int32     `json:"number"`
-	IssuePrefix     string    `json:"issue_prefix"`
-	SubmittedByType string    `json:"submitted_by_type"`
-	SubmittedByID   uuid.UUID `json:"submitted_by_id"`
-	FileCount       int32     `json:"file_count"`
-	Additions       int32     `json:"additions"`
-	Deletions       int32     `json:"deletions"`
+	ID              uuid.UUID   `json:"id"`
+	IssueID         uuid.UUID   `json:"issue_id"`
+	RoundNo         int32       `json:"round_no"`
+	Title           string      `json:"title"`
+	Number          int32       `json:"number"`
+	IssuePrefix     string      `json:"issue_prefix"`
+	SubmittedByType string      `json:"submitted_by_type"`
+	SubmittedByID   uuid.UUID   `json:"submitted_by_id"`
+	StatusKey       string      `json:"status_key"`
+	Delivery        string      `json:"delivery"`
+	SubmittedAt     time.Time   `json:"submitted_at"`
+	AssigneeType    pgtype.Text `json:"assignee_type"`
+	AssigneeID      pgtype.UUID `json:"assignee_id"`
+	IssueUpdatedAt  time.Time   `json:"issue_updated_at"`
+	FileCount       int32       `json:"file_count"`
+	Additions       int32       `json:"additions"`
+	Deletions       int32       `json:"deletions"`
 }
 
 func (q *Queries) ListMyPendingReviews(ctx context.Context, arg ListMyPendingReviewsParams) ([]ListMyPendingReviewsRow, error) {
@@ -511,6 +518,12 @@ func (q *Queries) ListMyPendingReviews(ctx context.Context, arg ListMyPendingRev
 			&i.IssuePrefix,
 			&i.SubmittedByType,
 			&i.SubmittedByID,
+			&i.StatusKey,
+			&i.Delivery,
+			&i.SubmittedAt,
+			&i.AssigneeType,
+			&i.AssigneeID,
+			&i.IssueUpdatedAt,
 			&i.FileCount,
 			&i.Additions,
 			&i.Deletions,

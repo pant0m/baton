@@ -24,6 +24,7 @@ func runtimeInput() service.RegisterRuntimesInput {
 }
 
 func TestRuntimeRegistrationFencesStaleBoots(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	now := statusNow
@@ -112,6 +113,7 @@ func TestRuntimeRegistrationFencesStaleBoots(t *testing.T) {
 }
 
 func TestRuntimeConcurrentFirstRegistrationBindsWholeMachine(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	s := service.NewRuntimeService(f.pool, q, statusClock)
@@ -139,6 +141,7 @@ func TestRuntimeConcurrentFirstRegistrationBindsWholeMachine(t *testing.T) {
 }
 
 func TestRuntimeRegistrationSharesMachineGeneration(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	s := service.NewRuntimeService(f.pool, db.New(f.pool), statusClock)
 	in := runtimeInput()

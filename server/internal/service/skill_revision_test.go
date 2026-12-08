@@ -31,6 +31,7 @@ func skillRevisionSources(t *testing.T, s *service.SkillService, ws, id uuid.UUI
 }
 
 func TestSkillRevisionsRecordEditsFilesAndRollback(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	s := service.NewSkillService(f.pool, q, statusClock)
@@ -152,6 +153,7 @@ func TestSkillRevisionsRecordEditsFilesAndRollback(t *testing.T) {
 }
 
 func TestSkillRevisionBaselineForSkillsWithoutHistory(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	s := service.NewSkillService(f.pool, q, statusClock)
@@ -199,6 +201,7 @@ func TestSkillRevisionBaselineForSkillsWithoutHistory(t *testing.T) {
 }
 
 func TestSkillRevisionImportsAndNameConflicts(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	s := service.NewSkillService(f.pool, q, statusClock)

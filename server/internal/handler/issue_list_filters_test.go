@@ -12,6 +12,7 @@ import (
 )
 
 func TestIssueListMultiDimensionalFiltersAndCardMeta(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	owner := f.userID(t)
 	ctx := t.Context()

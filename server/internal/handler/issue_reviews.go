@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"net/http"
+	"time"
 )
 
 type reviewResponse struct {
@@ -53,6 +54,10 @@ func (h *Handler) myIssueReviews(w http.ResponseWriter, r *http.Request) {
 		h.writeIssueError(w, "read personal review queue", err)
 		return
 	}
+	type assignee struct {
+		Type string    `json:"type"`
+		ID   uuid.UUID `json:"id"`
+	}
 	type item struct {
 		SubmittedByType string    `json:"submitted_by_type"`
 		SubmittedByID   uuid.UUID `json:"submitted_by_id"`
@@ -64,10 +69,35 @@ func (h *Handler) myIssueReviews(w http.ResponseWriter, r *http.Request) {
 		Identifier      string    `json:"identifier"`
 		Title           string    `json:"title"`
 		RoundNo         int32     `json:"round_no"`
+		StatusKey       string    `json:"status_key"`
+		Delivery        string    `json:"delivery"`
+		SubmittedAt     time.Time `json:"submitted_at"`
+		IssueUpdatedAt  time.Time `json:"issue_updated_at"`
+		Assignee        *assignee `json:"assignee"`
 	}
 	out := make([]item, 0, len(rows))
 	for _, x := range rows {
-		out = append(out, item{x.SubmittedByType, x.SubmittedByID, x.FileCount, x.Additions, x.Deletions, x.ID, x.IssueID, fmt.Sprintf("%s-%d", x.IssuePrefix, x.Number), x.Title, x.RoundNo})
+		var assigned *assignee
+		if x.AssigneeType.Valid && x.AssigneeID.Valid {
+			assigned = &assignee{Type: x.AssigneeType.String, ID: x.AssigneeID.Bytes}
+		}
+		out = append(out, item{
+			SubmittedByType: x.SubmittedByType,
+			SubmittedByID:   x.SubmittedByID,
+			FileCount:       x.FileCount,
+			Additions:       x.Additions,
+			Deletions:       x.Deletions,
+			ID:              x.ID,
+			IssueID:         x.IssueID,
+			Identifier:      fmt.Sprintf("%s-%d", x.IssuePrefix, x.Number),
+			Title:           x.Title,
+			RoundNo:         x.RoundNo,
+			StatusKey:       x.StatusKey,
+			Delivery:        service.NeutralDocMentions(x.Delivery),
+			SubmittedAt:     x.SubmittedAt,
+			IssueUpdatedAt:  x.IssueUpdatedAt,
+			Assignee:        assigned,
+		})
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Reviews []item `json:"reviews"`

@@ -226,7 +226,7 @@ func (s *DocService) CreateFolder(ctx context.Context, wsID uuid.UUID, actor Act
 	var out DocFolder
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+		if _, err := q.LockActiveWorkspaceForShare(ctx, wsID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrDocFolderNotFound
 			}
@@ -266,6 +266,9 @@ func (s *DocService) CreateFolder(ctx context.Context, wsID uuid.UUID, actor Act
 		if err != nil {
 			return fmt.Errorf("create doc folder: %w", err)
 		}
+		if err := fenceRunTokenWrite(ctx, q, wsID, s.now); err != nil {
+			return err
+		}
 		out = toDocFolder(created)
 		return nil
 	})
@@ -298,7 +301,7 @@ func (s *DocService) UpdateFolder(ctx context.Context, wsID, id uuid.UUID, actor
 	var out DocFolder
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+		if _, err := q.LockActiveWorkspaceForShare(ctx, wsID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrDocFolderNotFound
 			}
@@ -331,6 +334,9 @@ func (s *DocService) UpdateFolder(ctx context.Context, wsID, id uuid.UUID, actor
 		})
 		if err != nil {
 			return fmt.Errorf("update doc folder: %w", err)
+		}
+		if err := fenceRunTokenWrite(ctx, q, wsID, s.now); err != nil {
+			return err
 		}
 		out = toDocFolder(updated)
 		return nil
@@ -400,6 +406,9 @@ func (s *DocService) MoveFolder(ctx context.Context, wsID, id uuid.UUID, actor A
 		})
 		if err != nil {
 			return fmt.Errorf("move doc folder: %w", err)
+		}
+		if err := fenceRunTokenWrite(ctx, q, wsID, s.now); err != nil {
+			return err
 		}
 		out = toDocFolder(moved)
 		return nil

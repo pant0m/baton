@@ -111,6 +111,7 @@ func (f usageFixture) summary(t *testing.T, caller uuid.UUID, rangeKey, scope st
 }
 
 func TestUsageSummarySevenDayIssueScope(t *testing.T) {
+	t.Parallel()
 	f := newUsageFixture(t)
 	got := f.summary(t, f.alice, "7d", "issue")
 	if got.Range != "7d" || got.Scope != "issue" {
@@ -196,6 +197,7 @@ func TestUsageSummarySevenDayIssueScope(t *testing.T) {
 }
 
 func TestUsageSummaryThirtyDayAndAllRanges(t *testing.T) {
+	t.Parallel()
 	f := newUsageFixture(t)
 	for _, rangeKey := range []string{"", "30d"} {
 		got := f.summary(t, f.alice, rangeKey, "")
@@ -232,6 +234,7 @@ func TestUsageSummaryThirtyDayAndAllRanges(t *testing.T) {
 }
 
 func TestUsageSummaryChatScopeIsCallerOnly(t *testing.T) {
+	t.Parallel()
 	f := newUsageFixture(t)
 	for _, tc := range []struct {
 		caller     uuid.UUID
@@ -265,6 +268,7 @@ func TestUsageSummaryChatScopeIsCallerOnly(t *testing.T) {
 }
 
 func TestUsageSummaryDurationNoDoubleCountAndEdgeCases(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
 	now := time.Date(2026, 11, 28, 15, 0, 0, 0, time.UTC)
@@ -339,6 +343,7 @@ func TestUsageSummaryDurationNoDoubleCountAndEdgeCases(t *testing.T) {
 }
 
 func TestUsageSummaryRejectsUnknownParameters(t *testing.T) {
+	t.Parallel()
 	f := newUsageFixture(t)
 	for _, tc := range []struct{ rangeKey, scope, field string }{
 		{"1y", "issue", "range"}, {"7D", "", "range"}, {"30d", "chats", "scope"}, {"", "all", "scope"},

@@ -312,6 +312,14 @@ func visibleProject(ctx context.Context, q *db.Queries, ws, id uuid.UUID) (db.Pr
 	return row, nil
 }
 
+func (s *ProjectService) ConnectedReaders(ctx context.Context, wsID, projectID uuid.UUID, users []uuid.UUID) ([]uuid.UUID, error) {
+	return s.queries.ConnectedProjectReaders(ctx, db.ConnectedProjectReadersParams{
+		WorkspaceID: wsID,
+		ProjectID:   projectID,
+		UserIds:     users,
+	})
+}
+
 func (s *ProjectService) Get(ctx context.Context, wsID, id uuid.UUID) (Project, error) {
 	row, err := visibleProject(ctx, s.queries, wsID, id)
 	if err != nil {
@@ -365,6 +373,9 @@ func (s *ProjectService) Create(ctx context.Context, wsID, actor uuid.UUID, in P
 				return err
 			}
 		}
+		if err := fenceRunTokenWrite(ctx, q, wsID, s.now); err != nil {
+			return err
+		}
 		project, err = loadProjectDetails(ctx, q, created)
 		return err
 	})
@@ -400,6 +411,9 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id, actor uuid.UUID, 
 		if err != nil {
 			return err
 		}
+		if err := ensureProjectVisible(ctx, q, row, ErrProjectNotFound); err != nil {
+			return err
+		}
 		before := row
 		applyProjectInput(&row, in)
 		if row.Visibility != before.Visibility {
@@ -410,8 +424,6 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id, actor uuid.UUID, 
 			if !canManage {
 				return ErrProjectForbidden
 			}
-		} else if err := ensureProjectVisible(ctx, q, before, ErrProjectNotFound); err != nil {
-			return err
 		}
 		if (row.LeadType != before.LeadType || row.LeadID != before.LeadID) &&
 			!canSwitchWorkflow(before, actor, role) && (before.CreatorType != ActorMember || before.CreatorID != actor) {
@@ -466,6 +478,9 @@ func (s *ProjectService) Update(ctx context.Context, wsID, id, actor uuid.UUID, 
 				}
 			}
 		}
+		if err := fenceRunTokenWrite(ctx, q, wsID, s.now); err != nil {
+			return err
+		}
 		project, err = loadProjectDetails(ctx, q, updated)
 		return err
 	})
@@ -494,6 +509,7 @@ func (c ProjectContents) Error() string {
 func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, role string, acknowledgement *ProjectContents) error {
 	ctx = WithMemberActor(ctx, actor)
 	var detachedIDs []uuid.UUID
+	var pausedAutopilotIDs []uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		// Issue writes use the same workspace guard before attaching to a project.
@@ -502,6 +518,9 @@ func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, 
 		}
 		row, err := lockProject(ctx, q, wsID, id)
 		if err != nil {
+			return err
+		}
+		if err := ensureProjectVisible(ctx, q, row, ErrProjectNotFound); err != nil {
 			return err
 		}
 		if (row.CreatorType != ActorMember || row.CreatorID != actor) && !CanAdministerWorkspace(role) {
@@ -521,6 +540,17 @@ func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, 
 		if err != nil {
 			return err
 		}
+		pausedAutopilotIDs, err = q.PauseAndClearProjectAutopilots(ctx, db.PauseAndClearProjectAutopilotsParams{
+			WorkspaceID: wsID, ProjectID: id, UpdatedAt: s.now(),
+		})
+		if err != nil {
+			return fmt.Errorf("pause and clear project autopilots: %w", err)
+		}
+		for _, hook := range s.onProjectDeleted {
+			if err := hook(ctx, tx, wsID, id); err != nil {
+				return fmt.Errorf("run project delete hook: %w", err)
+			}
+		}
 		if row.WorkflowID != defaultID {
 			steps, err := ApplicableIssueSteps(ctx, q, wsID, pgconv.UUID(id), "")
 			if err != nil {
@@ -533,11 +563,6 @@ func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, 
 		detachedIDs, err = s.detachIssues(ctx, q, wsID, id)
 		if err != nil {
 			return err
-		}
-		for _, hook := range s.onProjectDeleted {
-			if err := hook(ctx, tx, wsID, id); err != nil {
-				return fmt.Errorf("run project delete hook: %w", err)
-			}
 		}
 		if err := q.DeleteProjectMembersByProject(ctx, db.DeleteProjectMembersByProjectParams{WorkspaceID: wsID, ProjectID: id}); err != nil {
 			return fmt.Errorf("delete project members: %w", err)
@@ -561,6 +586,9 @@ func (s *ProjectService) Delete(ctx context.Context, wsID, id, actor uuid.UUID, 
 	})
 	if err == nil {
 		s.publishByContext(ctx, wsID, EventProjectDeleted, id)
+		for _, autopilotID := range pausedAutopilotIDs {
+			s.publishProjectScoped(ctx, wsID, &id, EventAutopilotChanged, autopilotID)
+		}
 		s.Runs.checkChangedIssueDependencies(ctx, wsID, Actor{Type: ActorMember, ID: actor}, detachedIDs)
 	}
 	return err
@@ -652,6 +680,9 @@ func (s *ProjectService) AddMember(ctx context.Context, wsID, projectID, actor u
 		if err != nil {
 			return err
 		}
+		if err := ensureProjectVisible(ctx, q, row, ErrProjectNotFound); err != nil {
+			return err
+		}
 		canManage, err := canManageProjectAccessTx(ctx, q, row, actor, actorRole)
 		if err != nil {
 			return err
@@ -709,10 +740,14 @@ func (s *ProjectService) AddMember(ctx context.Context, wsID, projectID, actor u
 
 func (s *ProjectService) RemoveMember(ctx context.Context, wsID, projectID, targetUserID, actor uuid.UUID, actorRole string) error {
 	var project Project
+	var cancelledWakeups []db.Wakeup
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		row, err := lockProject(ctx, q, wsID, projectID)
 		if err != nil {
+			return err
+		}
+		if err := ensureProjectVisible(ctx, q, row, ErrProjectNotFound); err != nil {
 			return err
 		}
 		canManage, err := canManageProjectAccessTx(ctx, q, row, actor, actorRole)
@@ -743,6 +778,42 @@ func (s *ProjectService) RemoveMember(ctx context.Context, wsID, projectID, targ
 		if deleted == 0 {
 			return ErrProjectMemberNotFound
 		}
+		stillVisible := false
+		if target.UserID != uuid.Nil {
+			if target.Role == RoleOwner {
+				stillVisible = true
+			} else if target.Role != RoleGuest {
+				stillVisible, err = isProjectVisibleToUser(ctx, q, row, targetUserID)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		if !stillVisible {
+			if err := q.RemoveProjectSubscriber(ctx, db.RemoveProjectSubscriberParams{
+				WorkspaceID: wsID,
+				ProjectID:   projectID,
+				UserID:      targetUserID,
+			}); err != nil {
+				return fmt.Errorf("remove project subscriber for removed member: %w", err)
+			}
+			if err := q.DeleteIssueSubscribersForProjectUser(ctx, db.DeleteIssueSubscribersForProjectUserParams{
+				WorkspaceID: wsID,
+				UserID:      targetUserID,
+				ProjectID:   projectID,
+			}); err != nil {
+				return fmt.Errorf("remove issue subscribers for removed project member: %w", err)
+			}
+			cancelledWakeups, err = q.CancelPendingWakeupsForProjectUser(ctx, db.CancelPendingWakeupsForProjectUserParams{
+				WorkspaceID: wsID,
+				ProjectID:   projectID,
+				UserID:      targetUserID,
+				UpdatedAt:   s.now(),
+			})
+			if err != nil {
+				return fmt.Errorf("cancel pending wakeups for removed project member: %w", err)
+			}
+		}
 		project, err = loadProjectDetails(ctx, q, row)
 		return err
 	})
@@ -750,6 +821,13 @@ func (s *ProjectService) RemoveMember(ctx context.Context, wsID, projectID, targ
 		return err
 	}
 	s.publishByContext(ctx, wsID, EventProjectUpdated, project)
+	for _, w := range cancelledWakeups {
+		s.publishProjectScoped(ctx, wsID, &projectID, EventWakeupChanged, WakeupChanged{
+			ID:      w.ID,
+			IssueID: pgconv.PtrUUID(w.IssueID),
+			ChatID:  pgconv.PtrUUID(w.ChatID),
+		})
+	}
 	s.publish(wsID, Actor{}, EventDocAccessChanged, nil)
 	return nil
 }

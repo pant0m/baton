@@ -10,6 +10,7 @@ import (
 )
 
 func TestDaemonRPCTimeoutHTTPStatus(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	new(Handler).writeDaemonRPCError(w, service.ErrRPCTimeout)
 	if w.Code != http.StatusGatewayTimeout || !strings.Contains(w.Body.String(), `"code":"rpc_timeout"`) {

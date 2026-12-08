@@ -31,6 +31,7 @@ func agentPromptSources(t *testing.T, s *service.AgentService, ctx context.Conte
 }
 
 func TestAgentPromptRevisionsRecordPromptEditsAndRollback(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	s := service.NewAgentService(f.pool, q, statusClock)
@@ -112,6 +113,7 @@ func TestAgentPromptRevisionsRecordPromptEditsAndRollback(t *testing.T) {
 }
 
 func TestAgentPromptRevisionBaselineAndPrivateAgents(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	s := service.NewAgentService(f.pool, q, statusClock)
@@ -176,6 +178,7 @@ func TestAgentPromptRevisionBaselineAndPrivateAgents(t *testing.T) {
 }
 
 func TestWorkspaceChiefOfStaffStartsPromptHistory(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	s := service.NewAgentService(f.pool, q, statusClock)

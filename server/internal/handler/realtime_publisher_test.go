@@ -15,6 +15,7 @@ import (
 )
 
 func TestRealtimePublisherDropsAndLogsEncodingFailures(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	p := realtimePublisher{hub: realtime.NewHub(), logger: slog.New(slog.NewTextHandler(&logs, nil))}
 	p.Publish(service.Event{Type: service.EventIssueCreated, Value: "unexpected type"})
@@ -29,6 +30,7 @@ func TestRealtimePublisherDropsAndLogsEncodingFailures(t *testing.T) {
 }
 
 func TestRuntimeAndAgentRealtimePayloadsContainOnlyID(t *testing.T) {
+	t.Parallel()
 	id := uuid.New()
 	for _, kind := range []string{service.EventRuntimeChanged, service.EventAgentChanged, service.EventLabelChanged, service.EventWorkspaceChanged} {
 		payload, err := realtimePayload(service.Event{Type: kind, Value: id})
@@ -43,6 +45,7 @@ func TestRuntimeAndAgentRealtimePayloadsContainOnlyID(t *testing.T) {
 }
 
 func TestIssueRealtimePayloadAlwaysHasLabelArray(t *testing.T) {
+	t.Parallel()
 	payload, err := realtimePayload(service.Event{Type: service.EventIssueUpdated, Value: service.Issue{}})
 	if err != nil {
 		t.Fatal(err)

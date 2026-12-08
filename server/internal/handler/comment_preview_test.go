@@ -9,6 +9,7 @@ import (
 )
 
 func TestCommentRoutingPreviewBusy(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	path := f.issuePath + "/comments"
 	input := fmt.Sprintf(`{"body":"[@Runner](mention://agent/%s)"}`, f.bundle.Run.AgentID)
@@ -28,6 +29,7 @@ func TestCommentRoutingPreviewBusy(t *testing.T) {
 }
 
 func TestCommentRoutingPreviewMatchesPosting(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	member, _ := f.member(t, f.ws, "preview-member@example.com", "member")
 	agent := createAgent(t, f.projectFixture, `{"name":"Writer"}`)
@@ -170,6 +172,7 @@ func TestCommentRoutingPreviewMatchesPosting(t *testing.T) {
 }
 
 func TestCommentRoutingPreviewMemberAuthAndInput(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	path := f.issuePath + "/comments/preview"
 	resp, body := f.runRequest(t, "POST", path, `{"body":"Message"}`)

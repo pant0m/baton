@@ -651,7 +651,7 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 	var out DocDetail
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+		if _, err := q.LockActiveWorkspaceForShare(ctx, wsID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrDocNotFound
 			}
@@ -736,7 +736,10 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 			return fmt.Errorf("create initial doc revision: %w", err)
 		}
 		out, err = finishDocRevision(ctx, q, created, rev, nil, nil)
-		return err
+		if err != nil {
+			return err
+		}
+		return fenceRunTokenWrite(ctx, q, wsID, s.now)
 	})
 	if err != nil {
 		return DocDetail{}, err
@@ -909,11 +912,6 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 				return err
 			}
 		}
-		if run, ok := RunPrincipalFrom(ctx); ok && run.IsDocDiscussion {
-			if err := fenceRunTokenWrite(ctx, q, wsID, s.now); err != nil {
-				return err
-			}
-		}
 		icon := current.Icon
 		if newIcon != nil {
 			icon = *newIcon
@@ -976,10 +974,15 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			return fmt.Errorf("create doc revision: %w", err)
 		}
 		out, err = finishDocRevision(ctx, q, updated, rev, nil, in.live)
-		if err == nil && in.live != nil {
-			return in.live.persist(ctx, q, out)
+		if err != nil {
+			return err
 		}
-		return err
+		if in.live != nil {
+			if err := in.live.persist(ctx, q, out); err != nil {
+				return err
+			}
+		}
+		return fenceRunTokenWrite(ctx, q, wsID, s.now)
 	})
 	if err != nil {
 		return DocDetail{}, err
@@ -1075,7 +1078,10 @@ func (s *DocService) Move(ctx context.Context, wsID, id uuid.UUID, actor Actor, 
 			return err
 		}
 		out.BlockAuthors, err = revisionAuthors(rev)
-		return err
+		if err != nil {
+			return err
+		}
+		return fenceRunTokenWrite(ctx, q, wsID, s.now)
 	})
 	if err != nil {
 		return DocDetail{}, err
@@ -1295,7 +1301,10 @@ func (s *DocService) Rollback(ctx context.Context, wsID, docID uuid.UUID, actor 
 			return fmt.Errorf("create rollback doc revision: %w", err)
 		}
 		out, err = finishDocRevision(ctx, q, updated, rev, &targetRev, nil)
-		return err
+		if err != nil {
+			return err
+		}
+		return fenceRunTokenWrite(ctx, q, wsID, s.now)
 	})
 	if err != nil {
 		return DocDetail{}, err
@@ -1434,6 +1443,9 @@ func (s *DocService) CreateComment(ctx context.Context, wsID, docID uuid.UUID, a
 			if err != nil {
 				return err
 			}
+			if err := fenceRunTokenWrite(ctx, q, wsID, s.now); err != nil {
+				return err
+			}
 			for _, turn := range turns {
 				if turn.run.ID != uuid.Nil {
 					created, err = q.AttachDocCommentRun(ctx, db.AttachDocCommentRunParams{WorkspaceID: wsID, DocID: docID, ID: created.ID, ChatID: pgconv.UUID(turn.chat.ID), RunID: pgconv.UUID(turn.run.ID)})
@@ -1443,6 +1455,8 @@ func (s *DocService) CreateComment(ctx context.Context, wsID, docID uuid.UUID, a
 					break
 				}
 			}
+		} else if err := fenceRunTokenWrite(ctx, q, wsID, s.now); err != nil {
+			return err
 		}
 		out = toDocComment(created)
 		out.UnavailableAgents = unavailable
@@ -1532,6 +1546,9 @@ func (s *DocService) UpdateComment(ctx context.Context, wsID, docID, commentID u
 			}
 		}
 
+		if err := fenceRunTokenWrite(ctx, q, wsID, s.now); err != nil {
+			return err
+		}
 		updated, err := q.UpdateDocComment(ctx, db.UpdateDocCommentParams{
 			Body:        body,
 			ResolvedAt:  resolvedAt,

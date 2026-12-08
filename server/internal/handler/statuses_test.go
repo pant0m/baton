@@ -54,6 +54,7 @@ func assertStatusError(t *testing.T, resp *http.Response, body string, wantStatu
 }
 
 func TestMemberCannotWriteStatuses(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	owner, ownerCSRF := loginClient(t, server)
 	wsID := createStatusWorkspace(t, server, owner, ownerCSRF)
@@ -81,6 +82,7 @@ func TestMemberCannotWriteStatuses(t *testing.T) {
 }
 
 func TestStatusEndpointsShapes(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	wsID := createStatusWorkspace(t, server, client, csrf)
@@ -134,6 +136,7 @@ func TestStatusEndpointsShapes(t *testing.T) {
 }
 
 func TestInvalidColorAndCategoryAre400(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	wsID := createStatusWorkspace(t, server, client, csrf)
@@ -149,6 +152,7 @@ func TestInvalidColorAndCategoryAre400(t *testing.T) {
 }
 
 func TestArchiveStatusInUseIs409(t *testing.T) {
+	t.Parallel()
 	for _, source := range []string{"issues", "workflows"} {
 		t.Run(source, func(t *testing.T) {
 			inUse := func(_ context.Context, _ pgx.Tx, _ uuid.UUID, key string) (bool, error) {
@@ -178,6 +182,7 @@ func TestArchiveStatusInUseIs409(t *testing.T) {
 }
 
 func TestAdminCanWriteStatuses(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	owner, ownerCSRF := loginClient(t, server)
 	wsID := createStatusWorkspace(t, server, owner, ownerCSRF)

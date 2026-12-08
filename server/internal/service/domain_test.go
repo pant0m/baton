@@ -34,6 +34,7 @@ func sqlLiterals(fragment string) []string {
 // ListIssues ranks them: every named WHEN in rank order, then the ELSE branch
 // for the least urgent priority.
 func TestPrioritiesMatchIssueSortRank(t *testing.T) {
+	t.Parallel()
 	query := readServerFile(t, "pkg/db/queries/issues.sql")
 	match := regexp.MustCompile(`(?s)CASE i\.priority (.*?) ELSE (\d+) END`).FindStringSubmatch(query)
 	if match == nil {
@@ -62,6 +63,7 @@ func TestPrioritiesMatchIssueSortRank(t *testing.T) {
 // TestPrioritiesMatchCheckConstraints keeps service.Priorities equal to the
 // values the issues and projects tables accept.
 func TestPrioritiesMatchCheckConstraints(t *testing.T) {
+	t.Parallel()
 	for _, migration := range []string{"migrations/010_projects.up.sql", "migrations/011_issues.up.sql"} {
 		match := regexp.MustCompile(`CHECK \(priority IN \(([^)]*)\)\)`).FindStringSubmatch(readServerFile(t, migration))
 		if match == nil {
@@ -74,6 +76,7 @@ func TestPrioritiesMatchCheckConstraints(t *testing.T) {
 }
 
 func TestValidPriority(t *testing.T) {
+	t.Parallel()
 	for _, p := range service.Priorities {
 		if !service.ValidPriority(p) {
 			t.Errorf("ValidPriority(%q) = false", p)
@@ -87,6 +90,7 @@ func TestValidPriority(t *testing.T) {
 }
 
 func TestActorTypes(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		actorType         string
 		actor, assignable bool
@@ -109,6 +113,7 @@ func TestActorTypes(t *testing.T) {
 }
 
 func TestCanAdministerWorkspace(t *testing.T) {
+	t.Parallel()
 	for role, want := range map[string]bool{
 		service.RoleOwner: true, service.RoleAdmin: true, service.RoleMember: false, "": false, "Owner": false,
 	} {

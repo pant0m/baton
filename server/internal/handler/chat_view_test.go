@@ -15,6 +15,7 @@ import (
 )
 
 func TestChatViewStateHTTP(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	peer, _ := f.member(t, f.ws, "chat-view-peer@example.com", "member")
 	pat := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token

@@ -36,7 +36,7 @@ func (s *IMChannelService) BindSender(ctx context.Context, ws, user uuid.UUID, c
 		if err := lockActiveMember(ctx, q, ws, user); err != nil {
 			return err
 		}
-		if err := lockIssueWorkspace(ctx, q, ws); err != nil {
+		if err := lockIssueWorkspaceShare(ctx, q, ws); err != nil {
 			return err
 		}
 		now := s.now()
@@ -280,7 +280,7 @@ func (s *IMChannelService) processIMMessage(ctx context.Context, row db.AgentMes
 				return err
 			}
 		}
-		if err := lockIssueWorkspace(ctx, q, ws); err != nil {
+		if err := lockIssueWorkspaceShare(ctx, q, ws); err != nil {
 			return err
 		}
 		current, err := q.GetAgentMessagingChannel(ctx, db.GetAgentMessagingChannelParams{WorkspaceID: ws, ID: row.ID})

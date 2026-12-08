@@ -9,6 +9,7 @@ import (
 )
 
 func TestDocBodyVectors(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("testdata/doc-body.json")
 	if err != nil {
 		t.Fatal(err)
@@ -36,6 +37,7 @@ func TestDocBodyVectors(t *testing.T) {
 }
 
 func TestNeutralDocLabelFitsTheAdmittedBody(t *testing.T) {
+	t.Parallel()
 	link := "[x](mention://doc/11111111-1111-4111-8111-111111111111)"
 	if out, _ := validateDocContent(link); !strings.HasPrefix(out, "[doc]") {
 		t.Fatal(out)

@@ -3,6 +3,11 @@ INSERT INTO workspaces (name, slug, issue_prefix)
 VALUES ($1, $2, $3)
 RETURNING *;
 
+-- name: InitWorkspaceIssueCounter :exec
+INSERT INTO workspace_issue_counters (workspace_id, issue_counter)
+VALUES (@workspace_id, 0)
+ON CONFLICT (workspace_id) DO NOTHING;
+
 -- name: GetWorkspaceByID :one
 SELECT * FROM workspaces
 WHERE id = $1 AND deleted_at IS NULL;
@@ -52,3 +57,16 @@ SELECT EXISTS (SELECT 1 FROM workspaces WHERE id = @workspace_id AND deleted_at 
 
 -- name: DeleteWorkspaceTombstone :exec
 DELETE FROM workspaces WHERE id = @workspace_id AND deleted_at IS NOT NULL;
+
+-- name: ListUsersWithNoOtherActiveWorkspaces :many
+SELECT m.user_id
+FROM members m
+WHERE m.workspace_id = @workspace_id
+  AND m.user_id <> @actor_id
+  AND NOT EXISTS (
+      SELECT 1
+      FROM members other
+      JOIN workspaces w ON w.id = other.workspace_id AND w.deleted_at IS NULL
+      WHERE other.user_id = m.user_id AND other.workspace_id <> @workspace_id
+  )
+ORDER BY m.user_id;

@@ -28,6 +28,7 @@ func draftRequestLine(t *testing.T, prompt string) (protocol.GenerateAgentReques
 }
 
 func TestDraftPromptCarriesConversationAndModels(t *testing.T) {
+	t.Parallel()
 	var history []protocol.AgentBuilderTurn
 	for i := range MaxDraftHistory + 3 {
 		role := "user"
@@ -75,6 +76,7 @@ func TestDraftPromptCarriesConversationAndModels(t *testing.T) {
 }
 
 func TestDraftPromptKeepsTheFirstRequestShape(t *testing.T) {
+	t.Parallel()
 	prompt, err := DraftPrompt(agent.GenerateOptions{Prompt: "Triage issues"})
 	if err != nil {
 		t.Fatal(err)
@@ -92,6 +94,7 @@ func TestDraftPromptKeepsTheFirstRequestShape(t *testing.T) {
 }
 
 func TestParseDraftReadsOptionalFields(t *testing.T) {
+	t.Parallel()
 	skill := uuid.New()
 	draft, err := ParseDraft("Test", "```json\n"+`{"name":"Reviewer","description":"Reviews","instructions":"Read the diff",
 		"suggested_skill_ids":["`+skill.String()+`"],"model":"provider/model","visibility":"private",
@@ -111,6 +114,7 @@ func TestParseDraftReadsOptionalFields(t *testing.T) {
 }
 
 func TestParseDraftDropsMalformedOptionalFields(t *testing.T) {
+	t.Parallel()
 	draft, err := ParseDraft("Test", `{"name":"Reviewer","description":"Reviews","instructions":"Read the diff",
 		"suggested_skill_ids":[],"model":5,"visibility":["private"],"reply":{"text":"hi"},
 		"conversation_starters":[{"label":"Review","prompt":"Review it"},"bad",{"label":3,"prompt":"x"}]}`)

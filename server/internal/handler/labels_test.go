@@ -62,6 +62,7 @@ func assertIssueLabels(t *testing.T, fields map[string]json.RawMessage, want ...
 }
 
 func TestLabelCRUD(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	if rows := f.labels(t); len(rows) != 0 {
 		t.Fatalf("initial labels = %v, want none", rows)
@@ -106,6 +107,7 @@ func TestLabelCRUD(t *testing.T) {
 }
 
 func TestLabelValidationAndConflicts(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	id, _ := f.createLabel(t, `{"name":"Bug","color":"#ff0000"}`)
 	f.createLabel(t, `{"name":"Feature","color":"#00ff00"}`)
@@ -151,6 +153,7 @@ func TestLabelValidationAndConflicts(t *testing.T) {
 }
 
 func TestLabelsAreWorkspaceScoped(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	id, _ := f.createLabel(t, `{"name":"Bug","color":"#ff0000"}`)
 	other := f
@@ -169,6 +172,7 @@ func TestLabelsAreWorkspaceScoped(t *testing.T) {
 }
 
 func TestMemberCannotWriteLabels(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	id, _ := f.createLabel(t, `{"name":"Bug","color":"#ff0000"}`)
 	member, _ := f.member(t, f.ws, "label-member@x.com", "member")
@@ -192,6 +196,7 @@ func TestMemberCannotWriteLabels(t *testing.T) {
 }
 
 func TestRunTokenCanReadLabelsButNotWriteThem(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	id, _ := f.createLabel(t, `{"name":"Bug","color":"#ff0000"}`)
 	resp, body := f.runRequest(t, "GET", "/api/labels", "")
@@ -213,6 +218,7 @@ func TestRunTokenCanReadLabelsButNotWriteThem(t *testing.T) {
 }
 
 func TestIssueLabelsCreateUpdateAndClear(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	bug, _ := f.createLabel(t, `{"name":"bug","color":"#ff0000"}`)
 	api, _ := f.createLabel(t, `{"name":"API","color":"#0000ff"}`)
@@ -275,6 +281,7 @@ func TestIssueLabelsCreateUpdateAndClear(t *testing.T) {
 }
 
 func TestIssueLabelsOnListChildrenMoveAndRealtime(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	bug, _ := f.createLabel(t, `{"name":"bug","color":"#ff0000"}`)
 	api, _ := f.createLabel(t, `{"name":"api","color":"#0000ff"}`)
@@ -330,6 +337,7 @@ func TestIssueLabelsOnListChildrenMoveAndRealtime(t *testing.T) {
 }
 
 func TestDeletingLabelDetachesItFromIssues(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	bug, _ := f.createLabel(t, `{"name":"bug","color":"#ff0000"}`)
 	api, _ := f.createLabel(t, `{"name":"api","color":"#0000ff"}`)
@@ -356,6 +364,7 @@ func TestDeletingLabelDetachesItFromIssues(t *testing.T) {
 }
 
 func TestDeletingIssueRemovesItsLabelLinks(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	bug, _ := f.createLabel(t, `{"name":"bug","color":"#ff0000"}`)
 	gone, _ := f.create(t, fmt.Sprintf(`{"title":"Gone","label_ids":[%q]}`, bug))
@@ -385,6 +394,7 @@ func TestDeletingIssueRemovesItsLabelLinks(t *testing.T) {
 }
 
 func TestIssueListFiltersByLabelAndCreator(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	bug, _ := f.createLabel(t, `{"name":"bug","color":"#ff0000"}`)
 	api, _ := f.createLabel(t, `{"name":"api","color":"#0000ff"}`)
@@ -428,6 +438,7 @@ func TestIssueListFiltersByLabelAndCreator(t *testing.T) {
 }
 
 func TestLabelWritesPublishRealtime(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	conn := openRealtime(t, f)
 	id, _ := f.createLabel(t, `{"name":"bug","color":"#ff0000"}`)

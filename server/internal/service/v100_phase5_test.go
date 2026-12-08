@@ -20,6 +20,7 @@ import (
 )
 
 func TestV100Phase5DashboardPricingAndRuntimeMetrics(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	now := statusNow
 	clock := func() time.Time { return now }
@@ -230,6 +231,7 @@ func TestV100Phase5DashboardPricingAndRuntimeMetrics(t *testing.T) {
 }
 
 func TestV100Phase5EnvelopeCryptoRotationAndLogRedaction(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	now := statusNow
 	clock := func() time.Time { return now }
@@ -433,6 +435,7 @@ func TestV100Phase5EnvelopeCryptoRotationAndLogRedaction(t *testing.T) {
 }
 
 func TestV100Phase5PrivateProjectsAndMultiUseInvites(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	now := statusNow
 	clock := func() time.Time { return now }

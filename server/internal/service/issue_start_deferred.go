@@ -34,7 +34,7 @@ func (s *IssueService) StartDeferred(ctx context.Context, wsID uuid.UUID, ref st
 	var started bool
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+		if err := lockIssueWorkspaceShare(ctx, q, wsID); err != nil {
 			return err
 		}
 		ws, err := issueWorkspace(ctx, q, wsID)

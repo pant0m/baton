@@ -20,6 +20,7 @@ import (
 )
 
 func TestDockerWorktreeProbeAndContainerExecution(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell fake docker script requires POSIX sh")
 	}

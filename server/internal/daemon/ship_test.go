@@ -23,6 +23,7 @@ import (
 )
 
 func TestScanDiffForSecrets(t *testing.T) {
+	t.Parallel()
 	openAISecret := "sk-" + "proj_AbCdEfGhIjKlMnOpQrStUvWxYz1234"
 	ghSecret := "ghp_" + "0123456789abcdefghijklmnopqrstuvwxyzAB"
 	ghPatSecret := "github_pat_" + "0123456789abcdefghijklmnopqrstuvwxyzAB"
@@ -281,6 +282,7 @@ func TestBatonShipPushDraftPRAndReuse(t *testing.T) {
 }
 
 func TestBatonShipBlocksSecretLeakBeforePush(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	bareDir, cloneDir := initBareAndCloneRepo(t, "acme", "secrets-repo")
 	browseRoot := filepath.Dir(cloneDir)
@@ -356,6 +358,7 @@ func TestBatonShipBlocksSecretLeakBeforePush(t *testing.T) {
 }
 
 func TestBatonShipAddCoAuthoredByTrailerAndIdempotency(t *testing.T) {
+	t.Parallel()
 	// Idempotency of trailer helper.
 	once := appendCoAuthoredByTrailer("chore(baton): uncommitted changes from run")
 	want := "chore(baton): uncommitted changes from run\n\nCo-authored-by: Baton Agent <agent@baton.local>"
@@ -504,6 +507,7 @@ func TestShipPushesCleanTaskHistory(t *testing.T) {
 	}
 }
 func TestShipScansMergedSourceHistory(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	f.cfg.AllowFileGitURLs = true
 	remote := filepath.Join(t.TempDir(), "origin.git")
@@ -536,6 +540,7 @@ func TestShipScansMergedSourceHistory(t *testing.T) {
 }
 
 func TestReadyPullRequestRetryAfterLostReply(t *testing.T) {
+	t.Parallel()
 	var draft atomic.Bool
 	draft.Store(true)
 	var writes atomic.Int32
@@ -573,6 +578,7 @@ func TestReadyPullRequestRetryAfterLostReply(t *testing.T) {
 }
 
 func TestReadyGitLabMergeRequestPreservesTitleOnRetry(t *testing.T) {
+	t.Parallel()
 	var draft atomic.Bool
 	draft.Store(true)
 	var updates atomic.Int32
@@ -622,6 +628,7 @@ func TestReadyPullRequestUsesOnlyDeliveryCredentials(t *testing.T) {
 }
 
 func TestShipResponseRedactsCredential(t *testing.T) {
+	t.Parallel()
 	info := remoteRepoInfo{Provider: "gitlab", Token: "test-private-credential"}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, info.Token, 403) }))
 	defer srv.Close()
@@ -633,6 +640,7 @@ func TestShipResponseRedactsCredential(t *testing.T) {
 }
 
 func TestShipRedirectStaysOnAPIOrigin(t *testing.T) {
+	t.Parallel()
 	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("request reached another origin") }))
 	defer target.Close()
 	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, http.StatusFound) }))
@@ -679,6 +687,7 @@ func TestShipFromPreparedMirror(t *testing.T) {
 }
 
 func TestShippingCredentialOrigin(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ remote, key, api string }{
 		{"https://github.com/team/repo", "GITHUB_API_URL", "https://other.test"},
 		{"https://gitlab.com/team/repo", "GITLAB_API_URL", "https://other.test"},
@@ -695,6 +704,7 @@ func TestShippingCredentialOrigin(t *testing.T) {
 }
 
 func TestReturnedPRBelongsToRepository(t *testing.T) {
+	t.Parallel()
 	info := remoteRepoInfo{Host: "github.com", Provider: "github", Owner: "acme", Repo: "demo", Token: "fixture"}
 	for _, raw := range []string{"https://github.com/acme/other/pull/1", "https://other.test/acme/demo/pull/1", "https://github.com/acme/demo/pull/1?token=fixture", "https://fixture@github.com/acme/demo/pull/1"} {
 		if got, err := info.checkedPR(raw); err == nil || got != "" {
@@ -813,6 +823,7 @@ func TestShipUploadsLFSObjectsBeforePR(t *testing.T) {
 }
 
 func TestShipRequiresPRDestinationBeforePush(t *testing.T) {
+	t.Parallel()
 	bare, dir := initBareAndCloneRepo(t, "acme", "local")
 	g := workspaceGit(WorkspaceConfig{AllowFileGitURLs: true})
 	base, err := g.Output(t.Context(), dir, "rev-parse", "HEAD")

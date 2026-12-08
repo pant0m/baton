@@ -9,6 +9,7 @@ import (
 )
 
 func TestIssueChangeCancelsSupersededQueuedRuns(t *testing.T) {
+	t.Parallel()
 	for _, who := range []string{"leader", "member"} {
 		for _, action := range []string{"cancel", "reassign"} {
 			t.Run(who+"/"+action, func(t *testing.T) {

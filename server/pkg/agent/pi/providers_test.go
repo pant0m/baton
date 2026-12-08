@@ -126,6 +126,7 @@ func TestProviderStatus(t *testing.T) {
 }
 
 func TestProviderStatusWithoutAuthFileUsesModelProviders(t *testing.T) {
+	t.Parallel()
 	log := filepath.Join(t.TempDir(), "args.log")
 	script := strings.Replace(providerScript(log), `test -f "$PI_CODING_AGENT_DIR/auth.json"`, `test ! -e "$PI_CODING_AGENT_DIR/auth.json"`, 1)
 	got, err := fakePi(t, script).ProviderStatus(t.Context(), agent.ProviderStatusOptions{Timeout: 10 * time.Second})
@@ -145,6 +146,7 @@ func TestProviderStatusWithoutAuthFileUsesModelProviders(t *testing.T) {
 }
 
 func TestProviderStatusModelListFailure(t *testing.T) {
+	t.Parallel()
 	script := `
 case "$1" in
 auth) echo '{"status":"ready","authType":"api_key"}' ;;
@@ -166,6 +168,7 @@ esac
 }
 
 func TestProviderStatusTimeoutMarksUnknown(t *testing.T) {
+	t.Parallel()
 	script := `
 case "$1" in
 auth) exec /bin/sleep 30 ;;
@@ -191,6 +194,7 @@ esac
 }
 
 func TestReadAuthMetadata(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if got := readAuthMetadata(filepath.Join(dir, "missing.json")); got != nil {
 		t.Fatalf("missing file = %v", got)
@@ -214,6 +218,7 @@ func TestReadAuthMetadata(t *testing.T) {
 }
 
 func TestSanitizeReason(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"credentials_not_configured": "credentials_not_configured",
 		" Token-Expired ":            "token-expired",

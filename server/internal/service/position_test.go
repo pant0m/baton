@@ -8,6 +8,7 @@ import (
 )
 
 func TestBetween(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		before, after *float64

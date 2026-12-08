@@ -126,6 +126,23 @@ WITH locked AS (
 DELETE FROM wakeups
 WHERE wakeups.workspace_id = @workspace_id AND wakeups.id IN (SELECT id FROM locked);
 
+-- name: CancelPendingWakeupsForProjectUser :many
+WITH locked AS (
+    SELECT w.id FROM wakeups w
+    JOIN issues i ON i.workspace_id = w.workspace_id AND i.id = w.issue_id
+    WHERE w.workspace_id = @workspace_id
+      AND i.project_id = @project_id::uuid
+      AND w.status = 'pending'
+      AND (w.creator_user_id = @user_id::uuid OR (w.created_by_type = 'member' AND w.created_by_id = @user_id::uuid))
+    ORDER BY w.id FOR UPDATE OF w
+)
+UPDATE wakeups
+SET status = 'cancelled',
+    next_fire_at = NULL,
+    updated_at = @updated_at
+WHERE wakeups.workspace_id = @workspace_id AND wakeups.id IN (SELECT id FROM locked)
+RETURNING wakeups.*;
+
 -- name: CancelPendingWakeupsByAgent :many
 WITH locked AS (
     SELECT id FROM wakeups

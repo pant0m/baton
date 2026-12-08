@@ -117,6 +117,7 @@ func expectValidationField(t *testing.T, err error, field string) {
 }
 
 func TestRuntimeMachineRenameSurvivesRegistration(t *testing.T) {
+	t.Parallel()
 	f := newSharingFixture(t)
 	ctx := t.Context()
 	for _, name := range []string{"", "   ", strings.Repeat("名", 81), "Lap\ttop"} {
@@ -169,6 +170,7 @@ func TestRuntimeMachineRenameSurvivesRegistration(t *testing.T) {
 }
 
 func TestRuntimeSharingControlsWhoSeesTheMachine(t *testing.T) {
+	t.Parallel()
 	f := newSharingFixture(t)
 	ctx := t.Context()
 	for _, viewer := range []service.Viewer{f.machineOwner, f.teammate, f.outsider, f.admin, {}} {
@@ -249,6 +251,7 @@ func TestRuntimeSharingControlsWhoSeesTheMachine(t *testing.T) {
 }
 
 func TestRuntimeSharingGuardsAgentBinding(t *testing.T) {
+	t.Parallel()
 	f := newSharingFixture(t)
 	ctx := t.Context()
 	f.share(t, service.RuntimeSharingPrivate)
@@ -301,6 +304,7 @@ func TestRuntimeSharingGuardsAgentBinding(t *testing.T) {
 }
 
 func TestWorkloadKeepsHealthWhenBoundRuntimeIsUnshared(t *testing.T) {
+	t.Parallel()
 	f := newSharingFixture(t)
 	ctx := t.Context()
 	agent, err := f.agents.Create(ctx, f.ws, f.machineOwner.UserID, service.AgentInput{
@@ -347,6 +351,7 @@ func (h *refusingHub) CallRPC(context.Context, protocol.RuntimeTarget, string, j
 }
 
 func TestRuntimeSharingGuardsDaemonRPCs(t *testing.T) {
+	t.Parallel()
 	f := newSharingFixture(t)
 	hub := &refusingHub{}
 	rpc := service.NewDaemonRPCService(f.q, hub, nil, func() time.Time { return statusNow })
@@ -400,6 +405,7 @@ func TestRuntimeSharingGuardsDaemonRPCs(t *testing.T) {
 }
 
 func TestRuntimeSharesEndWithMembershipAndRuntime(t *testing.T) {
+	t.Parallel()
 	f := newSharingFixture(t)
 	ctx := t.Context()
 	f.share(t, service.RuntimeSharingMembers, f.teammate.UserID, f.outsider.UserID)
@@ -425,6 +431,7 @@ func TestRuntimeSharesEndWithMembershipAndRuntime(t *testing.T) {
 }
 
 func TestChiefOfStaffSkipsMachinesNotSharedWithTheWorkspace(t *testing.T) {
+	t.Parallel()
 	f := newSharingFixture(t)
 	ctx := t.Context()
 	unbind := func() {

@@ -15,6 +15,7 @@ import (
 )
 
 func TestPersonalAppAccountAtClaim(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	peer := addPhase3Member(t, f, "peer@example.test", "member")

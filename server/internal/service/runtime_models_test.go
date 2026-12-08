@@ -155,6 +155,7 @@ func (f *modelCacheTest) seed() protocol.ListModelsResponse {
 }
 
 func TestRuntimeModelsCache(t *testing.T) {
+	t.Parallel()
 	t.Run("fresh and force refresh", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			f := newModelCacheTest(t)

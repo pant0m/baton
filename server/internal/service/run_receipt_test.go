@@ -12,6 +12,7 @@ import (
 )
 
 func TestBuildRunContextReceiptOmitsSecrets(t *testing.T) {
+	t.Parallel()
 	recordedAt := time.Date(2026, 11, 27, 4, 0, 0, 0, time.UTC)
 	projectID, repoID, localID, squadID, skillID := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	secrets := []string{
@@ -91,6 +92,7 @@ func TestBuildRunContextReceiptOmitsSecrets(t *testing.T) {
 }
 
 func TestValidateRunContextAck(t *testing.T) {
+	t.Parallel()
 	for _, ack := range []protocol.RunContextAck{
 		{WorkspaceStrategy: "scratch"}, {WorkspaceStrategy: "repo_worktree", StagedSkillCount: 1000},
 		{WorkspaceStrategy: "local_in_place"}, {WorkspaceStrategy: "chat"},
@@ -121,6 +123,7 @@ func TestValidateRunContextAck(t *testing.T) {
 }
 
 func TestBuildRunContextReceiptIncludesSkillRefsAndBuiltinSkills(t *testing.T) {
+	t.Parallel()
 	recordedAt := time.Date(2026, 11, 27, 4, 0, 0, 0, time.UTC)
 	wsSkillID := uuid.New()
 	bundle := &protocol.RunExecutionBundle{
@@ -152,6 +155,7 @@ func TestBuildRunContextReceiptIncludesSkillRefsAndBuiltinSkills(t *testing.T) {
 }
 
 func TestBuildRunContextReceiptIncludesPreviousFailure(t *testing.T) {
+	t.Parallel()
 	recordedAt := time.Date(2026, 12, 7, 4, 0, 0, 0, time.UTC)
 	prevRunID := uuid.New()
 	bundle := &protocol.RunExecutionBundle{

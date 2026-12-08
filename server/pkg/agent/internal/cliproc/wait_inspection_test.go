@@ -11,6 +11,7 @@ import (
 )
 
 func TestDeniedWaitInspectionPreservesLiveCLI(t *testing.T) {
+	t.Parallel()
 	cmd := exec.Command("/bin/sh", "-c", "read line")
 	pipe, err := cmd.StdinPipe()
 	if err != nil {

@@ -476,6 +476,7 @@ func runFakeDaemonRPCPi(scenario string, passedArgs []string) error {
 }
 
 func TestDaemonRPCSteerLifecycleWSHeartbeatDedupAndFinalText(t *testing.T) {
+	t.Parallel()
 	recordDir := t.TempDir()
 	runID, runtimeID, agentID, workspaceID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	input1ID, input2ID := uuid.New(), uuid.New()
@@ -720,6 +721,7 @@ func TestDaemonRPCSteerLifecycleWSHeartbeatDedupAndFinalText(t *testing.T) {
 }
 
 func TestDaemonRPCSteerUncertainOnCrash(t *testing.T) {
+	t.Parallel()
 	runID, runtimeID, agentID, workspaceID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	inputID := uuid.New()
 	cfg := Config{
@@ -840,6 +842,7 @@ func TestDaemonRPCSteerUncertainOnCrash(t *testing.T) {
 }
 
 func TestDaemonRPCChatLocalSessionFallbackAndResumed(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		setupMode string
@@ -969,6 +972,7 @@ func TestDaemonRPCChatLocalSessionFallbackAndResumed(t *testing.T) {
 }
 
 func TestDaemonChatRestartHoldsDirLockThroughFinishRun(t *testing.T) {
+	t.Parallel()
 	recordDir := t.TempDir()
 	dataDir, err := canonicalPath(t.TempDir())
 	if err != nil {
@@ -1089,6 +1093,7 @@ func newRPCAdapterForTest(t *testing.T, scenario string, extraEnv ...string) pi.
 }
 
 func TestDaemonRPCSteerableUpgradeCancelledOnSettleAndCancel(t *testing.T) {
+	t.Parallel()
 	t.Run("cancelled_on_agent_settled_before_process_exit", func(t *testing.T) {
 		dataDir, err := canonicalPath(t.TempDir())
 		if err != nil {
@@ -1250,6 +1255,7 @@ func TestDaemonRPCSteerableUpgradeCancelledOnSettleAndCancel(t *testing.T) {
 }
 
 func TestDaemonRPCRetriesUnackedSteerOutcomeBeforeFinishRun(t *testing.T) {
+	t.Parallel()
 	dataDir, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -1363,6 +1369,7 @@ func TestDaemonRPCRetriesUnackedSteerOutcomeBeforeFinishRun(t *testing.T) {
 }
 
 func TestDaemonRPCSteerReasonAndFinalTextSanitizeRedactAndTruncate(t *testing.T) {
+	t.Parallel()
 	dataDir, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -1516,6 +1523,7 @@ func TestDaemonRPCSteerReasonAndFinalTextSanitizeRedactAndTruncate(t *testing.T)
 }
 
 func TestDaemonFinishRunWireBudgetWithHeavyEscaping(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name            string
 		finalText       string
@@ -1614,6 +1622,7 @@ func TestDaemonFinishRunWireBudgetWithHeavyEscaping(t *testing.T) {
 }
 
 func TestDaemonRPCHeartbeatPendingInputsPreservesFIFOOrder(t *testing.T) {
+	t.Parallel()
 	recordDir := t.TempDir()
 	dataDir, err := canonicalPath(t.TempDir())
 	if err != nil {

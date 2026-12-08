@@ -28,6 +28,7 @@ func (f issueFixture) projectWithWorkflow(t *testing.T, input string) (project, 
 }
 
 func TestStatusMustBeInApplicableWorkflow(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	p, _ := f.projectWithWorkflow(t, replacementWorkflowBody)
 	input := fmt.Sprintf(`{"title":"Issue","project_id":"%s","status_key":"in_review"}`, p)
@@ -50,6 +51,7 @@ func TestStatusMustBeInApplicableWorkflow(t *testing.T) {
 }
 
 func TestKeepingAStaleStatusIsLegal(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	p, w := f.projectWithWorkflow(t, workflowBody)
 	path, _ := f.create(t, fmt.Sprintf(`{"title":"Issue","project_id":"%s","status_key":"in_review"}`, p))
@@ -65,6 +67,7 @@ func TestKeepingAStaleStatusIsLegal(t *testing.T) {
 }
 
 func TestStatusChangeMovesToTopOfTargetColumn(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	f.create(t, `{"title":"Existing","status_key":"done"}`)
 	path, _ := f.create(t, `{"title":"Moved"}`)
@@ -73,6 +76,7 @@ func TestStatusChangeMovesToTopOfTargetColumn(t *testing.T) {
 }
 
 func TestIssuePatchRejectsRawPosition(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	for _, input := range []string{`{"status_key":"in_review","position":42.5}`, `{"position":17}`} {
@@ -83,6 +87,7 @@ func TestIssuePatchRejectsRawPosition(t *testing.T) {
 }
 
 func TestMoveIntoProjectRemapsMissingStatus(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	second := f.createIssueStatus(t, "Second Started", "started")
 	p, _ := f.projectWithWorkflow(t, strings.Replace(workflowBody, `{"status_key":"in_review","handler":{"type":"none"}}`,
@@ -96,6 +101,7 @@ func TestMoveIntoProjectRemapsMissingStatus(t *testing.T) {
 }
 
 func TestMoveIntoProjectFallsBackToTodoWithoutMatchingCategory(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	p, _ := f.projectWithWorkflow(t, replacementWorkflowBody)
 	path, _ := f.create(t, `{"title":"Issue","status_key":"in_progress"}`)
@@ -105,6 +111,7 @@ func TestMoveIntoProjectFallsBackToTodoWithoutMatchingCategory(t *testing.T) {
 }
 
 func TestExplicitStatusOnProjectChangeUsesTargetWorkflow(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	p, _ := f.projectWithWorkflow(t, replacementWorkflowBody)
 	path, _ := f.create(t, `{"title":"Issue","status_key":"in_review"}`)
@@ -119,6 +126,7 @@ func TestExplicitStatusOnProjectChangeUsesTargetWorkflow(t *testing.T) {
 }
 
 func TestStatusUsedByAnIssueCannotBeArchived(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	key := f.createIssueStatus(t, "Used", "started")
 	path, _ := f.create(t, `{"title":"Issue"}`)
@@ -150,6 +158,7 @@ func TestStatusUsedByAnIssueCannotBeArchived(t *testing.T) {
 }
 
 func TestCreateVersusStatusArchiveLockOrder(t *testing.T) {
+	t.Parallel()
 	for _, archiveFirst := range []bool{false, true} {
 		t.Run(fmt.Sprintf("archiveFirst=%t", archiveFirst), func(t *testing.T) {
 			f := newIssueFixture(t)

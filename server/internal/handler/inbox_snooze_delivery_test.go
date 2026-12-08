@@ -30,6 +30,7 @@ func (f projectFixture) issueInboxRows(t *testing.T, tab, issueID string) []inbo
 }
 
 func TestADirectReplyToAMembersCommentReachesTheirInbox(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	member, memberID := f.member(t, f.ws, "inbox-reply-member@example.test", "member")
 	issueID := f.createInboxIssue(t, "Assigned to the member")
@@ -70,6 +71,7 @@ func TestADirectReplyToAMembersCommentReachesTheirInbox(t *testing.T) {
 }
 
 func TestNotificationsThatDoNotNeedTheMemberNowWaitWithASnoozedIssue(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	member, _ := f.member(t, f.ws, "inbox-wait-member@example.test", "member")
 	projPath, _ := f.createProject(t, `{"name":"Waiting room"}`)

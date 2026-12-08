@@ -524,13 +524,27 @@ func LoadEnabledAgentSkills(ctx context.Context, q *db.Queries, wsID, agentID uu
 	if err != nil {
 		return nil, err
 	}
+	if len(rows) == 0 {
+		return []SkillDetail{}, nil
+	}
+	skillIDs := make([]uuid.UUID, len(rows))
+	for i, row := range rows {
+		skillIDs[i] = row.ID
+	}
+	fileRows, err := q.ListSkillFilesBySkillIDs(ctx, db.ListSkillFilesBySkillIDsParams{
+		WorkspaceID: wsID,
+		SkillIds:    skillIDs,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list skill files: %w", err)
+	}
+	filesBySkill := make(map[uuid.UUID][]db.SkillFile, len(rows))
+	for _, f := range fileRows {
+		filesBySkill[f.SkillID] = append(filesBySkill[f.SkillID], f)
+	}
 	out := make([]SkillDetail, 0, len(rows))
 	for _, row := range rows {
-		detail, err := loadSkillDetail(ctx, q, row)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, detail)
+		out = append(out, skillDetail(row, filesBySkill[row.ID]))
 	}
 	return out, nil
 }

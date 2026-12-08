@@ -90,6 +90,7 @@ func requireCommentValidation(t *testing.T, err error, field string) {
 }
 
 func TestCreateRootAndReply(t *testing.T) {
+	t.Parallel()
 	f := newCommentFixture(t)
 	root := f.createComment(t, "Root", nil)
 	first := f.createComment(t, "First", &root.ID)
@@ -110,6 +111,7 @@ func TestCreateRootAndReply(t *testing.T) {
 }
 
 func TestReplyMustTargetLiveCommentOfSameIssue(t *testing.T) {
+	t.Parallel()
 	f := newCommentFixture(t)
 	other := f.createIssue(t, f.ws)
 	root := f.createComment(t, "Root", nil)
@@ -131,6 +133,7 @@ func TestReplyMustTargetLiveCommentOfSameIssue(t *testing.T) {
 }
 
 func TestBodyLimits(t *testing.T) {
+	t.Parallel()
 	f := newCommentFixture(t)
 	for _, body := range []string{"", " \t\u2003\x00", strings.Repeat("界", service.CommentBodyMaxChars+1)} {
 		_, err := f.comments.Create(t.Context(), f.ws, f.issue.Identifier, f.actor, service.CreateCommentInput{Body: body})
@@ -147,6 +150,7 @@ func TestBodyLimits(t *testing.T) {
 }
 
 func TestEditMayShortenCommentStoredOverLimit(t *testing.T) {
+	t.Parallel()
 	f := newCommentFixture(t)
 	row := f.createComment(t, "Short", nil)
 	stored := strings.Repeat("界", service.CommentBodyMaxChars+10)
@@ -163,6 +167,7 @@ func TestEditMayShortenCommentStoredOverLimit(t *testing.T) {
 }
 
 func TestCheckpointCommentFitsCommentLimit(t *testing.T) {
+	t.Parallel()
 	principal := service.RunPrincipal{RunID: uuid.New(), AgentID: uuid.New(), IssueID: uuid.New(), WorkspaceID: uuid.New(), Scope: "issue"}
 	ctx := service.WithRunPrincipal(t.Context(), principal, "")
 	_, err := (&service.RunService{}).CreateCheckpoint(ctx, principal.WorkspaceID, "BAT-1", service.CreateIssueCheckpointInput{
@@ -172,6 +177,7 @@ func TestCheckpointCommentFitsCommentLimit(t *testing.T) {
 }
 
 func TestUnavailableMentionTextIsSaved(t *testing.T) {
+	t.Parallel()
 	f := newCommentFixture(t)
 	other, user := f.otherWorkspace(t)
 	otherIssue := f.createIssue(t, other)
@@ -214,6 +220,7 @@ func TestUnavailableMentionTextIsSaved(t *testing.T) {
 }
 
 func TestEditKeepsStoredMentionsWhenTargetsDisappear(t *testing.T) {
+	t.Parallel()
 	f := newCommentFixture(t)
 	member := createWorkspaceUser(t, f.q, "departed@example.com")
 	if _, err := f.q.CreateMember(t.Context(), db.CreateMemberParams{WorkspaceID: f.ws, UserID: member, Role: "member"}); err != nil {
@@ -253,6 +260,7 @@ func TestEditKeepsStoredMentionsWhenTargetsDisappear(t *testing.T) {
 }
 
 func TestEditRequiresAuthorOrAdminAndFreshRevision(t *testing.T) {
+	t.Parallel()
 	f := newCommentFixture(t)
 	row := f.createComment(t, "Before", nil)
 	stranger := service.Actor{Type: "member", ID: uuid.New()}
@@ -287,6 +295,7 @@ func TestEditRequiresAuthorOrAdminAndFreshRevision(t *testing.T) {
 }
 
 func TestDeleteWithoutRepliesRemovesRow(t *testing.T) {
+	t.Parallel()
 	f := newCommentFixture(t)
 	row := f.createComment(t, "Remove me", nil)
 	f.deleteComment(t, row.ID)
@@ -296,6 +305,7 @@ func TestDeleteWithoutRepliesRemovesRow(t *testing.T) {
 }
 
 func TestDeleteRootWithRepliesLeavesPlaceholder(t *testing.T) {
+	t.Parallel()
 	f := newCommentFixture(t)
 	root := f.createComment(t, fmt.Sprintf("/note [@Me](mention://member/%s)", f.owner), nil)
 	reply := f.createComment(t, "Reply", &root.ID)
@@ -317,6 +327,7 @@ func TestDeleteRootWithRepliesLeavesPlaceholder(t *testing.T) {
 }
 
 func TestPlaceholderGoesWhenLastReplyDeleted(t *testing.T) {
+	t.Parallel()
 	f := newCommentFixture(t)
 	root := f.createComment(t, "Root", nil)
 	first := f.createComment(t, "First", &root.ID)
@@ -333,6 +344,7 @@ func TestPlaceholderGoesWhenLastReplyDeleted(t *testing.T) {
 }
 
 func TestPlaceholderCannotBeEditedOrRepliedTo(t *testing.T) {
+	t.Parallel()
 	f := newCommentFixture(t)
 	root := f.createComment(t, "Root", nil)
 	f.createComment(t, "Reply", &root.ID)
@@ -351,6 +363,7 @@ func TestPlaceholderCannotBeEditedOrRepliedTo(t *testing.T) {
 }
 
 func TestListOrderAndCap(t *testing.T) {
+	t.Parallel()
 	f := newCommentFixture(t)
 	_, err := f.pool.Exec(t.Context(), `
 		INSERT INTO comments (id, workspace_id, issue_id, author_type, author_id, body, created_at, updated_at)
@@ -377,6 +390,7 @@ func TestListOrderAndCap(t *testing.T) {
 }
 
 func TestDeletingIssueRemovesComments(t *testing.T) {
+	t.Parallel()
 	f := newCommentFixture(t)
 	root := f.createComment(t, "Root", nil)
 	reply := f.createComment(t, "Reply", &root.ID)
@@ -392,6 +406,7 @@ func TestDeletingIssueRemovesComments(t *testing.T) {
 }
 
 func TestCommentsAreWorkspaceScoped(t *testing.T) {
+	t.Parallel()
 	f := newCommentFixture(t)
 	root := f.createComment(t, "Root", nil)
 	other, _ := f.otherWorkspace(t)
@@ -475,6 +490,7 @@ func (f *commentFixture) queueBehindCommentLock(t *testing.T, id uuid.UUID, ops 
 }
 
 func TestReplyRacesRootDelete(t *testing.T) {
+	t.Parallel()
 	for _, order := range []string{"reply first", "delete first"} {
 		t.Run(order, func(t *testing.T) {
 			f := newCommentFixture(t)
@@ -511,6 +527,7 @@ func TestReplyRacesRootDelete(t *testing.T) {
 }
 
 func TestCommentCreateRacesIssueDelete(t *testing.T) {
+	t.Parallel()
 	for _, order := range []string{"create first", "delete first"} {
 		t.Run(order, func(t *testing.T) {
 			f := newCommentFixture(t)
@@ -545,6 +562,7 @@ func TestCommentCreateRacesIssueDelete(t *testing.T) {
 }
 
 func TestLastTwoReplyDeletesRace(t *testing.T) {
+	t.Parallel()
 	f := newCommentFixture(t)
 	root := f.createComment(t, "Root", nil)
 	first := f.createComment(t, "First", &root.ID)

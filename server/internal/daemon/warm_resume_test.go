@@ -22,6 +22,7 @@ import (
 )
 
 func TestPrepareSessionResumeRelocatesPrivateSessionAcrossWorktrees(t *testing.T) {
+	t.Parallel()
 	sessionDir, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -54,6 +55,7 @@ func TestPrepareSessionResumeRelocatesPrivateSessionAcrossWorktrees(t *testing.T
 }
 
 func TestDaemonRunnerReusesWarmClaudeProcessAcrossTurnsAndClosesOnShutdown(t *testing.T) {
+	t.Parallel()
 	recordDir := t.TempDir()
 	script := `
 if [ "${1-}" = --version ]; then printf '2.1.332 (Claude Code)\n'; exit; fi
@@ -232,6 +234,7 @@ done
 }
 
 func TestWarmSessionClosedWhenTaskCompletedDuringTurn(t *testing.T) {
+	t.Parallel()
 	// The run may be claimed before or after the daemon socket connects. In
 	// both orders the reply to FinishRun decides whether the process stays.
 	t.Run("socket connects first", func(t *testing.T) { warmSessionClosedWhenTaskCompletedDuringTurn(t, true) })
@@ -399,6 +402,7 @@ done
 }
 
 func TestCustomRuntimeProfileWarmSessionEvictionAndProfileFingerprint(t *testing.T) {
+	t.Parallel()
 	recordDir := t.TempDir()
 	runtimeID := uuid.New()
 	workspaceID := uuid.New()

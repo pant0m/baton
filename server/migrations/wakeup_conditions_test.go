@@ -11,6 +11,7 @@ import (
 )
 
 func TestMigration067WakeupConditionsRoundTrip(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	if _, err := migrations.Up(ctx, pool, migrationsThrough(t, 66)); err != nil {

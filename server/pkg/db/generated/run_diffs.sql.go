@@ -140,6 +140,53 @@ func (q *Queries) GetRunDiff(ctx context.Context, arg GetRunDiffParams) (RunDiff
 	return i, err
 }
 
+const listRunDiffStatsByRunIDs = `-- name: ListRunDiffStatsByRunIDs :many
+SELECT
+    run_id,
+    total_additions,
+    total_deletions,
+    COALESCE(CASE WHEN jsonb_typeof(files_json) = 'array' THEN jsonb_array_length(files_json) ELSE 0 END, 0)::int AS file_count
+FROM run_diffs
+WHERE workspace_id = $1 AND run_id = ANY($2::uuid[]) AND NOT cumulative
+`
+
+type ListRunDiffStatsByRunIDsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	RunIds      []uuid.UUID `json:"run_ids"`
+}
+
+type ListRunDiffStatsByRunIDsRow struct {
+	RunID          uuid.UUID `json:"run_id"`
+	TotalAdditions int32     `json:"total_additions"`
+	TotalDeletions int32     `json:"total_deletions"`
+	FileCount      int32     `json:"file_count"`
+}
+
+func (q *Queries) ListRunDiffStatsByRunIDs(ctx context.Context, arg ListRunDiffStatsByRunIDsParams) ([]ListRunDiffStatsByRunIDsRow, error) {
+	rows, err := q.db.Query(ctx, listRunDiffStatsByRunIDs, arg.WorkspaceID, arg.RunIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRunDiffStatsByRunIDsRow{}
+	for rows.Next() {
+		var i ListRunDiffStatsByRunIDsRow
+		if err := rows.Scan(
+			&i.RunID,
+			&i.TotalAdditions,
+			&i.TotalDeletions,
+			&i.FileCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertRunDiff = `-- name: UpsertRunDiff :one
 INSERT INTO run_diffs (
     cumulative, machine_id, directory, target_branch, run_id, workspace_id, issue_id, base_sha, head_sha, branch_name,

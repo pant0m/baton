@@ -60,6 +60,7 @@ func TestDaemonLockAndIdentity(t *testing.T) {
 }
 
 func TestDirLocksCanonicalFIFOAndCancellation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	alias := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(dir, alias); err != nil {
@@ -140,6 +141,7 @@ func TestDirLocksCanonicalFIFOAndCancellation(t *testing.T) {
 }
 
 func TestPrepareWorkspace(t *testing.T) {
+	t.Parallel()
 	var locks DirLocks
 	dir, err := canonicalPath(t.TempDir())
 	if err != nil {
@@ -182,6 +184,7 @@ func TestPrepareWorkspace(t *testing.T) {
 }
 
 func TestRepositoryWorkspaceReusesDirtyWorktree(t *testing.T) {
+	t.Parallel()
 	repo, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -248,6 +251,7 @@ func TestRepositoryWorkspaceReusesDirtyWorktree(t *testing.T) {
 }
 
 func TestLocalWorkspaceRejectsSwapWhileWaiting(t *testing.T) {
+	t.Parallel()
 	browse, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -304,6 +308,7 @@ func TestLocalWorkspaceRejectsSwapWhileWaiting(t *testing.T) {
 }
 
 func TestLocalWorkspacesSerializeCaseAliases(t *testing.T) {
+	t.Parallel()
 	browse, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -373,6 +378,7 @@ func TestLocalWorkspacesSerializeCaseAliases(t *testing.T) {
 }
 
 func TestGitValidationMatchesResourceAPI(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{"alice@example.test:team/repo.git", "ssh://alice@[::1]:22/team/repo.git", "https://example.test"} {
 		if !validGitURL(raw, false) {
 			t.Errorf("rejected %q", raw)
@@ -447,6 +453,7 @@ func TestGitWorktreeDisablesHooksAndScrubsCredentials(t *testing.T) {
 }
 
 func TestCrossReferencedWorktreesRejectBeforeLocking(t *testing.T) {
+	t.Parallel()
 	base, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -496,6 +503,7 @@ func TestCrossReferencedWorktreesRejectBeforeLocking(t *testing.T) {
 }
 
 func TestAcquireManyCancelsAndReleasesEarlierKeys(t *testing.T) {
+	t.Parallel()
 	base, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -540,6 +548,7 @@ func TestAcquireManyCancelsAndReleasesEarlierKeys(t *testing.T) {
 }
 
 func TestPrepareChatWorkspaceAndLockSerialization(t *testing.T) {
+	t.Parallel()
 	data, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -613,6 +622,7 @@ func TestPrepareChatWorkspaceAndLockSerialization(t *testing.T) {
 }
 
 func TestPrepareChatWorkspaceRejectsSymlinksAndSwaps(t *testing.T) {
+	t.Parallel()
 	data, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -696,6 +706,7 @@ func TestPrepareChatWorkspaceRejectsSymlinksAndSwaps(t *testing.T) {
 }
 
 func TestSweepStaleChatWorkdirs(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
 	chatsDir := filepath.Join(data, "chats")
 	if err := os.MkdirAll(chatsDir, 0700); err != nil {

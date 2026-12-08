@@ -9,6 +9,7 @@ import (
 )
 
 func TestDocCommentDeleteIsLimitedToAuthorAndAdmins(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
 

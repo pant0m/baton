@@ -13,6 +13,7 @@ import (
 )
 
 func TestCommentRoutingConflictsAndRunInputFallback(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	runID := f.bundle.Run.ID.String()
 	agentID := f.bundle.Run.AgentID.String()
@@ -121,6 +122,7 @@ func TestCommentRoutingConflictsAndRunInputFallback(t *testing.T) {
 }
 
 func TestRunCommentSteersAddressedAgentOrQueues(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	run := f.bundle.Run
 	target := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"Copywriter","runtime_id":%q}`, run.RuntimeID))
@@ -185,6 +187,7 @@ func TestRunCommentSteersAddressedAgentOrQueues(t *testing.T) {
 }
 
 func TestIssueMoveRunTokenWorkflowStepAndGuestGuards(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
 	rt := registerTestDaemon(t, f.projectFixture, f.pat, testDaemonRegistration())
@@ -234,6 +237,7 @@ func TestIssueMoveRunTokenWorkflowStepAndGuestGuards(t *testing.T) {
 }
 
 func TestAssignIssueWithoutStarting(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	user := f.projectFixture
 	agent := f.bundle.Run.AgentID.String()

@@ -14,6 +14,7 @@ import (
 )
 
 func TestChangedIssueActivities(t *testing.T) {
+	t.Parallel()
 	id := uuid.MustParse("10000000-0000-0000-0000-000000000001")
 	person := service.Actor{Type: "member", ID: id}
 	assigned := db.Issue{
@@ -69,6 +70,7 @@ func TestChangedIssueActivities(t *testing.T) {
 }
 
 func TestReassignmentRecordsNamesForEachAssigneeType(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	squads := service.NewSquadService(f.pool, f.q, statusClock)

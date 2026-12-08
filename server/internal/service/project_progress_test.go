@@ -11,6 +11,7 @@ import (
 )
 
 func TestProjectProgressTrendAndForecast(t *testing.T) {
+	t.Parallel()
 	// Start on Monday 2026-06-01 UTC and advance across multiple weeks.
 	clock := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	nowFn := func() time.Time { return clock }

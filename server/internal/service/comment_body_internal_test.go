@@ -7,6 +7,7 @@ import (
 )
 
 func TestClipSystemCommentBody(t *testing.T) {
+	t.Parallel()
 	if got := clipSystemCommentBody("Short answer"); got != "Short answer" {
 		t.Fatalf("short body = %q", got)
 	}

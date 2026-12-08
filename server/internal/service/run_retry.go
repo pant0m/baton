@@ -33,7 +33,7 @@ func (s *RunService) RetryRun(ctx context.Context, wsID uuid.UUID, actor Actor, 
 	var inputs []db.RunInput
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+		if err := lockIssueWorkspaceShare(ctx, q, wsID); err != nil {
 			return err
 		}
 		lockedIssue, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: initial.IssueID.Bytes})

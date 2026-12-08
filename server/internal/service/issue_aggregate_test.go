@@ -13,6 +13,7 @@ import (
 )
 
 func TestIssueAggregateUsesViewerAndSavedFilters(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)

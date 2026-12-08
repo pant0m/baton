@@ -14,6 +14,7 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,10 +28,80 @@ import (
 )
 
 const (
-	SecretPlaceholderV1 = "__baton_secret_v1__"
-	redactedSecretToken = "[REDACTED_SECRET]"
-	redactedToolToken   = "[REDACTED]"
+	SecretPlaceholderV1        = "__baton_secret_v1__"
+	redactedSecretToken        = "[REDACTED_SECRET]"
+	redactedToolToken          = "[REDACTED]"
+	workspaceDEKEnvelopePrefix = "dek:v"
 )
+
+func encryptWorkspaceSecretString(ctx context.Context, q *db.Queries, wsID uuid.UUID, masterSecret []byte, now time.Time, plaintext string) (string, error) {
+	ver, dek, err := workspacekey.Active(ctx, q, wsID, masterSecret, now)
+	if err != nil {
+		return "", err
+	}
+	sealed, err := workspacekey.Seal(dek, []byte(plaintext))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s%d:%s", workspaceDEKEnvelopePrefix, ver, sealed), nil
+}
+
+func decryptWorkspaceSecretString(ctx context.Context, q *db.Queries, wsID uuid.UUID, masterSecret []byte, encoded string) (string, error) {
+	if rest, ok := strings.CutPrefix(encoded, workspaceDEKEnvelopePrefix); ok {
+		verStr, sealed, sep := strings.Cut(rest, ":")
+		if !sep || verStr == "" || sealed == "" {
+			return "", errors.New("malformed workspace DEK secret envelope")
+		}
+		ver, err := strconv.ParseInt(verStr, 10, 32)
+		if err != nil || ver < 1 {
+			return "", fmt.Errorf("invalid workspace DEK version %q", verStr)
+		}
+		dek, err := workspacekey.Load(ctx, q, wsID, int32(ver), masterSecret)
+		if err != nil {
+			return "", err
+		}
+		plain, err := workspacekey.Open(dek, sealed)
+		if err != nil {
+			return "", err
+		}
+		return string(plain), nil
+	}
+	return DecryptWeixinToken(masterSecret, encoded)
+}
+
+func reencryptWorkspaceSecretString(deks map[int32][]byte, legacyMaster, newDEK []byte, newVer int32, encoded string) (string, error) {
+	var plain string
+	if rest, ok := strings.CutPrefix(encoded, workspaceDEKEnvelopePrefix); ok {
+		verStr, sealed, sep := strings.Cut(rest, ":")
+		if !sep || verStr == "" || sealed == "" {
+			return "", errors.New("malformed workspace DEK secret envelope")
+		}
+		ver, err := strconv.ParseInt(verStr, 10, 32)
+		if err != nil || ver < 1 {
+			return "", fmt.Errorf("invalid workspace DEK version %q", verStr)
+		}
+		oldDEK, ok := deks[int32(ver)]
+		if !ok {
+			return "", fmt.Errorf("missing workspace DEK version %d during rotation", ver)
+		}
+		raw, err := workspacekey.Open(oldDEK, sealed)
+		if err != nil {
+			return "", err
+		}
+		plain = string(raw)
+	} else {
+		dec, err := DecryptWeixinToken(legacyMaster, encoded)
+		if err != nil {
+			return "", err
+		}
+		plain = dec
+	}
+	sealed, err := workspacekey.Seal(newDEK, []byte(plain))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s%d:%s", workspaceDEKEnvelopePrefix, newVer, sealed), nil
+}
 
 var (
 	ErrSecurityForbidden     = errors.New("insufficient permissions for workspace security settings")
@@ -349,12 +420,32 @@ func (s *SecurityService) RotateDEK(ctx context.Context, wsID uuid.UUID, role st
 			return fmt.Errorf("insert rotated DEK: %w", err)
 		}
 
+		// Rank 1.5: message_issue_drafts (must lock before agents/mcp_servers/channels).
+		draftSecrets, err := q.LockWorkspaceMessageDraftSecretsForRotation(ctx, wsID)
+		if err != nil {
+			return fmt.Errorf("lock message draft secrets for rotation: %w", err)
+		}
+		var reencrypted int64
+		for _, d := range draftSecrets {
+			rotated, err := reencryptWorkspaceSecretString(deks, s.masterKey, newDEK, newVer, d.ReplyContextEnc)
+			if err != nil {
+				return fmt.Errorf("rotate message draft secret: %w", err)
+			}
+			if err := q.UpdateMessageDraftReplyContextEnc(ctx, db.UpdateMessageDraftReplyContextEncParams{
+				ReplyContextEnc: rotated,
+				WorkspaceID:     wsID,
+				ID:              d.ID,
+			}); err != nil {
+				return fmt.Errorf("save rotated message draft secret: %w", err)
+			}
+			reencrypted++
+		}
+
 		secretRows, err := q.ListWorkspaceAgentSecretsForUpdate(ctx, wsID)
 		if err != nil {
 			return fmt.Errorf("lock workspace agent secrets: %w", err)
 		}
 		seen := make(map[uuid.UUID]map[string]bool)
-		var reencrypted int64
 		for _, row := range secretRows {
 			oldDEK, ok := deks[row.KeyVersion]
 			if !ok {
@@ -476,6 +567,40 @@ func (s *SecurityService) RotateDEK(ctx context.Context, wsID uuid.UUID, role st
 				return fmt.Errorf("rotate personal app credentials: %w", err)
 			}
 			reencrypted++
+		}
+		// Rank 16.5: agent_messaging_channels (after mcp_personal_connections rank 16).
+		channelSecrets, err := q.LockWorkspaceMessagingChannelSecretsForRotation(ctx, wsID)
+		if err != nil {
+			return fmt.Errorf("lock messaging channel secrets for rotation: %w", err)
+		}
+		for _, ch := range channelSecrets {
+			botEnc := ch.BotTokenEnc
+			if botEnc != "" {
+				rotated, err := reencryptWorkspaceSecretString(deks, s.masterKey, newDEK, newVer, botEnc)
+				if err != nil {
+					return fmt.Errorf("rotate messaging channel bot token: %w", err)
+				}
+				botEnc = rotated
+				reencrypted++
+			}
+			sigEnc := ch.SigningSecretEnc
+			if sigEnc != "" {
+				rotated, err := reencryptWorkspaceSecretString(deks, s.masterKey, newDEK, newVer, sigEnc)
+				if err != nil {
+					return fmt.Errorf("rotate messaging channel signing secret: %w", err)
+				}
+				sigEnc = rotated
+				reencrypted++
+			}
+			if err := q.UpdateMessagingChannelSecrets(ctx, db.UpdateMessagingChannelSecretsParams{
+				BotTokenEnc:      botEnc,
+				SigningSecretEnc: sigEnc,
+				UpdatedAt:        now,
+				WorkspaceID:      wsID,
+				ID:               ch.ID,
+			}); err != nil {
+				return fmt.Errorf("save rotated messaging channel secrets: %w", err)
+			}
 		}
 		totalSecrets, err := q.CountWorkspaceEncryptedSecrets(ctx, wsID)
 		if err != nil {

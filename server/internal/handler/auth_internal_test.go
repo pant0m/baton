@@ -22,6 +22,7 @@ func (w logoutRecorder) WriteHeader(status int) {
 }
 
 func TestLogoutWritesCookiesBeforeDisconnecting(t *testing.T) {
+	t.Parallel()
 	hub := realtime.NewHub()
 	defer hub.Close()
 	// Call the handler directly using the zero user ID returned without auth middleware.

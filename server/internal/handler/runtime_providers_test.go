@@ -10,6 +10,7 @@ import (
 )
 
 func TestRuntimeProvidersEndpoint(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	member, _ := f.member(t, f.ws, "providers-member@example.test", "member")
 	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)

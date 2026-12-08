@@ -133,6 +133,7 @@ func serviceEventTypes(t *testing.T) map[string]string {
 }
 
 func TestRealtimePayloadCoversEveryServiceEvent(t *testing.T) {
+	t.Parallel()
 	cases := realtimePayloadCases()
 	defined := map[string]bool{}
 	for name, eventType := range serviceEventTypes(t) {
@@ -149,6 +150,7 @@ func TestRealtimePayloadCoversEveryServiceEvent(t *testing.T) {
 }
 
 func TestRealtimePayloadEncodesEveryEvent(t *testing.T) {
+	t.Parallel()
 	owner := uuid.New()
 	for eventType, c := range realtimePayloadCases() {
 		t.Run(eventType, func(t *testing.T) {
@@ -172,6 +174,7 @@ func TestRealtimePayloadEncodesEveryEvent(t *testing.T) {
 }
 
 func TestRealtimePayloadRejectsMismatchedValues(t *testing.T) {
+	t.Parallel()
 	owner := uuid.New()
 	type unexpected struct{ Bogus int }
 	for eventType, c := range realtimePayloadCases() {
@@ -203,6 +206,7 @@ func TestRealtimePayloadRejectsMismatchedValues(t *testing.T) {
 }
 
 func TestRealtimePayloadRequiresAudienceForPrivateEvents(t *testing.T) {
+	t.Parallel()
 	owner := uuid.New()
 	chatID := uuid.New()
 	cases := realtimePayloadCases()
@@ -247,12 +251,14 @@ func TestRealtimePayloadRequiresAudienceForPrivateEvents(t *testing.T) {
 }
 
 func TestRealtimePayloadRejectsUnknownEvent(t *testing.T) {
+	t.Parallel()
 	if payload, err := realtimePayload(service.Event{Type: "nope:changed", Value: uuid.New()}); err == nil || payload != nil {
 		t.Fatalf("unknown event encoded: %v, %v", payload, err)
 	}
 }
 
 func TestDocumentEventsRequireReader(t *testing.T) {
+	t.Parallel()
 	id := uuid.New()
 	for _, e := range []service.Event{{Type: service.EventDocChanged, Value: id}, {Type: service.EventDocCommentChanged, Value: service.DocCommentChanged{DocID: id, ID: id}}} {
 		if _, err := realtimePayload(e); err == nil {

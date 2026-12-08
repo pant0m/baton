@@ -13,22 +13,144 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const searchMatchesVisibleText = `-- name: SearchMatchesVisibleText :one
-SELECT (to_tsvector('simple', $1::text) @@ plainto_tsquery('simple', $2::text)
-    OR $1::text ILIKE '%' || $3::text || '%' ESCAPE '\')::boolean
+const getSearchIssueByNumber = `-- name: GetSearchIssueByNumber :one
+SELECT i.id, i.number, i.title, i.description, i.status_key, i.project_id, i.updated_at
+FROM issues i
+WHERE i.workspace_id = $1
+    AND i.number = $2::int
+    AND (
+        NOT $3::boolean
+        OR (i.project_id IS NULL AND NOT $4::boolean)
+        OR EXISTS (
+            SELECT 1 FROM projects p
+            WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
+                AND (
+                    (NOT $4::boolean AND (p.visibility = 'workspace'
+                    OR (p.creator_type = 'member' AND p.creator_id = $5::uuid)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $5::uuid, FALSE)))
+                    OR EXISTS (
+                        SELECT 1 FROM project_members pm
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $5::uuid
+                    )
+                )
+        )
+    )
 `
 
-type SearchMatchesVisibleTextParams struct {
-	Body         string `json:"body"`
-	Query        string `json:"query"`
-	EscapedQuery string `json:"escaped_query"`
+type GetSearchIssueByNumberParams struct {
+	WorkspaceID   uuid.UUID `json:"workspace_id"`
+	Number        int32     `json:"number"`
+	FilterViewer  bool      `json:"filter_viewer"`
+	ViewerIsGuest bool      `json:"viewer_is_guest"`
+	ViewerUserID  uuid.UUID `json:"viewer_user_id"`
 }
 
-func (q *Queries) SearchMatchesVisibleText(ctx context.Context, arg SearchMatchesVisibleTextParams) (bool, error) {
-	row := q.db.QueryRow(ctx, searchMatchesVisibleText, arg.Body, arg.Query, arg.EscapedQuery)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
+type GetSearchIssueByNumberRow struct {
+	ID          uuid.UUID   `json:"id"`
+	Number      int32       `json:"number"`
+	Title       string      `json:"title"`
+	Description string      `json:"description"`
+	StatusKey   string      `json:"status_key"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+}
+
+func (q *Queries) GetSearchIssueByNumber(ctx context.Context, arg GetSearchIssueByNumberParams) (GetSearchIssueByNumberRow, error) {
+	row := q.db.QueryRow(ctx, getSearchIssueByNumber,
+		arg.WorkspaceID,
+		arg.Number,
+		arg.FilterViewer,
+		arg.ViewerIsGuest,
+		arg.ViewerUserID,
+	)
+	var i GetSearchIssueByNumberRow
+	err := row.Scan(
+		&i.ID,
+		&i.Number,
+		&i.Title,
+		&i.Description,
+		&i.StatusKey,
+		&i.ProjectID,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const listRecentSearchIssues = `-- name: ListRecentSearchIssues :many
+SELECT i.id, i.number, i.title, i.description, i.status_key, i.project_id, i.updated_at
+FROM issues i
+WHERE i.workspace_id = $1
+    AND (
+        NOT $2::boolean
+        OR (i.project_id IS NULL AND NOT $3::boolean)
+        OR EXISTS (
+            SELECT 1 FROM projects p
+            WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
+                AND (
+                    (NOT $3::boolean AND (p.visibility = 'workspace'
+                    OR (p.creator_type = 'member' AND p.creator_id = $4::uuid)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $4::uuid, FALSE)))
+                    OR EXISTS (
+                        SELECT 1 FROM project_members pm
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $4::uuid
+                    )
+                )
+        )
+    )
+ORDER BY i.updated_at DESC, i.id DESC
+LIMIT $5
+`
+
+type ListRecentSearchIssuesParams struct {
+	WorkspaceID   uuid.UUID `json:"workspace_id"`
+	FilterViewer  bool      `json:"filter_viewer"`
+	ViewerIsGuest bool      `json:"viewer_is_guest"`
+	ViewerUserID  uuid.UUID `json:"viewer_user_id"`
+	PageSize      int32     `json:"page_size"`
+}
+
+type ListRecentSearchIssuesRow struct {
+	ID          uuid.UUID   `json:"id"`
+	Number      int32       `json:"number"`
+	Title       string      `json:"title"`
+	Description string      `json:"description"`
+	StatusKey   string      `json:"status_key"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+}
+
+func (q *Queries) ListRecentSearchIssues(ctx context.Context, arg ListRecentSearchIssuesParams) ([]ListRecentSearchIssuesRow, error) {
+	rows, err := q.db.Query(ctx, listRecentSearchIssues,
+		arg.WorkspaceID,
+		arg.FilterViewer,
+		arg.ViewerIsGuest,
+		arg.ViewerUserID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecentSearchIssuesRow{}
+	for rows.Next() {
+		var i ListRecentSearchIssuesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Number,
+			&i.Title,
+			&i.Description,
+			&i.StatusKey,
+			&i.ProjectID,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const searchWorkspaceChatMessages = `-- name: SearchWorkspaceChatMessages :many
@@ -41,7 +163,7 @@ WHERE m.workspace_id = $1
     AND c.doc_id IS NULL AND (c.visibility IN ('workspace', 'shared') OR c.owner_user_id = $2)
     AND (
         (plainto_tsquery('simple', $3::text) <> ''::tsquery AND to_tsvector('simple', coalesce(m.body, '')) @@ plainto_tsquery('simple', $3::text))
-        OR m.body ILIKE '%' || $4::text || '%' ESCAPE '\'
+        OR m.body ILIKE $4::text
     )
 ORDER BY m.updated_at DESC, m.id DESC
 LIMIT $5
@@ -51,7 +173,7 @@ type SearchWorkspaceChatMessagesParams struct {
 	WorkspaceID  uuid.UUID `json:"workspace_id"`
 	ViewerUserID uuid.UUID `json:"viewer_user_id"`
 	Q            string    `json:"q"`
-	EscapedQ     string    `json:"escaped_q"`
+	Pattern      string    `json:"pattern"`
 	PageSize     int32     `json:"page_size"`
 }
 
@@ -69,7 +191,7 @@ func (q *Queries) SearchWorkspaceChatMessages(ctx context.Context, arg SearchWor
 		arg.WorkspaceID,
 		arg.ViewerUserID,
 		arg.Q,
-		arg.EscapedQ,
+		arg.Pattern,
 		arg.PageSize,
 	)
 	if err != nil {
@@ -105,7 +227,7 @@ WHERE c.workspace_id = $1
     AND c.doc_id IS NULL AND (c.visibility IN ('workspace', 'shared') OR c.owner_user_id = $2)
     AND (
         (plainto_tsquery('simple', $3::text) <> ''::tsquery AND to_tsvector('simple', coalesce(c.title, '')) @@ plainto_tsquery('simple', $3::text))
-        OR c.title ILIKE '%' || $4::text || '%' ESCAPE '\'
+        OR c.title ILIKE $4::text
     )
 ORDER BY c.updated_at DESC, c.id DESC
 LIMIT $5
@@ -115,7 +237,7 @@ type SearchWorkspaceChatsByTitleParams struct {
 	WorkspaceID  uuid.UUID `json:"workspace_id"`
 	ViewerUserID uuid.UUID `json:"viewer_user_id"`
 	Q            string    `json:"q"`
-	EscapedQ     string    `json:"escaped_q"`
+	Pattern      string    `json:"pattern"`
 	PageSize     int32     `json:"page_size"`
 }
 
@@ -131,7 +253,7 @@ func (q *Queries) SearchWorkspaceChatsByTitle(ctx context.Context, arg SearchWor
 		arg.WorkspaceID,
 		arg.ViewerUserID,
 		arg.Q,
-		arg.EscapedQ,
+		arg.Pattern,
 		arg.PageSize,
 	)
 	if err != nil {
@@ -165,36 +287,37 @@ WHERE c.workspace_id = $1
     AND c.deleted_at IS NULL
     AND (
         NOT $2::boolean
-        OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $3::uuid AND gm.role = 'guest'))
+        OR (i.project_id IS NULL AND NOT $3::boolean)
         OR EXISTS (
             SELECT 1 FROM projects p
             WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
                 AND (
-                    (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $3::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
-                    OR (p.creator_type = 'member' AND p.creator_id = $3::uuid)
-                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $3::uuid, FALSE)))
+                    (NOT $3::boolean AND (p.visibility = 'workspace'
+                    OR (p.creator_type = 'member' AND p.creator_id = $4::uuid)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $4::uuid, FALSE)))
                     OR EXISTS (
                         SELECT 1 FROM project_members pm
-                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $3::uuid
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $4::uuid
                     )
                 )
         )
     )
     AND (
-        (plainto_tsquery('simple', $4::text) <> ''::tsquery AND to_tsvector('simple', coalesce(c.body, '')) @@ plainto_tsquery('simple', $4::text))
-        OR c.body ILIKE '%' || $5::text || '%' ESCAPE '\'
+        (plainto_tsquery('simple', $5::text) <> ''::tsquery AND to_tsvector('simple', coalesce(c.body, '')) @@ plainto_tsquery('simple', $5::text))
+        OR c.body ILIKE $6::text
     )
 ORDER BY c.updated_at DESC, c.id DESC
-LIMIT $6
+LIMIT $7
 `
 
 type SearchWorkspaceCommentsParams struct {
-	WorkspaceID  uuid.UUID `json:"workspace_id"`
-	FilterViewer bool      `json:"filter_viewer"`
-	ViewerUserID uuid.UUID `json:"viewer_user_id"`
-	Q            string    `json:"q"`
-	EscapedQ     string    `json:"escaped_q"`
-	PageSize     int32     `json:"page_size"`
+	WorkspaceID   uuid.UUID `json:"workspace_id"`
+	FilterViewer  bool      `json:"filter_viewer"`
+	ViewerIsGuest bool      `json:"viewer_is_guest"`
+	ViewerUserID  uuid.UUID `json:"viewer_user_id"`
+	Q             string    `json:"q"`
+	Pattern       string    `json:"pattern"`
+	PageSize      int32     `json:"page_size"`
 }
 
 type SearchWorkspaceCommentsRow struct {
@@ -211,9 +334,10 @@ func (q *Queries) SearchWorkspaceComments(ctx context.Context, arg SearchWorkspa
 	rows, err := q.db.Query(ctx, searchWorkspaceComments,
 		arg.WorkspaceID,
 		arg.FilterViewer,
+		arg.ViewerIsGuest,
 		arg.ViewerUserID,
 		arg.Q,
-		arg.EscapedQ,
+		arg.Pattern,
 		arg.PageSize,
 	)
 	if err != nil {
@@ -249,39 +373,40 @@ WHERE d.workspace_id = $1
     AND d.archived_at IS NULL
     AND (
         NOT $2::boolean
-        OR (d.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $3::uuid AND gm.role = 'guest'))
+        OR (d.project_id IS NULL AND NOT $3::boolean)
         OR EXISTS (
             SELECT 1 FROM projects p
             WHERE p.workspace_id = d.workspace_id AND p.id = d.project_id
                 AND (
-                    (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $3::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
-                    OR (p.creator_type = 'member' AND p.creator_id = $3::uuid)
-                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $3::uuid, FALSE)))
+                    (NOT $3::boolean AND (p.visibility = 'workspace'
+                    OR (p.creator_type = 'member' AND p.creator_id = $4::uuid)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $4::uuid, FALSE)))
                     OR EXISTS (
                         SELECT 1 FROM project_members pm
-                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $3::uuid
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $4::uuid
                     )
                 )
         )
     )
     AND (
-        (plainto_tsquery('simple', $4::text) <> ''::tsquery AND to_tsvector('simple', coalesce(d.title, '') || ' ' || coalesce(d.content, '')) @@ plainto_tsquery('simple', $4::text))
-        OR d.title ILIKE '%' || $5::text || '%' ESCAPE '\'
-        OR d.content ILIKE '%' || $5::text || '%' ESCAPE '\'
+        (plainto_tsquery('simple', $5::text) <> ''::tsquery AND to_tsvector('simple', coalesce(d.title, '') || ' ' || coalesce(d.content, '')) @@ plainto_tsquery('simple', $5::text))
+        OR d.title ILIKE $6::text
+        OR d.content ILIKE $6::text
     )
 ORDER BY
-    CASE WHEN d.title ILIKE '%' || $5::text || '%' ESCAPE '\' THEN 0 ELSE 1 END,
+    CASE WHEN d.title ILIKE $6::text THEN 0 ELSE 1 END,
     d.updated_at DESC, d.id DESC
-LIMIT $6
+LIMIT $7
 `
 
 type SearchWorkspaceDocsParams struct {
-	WorkspaceID  uuid.UUID `json:"workspace_id"`
-	FilterViewer bool      `json:"filter_viewer"`
-	ViewerUserID uuid.UUID `json:"viewer_user_id"`
-	Q            string    `json:"q"`
-	EscapedQ     string    `json:"escaped_q"`
-	PageSize     int32     `json:"page_size"`
+	WorkspaceID   uuid.UUID `json:"workspace_id"`
+	FilterViewer  bool      `json:"filter_viewer"`
+	ViewerIsGuest bool      `json:"viewer_is_guest"`
+	ViewerUserID  uuid.UUID `json:"viewer_user_id"`
+	Q             string    `json:"q"`
+	Pattern       string    `json:"pattern"`
+	PageSize      int32     `json:"page_size"`
 }
 
 type SearchWorkspaceDocsRow struct {
@@ -296,9 +421,10 @@ func (q *Queries) SearchWorkspaceDocs(ctx context.Context, arg SearchWorkspaceDo
 	rows, err := q.db.Query(ctx, searchWorkspaceDocs,
 		arg.WorkspaceID,
 		arg.FilterViewer,
+		arg.ViewerIsGuest,
 		arg.ViewerUserID,
 		arg.Q,
-		arg.EscapedQ,
+		arg.Pattern,
 		arg.PageSize,
 	)
 	if err != nil {
@@ -331,43 +457,40 @@ FROM issues i
 WHERE i.workspace_id = $1
     AND (
         NOT $2::boolean
-        OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $3::uuid AND gm.role = 'guest'))
+        OR (i.project_id IS NULL AND NOT $3::boolean)
         OR EXISTS (
             SELECT 1 FROM projects p
             WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
                 AND (
-                    (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $3::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
-                    OR (p.creator_type = 'member' AND p.creator_id = $3::uuid)
-                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $3::uuid, FALSE)))
+                    (NOT $3::boolean AND (p.visibility = 'workspace'
+                    OR (p.creator_type = 'member' AND p.creator_id = $4::uuid)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $4::uuid, FALSE)))
                     OR EXISTS (
                         SELECT 1 FROM project_members pm
-                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $3::uuid
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $4::uuid
                     )
                 )
         )
     )
     AND (
-        (plainto_tsquery('simple', $4::text) <> ''::tsquery AND to_tsvector('simple', coalesce(i.title, '') || ' ' || coalesce(i.description, '')) @@ plainto_tsquery('simple', $4::text))
-        OR i.title ILIKE '%' || $5::text || '%' ESCAPE '\'
-        OR i.description ILIKE '%' || $5::text || '%' ESCAPE '\'
-        OR ($6::text || '-' || i.number::text) ILIKE '%' || $5::text || '%' ESCAPE '\'
+        (plainto_tsquery('simple', $5::text) <> ''::tsquery AND to_tsvector('simple', coalesce(i.title, '') || ' ' || coalesce(i.description, '')) @@ plainto_tsquery('simple', $5::text))
+        OR i.title ILIKE $6::text
+        OR i.description ILIKE $6::text
     )
 ORDER BY
-    CASE WHEN lower($6::text || '-' || i.number::text) = lower($4::text) THEN 0
-         WHEN i.title ILIKE '%' || $5::text || '%' ESCAPE '\' THEN 1
-         ELSE 2 END,
+    CASE WHEN i.title ILIKE $6::text THEN 1 ELSE 2 END,
     i.updated_at DESC, i.id DESC
 LIMIT $7
 `
 
 type SearchWorkspaceIssuesParams struct {
-	WorkspaceID  uuid.UUID `json:"workspace_id"`
-	FilterViewer bool      `json:"filter_viewer"`
-	ViewerUserID uuid.UUID `json:"viewer_user_id"`
-	Q            string    `json:"q"`
-	EscapedQ     string    `json:"escaped_q"`
-	IssuePrefix  string    `json:"issue_prefix"`
-	PageSize     int32     `json:"page_size"`
+	WorkspaceID   uuid.UUID `json:"workspace_id"`
+	FilterViewer  bool      `json:"filter_viewer"`
+	ViewerIsGuest bool      `json:"viewer_is_guest"`
+	ViewerUserID  uuid.UUID `json:"viewer_user_id"`
+	Q             string    `json:"q"`
+	Pattern       string    `json:"pattern"`
+	PageSize      int32     `json:"page_size"`
 }
 
 type SearchWorkspaceIssuesRow struct {
@@ -384,10 +507,10 @@ func (q *Queries) SearchWorkspaceIssues(ctx context.Context, arg SearchWorkspace
 	rows, err := q.db.Query(ctx, searchWorkspaceIssues,
 		arg.WorkspaceID,
 		arg.FilterViewer,
+		arg.ViewerIsGuest,
 		arg.ViewerUserID,
 		arg.Q,
-		arg.EscapedQ,
-		arg.IssuePrefix,
+		arg.Pattern,
 		arg.PageSize,
 	)
 	if err != nil {
@@ -422,32 +545,33 @@ FROM projects p
 WHERE p.workspace_id = $1
     AND (
         NOT $2::boolean
-        OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $3::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
-        OR (p.creator_type = 'member' AND p.creator_id = $3::uuid)
-        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $3::uuid, FALSE)))
+        OR (NOT $3::boolean AND (p.visibility = 'workspace'
+        OR (p.creator_type = 'member' AND p.creator_id = $4::uuid)
+        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $4::uuid, FALSE)))
         OR EXISTS (
             SELECT 1 FROM project_members pm
-            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $3::uuid
+            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $4::uuid
         )
     )
     AND (
-        (plainto_tsquery('simple', $4::text) <> ''::tsquery AND to_tsvector('simple', coalesce(p.name, '') || ' ' || coalesce(p.description, '')) @@ plainto_tsquery('simple', $4::text))
-        OR p.name ILIKE '%' || $5::text || '%' ESCAPE '\'
-        OR p.description ILIKE '%' || $5::text || '%' ESCAPE '\'
+        (plainto_tsquery('simple', $5::text) <> ''::tsquery AND to_tsvector('simple', coalesce(p.name, '') || ' ' || coalesce(p.description, '')) @@ plainto_tsquery('simple', $5::text))
+        OR p.name ILIKE $6::text
+        OR p.description ILIKE $6::text
     )
 ORDER BY
-    CASE WHEN p.name ILIKE '%' || $5::text || '%' ESCAPE '\' THEN 0 ELSE 1 END,
+    CASE WHEN p.name ILIKE $6::text THEN 0 ELSE 1 END,
     p.updated_at DESC, p.id DESC
-LIMIT $6
+LIMIT $7
 `
 
 type SearchWorkspaceProjectsParams struct {
-	WorkspaceID  uuid.UUID `json:"workspace_id"`
-	FilterViewer bool      `json:"filter_viewer"`
-	ViewerUserID uuid.UUID `json:"viewer_user_id"`
-	Q            string    `json:"q"`
-	EscapedQ     string    `json:"escaped_q"`
-	PageSize     int32     `json:"page_size"`
+	WorkspaceID   uuid.UUID `json:"workspace_id"`
+	FilterViewer  bool      `json:"filter_viewer"`
+	ViewerIsGuest bool      `json:"viewer_is_guest"`
+	ViewerUserID  uuid.UUID `json:"viewer_user_id"`
+	Q             string    `json:"q"`
+	Pattern       string    `json:"pattern"`
+	PageSize      int32     `json:"page_size"`
 }
 
 type SearchWorkspaceProjectsRow struct {
@@ -462,9 +586,10 @@ func (q *Queries) SearchWorkspaceProjects(ctx context.Context, arg SearchWorkspa
 	rows, err := q.db.Query(ctx, searchWorkspaceProjects,
 		arg.WorkspaceID,
 		arg.FilterViewer,
+		arg.ViewerIsGuest,
 		arg.ViewerUserID,
 		arg.Q,
-		arg.EscapedQ,
+		arg.Pattern,
 		arg.PageSize,
 	)
 	if err != nil {

@@ -19,6 +19,7 @@ import (
 )
 
 func TestTeamModeInviteAcceptanceAndSignup(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)
@@ -136,6 +137,7 @@ func TestTeamModeInviteAcceptanceAndSignup(t *testing.T) {
 }
 
 func TestTeamModeConcurrentOwnerDemotions(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)
@@ -172,6 +174,7 @@ func TestTeamModeConcurrentOwnerDemotions(t *testing.T) {
 }
 
 func TestTeamModeSharedChatSessionAndRunAudience(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	peer := createWorkspaceUser(t, f.q, "chat-peer@example.com")
@@ -252,6 +255,7 @@ func TestTeamModeSharedChatSessionAndRunAudience(t *testing.T) {
 }
 
 func TestTeamModeSetupTokenConcurrentExchange(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)

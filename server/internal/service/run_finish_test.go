@@ -40,6 +40,7 @@ func (f runFixture) listIssueRuns(t *testing.T, issueID uuid.UUID) []db.Run {
 }
 
 func TestIssueRunEnqueueTransitions(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	assignee := &service.Actor{Type: "agent", ID: f.agent}
@@ -122,6 +123,7 @@ func (f runFixture) finishAsync(ctx context.Context, id uuid.UUID, req protocol.
 }
 
 func TestConcurrentOrphanAndFinishCreateOneRetry(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	now := statusClock()
 	f.runs = service.NewRunService(f.pool, f.q, func() time.Time { return now })
@@ -183,6 +185,7 @@ func TestConcurrentOrphanAndFinishCreateOneRetry(t *testing.T) {
 }
 
 func TestRunFailureWaitsForConcurrentIssueReassignment(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	issue := f.createRunIssue(t, "in_progress")
 	id := f.seedRun(t, issue.ID)
@@ -231,6 +234,7 @@ func TestRunFailureWaitsForConcurrentIssueReassignment(t *testing.T) {
 }
 
 func TestCancellationWinsAgainstLateCompletion(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	id := f.seedRun(t, f.createRunIssue(t, "todo").ID)
 	bundle := f.mustClaim(t, id)
@@ -260,6 +264,7 @@ func TestCancellationWinsAgainstLateCompletion(t *testing.T) {
 }
 
 func TestArchiveCancelsClaimThatWonRace(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	id := f.seedRun(t, f.createRunIssue(t, "todo").ID)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -303,6 +308,7 @@ func TestArchiveCancelsClaimThatWonRace(t *testing.T) {
 }
 
 func TestRunSessionResumesOnlyOnSameRuntime(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	issue := f.createRunIssue(t, "todo")
@@ -336,6 +342,7 @@ func TestRunSessionResumesOnlyOnSameRuntime(t *testing.T) {
 }
 
 func TestDeleteIssueCancelsRunsBetweenAttachmentsAndPins(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	issue := f.createRunIssue(t, "todo")
@@ -393,6 +400,7 @@ func TestDeleteIssueCancelsRunsBetweenAttachmentsAndPins(t *testing.T) {
 	}
 }
 func TestFinishOutstandingSourcesRecordedOnce(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	issue := f.createRunIssue(t, "todo")
 	run := f.mustClaim(t, f.seedRun(t, issue.ID))
@@ -410,6 +418,7 @@ func TestFinishOutstandingSourcesRecordedOnce(t *testing.T) {
 }
 
 func TestRateLimitedRetryWaitsBeforeClaim(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"retry", "failover"} {
 		t.Run(route, func(t *testing.T) { testRateLimitedRetry(t, route) })
 	}
@@ -451,6 +460,7 @@ func testRateLimitedRetry(t *testing.T, route string) {
 }
 
 func TestProviderFailureRetryDecision(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		msg   string
 		retry bool
@@ -482,6 +492,7 @@ func TestProviderFailureRetryDecision(t *testing.T) {
 }
 
 func TestLFSUploadFailureIsVisibleOnRun(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	issue := f.createRunIssue(t, "todo")
 	id := f.seedRun(t, issue.ID)
@@ -501,6 +512,7 @@ func TestLFSUploadFailureIsVisibleOnRun(t *testing.T) {
 }
 
 func TestCodexUsageLimitExceededFinishesAsPermanentQuotaExceeded(t *testing.T) {
+	t.Parallel()
 	msg := `{"code":"usageLimitExceeded","message":"You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 9th, 2026 1:41 PM."}: ` +
 		"\x1b[2m2026-12-02T17:41:00Z\x1b[0m \x1b[31mERROR\x1b[0m rmcp::transport::worker: worker quit with fatal: Transport channel closed, when Client(HttpRequest(mcp))"
 
@@ -547,6 +559,7 @@ func TestCodexUsageLimitExceededFinishesAsPermanentQuotaExceeded(t *testing.T) {
 }
 
 func TestPublicRunDepartureReasons(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct{ status, stored, want string }{
 		{"cancelled", "runtime_owner_removed", "runtime_owner_removed"},
 		{"cancelled", "trigger_member_removed", "trigger_member_removed"},

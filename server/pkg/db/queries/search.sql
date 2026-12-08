@@ -4,12 +4,12 @@ FROM issues i
 WHERE i.workspace_id = @workspace_id
     AND (
         NOT @filter_viewer::boolean
-        OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
+        OR (i.project_id IS NULL AND NOT @viewer_is_guest::boolean)
         OR EXISTS (
             SELECT 1 FROM projects p
             WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
                 AND (
-                    (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
+                    (NOT @viewer_is_guest::boolean AND (p.visibility = 'workspace'
                     OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
                     OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
                     OR EXISTS (
@@ -21,15 +21,59 @@ WHERE i.workspace_id = @workspace_id
     )
     AND (
         (plainto_tsquery('simple', @q::text) <> ''::tsquery AND to_tsvector('simple', coalesce(i.title, '') || ' ' || coalesce(i.description, '')) @@ plainto_tsquery('simple', @q::text))
-        OR i.title ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
-        OR i.description ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
-        OR (@issue_prefix::text || '-' || i.number::text) ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
+        OR i.title ILIKE @pattern::text
+        OR i.description ILIKE @pattern::text
     )
 ORDER BY
-    CASE WHEN lower(@issue_prefix::text || '-' || i.number::text) = lower(@q::text) THEN 0
-         WHEN i.title ILIKE '%' || @escaped_q::text || '%' ESCAPE '\' THEN 1
-         ELSE 2 END,
+    CASE WHEN i.title ILIKE @pattern::text THEN 1 ELSE 2 END,
     i.updated_at DESC, i.id DESC
+LIMIT @page_size;
+
+-- name: GetSearchIssueByNumber :one
+SELECT i.id, i.number, i.title, i.description, i.status_key, i.project_id, i.updated_at
+FROM issues i
+WHERE i.workspace_id = @workspace_id
+    AND i.number = @number::int
+    AND (
+        NOT @filter_viewer::boolean
+        OR (i.project_id IS NULL AND NOT @viewer_is_guest::boolean)
+        OR EXISTS (
+            SELECT 1 FROM projects p
+            WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
+                AND (
+                    (NOT @viewer_is_guest::boolean AND (p.visibility = 'workspace'
+                    OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
+                    OR EXISTS (
+                        SELECT 1 FROM project_members pm
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                    )
+                )
+        )
+    );
+
+-- name: ListRecentSearchIssues :many
+SELECT i.id, i.number, i.title, i.description, i.status_key, i.project_id, i.updated_at
+FROM issues i
+WHERE i.workspace_id = @workspace_id
+    AND (
+        NOT @filter_viewer::boolean
+        OR (i.project_id IS NULL AND NOT @viewer_is_guest::boolean)
+        OR EXISTS (
+            SELECT 1 FROM projects p
+            WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
+                AND (
+                    (NOT @viewer_is_guest::boolean AND (p.visibility = 'workspace'
+                    OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
+                    OR EXISTS (
+                        SELECT 1 FROM project_members pm
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                    )
+                )
+        )
+    )
+ORDER BY i.updated_at DESC, i.id DESC
 LIMIT @page_size;
 
 -- name: SearchWorkspaceComments :many
@@ -40,12 +84,12 @@ WHERE c.workspace_id = @workspace_id
     AND c.deleted_at IS NULL
     AND (
         NOT @filter_viewer::boolean
-        OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
+        OR (i.project_id IS NULL AND NOT @viewer_is_guest::boolean)
         OR EXISTS (
             SELECT 1 FROM projects p
             WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
                 AND (
-                    (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
+                    (NOT @viewer_is_guest::boolean AND (p.visibility = 'workspace'
                     OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
                     OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
                     OR EXISTS (
@@ -57,7 +101,7 @@ WHERE c.workspace_id = @workspace_id
     )
     AND (
         (plainto_tsquery('simple', @q::text) <> ''::tsquery AND to_tsvector('simple', coalesce(c.body, '')) @@ plainto_tsquery('simple', @q::text))
-        OR c.body ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
+        OR c.body ILIKE @pattern::text
     )
 ORDER BY c.updated_at DESC, c.id DESC
 LIMIT @page_size;
@@ -69,12 +113,12 @@ WHERE d.workspace_id = @workspace_id
     AND d.archived_at IS NULL
     AND (
         NOT @filter_viewer::boolean
-        OR (d.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
+        OR (d.project_id IS NULL AND NOT @viewer_is_guest::boolean)
         OR EXISTS (
             SELECT 1 FROM projects p
             WHERE p.workspace_id = d.workspace_id AND p.id = d.project_id
                 AND (
-                    (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
+                    (NOT @viewer_is_guest::boolean AND (p.visibility = 'workspace'
                     OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
                     OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
                     OR EXISTS (
@@ -86,11 +130,11 @@ WHERE d.workspace_id = @workspace_id
     )
     AND (
         (plainto_tsquery('simple', @q::text) <> ''::tsquery AND to_tsvector('simple', coalesce(d.title, '') || ' ' || coalesce(d.content, '')) @@ plainto_tsquery('simple', @q::text))
-        OR d.title ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
-        OR d.content ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
+        OR d.title ILIKE @pattern::text
+        OR d.content ILIKE @pattern::text
     )
 ORDER BY
-    CASE WHEN d.title ILIKE '%' || @escaped_q::text || '%' ESCAPE '\' THEN 0 ELSE 1 END,
+    CASE WHEN d.title ILIKE @pattern::text THEN 0 ELSE 1 END,
     d.updated_at DESC, d.id DESC
 LIMIT @page_size;
 
@@ -100,7 +144,7 @@ FROM projects p
 WHERE p.workspace_id = @workspace_id
     AND (
         NOT @filter_viewer::boolean
-        OR (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
+        OR (NOT @viewer_is_guest::boolean AND (p.visibility = 'workspace'
         OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
         OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
         OR EXISTS (
@@ -110,11 +154,11 @@ WHERE p.workspace_id = @workspace_id
     )
     AND (
         (plainto_tsquery('simple', @q::text) <> ''::tsquery AND to_tsvector('simple', coalesce(p.name, '') || ' ' || coalesce(p.description, '')) @@ plainto_tsquery('simple', @q::text))
-        OR p.name ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
-        OR p.description ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
+        OR p.name ILIKE @pattern::text
+        OR p.description ILIKE @pattern::text
     )
 ORDER BY
-    CASE WHEN p.name ILIKE '%' || @escaped_q::text || '%' ESCAPE '\' THEN 0 ELSE 1 END,
+    CASE WHEN p.name ILIKE @pattern::text THEN 0 ELSE 1 END,
     p.updated_at DESC, p.id DESC
 LIMIT @page_size;
 
@@ -128,7 +172,7 @@ WHERE m.workspace_id = @workspace_id
     AND c.doc_id IS NULL AND (c.visibility IN ('workspace', 'shared') OR c.owner_user_id = @viewer_user_id)
     AND (
         (plainto_tsquery('simple', @q::text) <> ''::tsquery AND to_tsvector('simple', coalesce(m.body, '')) @@ plainto_tsquery('simple', @q::text))
-        OR m.body ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
+        OR m.body ILIKE @pattern::text
     )
 ORDER BY m.updated_at DESC, m.id DESC
 LIMIT @page_size;
@@ -141,11 +185,7 @@ WHERE c.workspace_id = @workspace_id
     AND c.doc_id IS NULL AND (c.visibility IN ('workspace', 'shared') OR c.owner_user_id = @viewer_user_id)
     AND (
         (plainto_tsquery('simple', @q::text) <> ''::tsquery AND to_tsvector('simple', coalesce(c.title, '')) @@ plainto_tsquery('simple', @q::text))
-        OR c.title ILIKE '%' || @escaped_q::text || '%' ESCAPE '\'
+        OR c.title ILIKE @pattern::text
     )
 ORDER BY c.updated_at DESC, c.id DESC
 LIMIT @page_size;
-
--- name: SearchMatchesVisibleText :one
-SELECT (to_tsvector('simple', @body::text) @@ plainto_tsquery('simple', @query::text)
-    OR @body::text ILIKE '%' || @escaped_query::text || '%' ESCAPE '\')::boolean;

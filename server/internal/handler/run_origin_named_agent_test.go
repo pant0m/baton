@@ -12,6 +12,7 @@ import (
 // agent as the trigger: access to the agent follows the member who started the
 // chain, acting in a member's name does not.
 func TestChainedRunOfNamedAgentFollowsOriginMember(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	finishOpenRuns(t, f.server.Pool, f.ws)
 	member, memberID := f.member(t, f.ws, "named-origin@example.com", "member")

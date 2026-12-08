@@ -14,6 +14,7 @@ import (
 )
 
 func TestIssueDeleteHookRollsBack(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	actor := service.Actor{Type: "member", ID: f.owner}
@@ -53,6 +54,7 @@ func TestIssueDeleteHookRollsBack(t *testing.T) {
 }
 
 func TestIssueUpdateRequiresActor(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	s := service.NewIssueService(f.pool, q, statusClock, f.statuses, nil)

@@ -50,6 +50,7 @@ func recordedVersions(t *testing.T, pool *pgxpool.Pool) []string {
 }
 
 func TestUpAppliesInNumericOrderAndSkipsApplied(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewEmptyDB(t)
 	fsys := fstest.MapFS{
 		"002_b.up.sql": sqlFile("create table b(id int);"),
@@ -83,6 +84,7 @@ func TestUpAppliesInNumericOrderAndSkipsApplied(t *testing.T) {
 }
 
 func TestUpRollsBackFailingFile(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewEmptyDB(t)
 	fsys := fstest.MapFS{
 		"001_a.up.sql":   sqlFile("create table a(id int);"),
@@ -112,6 +114,7 @@ func TestUpRollsBackFailingFile(t *testing.T) {
 // this drives the failure through the bookkeeping row instead: only a
 // transaction shared by the file and its row undoes the file here.
 func TestUpRollsBackFileWhenRecordingFails(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewEmptyDB(t)
 	fsys := fstest.MapFS{
 		"001_a.up.sql": sqlFile("create table a(id int); insert into schema_migrations (version) values ('001_a');"),
@@ -134,6 +137,7 @@ func TestUpRollsBackFileWhenRecordingFails(t *testing.T) {
 }
 
 func TestUpRejectsDuplicateNumber(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewEmptyDB(t)
 	fsys := fstest.MapFS{
 		"001_a.up.sql": sqlFile("create table a(id int);"),
@@ -158,6 +162,7 @@ func TestUpRejectsDuplicateNumber(t *testing.T) {
 }
 
 func TestUpRejectsMalformedFileName(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewEmptyDB(t)
 	fsys := fstest.MapFS{
 		"1_a.up.sql": sqlFile("create table a(id int);"),
@@ -176,6 +181,7 @@ func TestUpRejectsMalformedFileName(t *testing.T) {
 }
 
 func TestDownRevertsLatestFirst(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewEmptyDB(t)
 	fsys := fstest.MapFS{
 		"001_a.up.sql":   sqlFile("create table a(id int);"),
@@ -207,6 +213,7 @@ func TestDownRevertsLatestFirst(t *testing.T) {
 }
 
 func TestRuntimesAndAgentsMigrateUpDownUp(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewEmptyDB(t)
 	fsys := fstest.MapFS{}
 	for _, version := range []string{"017_runtimes", "018_agents"} {
@@ -240,6 +247,7 @@ func TestRuntimesAndAgentsMigrateUpDownUp(t *testing.T) {
 }
 
 func TestSkillsMigrateUpDownUp(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewEmptyDB(t)
 	fsys := fstest.MapFS{}
 	for _, suffix := range []string{".up.sql", ".down.sql"} {
@@ -270,6 +278,7 @@ func TestSkillsMigrateUpDownUp(t *testing.T) {
 }
 
 func TestMCPServersMigrateUpDownUp(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewEmptyDB(t)
 	fsys := fstest.MapFS{}
 	for _, suffix := range []string{".up.sql", ".down.sql"} {
@@ -326,6 +335,7 @@ func newRunMigrationDB(t *testing.T) (*pgxpool.Pool, fs.FS) {
 }
 
 func TestRunsMigrateUpDownUp(t *testing.T) {
+	t.Parallel()
 	pool, fsys := newRunMigrationDB(t)
 	tables := []string{"runs", "run_events", "run_usage", "run_tokens", "agent_issue_sessions"}
 	check := func(want bool) {
@@ -350,6 +360,7 @@ func TestRunsMigrateUpDownUp(t *testing.T) {
 }
 
 func TestRunHygieneMigratesLegacyMessagesAndAcknowledgements(t *testing.T) {
+	t.Parallel()
 	pool, fsys := newRunMigrationDB(t)
 	ctx := t.Context()
 	version := []string{"022_run_hygiene"}

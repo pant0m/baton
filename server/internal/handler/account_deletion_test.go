@@ -15,6 +15,7 @@ import (
 )
 
 func TestAccountDeletionRefusesTokens(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	for _, endpoint := range []struct{ method, path, body string }{
 		{http.MethodGet, "/api/me/deletion/preflight", ""},
@@ -58,6 +59,7 @@ func createNamedWorkspace(t *testing.T, server *testutil.Server, client *http.Cl
 }
 
 func TestAccountDeletionEndpoints(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	alice, aliceCSRF := loginClient(t, server)
 	aliceID := meUserID(t, server, alice)
@@ -173,6 +175,7 @@ func TestAccountDeletionEndpoints(t *testing.T) {
 // A session or token created while the account was being deleted can survive
 // the deletion transaction; authentication still refuses the deleted account.
 func TestAuthenticationRefusesDeletedAccounts(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	token := createAccessToken(t, server, client, csrf, tokenPayload)

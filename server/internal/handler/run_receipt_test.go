@@ -32,6 +32,7 @@ func receiptRunDetail(t *testing.T, f projectFixture, runID uuid.UUID) (map[stri
 }
 
 func TestRunContextReceiptIsSecretFreeAndAcknowledged(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	pat := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
 	rt := registerTestDaemon(t, f.projectFixture, pat, testDaemonRegistration())
@@ -259,6 +260,7 @@ func TestRunContextReceiptIsSecretFreeAndAcknowledged(t *testing.T) {
 }
 
 func TestRunContextReceiptMinimalAndLegacyRuns(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	pat := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
 	rt := registerTestDaemon(t, f.projectFixture, pat, testDaemonRegistration())
@@ -293,6 +295,7 @@ func TestRunContextReceiptMinimalAndLegacyRuns(t *testing.T) {
 }
 
 func TestPrivateChatRunKeepsNullContextReceipt(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	pat := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
 	rt := registerTestDaemon(t, f.projectFixture, pat, testDaemonRegistration())

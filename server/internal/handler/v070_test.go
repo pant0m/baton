@@ -22,6 +22,7 @@ func v070Request(t *testing.T, f projectFixture, method, path, data string) (*ht
 }
 
 func TestV070PluginsInboxQuickActionsAutopilotsAndWorkflowDefaultHTTP(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	admin, _ := f.member(t, f.ws, "v070-admin@x.com", "admin")
 	member, memberID := f.member(t, f.ws, "v070-member@x.com", "member")

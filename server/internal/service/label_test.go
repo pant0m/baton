@@ -48,6 +48,7 @@ func (c *queryCounter) count(t *testing.T, fn func()) (total, labels int) {
 }
 
 func TestIssueLabelsLoadInOneQueryPerRead(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	cfg := f.pool.Config().Copy()
@@ -138,6 +139,7 @@ func TestIssueLabelsLoadInOneQueryPerRead(t *testing.T) {
 }
 
 func TestIssueLabelInputValidation(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)
@@ -178,6 +180,7 @@ func TestIssueLabelInputValidation(t *testing.T) {
 }
 
 func TestConcurrentLabelDeleteLeavesNoDanglingIssueLinks(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)

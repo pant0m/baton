@@ -19,6 +19,7 @@ import (
 )
 
 func TestShareInvitePreservesQuotaForNewcomer(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)
@@ -60,6 +61,7 @@ func TestShareInvitePreservesQuotaForNewcomer(t *testing.T) {
 }
 
 func TestPersonalAcceptSettlesLegacyDuplicatesOnlyInJoinedWorkspace(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)
@@ -119,6 +121,7 @@ func TestPersonalAcceptSettlesLegacyDuplicatesOnlyInJoinedWorkspace(t *testing.T
 }
 
 func TestConcurrentEmailInviteCreation(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	workspaces := service.NewWorkspaceService(f.pool, db.New(f.pool), statusClock)
 	result := make(chan error, 2)
@@ -141,6 +144,7 @@ func TestConcurrentEmailInviteCreation(t *testing.T) {
 }
 
 func TestConcurrentPersonalInviteAcceptAndDecline(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)
@@ -181,6 +185,7 @@ func TestConcurrentPersonalInviteAcceptAndDecline(t *testing.T) {
 }
 
 func TestPersonalInviteListShowsOnlyActiveWorkspacesAndEligibleRoles(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)
@@ -223,6 +228,7 @@ func TestPersonalInviteListShowsOnlyActiveWorkspacesAndEligibleRoles(t *testing.
 }
 
 func TestInviteLocksConcurrentlyAddedGuestBeforeWorkspace(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	workspaces := service.NewWorkspaceService(f.pool, q, statusClock)
@@ -290,6 +296,7 @@ func TestInviteLocksConcurrentlyAddedGuestBeforeWorkspace(t *testing.T) {
 }
 
 func TestInvitePromotesGuestAndSettlesPendingEmail(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)

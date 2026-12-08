@@ -12,6 +12,7 @@ import (
 )
 
 func TestChatPinnedAgentsHTTPAndRealtime(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	peer, _ := f.member(t, f.ws, "pinned-agent-peer@example.com", "member")
 
@@ -110,6 +111,7 @@ func TestChatPinnedAgentsHTTPAndRealtime(t *testing.T) {
 }
 
 func TestChatPinnedAgentsRejectsRunToken(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	agentID := uuid.New().String()
 	for _, tc := range []struct {

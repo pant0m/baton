@@ -70,6 +70,7 @@ func bearerJSONRequest(t *testing.T, serverURL, token, wsID, method, path, body 
 }
 
 func TestV100Phase2DocsHTTPWireConflictMoveRollbackAndAgentWakeup(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	socket := openRealtime(t, f.projectFixture)
 
@@ -230,6 +231,7 @@ func TestV100Phase2DocsHTTPWireConflictMoveRollbackAndAgentWakeup(t *testing.T) 
 }
 
 func TestArchivedDocRefusesEditsUntilRestored(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 
 	created := collaborationFields(t, f.projectFixture, "POST", "/api/docs", `{
@@ -291,6 +293,7 @@ func TestArchivedDocRefusesEditsUntilRestored(t *testing.T) {
 }
 
 func TestV100Phase2DeliverablesHTTPDownloadVersionsAndReviewFreeze(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	reviewer, reviewerID := f.member(t, f.ws, "phase2-http-reviewer@example.test", "member")
 	outsider, _ := f.member(t, f.otherWorkspace(t), "phase2-outsider@example.test", "member")
@@ -487,6 +490,7 @@ func TestV100Phase2DeliverablesHTTPDownloadVersionsAndReviewFreeze(t *testing.T)
 }
 
 func TestReleasedClientRefetchesAfterDocumentAccessLoss(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	project, _ := f.create(t, `{"name":"Private","visibility":"private"}`)
 	d := collaborationFields(t, f, "POST", "/api/docs", `{"title":"Shared"}`, 201)

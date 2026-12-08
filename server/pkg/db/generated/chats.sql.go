@@ -131,6 +131,20 @@ func (q *Queries) DeleteAgentChatSessionForRuntime(ctx context.Context, arg Dele
 	return err
 }
 
+const deleteAgentChatSessionsByRuntime = `-- name: DeleteAgentChatSessionsByRuntime :exec
+DELETE FROM agent_chat_sessions WHERE workspace_id = $1 AND runtime_id = $2
+`
+
+type DeleteAgentChatSessionsByRuntimeParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	RuntimeID   uuid.UUID `json:"runtime_id"`
+}
+
+func (q *Queries) DeleteAgentChatSessionsByRuntime(ctx context.Context, arg DeleteAgentChatSessionsByRuntimeParams) error {
+	_, err := q.db.Exec(ctx, deleteAgentChatSessionsByRuntime, arg.WorkspaceID, arg.RuntimeID)
+	return err
+}
+
 const deleteChat = `-- name: DeleteChat :exec
 DELETE FROM chats
 WHERE workspace_id = $1 AND id = $2

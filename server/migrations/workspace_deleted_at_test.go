@@ -13,6 +13,7 @@ import (
 )
 
 func TestWorkspaceDeletedAtMigrationRoundTrip(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	through := migrationsThrough(t, 79)

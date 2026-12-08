@@ -30,6 +30,7 @@ func machineRuntimes(t *testing.T, viewer projectFixture, machine string) []serv
 }
 
 func TestRuntimeSharingEndpoints(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	machineOwner, ownerID := f.member(t, f.ws, "machine-owner@x.com", "member")
 	teammate, teammateID := f.member(t, f.ws, "machine-teammate@x.com", "member")

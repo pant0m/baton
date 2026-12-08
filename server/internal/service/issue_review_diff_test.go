@@ -13,6 +13,7 @@ import (
 )
 
 func TestReviewDiffRoundComparisonMarksOnlyChangedFilesAndHandlesUnavailableCases(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	agent := service.Actor{Type: "agent", ID: f.agent}

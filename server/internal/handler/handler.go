@@ -59,6 +59,7 @@ type Handler struct {
 	liveSockets        sync.Map // proxy connection ID to liveSocket
 	liveWrites         sync.Map // uuid.UUID to a request-scoped, at-most-once mutation
 	collabWriteTimeout time.Duration
+	realtimeDispatcher *realtimeDispatcher
 	DaemonHub          *daemonws.Hub
 	runSweeper         *service.RunSweeper
 	daemonRPC          *service.DaemonRPCService
@@ -223,7 +224,9 @@ func New(deps Deps) *Handler {
 	h.mcp.SetOAuthConfig(deps.Config.JWTSecret, deps.Config.Env, deps.Config.AllowPrivateWebhookURLs, deps.OAuthHTTPClient)
 	h.runs.MCP = h.mcp
 	h.mcp.OnAppAccessChanged = h.runs.CloseAgentSessions
-	publisher := realtimePublisher{runs: runs, hub: h.deps.Realtime, webhooks: h.webhooks, docs: h.docs, issues: h.issues, logger: deps.Logger}
+	publisher := realtimePublisher{runs: runs, hub: h.deps.Realtime, webhooks: h.webhooks, docs: h.docs, issues: h.issues, projects: h.projects, logger: deps.Logger}
+	h.realtimeDispatcher = newRealtimeDispatcher(publisher.publishSync, deps.Logger)
+	publisher.dispatcher = h.realtimeDispatcher
 	h.weixin.SetPublisher(publisher)
 	h.weixin.SetEventLogger(deps.Logger)
 	h.imChannels.SetPublisher(publisher)
@@ -302,10 +305,12 @@ func New(deps Deps) *Handler {
 	h.workspaces.OnMemberRemoved = func(wsID, userID uuid.UUID) {
 		h.deps.Realtime.DisconnectWorkspaceUser(wsID, userID)
 		h.DaemonHub.DisconnectWorkspaceUser(wsID, userID)
+		h.closeLiveSocketsForWorkspace(wsID, userID)
 	}
 	h.workspaces.OnAccountSignedOut = func(userID uuid.UUID) {
 		h.deps.Realtime.DisconnectUser(userID)
 		h.DaemonHub.DisconnectUser(userID)
+		h.closeLiveSocketsForUser(userID, uuid.Nil)
 	}
 	h.workspaces.OnMemberAccessChanged = func(wsID, userID uuid.UUID) {
 		// The socket reconnects with the member's new realtime audience.
@@ -314,6 +319,7 @@ func New(deps Deps) *Handler {
 	h.workspaces.OnWorkspaceDeleted = func(wsID uuid.UUID) {
 		h.deps.Realtime.DisconnectWorkspace(wsID)
 		h.DaemonHub.DisconnectWorkspace(wsID)
+		h.closeLiveSocketsForWorkspace(wsID, uuid.Nil)
 	}
 	h.workspaces.OnWorkspaceFilesQueued = h.attachments.Kick
 	h.DaemonHub.VerifyMembership = func(ctx context.Context, wsID, userID uuid.UUID) error {
@@ -324,6 +330,9 @@ func New(deps Deps) *Handler {
 }
 
 func (h *Handler) CloseWebhooks() {
+	if h.realtimeDispatcher != nil {
+		h.realtimeDispatcher.Close()
+	}
 	if h.webhooks != nil {
 		h.webhooks.Close()
 	}
@@ -498,6 +507,7 @@ func (h *Handler) Routes() http.Handler {
 	actor.With(requirePluginDataWriter).Delete("/api/plugins/{id}/data/{key}", h.deletePluginData)
 	actor.Get("/api/issues", h.listIssues)
 	actor.Get("/api/issues/aggregate", h.aggregateIssues)
+	actor.Get("/api/issues/dependencies", h.listIssueDependenciesAmong)
 	actor.With(allowUnknownJSONFields).Post("/api/issues", h.createIssue)
 	actor.With(requireUserOrChiefOfStaff).Post("/api/issues/batch", h.batchIssues)
 	actor.Get("/api/issues/{issue}", h.getIssue)

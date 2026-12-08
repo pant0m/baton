@@ -30,6 +30,7 @@ import (
 )
 
 func TestV100Phase4SearchHybridCJKAndPrivacy(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	now := statusNow
 	clock := func() time.Time { return now }
@@ -208,6 +209,7 @@ func TestV100Phase4SearchHybridCJKAndPrivacy(t *testing.T) {
 }
 
 func TestV100Phase4IMChannelsSignaturesDedupEchoAndOutbound(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
@@ -238,9 +240,8 @@ func TestV100Phase4IMChannelsSignaturesDedupEchoAndOutbound(t *testing.T) {
 
 	appURL, _ := url.Parse("https://baton.example.com")
 	cfg := config.Config{
-		Env:       "production",
-		JWTSecret: []byte("0123456789abcdef0123456789abcdef"),
-		AppURL:    *appURL,
+		Env:    "production",
+		AppURL: *appURL, // Leave JWTSecret nil to match newRunFixture's workspace DEK KEK.
 	}
 	chats := service.NewChatService(f.pool, f.q, clock, f.runs)
 	imSvc := service.NewIMChannelService(f.pool, f.q, chats, cfg, clock, nil)
@@ -500,6 +501,7 @@ func TestV100Phase4IMChannelsSignaturesDedupEchoAndOutbound(t *testing.T) {
 }
 
 func TestV100Phase4AutopilotMultiConditionsAntiLoopAndHandoffDedup(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	now := statusNow
 	clock := func() time.Time { return now }
@@ -696,6 +698,7 @@ func TestV100Phase4AutopilotMultiConditionsAntiLoopAndHandoffDedup(t *testing.T)
 }
 
 func TestV100Phase4MCPOAuthPKCEAndRunHeaderInjection(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	var mu sync.Mutex
@@ -886,6 +889,7 @@ func TestV100Phase4MCPOAuthPKCEAndRunHeaderInjection(t *testing.T) {
 }
 
 func TestV100Phase4ChatSuggestionsWithoutAssistModel(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	clock := func() time.Time { return statusNow }
 	chats := service.NewChatService(f.pool, f.q, clock, f.runs)

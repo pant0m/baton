@@ -23,6 +23,7 @@ import (
 )
 
 func TestV100EnvironmentTOMLParserAndCwdSecurity(t *testing.T) {
+	t.Parallel()
 	tomlDoc := []byte(`
 # Project local preview environments
 [environments.web]
@@ -330,6 +331,7 @@ func (r *recordingBaseAdapter) ProviderStatus(context.Context, agent.ProviderSta
 }
 
 func TestV100ProfileAdapterWrappingAndDaemonDiscovery(t *testing.T) {
+	t.Parallel()
 	family := agent.EngineKinds()[0]
 	base := &recordingBaseAdapter{kind: family}
 	wrapped := newProfileAdapter(base, protocol.DaemonRuntimeProfile{
@@ -462,6 +464,7 @@ func initTestGitRepoForGC(t *testing.T, dir string, gitignore string, trackedFil
 }
 
 func TestV100IdleWorktreeArtifactGCSafetyAndReclamation(t *testing.T) {
+	t.Parallel()
 	dataDir, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

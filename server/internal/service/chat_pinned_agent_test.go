@@ -17,6 +17,7 @@ import (
 )
 
 func TestChatPinnedAgentsLifecycleLimitAndReorder(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
@@ -147,6 +148,7 @@ func TestChatPinnedAgentsLifecycleLimitAndReorder(t *testing.T) {
 }
 
 func TestChatPinnedAgentsTransactionalCleanups(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)

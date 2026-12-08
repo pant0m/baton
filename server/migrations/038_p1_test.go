@@ -11,6 +11,7 @@ import (
 )
 
 func TestMigration038RoundTrips(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	through038 := migrationsThrough(t, 38)

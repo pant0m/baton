@@ -13,6 +13,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearMessagingChannelActiveChat = `-- name: ClearMessagingChannelActiveChat :exec
+UPDATE agent_messaging_channels
+SET active_chat_id = NULL, updated_at = $1
+WHERE workspace_id = $2 AND active_chat_id = $3::uuid
+`
+
+type ClearMessagingChannelActiveChatParams struct {
+	UpdatedAt   time.Time `json:"updated_at"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ChatID      uuid.UUID `json:"chat_id"`
+}
+
+func (q *Queries) ClearMessagingChannelActiveChat(ctx context.Context, arg ClearMessagingChannelActiveChatParams) error {
+	_, err := q.db.Exec(ctx, clearMessagingChannelActiveChat, arg.UpdatedAt, arg.WorkspaceID, arg.ChatID)
+	return err
+}
+
 const deleteAgentMessagingChannel = `-- name: DeleteAgentMessagingChannel :execrows
 DELETE FROM agent_messaging_channels
 WHERE workspace_id = $1 AND id = $2
@@ -56,6 +73,43 @@ type DeleteIMThreadSessionsByChannelParams struct {
 
 func (q *Queries) DeleteIMThreadSessionsByChannel(ctx context.Context, arg DeleteIMThreadSessionsByChannelParams) error {
 	_, err := q.db.Exec(ctx, deleteIMThreadSessionsByChannel, arg.WorkspaceID, arg.ChannelID)
+	return err
+}
+
+const deleteIMThreadSessionsByChat = `-- name: DeleteIMThreadSessionsByChat :exec
+DELETE FROM im_thread_sessions WHERE workspace_id = $1 AND chat_id = $2
+`
+
+type DeleteIMThreadSessionsByChatParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ChatID      uuid.UUID `json:"chat_id"`
+}
+
+func (q *Queries) DeleteIMThreadSessionsByChat(ctx context.Context, arg DeleteIMThreadSessionsByChatParams) error {
+	_, err := q.db.Exec(ctx, deleteIMThreadSessionsByChat, arg.WorkspaceID, arg.ChatID)
+	return err
+}
+
+const disconnectAgentMessagingChannels = `-- name: DisconnectAgentMessagingChannels :exec
+UPDATE agent_messaging_channels
+SET status = 'disconnected', last_error = $1, updated_at = $2
+WHERE workspace_id = $3 AND agent_id = $4 AND status = 'connected'
+`
+
+type DisconnectAgentMessagingChannelsParams struct {
+	LastError   string    `json:"last_error"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+}
+
+func (q *Queries) DisconnectAgentMessagingChannels(ctx context.Context, arg DisconnectAgentMessagingChannelsParams) error {
+	_, err := q.db.Exec(ctx, disconnectAgentMessagingChannels,
+		arg.LastError,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.AgentID,
+	)
 	return err
 }
 
@@ -351,6 +405,40 @@ func (q *Queries) ListConnectedWeixinChannels(ctx context.Context) ([]AgentMessa
 	return items, nil
 }
 
+const lockWorkspaceMessagingChannelSecretsForRotation = `-- name: LockWorkspaceMessagingChannelSecretsForRotation :many
+SELECT id, bot_token_enc, signing_secret_enc
+FROM agent_messaging_channels
+WHERE workspace_id = $1 AND (bot_token_enc <> '' OR signing_secret_enc <> '')
+ORDER BY id ASC
+FOR UPDATE
+`
+
+type LockWorkspaceMessagingChannelSecretsForRotationRow struct {
+	ID               uuid.UUID `json:"id"`
+	BotTokenEnc      string    `json:"bot_token_enc"`
+	SigningSecretEnc string    `json:"signing_secret_enc"`
+}
+
+func (q *Queries) LockWorkspaceMessagingChannelSecretsForRotation(ctx context.Context, workspaceID uuid.UUID) ([]LockWorkspaceMessagingChannelSecretsForRotationRow, error) {
+	rows, err := q.db.Query(ctx, lockWorkspaceMessagingChannelSecretsForRotation, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockWorkspaceMessagingChannelSecretsForRotationRow{}
+	for rows.Next() {
+		var i LockWorkspaceMessagingChannelSecretsForRotationRow
+		if err := rows.Scan(&i.ID, &i.BotTokenEnc, &i.SigningSecretEnc); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateIMBotMessagingChannelByID = `-- name: UpdateIMBotMessagingChannelByID :one
 UPDATE agent_messaging_channels
 SET app_id = $1,
@@ -446,6 +534,33 @@ type UpdateMessagingChannelLastMessageParams struct {
 
 func (q *Queries) UpdateMessagingChannelLastMessage(ctx context.Context, arg UpdateMessagingChannelLastMessageParams) error {
 	_, err := q.db.Exec(ctx, updateMessagingChannelLastMessage, arg.LastMessageAt, arg.WorkspaceID, arg.ID)
+	return err
+}
+
+const updateMessagingChannelSecrets = `-- name: UpdateMessagingChannelSecrets :exec
+UPDATE agent_messaging_channels
+SET bot_token_enc = $1,
+    signing_secret_enc = $2,
+    updated_at = $3
+WHERE workspace_id = $4 AND id = $5
+`
+
+type UpdateMessagingChannelSecretsParams struct {
+	BotTokenEnc      string    `json:"bot_token_enc"`
+	SigningSecretEnc string    `json:"signing_secret_enc"`
+	UpdatedAt        time.Time `json:"updated_at"`
+	WorkspaceID      uuid.UUID `json:"workspace_id"`
+	ID               uuid.UUID `json:"id"`
+}
+
+func (q *Queries) UpdateMessagingChannelSecrets(ctx context.Context, arg UpdateMessagingChannelSecretsParams) error {
+	_, err := q.db.Exec(ctx, updateMessagingChannelSecrets,
+		arg.BotTokenEnc,
+		arg.SigningSecretEnc,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.ID,
+	)
 	return err
 }
 

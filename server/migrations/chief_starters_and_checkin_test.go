@@ -13,6 +13,7 @@ import (
 )
 
 func TestChiefStartersAndCheckinMigration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	files, err := fs.Glob(schema.FS, "???_chief_starters_and_checkin.up.sql")

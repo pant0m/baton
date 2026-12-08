@@ -9,6 +9,7 @@ import (
 )
 
 func TestProviderStatusRPCWithFakePi(t *testing.T) {
+	t.Parallel()
 	path := fakePi(t, `
 case "$1" in
 auth)
@@ -31,6 +32,7 @@ esac
 }
 
 func TestProviderStatusRPCFailureIsLoggedButGenericOnTheWire(t *testing.T) {
+	t.Parallel()
 	path := fakePi(t, "/bin/cat >/dev/null\necho 'no providers configured in /home/me/.pi' >&2\nexit 2\n")
 	var logged []error
 	rpc := rpcHandler{adapter: pi.Adapter{BinaryPath: path, LocalUserConfigDir: t.TempDir()}, log: func(err error) { logged = append(logged, err) }}

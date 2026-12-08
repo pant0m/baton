@@ -510,14 +510,24 @@ func (s *IssueDeliverableService) Upsert(ctx context.Context, wsID uuid.UUID, is
 		if err := checkIssueDeliverableActor(ctx, wsID, issue.ID, actor); err != nil {
 			return err
 		}
+		var src resolvedDeliverableSource
+		docOnly := in.DocID != nil && in.AttachmentID == nil && strings.TrimSpace(in.ExternalURL) == ""
+		if docOnly {
+			// Lock docs (rank 48) before issues (rank 50) to preserve global lock order.
+			src, err = resolveDeliverableSource(ctx, q, wsID, actor.ID, in.AttachmentID, in.DocID, in.ExternalURL)
+			if err != nil {
+				return err
+			}
+		}
 		issue, err = q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: issue.ID})
 		if err != nil {
 			return issueLookupError("lock issue for deliverable upsert", err)
 		}
-
-		src, err := resolveDeliverableSource(ctx, q, wsID, actor.ID, in.AttachmentID, in.DocID, in.ExternalURL)
-		if err != nil {
-			return err
+		if !docOnly {
+			src, err = resolveDeliverableSource(ctx, q, wsID, actor.ID, in.AttachmentID, in.DocID, in.ExternalURL)
+			if err != nil {
+				return err
+			}
 		}
 		slotKey, err := normalizeDeliverableSlotKey(in.SlotKey, title, src.filename)
 		if err != nil {
@@ -613,7 +623,7 @@ func (s *IssueDeliverableService) Upsert(ctx context.Context, wsID uuid.UUID, is
 			versions = append(versions, toIssueDeliverableVersion(v))
 		}
 		out = toIssueDeliverable(deliverable, versions)
-		return nil
+		return fenceRunTokenWrite(ctx, q, wsID, s.now)
 	})
 	if err != nil {
 		return IssueDeliverable{}, err
@@ -658,6 +668,23 @@ func (s *IssueDeliverableService) AddVersion(ctx context.Context, wsID uuid.UUID
 		if err := checkIssueDeliverableActor(ctx, wsID, issue.ID, actor); err != nil {
 			return err
 		}
+		if _, err := q.GetIssueDeliverable(ctx, db.GetIssueDeliverableParams{
+			WorkspaceID: wsID,
+			IssueID:     issue.ID,
+			ID:          deliverableID,
+		}); errors.Is(err, pgx.ErrNoRows) {
+			return ErrIssueDeliverableNotFound
+		} else if err != nil {
+			return fmt.Errorf("load deliverable for version upload: %w", err)
+		}
+		var src resolvedDeliverableSource
+		docOnly := in.DocID != nil && in.AttachmentID == nil && strings.TrimSpace(in.ExternalURL) == ""
+		if docOnly {
+			src, err = resolveDeliverableSource(ctx, q, wsID, actor.ID, in.AttachmentID, in.DocID, in.ExternalURL)
+			if err != nil {
+				return err
+			}
+		}
 		issue, err = q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: issue.ID})
 		if err != nil {
 			return issueLookupError("lock issue for deliverable version", err)
@@ -673,10 +700,11 @@ func (s *IssueDeliverableService) AddVersion(ctx context.Context, wsID uuid.UUID
 		if err != nil {
 			return fmt.Errorf("load deliverable for version upload: %w", err)
 		}
-
-		src, err := resolveDeliverableSource(ctx, q, wsID, actor.ID, in.AttachmentID, in.DocID, in.ExternalURL)
-		if err != nil {
-			return err
+		if !docOnly {
+			src, err = resolveDeliverableSource(ctx, q, wsID, actor.ID, in.AttachmentID, in.DocID, in.ExternalURL)
+			if err != nil {
+				return err
+			}
 		}
 		title := existing.Title
 		if newTitle != nil {
@@ -738,7 +766,7 @@ func (s *IssueDeliverableService) AddVersion(ctx context.Context, wsID uuid.UUID
 			versions = append(versions, toIssueDeliverableVersion(v))
 		}
 		out = toIssueDeliverable(updated, versions)
-		return nil
+		return fenceRunTokenWrite(ctx, q, wsID, s.now)
 	})
 	if err != nil {
 		return IssueDeliverable{}, err
@@ -791,6 +819,9 @@ func (s *IssueDeliverableService) Delete(ctx context.Context, wsID uuid.UUID, is
 			ID:          deliverableID,
 		}); err != nil {
 			return fmt.Errorf("delete deliverable: %w", err)
+		}
+		if err := fenceRunTokenWrite(ctx, q, wsID, s.now); err != nil {
+			return err
 		}
 		issueID = issue.ID
 		return nil

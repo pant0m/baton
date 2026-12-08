@@ -15,6 +15,7 @@ import (
 )
 
 func TestGuestRoutesNameRegisteredRoutes(t *testing.T) {
+	t.Parallel()
 	h := New(Deps{Now: time.Now, Logger: slog.New(slog.DiscardHandler)})
 	registered := map[string]bool{}
 	routes, ok := h.Routes().(chi.Routes)
@@ -35,6 +36,7 @@ func TestGuestRoutesNameRegisteredRoutes(t *testing.T) {
 }
 
 func TestGuestRealtimeKeepsHintsAndDropsContent(t *testing.T) {
+	t.Parallel()
 	project := service.Project{}
 	project.ID, project.Name = uuid.New(), "Internal roadmap"
 	runtime := uuid.New()

@@ -41,9 +41,3 @@ WITH locked AS MATERIALIZED (
     SELECT id FROM plugin_data d WHERE d.workspace_id = @workspace_id AND d.project_id = @project_id ORDER BY id FOR UPDATE
 )
 DELETE FROM plugin_data d WHERE d.workspace_id = @workspace_id AND d.id IN (SELECT id FROM locked);
-
--- name: PurgeWorkspacePluginData :execrows
-WITH locked AS MATERIALIZED (
-    SELECT id FROM plugin_data d WHERE d.workspace_id = @workspace_id ORDER BY id LIMIT 500 FOR UPDATE
-)
-DELETE FROM plugin_data d WHERE d.workspace_id = @workspace_id AND d.id IN (SELECT id FROM locked);

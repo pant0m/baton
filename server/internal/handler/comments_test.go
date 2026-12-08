@@ -11,6 +11,7 @@ import (
 )
 
 func TestCommentResponseShape(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, issue := f.create(t, `{"title":"Issue"}`)
 	var identifier string
@@ -74,6 +75,7 @@ func TestCommentResponseShape(t *testing.T) {
 }
 
 func TestCommentWriteWithoutCSRFIs403(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	root := f.createComment(t, path+"/comments", `{"body":"Root"}`)
@@ -94,6 +96,7 @@ func TestCommentWriteWithoutCSRFIs403(t *testing.T) {
 }
 
 func TestCommentWriteErrors(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	root := f.createComment(t, path+"/comments", `{"body":"Current"}`)
@@ -123,6 +126,7 @@ func TestCommentWriteErrors(t *testing.T) {
 }
 
 func TestCommentCreateRejectsMalformedReplyID(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	resp, body := f.request(t, "POST", path+"/comments", `{"body":"Reply","reply_to_id":"not-a-uuid"}`)
@@ -130,6 +134,7 @@ func TestCommentCreateRejectsMalformedReplyID(t *testing.T) {
 }
 
 func TestCommentAuthorizationAndReplyErrors(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	other, _ := f.create(t, `{"title":"Other issue"}`)
@@ -171,6 +176,7 @@ func TestCommentAuthorizationAndReplyErrors(t *testing.T) {
 }
 
 func TestCommentMemberMentionValidationHidesWorkspaceMembership(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	_, outsider := f.member(t, f.otherWorkspace(t), "comment-outsider@x.com", "member")
@@ -184,6 +190,7 @@ func TestCommentMemberMentionValidationHidesWorkspaceMembership(t *testing.T) {
 }
 
 func TestCommentEditValidatesNewMentionKindWithStoredID(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	id := path[1:]
@@ -201,6 +208,7 @@ func TestCommentEditValidatesNewMentionKindWithStoredID(t *testing.T) {
 }
 
 func TestCommentListTruncationHeader(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	_, err := f.server.Pool.Exec(t.Context(), `
@@ -219,6 +227,7 @@ func TestCommentListTruncationHeader(t *testing.T) {
 }
 
 func TestHTMLCommentMentionsAreIgnoredOnWrite(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	target := uuid.New()

@@ -11,6 +11,7 @@ import (
 )
 
 func TestWakeupFollowupBodyGuidance(t *testing.T) {
+	t.Parallel()
 	id := uuid.New()
 	createdAt := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
 

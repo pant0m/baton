@@ -13,6 +13,7 @@ import (
 )
 
 func TestPinCleanupRollsBackWithTargetDeletion(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	pins := service.NewPinService(f.pool, q, statusClock)

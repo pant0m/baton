@@ -12,6 +12,7 @@ import (
 )
 
 func TestAssistTitleCompareAndSet(t *testing.T) {
+	t.Parallel()
 	const message = "帮我为咖啡店写适合周末推广的宣传语"
 	const title = "周末咖啡店宣传语"
 	for _, manual := range []bool{false, true} {

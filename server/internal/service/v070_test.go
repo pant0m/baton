@@ -26,6 +26,7 @@ import (
 )
 
 func TestVerificationPolicyBundleAndFinishPersistence(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 
@@ -172,6 +173,7 @@ func TestVerificationPolicyBundleAndFinishPersistence(t *testing.T) {
 }
 
 func TestMCPSSETransportValidationAndSnapshot(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)
@@ -216,6 +218,7 @@ func TestMCPSSETransportValidationAndSnapshot(t *testing.T) {
 }
 
 func TestUnifiedInboxLifecycleTabsSnoozeAndAutoHooks(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	now := statusNow
 	var mu sync.Mutex
@@ -327,6 +330,7 @@ func TestUnifiedInboxLifecycleTabsSnoozeAndAutoHooks(t *testing.T) {
 }
 
 func TestPluginSystemCatalogCRUDAndAutoBind(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)
@@ -398,6 +402,7 @@ func TestPluginSystemCatalogCRUDAndAutoBind(t *testing.T) {
 }
 
 func TestVCSPullRequestsURLParsingWebhookAndMergeTransition(t *testing.T) {
+	t.Parallel()
 	// 1. URL parsing across GitHub, GitLab (nested groups), Gitea.
 	for _, tc := range []struct {
 		raw, provider, repo string
@@ -523,6 +528,7 @@ func TestVCSPullRequestsURLParsingWebhookAndMergeTransition(t *testing.T) {
 }
 
 func TestQuickActionsCRUDAndRun(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	comments := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})
@@ -571,6 +577,7 @@ func TestQuickActionsCRUDAndRun(t *testing.T) {
 }
 
 func TestAutopilotCronScheduleCatchUpAndWebhookTrigger(t *testing.T) {
+	t.Parallel()
 	// 1. Pure-Go 5-field cron parser & preview.
 	base := time.Date(2026, 4, 1, 9, 0, 0, 0, time.UTC)
 	preview := service.PreviewCron("*/15 9-17 * * 1-5", "UTC", base, 3)

@@ -14,7 +14,10 @@ import (
 	"baton/server/pkg/db/pgconv"
 )
 
-var ErrStaleNeighbours = errors.New("neighbours no longer identify a slot in the target column")
+var (
+	ErrStaleNeighbours = errors.New("neighbours no longer identify a slot in the target column")
+	errIssueMoveRetry  = errors.New("issue changed before move lock")
+)
 
 type IssueMoveInput struct {
 	StatusKey         string
@@ -56,10 +59,26 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 	var assignedMemberID, reviewReviewerID *uuid.UUID
 	var submittedReview *db.IssueReview
 	ctx, inboxHints := WithInboxHints(ctx)
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	runMoveTx := func(tx pgx.Tx, exclusiveWorkspace bool) error {
+		inboxHints.reset()
+		prClaim = nil
+		result = IssueMoveResult{}
+		queued = nil
+		cancelled = nil
+		moved, statusChanged, automaticApproval = false, false, false
+		beforeStatus = ""
+		handoffActor = nil
+		assignedMemberID, reviewReviewerID = nil, nil
+		submittedReview = nil
 		q := s.queries.WithTx(tx)
-		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
-			return err
+		if exclusiveWorkspace {
+			if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+				return err
+			}
+		} else {
+			if err := lockIssueWorkspaceShare(ctx, q, wsID); err != nil {
+				return err
+			}
 		}
 		workspace, err := issueWorkspace(ctx, q, wsID)
 		if err != nil {
@@ -69,6 +88,9 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		if err != nil {
 			return err
 		}
+		preLockStatus := row.StatusKey
+		preLockProject := row.ProjectID
+		preLockType := row.IssueTypeKey
 		_, isSettling := ctx.Value(settlingCompletionContextKey{}).(settlingCompletionRun)
 		if isSettling {
 			currentCategory, err := q.GetIssueStatusCategory(ctx, db.GetIssueStatusCategoryParams{WorkspaceID: wsID, Key: row.StatusKey})
@@ -222,6 +244,9 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			if err != nil {
 				return issueLookupError("lock issue for deferred completion", err)
 			}
+			if !exclusiveWorkspace && (row.StatusKey != preLockStatus || row.ProjectID != preLockProject || row.IssueTypeKey != preLockType) {
+				return errIssueMoveRetry
+			}
 			if run && principal.WorkflowStep != "" && principal.WorkflowStep != row.StatusKey && !runManagesChild(principal, row) {
 				return ErrWorkflowStepMoved
 			}
@@ -306,6 +331,9 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 		row, err = q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: row.ID})
 		if err != nil {
 			return issueLookupError("read locked issue for move", err)
+		}
+		if !exclusiveWorkspace && (row.StatusKey != preLockStatus || row.ProjectID != preLockProject || row.IssueTypeKey != preLockType) {
+			return errIssueMoveRetry
 		}
 		if run && target != row.StatusKey && principal.WorkflowStep != "" && principal.WorkflowStep != row.StatusKey && !runManagesChild(principal, row) {
 			return ErrWorkflowStepMoved
@@ -414,7 +442,18 @@ func (s *IssueService) Move(ctx context.Context, wsID uuid.UUID, ref string, in 
 			reviewReviewerID = &submittedReview.ReviewerID
 		}
 		return err
+	}
+	// Review signing and explicit neighbour-slot reordering serialize on the workspace lock;
+	// ordinary status moves run concurrently under FOR SHARE and retry exclusively on race.
+	needExclusive := in.decision != nil || in.mergedReviewID != uuid.Nil || in.BeforeID != nil || in.AfterID != nil
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return runMoveTx(tx, needExclusive)
 	})
+	if errors.Is(err, errIssueMoveRetry) {
+		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			return runMoveTx(tx, true)
+		})
+	}
 	if err == nil && prClaim != nil {
 		return s.finishReviewPR(ctx, actor, prClaim, *in.decision)
 	}

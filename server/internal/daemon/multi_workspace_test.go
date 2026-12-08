@@ -17,6 +17,7 @@ import (
 )
 
 func TestRunMultiWorkspaceDiscoversAddsAndRemovesWorkspaces(t *testing.T) {
+	t.Parallel()
 	ws1 := uuid.NewString()
 	ws2 := uuid.NewString()
 	ws3 := uuid.NewString()
@@ -143,6 +144,7 @@ func TestRunMultiWorkspaceDiscoversAddsAndRemovesWorkspaces(t *testing.T) {
 }
 
 func TestRunMultiWorkspacePropagatesRestartForUpdate(t *testing.T) {
+	t.Parallel()
 	ws1 := uuid.NewString()
 	firstEngine := agent.EngineKinds()[0]
 	var registered atomic.Int32

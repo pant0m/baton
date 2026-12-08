@@ -50,6 +50,7 @@ func answerProviders(call modelTestCall, providers ...protocol.RuntimeProviderSt
 }
 
 func TestRuntimeProvidersCache(t *testing.T) {
+	t.Parallel()
 	t.Run("fresh, refresh, and clone", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			f := newProviderCacheTest(t)

@@ -13,6 +13,7 @@ import (
 )
 
 func TestEveryEngineHasAnAdapter(t *testing.T) {
+	t.Parallel()
 	if len(constructors) != len(agent.Engines()) {
 		t.Fatalf("catalog has %d constructors for %d engines", len(constructors), len(agent.Engines()))
 	}
@@ -47,6 +48,7 @@ func TestEveryEngineHasAnAdapter(t *testing.T) {
 }
 
 func TestNewPassesOptions(t *testing.T) {
+	t.Parallel()
 	adapter, err := New(agent.KindPi, Options{Binary: "/bin/pi", LocalUserConfigDir: "/cfg"})
 	if err != nil {
 		t.Fatal(err)
@@ -57,6 +59,7 @@ func TestNewPassesOptions(t *testing.T) {
 }
 
 func TestProfileWrapperPrependsFixedArgsAndMergesEnv(t *testing.T) {
+	t.Parallel()
 	outFile := filepath.Join(t.TempDir(), "captured.txt")
 	bin := filepath.Join(t.TempDir(), "copilot")
 	script := "#!/bin/sh\nprintf 'ARGS=%s\\nA=%s\\nB=%s\\n' \"$*\" \"$PROFILE_A\" \"$PROFILE_B\" > " + outFile + "\nprintf 'ok\\n'\n"
@@ -110,6 +113,7 @@ func TestProfileWrapperPrependsFixedArgsAndMergesEnv(t *testing.T) {
 }
 
 func TestUnknownKindIsAnError(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"", "missing-engine", "Codex", "codex "} {
 		if adapter, err := New(kind, Options{}); err == nil || adapter != nil {
 			t.Fatalf("New(%q) = %v, %v; want an error without a fallback adapter", kind, adapter, err)

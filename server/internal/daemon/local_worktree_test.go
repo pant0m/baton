@@ -50,6 +50,7 @@ func makeWorktreeBundle(wsID, agentID, issueID, projectID uuid.UUID, agentName, 
 }
 
 func TestLocalWorktreeReplaysDirtyAndUntrackedAutoCommitsAndDropsReadOnly(t *testing.T) {
+	t.Parallel()
 	base, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -112,6 +113,7 @@ func TestLocalWorktreeReplaysDirtyAndUntrackedAutoCommitsAndDropsReadOnly(t *tes
 }
 
 func TestLocalWorktreeSavesLeftoversOffBranchWhenAgentCommits(t *testing.T) {
+	t.Parallel()
 	base, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -157,6 +159,7 @@ func TestLocalWorktreeSavesLeftoversOffBranchWhenAgentCommits(t *testing.T) {
 }
 
 func TestLocalWorktreeContinuesReplaysIncrementalNormalizedHeadAndHandlesConflicts(t *testing.T) {
+	t.Parallel()
 	base, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -247,6 +250,7 @@ func TestLocalWorktreeContinuesReplaysIncrementalNormalizedHeadAndHandlesConflic
 }
 
 func TestLocalWorktreeOwnershipGuardSubdirAndCheckDeliveryRepair(t *testing.T) {
+	t.Parallel()
 	base, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -300,6 +304,7 @@ func TestLocalWorktreeOwnershipGuardSubdirAndCheckDeliveryRepair(t *testing.T) {
 }
 
 func TestLocalWorktreeFailClosedErrors(t *testing.T) {
+	t.Parallel()
 	base, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -335,6 +340,7 @@ func TestLocalWorktreeFailClosedErrors(t *testing.T) {
 }
 
 func TestLocalWorktreeDisambiguatesNonASCIIAgentNames(t *testing.T) {
+	t.Parallel()
 	base, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -443,6 +449,7 @@ func (f *taskRepoFixture) deliver(t *testing.T) string {
 }
 
 func TestTaskBranchSharedAcrossAgents(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	f.deliver(t)
 	f.b.Agent.Name = "Checker"
@@ -456,6 +463,7 @@ func TestTaskBranchSharedAcrossAgents(t *testing.T) {
 }
 
 func TestTaskBranchNameIgnoresAgentName(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	for _, name := range []string{"Maker", "Checker"} {
 		f.b.Agent.Name = name
@@ -466,6 +474,7 @@ func TestTaskBranchNameIgnoresAgentName(t *testing.T) {
 }
 
 func TestLegacyBranchWhenModelUnset(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	f.b.BranchModel = ""
 	if got := f.deliver(t); got != "baton/maker/bat-7" {
@@ -474,6 +483,7 @@ func TestLegacyBranchWhenModelUnset(t *testing.T) {
 }
 
 func TestTaskBranchFastForwardsAfterUserMerge(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	if got := f.deliver(t); got != "baton/bat-7" {
 		t.Fatal(got)
@@ -490,6 +500,7 @@ func TestTaskBranchFastForwardsAfterUserMerge(t *testing.T) {
 }
 
 func TestTaskBranchDoesNotAdoptLegacyOrForeignBranch(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	f.git(t, f.repo, "branch", "baton/bat-7")
 	before := f.git(t, f.repo, "rev-parse", "baton/bat-7")
@@ -501,6 +512,7 @@ func TestTaskBranchDoesNotAdoptLegacyOrForeignBranch(t *testing.T) {
 }
 
 func TestTaskRunsOnSameIssueQueue(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	w, release := f.prepare(t)
 	defer release()
@@ -543,6 +555,7 @@ func TestTaskRunsOnSameIssueQueue(t *testing.T) {
 }
 
 func TestTaskRunsOnDifferentIssuesDoNotQueue(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	_, release := f.prepare(t)
 	defer release()
@@ -562,6 +575,7 @@ func TestTaskRunsOnDifferentIssuesDoNotQueue(t *testing.T) {
 }
 
 func TestTaskLockReleasedWhenPreparationFails(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	f.deliver(t)
 	f.git(t, f.repo, "checkout", "baton/bat-7")
@@ -581,6 +595,7 @@ func TestTaskLockReleasedWhenPreparationFails(t *testing.T) {
 }
 
 func TestParallelReviewRunIsReadOnly(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	w, release := f.prepare(t)
 	defer release()
@@ -606,6 +621,7 @@ func TestParallelReviewRunIsReadOnly(t *testing.T) {
 }
 
 func TestParallelReviewRunWithoutTaskBranch(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	f.b.Run.TriggerKind = "squad_parallel"
 	w, release := f.prepare(t)
@@ -629,6 +645,7 @@ func TestParallelReviewRunWithoutTaskBranch(t *testing.T) {
 }
 
 func TestTaskBranchCheckedOutByUserFails(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	holder, release := f.prepare(t)
 	defer release()
@@ -670,6 +687,7 @@ func TestTaskBranchCheckedOutByUserFails(t *testing.T) {
 }
 
 func TestTaskBranchHeldByPreservedRunWorktree(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	w, release := f.prepare(t)
 	writeTestFile(t, filepath.Join(w.workDir, "initial"), "maker")
@@ -698,6 +716,7 @@ func TestTaskBranchHeldByPreservedRunWorktree(t *testing.T) {
 }
 
 func TestSafePreparationFailureCodeAllowsBranchCheckedOut(t *testing.T) {
+	t.Parallel()
 	if got := safePreparationFailureCode("worktree_branch_checked_out"); got != "worktree_branch_checked_out" {
 		t.Fatal(got)
 	}
@@ -710,6 +729,7 @@ func (f *taskRepoFixture) selectIssue(issue protocol.RelatedIssue, r *protocol.T
 }
 
 func TestParentStartPreservesHistoryAndSkipsShip(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	parent := protocol.RelatedIssue{ID: f.b.Issue.ID, Identifier: f.b.Issue.Identifier}
 	parentBranch := f.deliver(t)
@@ -758,6 +778,7 @@ func TestParentStartPreservesHistoryAndSkipsShip(t *testing.T) {
 }
 
 func TestCleanTaskStartsAtExistingCommit(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	start := f.git(t, f.repo, "rev-parse", "HEAD")
 	w, release := f.prepare(t)

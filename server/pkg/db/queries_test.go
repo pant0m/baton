@@ -73,6 +73,7 @@ func requireNoRows(t *testing.T, err error, what string) {
 }
 
 func TestUserEmailIsUnique(t *testing.T) {
+	t.Parallel()
 	q := db.New(testutil.NewDB(t))
 	createUser(t, q, "ada@example.com")
 
@@ -81,6 +82,7 @@ func TestUserEmailIsUnique(t *testing.T) {
 }
 
 func TestWorkspaceSlugIsUnique(t *testing.T) {
+	t.Parallel()
 	q := db.New(testutil.NewDB(t))
 	_, err := q.CreateWorkspace(t.Context(), db.CreateWorkspaceParams{Name: "Acme", Slug: "acme", IssuePrefix: "ACM"})
 	if err != nil {
@@ -92,6 +94,7 @@ func TestWorkspaceSlugIsUnique(t *testing.T) {
 }
 
 func TestUsableAccessTokenExcludesRevokedAndExpired(t *testing.T) {
+	t.Parallel()
 	q := db.New(testutil.NewDB(t))
 	user := createUser(t, q, "ada@example.com")
 
@@ -136,6 +139,7 @@ func TestUsableAccessTokenExcludesRevokedAndExpired(t *testing.T) {
 }
 
 func TestRevokeAccessTokenRequiresOwner(t *testing.T) {
+	t.Parallel()
 	q := db.New(testutil.NewDB(t))
 	owner := createUser(t, q, "owner@example.com")
 	other := createUser(t, q, "other@example.com")
@@ -206,6 +210,7 @@ func (c codes) requireLatestUsable(email string, want db.VerificationCode) {
 }
 
 func TestLatestUsableVerificationCode(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
 	later := now.Add(10 * time.Minute)
@@ -276,6 +281,7 @@ func TestLatestUsableVerificationCode(t *testing.T) {
 }
 
 func TestExtendAccessTokenKeepsLaterExpiry(t *testing.T) {
+	t.Parallel()
 	q := db.New(testutil.NewDB(t))
 	user := createUser(t, q, "owner@example.com")
 	token := createToken(t, q, user.ID, "hash-renewed", timestamp(now.Add(time.Hour)))
@@ -295,6 +301,7 @@ func TestExtendAccessTokenKeepsLaterExpiry(t *testing.T) {
 }
 
 func TestExtendAccessTokenLeavesNullExpiry(t *testing.T) {
+	t.Parallel()
 	q := db.New(testutil.NewDB(t))
 	user := createUser(t, q, "owner@example.com")
 	token := createToken(t, q, user.ID, "hash-forever", pgtype.Timestamptz{})

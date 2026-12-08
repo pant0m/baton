@@ -4,22 +4,85 @@ import (
 	"baton/server/internal/service"
 	"baton/server/internal/testutil"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"strings"
 	"testing"
 	"time"
 )
 
+// seedActiveDocRunCtx persists a real active run and run_token matching p so
+// document writes pass run-token fencing (INV-12).
+func seedActiveDocRunCtx(t *testing.T, pool *pgxpool.Pool, ctx context.Context, p service.RunPrincipal) context.Context {
+	t.Helper()
+	if p.RunID == uuid.Nil {
+		p.RunID = uuid.New()
+	}
+	var dbIssueID, dbChatID, dbChatTurnSeq any
+	dbScope := "issue"
+	triggerKind := "assign"
+	if p.ChatID != uuid.Nil {
+		dbScope = "chat"
+		triggerKind = "chat"
+		dbChatID = p.ChatID
+		dbChatTurnSeq = int64(1)
+	} else {
+		issueID := p.IssueID
+		if issueID == uuid.Nil {
+			issueID = uuid.New()
+		}
+		dbIssueID = issueID
+	}
+	triggerID := p.TriggerUserID
+	if triggerID == uuid.Nil {
+		triggerID = uuid.New()
+	}
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO agents (id, workspace_id, name, created_by, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $5)
+		ON CONFLICT (id) DO NOTHING`,
+		p.AgentID, p.WorkspaceID, "Synthetic Doc Agent "+p.AgentID.String()[:8], triggerID, statusNow,
+	); err != nil {
+		t.Fatalf("seed synthetic doc agent: %v", err)
+	}
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO runs (
+			id, workspace_id, issue_id, chat_id, chat_turn_seq, agent_id, trigger_kind,
+			triggered_by_type, triggered_by_id, status, attempt, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, 'member', $8, 'running', 1, $9, $9)
+		ON CONFLICT (id) DO UPDATE SET status = 'running', updated_at = EXCLUDED.updated_at`,
+		p.RunID, p.WorkspaceID, dbIssueID, dbChatID, dbChatTurnSeq, p.AgentID, triggerKind, triggerID, statusNow,
+	); err != nil {
+		t.Fatalf("seed active doc run: %v", err)
+	}
+	rawToken := "baton_run_test_" + uuid.NewString()
+	sum := sha256.Sum256([]byte(rawToken))
+	tokenHash := hex.EncodeToString(sum[:])
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO run_tokens (
+			workspace_id, run_id, agent_id, issue_id, chat_id, scope, token_hash, expires_at, created_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		p.WorkspaceID, p.RunID, p.AgentID, dbIssueID, dbChatID, dbScope, tokenHash,
+		statusNow.Add(365*24*time.Hour), statusNow,
+	); err != nil {
+		t.Fatalf("seed active doc run token: %v", err)
+	}
+	return service.WithRunPrincipal(ctx, p, rawToken)
+}
+
 func TestDocumentEditsHistoryAndBlockAuthors(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	owner := service.Actor{Type: service.ActorMember, ID: f.owner}
 	agent := service.Actor{Type: service.ActorAgent, ID: uuid.New()}
 	runID := uuid.New()
-	run := service.WithRunPrincipal(ctx, service.RunPrincipal{WorkspaceID: f.ws, AgentID: agent.ID, RunID: runID, TriggerUserID: f.owner}, "test")
+	run := seedActiveDocRunCtx(t, f.pool, ctx, service.RunPrincipal{WorkspaceID: f.ws, AgentID: agent.ID, RunID: runID, TriggerUserID: f.owner})
 	now := statusNow
 	docs := service.NewDocService(f.pool, f.q, nil, nil, func() time.Time { return now })
 	d, err := docs.Create(ctx, f.ws, owner, service.CreateDocInput{Title: "Draft", Content: "a\n\nb b\n\nc"})
@@ -81,11 +144,12 @@ func TestDocumentEditsHistoryAndBlockAuthors(t *testing.T) {
 }
 
 func TestBlockAuthorSurvivesChangeToTheBlankLinesAfterIt(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	owner := service.Actor{Type: service.ActorMember, ID: f.owner}
 	agent := service.Actor{Type: service.ActorAgent, ID: uuid.New()}
-	run := service.WithRunPrincipal(ctx, service.RunPrincipal{WorkspaceID: f.ws, AgentID: agent.ID, RunID: uuid.New(), TriggerUserID: f.owner}, "test")
+	run := seedActiveDocRunCtx(t, f.pool, ctx, service.RunPrincipal{WorkspaceID: f.ws, AgentID: agent.ID, RunID: uuid.New(), TriggerUserID: f.owner})
 	docs := service.NewDocService(f.pool, f.q, nil, nil, func() time.Time { return statusNow })
 	d, err := docs.Create(ctx, f.ws, owner, service.CreateDocInput{Title: "Draft", Content: "first\n\nlast"})
 	if err != nil {
@@ -121,6 +185,7 @@ func TestBlockAuthorSurvivesChangeToTheBlankLinesAfterIt(t *testing.T) {
 }
 
 func TestDocHistoryBackfillAndPinRetention(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	owner := service.Actor{Type: "member", ID: f.owner}
@@ -164,6 +229,7 @@ func TestDocHistoryBackfillAndPinRetention(t *testing.T) {
 }
 
 func TestDocHistoryRunSources(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
@@ -192,7 +258,7 @@ func TestDocHistoryRunSources(t *testing.T) {
 		} else {
 			run.ChatID = src.id
 		}
-		d, err = docs.Edit(service.WithRunPrincipal(ctx, run, "test"), f.ws, d.ID, service.Actor{Type: "agent", ID: f.agent}, service.EditDocInput{Old: d.Content, New: src.kind})
+		d, err = docs.Edit(seedActiveDocRunCtx(t, f.pool, ctx, run), f.ws, d.ID, service.Actor{Type: "agent", ID: f.agent}, service.EditDocInput{Old: d.Content, New: src.kind})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -211,6 +277,7 @@ func TestDocHistoryRunSources(t *testing.T) {
 }
 
 func TestDocHistoryGroupWindowAndRetentionBoundaries(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	now := statusNow
@@ -257,6 +324,7 @@ func TestDocHistoryGroupWindowAndRetentionBoundaries(t *testing.T) {
 }
 
 func TestDocHistoryCrossDocumentDiscussionSourceVisibility(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	docs := service.NewDocService(f.pool, f.q, service.NewChatService(f.pool, f.q, statusClock, f.runs), nil, statusClock)
@@ -277,7 +345,7 @@ func TestDocHistoryCrossDocumentDiscussionSourceVisibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	principal := service.RunPrincipal{WorkspaceID: f.ws, AgentID: f.agent, RunID: *root.RunID, ChatID: *root.ChatID, TriggerUserID: f.owner}
-	_, err = docs.Edit(service.WithRunPrincipal(ctx, principal, "test"), f.ws, target.ID, service.Actor{Type: "agent", ID: f.agent}, service.EditDocInput{Old: "initial", New: "final"})
+	_, err = docs.Edit(seedActiveDocRunCtx(t, f.pool, ctx, principal), f.ws, target.ID, service.Actor{Type: "agent", ID: f.agent}, service.EditDocInput{Old: "initial", New: "final"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,6 +374,7 @@ func TestDocHistoryCrossDocumentDiscussionSourceVisibility(t *testing.T) {
 }
 
 func TestDeliverablePinSurvivesDeletionOfTheDeliverable(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	now := statusNow
@@ -346,6 +415,7 @@ func TestDeliverablePinSurvivesDeletionOfTheDeliverable(t *testing.T) {
 	}
 }
 func TestSavingHistoricalTableBoundary(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
@@ -382,6 +452,7 @@ func TestSavingHistoricalTableBoundary(t *testing.T) {
 }
 
 func TestUnpinnedInteriorRevisionExpires(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	now := statusNow
@@ -417,6 +488,7 @@ func TestUnpinnedInteriorRevisionExpires(t *testing.T) {
 }
 
 func TestRevisionIssueSourceUsesReaderVisibility(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	project, err := service.NewProjectService(f.pool, f.q, statusClock, nil).Create(ctx, f.ws, f.owner, service.ProjectInput{Name: new("Private"), Visibility: new("private")})
@@ -429,7 +501,7 @@ func TestRevisionIssueSourceUsesReaderVisibility(t *testing.T) {
 	}
 	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
 	run := service.RunPrincipal{IssueID: issue.ID, RunID: uuid.New(), WorkspaceID: f.ws, TriggerUserID: f.owner, AgentID: f.agent}
-	d, err := docs.Create(service.WithRunPrincipal(ctx, run, "test"), f.ws, service.Actor{Type: "agent", ID: f.agent}, service.CreateDocInput{Title: "Shared"})
+	d, err := docs.Create(seedActiveDocRunCtx(t, f.pool, ctx, run), f.ws, service.Actor{Type: "agent", ID: f.agent}, service.CreateDocInput{Title: "Shared"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,12 +525,13 @@ func TestRevisionIssueSourceUsesReaderVisibility(t *testing.T) {
 }
 
 func TestRevisionChatSourceUsesReaderVisibility(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	_, chat := newRunChat(t, f)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)
 	run := service.RunPrincipal{ChatID: chat.ID, RunID: uuid.New(), WorkspaceID: f.ws, TriggerUserID: f.owner, AgentID: f.agent}
-	d, err := docs.Create(service.WithRunPrincipal(ctx, run, "test"), f.ws, service.Actor{Type: "agent", ID: f.agent}, service.CreateDocInput{Title: "Shared"})
+	d, err := docs.Create(seedActiveDocRunCtx(t, f.pool, ctx, run), f.ws, service.Actor{Type: "agent", ID: f.agent}, service.CreateDocInput{Title: "Shared"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -490,6 +563,7 @@ func TestRevisionChatSourceUsesReaderVisibility(t *testing.T) {
 }
 
 func TestHistoryBackfillLockTimeoutAndResume(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -527,6 +601,7 @@ func TestHistoryBackfillLockTimeoutAndResume(t *testing.T) {
 }
 
 func TestHistoryBackfillCommitsBatchesAndKeepsConcurrentSaves(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()

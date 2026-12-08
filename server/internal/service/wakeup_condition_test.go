@@ -15,6 +15,7 @@ import (
 )
 
 func TestWakeupConditions(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	now := statusNow
 	clock := func() time.Time { return now }
@@ -151,6 +152,7 @@ func TestWakeupConditions(t *testing.T) {
 }
 
 func TestWakeupConditionFailureRetryAndArchive(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	clock := func() time.Time { return statusNow }
 	ctx := service.WithMemberActor(t.Context(), f.owner)
@@ -202,6 +204,7 @@ func TestWakeupConditionFailureRetryAndArchive(t *testing.T) {
 }
 
 func TestWakeupCreatorQuota(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
@@ -241,6 +244,7 @@ func TestWakeupCreatorQuota(t *testing.T) {
 }
 
 func TestWakeupConditionRechecksIssueAndRunVisibility(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	wakeups := service.NewWakeupService(f.pool, f.q, f.runs, statusClock, nil)
 	chats := service.NewChatService(f.pool, f.q, statusClock, f.runs)
@@ -292,6 +296,7 @@ func TestWakeupConditionRechecksIssueAndRunVisibility(t *testing.T) {
 }
 
 func TestIssueConditionWakeupQueuesRunInput(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	wakeups := service.NewWakeupService(f.pool, f.q, f.runs, statusClock, nil)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
@@ -324,6 +329,7 @@ func TestIssueConditionWakeupQueuesRunInput(t *testing.T) {
 }
 
 func TestWakeupChatArchiveWinsBeforeDestinationLock(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()

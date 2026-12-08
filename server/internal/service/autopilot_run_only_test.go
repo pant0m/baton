@@ -16,6 +16,7 @@ import (
 )
 
 func TestRunOnlyAutopilotValidationAndModeSwitching(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	now := statusNow
 	clock := func() time.Time { return now }
@@ -152,6 +153,7 @@ func TestRunOnlyAutopilotValidationAndModeSwitching(t *testing.T) {
 }
 
 func TestRunOnlyAutopilotLifecycleQueueNotificationAndRecreate(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	var mu sync.Mutex
 	now := time.Date(2026, 4, 1, 9, 59, 0, 0, time.UTC)
@@ -388,6 +390,7 @@ func TestRunOnlyAutopilotLifecycleQueueNotificationAndRecreate(t *testing.T) {
 }
 
 func TestRunOnlyAutopilotGuardsPausedAndArchivedAgent(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	now := time.Date(2026, 4, 1, 9, 59, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
@@ -448,6 +451,7 @@ func TestRunOnlyAutopilotGuardsPausedAndArchivedAgent(t *testing.T) {
 }
 
 func TestRunOnlyAutopilotConcurrentFiresAndAgentSwitchAndStopEditRejection(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	now := time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }

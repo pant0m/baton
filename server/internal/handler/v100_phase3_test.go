@@ -12,6 +12,7 @@ import (
 )
 
 func TestV100Phase3HandlerEndpoints(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	peerFixture, peerID := f.member(t, f.ws, "phase3-handler-peer@example.com", "member")
 	peer := issueFixture{peerFixture}

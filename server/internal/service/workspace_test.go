@@ -24,6 +24,7 @@ func createWorkspaceUser(t *testing.T, q *db.Queries, email string) uuid.UUID {
 }
 
 func TestCreateWorkspaceMakesCreatorOwner(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
 	workspaces := service.NewWorkspaceService(pool, q, time.Now)
@@ -45,6 +46,7 @@ func TestCreateWorkspaceMakesCreatorOwner(t *testing.T) {
 }
 
 func TestCreateWorkspaceValidatesName(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
 	workspaces := service.NewWorkspaceService(pool, q, time.Now)
@@ -80,6 +82,7 @@ func TestCreateWorkspaceValidatesName(t *testing.T) {
 }
 
 func TestCreateWorkspaceKeepsGivenPrefix(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
 	workspaces := service.NewWorkspaceService(pool, q, time.Now)
@@ -101,6 +104,7 @@ func TestCreateWorkspaceKeepsGivenPrefix(t *testing.T) {
 }
 
 func TestCreateWorkspaceRejectsTakenSlug(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
 	workspaces := service.NewWorkspaceService(pool, q, time.Now)
@@ -123,6 +127,7 @@ func TestCreateWorkspaceRejectsTakenSlug(t *testing.T) {
 }
 
 func TestConcurrentCreateWithSameSlug(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
 	workspaces := service.NewWorkspaceService(pool, q, time.Now)
@@ -171,6 +176,7 @@ func TestConcurrentCreateWithSameSlug(t *testing.T) {
 }
 
 func TestGetForMemberReturnsErrNotMember(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
 	workspaces := service.NewWorkspaceService(pool, q, time.Now)
@@ -190,6 +196,7 @@ func TestGetForMemberReturnsErrNotMember(t *testing.T) {
 }
 
 func TestUserCanOwnSeveralWorkspaces(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
 	workspaces := service.NewWorkspaceService(pool, q, time.Now)

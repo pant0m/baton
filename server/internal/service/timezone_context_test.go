@@ -13,6 +13,7 @@ import (
 )
 
 func TestRunClaimIncludesMemberTimezoneForChatIssueAndWakeup(t *testing.T) {
+	t.Parallel()
 	f := newWakeupRuleFixture(t)
 	ctx := f.ctx
 	account := service.NewAccountService(f.pool, f.q, config.Config{}, statusClock, nil)
@@ -145,6 +146,7 @@ func TestRunClaimIncludesMemberTimezoneForChatIssueAndWakeup(t *testing.T) {
 }
 
 func TestChiefWakeupDefaultsToOriginatingMemberTimezone(t *testing.T) {
+	t.Parallel()
 	f := newWakeupRuleFixture(t)
 	ctx := f.ctx
 	// statusNow is 2026-11-27 10:00:00 UTC (18:00 Asia/Shanghai), so the next 09:00 in Asia/Shanghai

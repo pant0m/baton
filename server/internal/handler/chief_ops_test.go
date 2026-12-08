@@ -15,6 +15,7 @@ import (
 )
 
 func TestChiefOpsEndpointsAndOriginatorBoundaries(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	member, memberID := f.member(t, f.ws, "chief-ops-member@example.com", "member")
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
@@ -283,6 +284,7 @@ func TestChiefOpsEndpointsAndOriginatorBoundaries(t *testing.T) {
 }
 
 func TestChiefWorkspaceAgentProjectResourceAndWorkflowOps(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	member, memberID := f.member(t, f.ws, "chief-ops-wf-member@example.com", "member")
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token

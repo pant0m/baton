@@ -113,6 +113,7 @@ func expectDaemonClosed(t *testing.T, conn *websocket.Conn) {
 }
 
 func TestDaemonWebSocketFencingNotificationsAndRevocation(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
 	in := testDaemonRegistration()
@@ -170,6 +171,7 @@ func TestDaemonWebSocketFencingNotificationsAndRevocation(t *testing.T) {
 }
 
 func TestDaemonHandshakeCancellationWhileHeartbeatWaits(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"revoke candidate PAT", "expire candidate PAT", "expire before promotion", "shut down hub"} {
 		t.Run(action, func(t *testing.T) {
 			f := newIssueFixture(t)

@@ -14,6 +14,7 @@ import (
 )
 
 func TestAgentWorkloadIncludesOnlyCallersChats(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	other := uuid.New()
 	issue := f.createRunIssue(t, "todo")
@@ -76,6 +77,7 @@ func TestAgentWorkloadIncludesOnlyCallersChats(t *testing.T) {
 }
 
 func TestRunWaitReasonsAndDirectoryFence(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	issue := f.createRunIssue(t, "todo")
@@ -159,6 +161,7 @@ func TestRunWaitReasonsAndDirectoryFence(t *testing.T) {
 }
 
 func TestIssueUsageIncludesRetriesAndSquadMembers(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	issue := f.createRunIssue(t, "todo")
 	otherIssue := f.createRunIssue(t, "todo")
