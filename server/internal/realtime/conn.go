@@ -64,6 +64,7 @@ func (c *Connection) Serve(ctx context.Context, socket *websocket.Conn, expires 
 	c.hub.mu.Lock()
 	if c.hub.closed {
 		c.hub.mu.Unlock()
+		_ = socket.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseGoingAway, "connection closed"), time.Now().Add(writeTimeout))
 		socket.Close()
 		return
 	}
