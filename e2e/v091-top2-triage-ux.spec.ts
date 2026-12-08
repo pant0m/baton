@@ -107,16 +107,16 @@ test("Top-2 triage UX E2E: local recent assignee chips & optgroup, rolling creat
     // =========================================================================
     // 2. Rolling Created/Updated Time-Window Filter & Saved View Round-Trip
     // =========================================================================
-    const createdPill = `${t("createdWindowFilterLabel")}: ${t("dateWindow7d")}`;
-    const updatedPill = `${t("updatedWindowFilterLabel")}: ${t("dateWindow24h")}`;
+    const createdPill = `${t("createdAt")}: ${t("dateWindow7d")}`;
+    const updatedPill = `${t("updatedAt")}: ${t("dateWindow24h")}`;
     await page.getByRole("button", { name: t("issueFilterButton"), exact: true }).click();
     let filterMenu = page.getByRole("dialog", { name: t("issueFilterButton") });
-    await filterMenu.getByRole("button", { name: t("createdWindowFilterLabel"), exact: true }).click();
+    await filterMenu.getByRole("button", { name: t("createdAt"), exact: true }).click();
     await filterMenu.getByRole("button", { name: t("dateWindow7d"), exact: true }).click();
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: new RegExp(`^${t("issueFilterButton")}`) }).click();
     filterMenu = page.getByRole("dialog", { name: t("issueFilterButton") });
-    await filterMenu.getByRole("button", { name: t("updatedWindowFilterLabel"), exact: true }).click();
+    await filterMenu.getByRole("button", { name: t("updatedAt"), exact: true }).click();
     await filterMenu.getByRole("button", { name: t("dateWindow24h"), exact: true }).click();
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-active-filter-pills]").getByText(createdPill, { exact: true })).toBeVisible();

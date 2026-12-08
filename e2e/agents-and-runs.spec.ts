@@ -346,10 +346,10 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
       const queued = await createIssue(page, "[e2e:cancel] Queued during archive", { status: "in_progress", assignee });
       await waitForRun(page, owner.id, queued.id, 1, "queued");
       await page.goto(agentUrl);
-      await button(page, "agentMoreActions").click();
+      await button(page, "moreActions").click();
       await page.getByRole("menuitem", { name: t("agentArchive"), exact: true }).click();
       await button(dialog(page, "agentConfirmArchive"), "agentConfirmArchive").click();
-      await button(page, "agentMoreActions").click();
+      await button(page, "moreActions").click();
       await expect(page.getByRole("menuitem", { name: t("agentRestore"), exact: true })).toBeVisible();
       await waitForRun(page, owner.id, active.id, 1, "cancelled");
       await waitForRun(page, owner.id, queued.id, 1, "cancelled");

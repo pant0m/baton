@@ -641,11 +641,11 @@ test("discussion anchors, block and mention menus and image paste reach a second
       .getByRole("complementary", { name: t("docInspectorLabel") })
       .getByRole("button", { name: /Three/u })
       .click();
-    await peer.getByRole("button", { name: t("docMore") }).click();
+    await peer.getByRole("button", { name: t("moreActions") }).click();
     await expect(
       peer.getByRole("button", { name: t("docTabHistory") }),
     ).toBeVisible();
-    await peer.getByRole("button", { name: t("docMore") }).click();
+    await peer.getByRole("button", { name: t("moreActions") }).click();
     await body(page).getByText("bold", { exact: true }).dblclick();
     await page.getByRole("button", { name: t("docSelectionComment") }).click();
     const inspector = page.getByRole("complementary", { name: t("docInspectorLabel") });

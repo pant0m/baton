@@ -36,7 +36,7 @@ test("a restricted agent's tool details stay with its readers, and an owner purg
       const created = await response.json() as { id: string; tool_details_visibility: string };
       expect(created.tool_details_visibility).toBe("restricted");
       await page.goto(`/${owner.slug}/agents/${created.id}`);
-      await page.getByRole("button", { name: t("agentMoreActions"), exact: true }).click();
+      await page.getByRole("button", { name: t("moreActions"), exact: true }).click();
       await page.getByRole("menuitem", { name: t("agentRuntimeSettings"), exact: true }).click();
       const settings = page.getByRole("dialog", { name: t("agentSettingsDialogLabel"), exact: true });
       await expect(settings.getByLabel(t("agentToolDetailsVisibility"), { exact: true })).toHaveValue("restricted");

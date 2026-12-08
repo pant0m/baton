@@ -108,7 +108,7 @@ test("owners define typed issue properties that members edit inline, see live an
   const archived = responseTo(page, "POST", `/api/issue-properties/${severity}/archive`);
   await confirm.getByRole("button", { name: t("issuePropertyArchiveAction"), exact: true }).click();
   expect((await archived).status()).toBe(200);
-  await expect(settings.getByRole("list", { name: t("issuePropertiesArchived"), exact: true })).toContainText("严重程度");
+  await expect(settings.getByRole("list", { name: t("archived"), exact: true })).toContainText("严重程度");
 
   await page.goto(`/${owner.slug}/issues/${issue.identifier}`);
   const archivedName = t("issuePropertyArchivedName", { name: "严重程度" });

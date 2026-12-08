@@ -87,7 +87,7 @@ test("agent prompt history skips settings-only edits and restores instructions f
 
   await page.goto(`/${owner.slug}/agents/${agent.id}`);
   await expect(page.getByRole("heading", { name: "Release planner", level: 1 })).toBeVisible();
-  await page.getByRole("button", { name: t("agentMoreActions"), exact: true }).click();
+  await page.getByRole("button", { name: t("moreActions"), exact: true }).click();
   await page.getByRole("menuitem", { name: t("agentRuntimeSettings"), exact: true }).click();
   const settings = page.getByRole("dialog", { name: t("agentSettingsDialogLabel"), exact: true });
   await settings.getByRole("button", { name: t("agentPromptHistoryTitle"), exact: true }).click();

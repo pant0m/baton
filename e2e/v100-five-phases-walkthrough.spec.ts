@@ -283,7 +283,7 @@ test("Phase 2 UI Walkthrough (Modules 6-7): Workspace Docs Knowledge Base (Tree,
     await shot(page, "03_phase2_docs_tree_editor_outline_comments.png");
 
     // Open full-page split-pane History view & restore v2!
-    await page.getByRole("button", {name:t("docMore")}).click();
+    await page.getByRole("button", {name:t("moreActions")}).click();
     await page.getByRole("button", {name:t("docTabHistory")}).click({timeout: 5000});
     const historyList = page.getByRole("complementary", { name: t("docHistoryListLabel") });
     await expect(historyList).toBeVisible();
@@ -773,7 +773,7 @@ test("Phase 4 UI Walkthrough (Modules 14-16): Enhanced Cmd+K Full-Text Search, 5
     await page.keyboard.press("Escape");
     await chipGroup.getByRole("button", { name: t("chatFollowUpSendAria", { label: firstFollowUp }), exact: true }).hover();
     const followUpCard = page.getByRole("group", { name: t("chatFollowUpPreviewHeading"), exact: true });
-    await followUpCard.getByRole("button", { name: t("chatFollowUpEdit"), exact: true }).click();
+    await followUpCard.getByRole("button", { name: t("edit"), exact: true }).click();
     await expect(composer).toHaveValue(firstFollowUp);
     await expect(followUpCard).toBeHidden();
 

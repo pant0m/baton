@@ -235,7 +235,7 @@ test("a workflow hands the issue to another member after confirmation", async ({
   const context = await browser.newContext({ baseURL });
   try {
     const reader = await context.newPage();
-    const member = await joinAsMember(reader, owner);
+    const member = await joinAsMember(reader, owner, page);
     await createWorkflow(page, "Review flow", `${member.name} · ${member.email}`);
     await createProject(page, "Reviews");
     const workflow = page.getByLabel(t("workflows"), { exact: true });

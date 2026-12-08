@@ -48,17 +48,17 @@ test("archive/restore a project, pause autopilots, enforce 409 guard, and toggle
     await page.goto(`/${owner.slug}/projects`);
     await expect(page.getByRole("link", { name: "Roadmap", exact: true })).toBeVisible();
     const scopes = page.getByRole("group", { name: t("projectScopeLabel") });
-    await expect(scopes.getByRole("button", { name: t("projectScopeArchived") })).toContainText("0");
+    await expect(scopes.getByRole("button", { name: t("archived") })).toContainText("0");
 
     await page.getByRole("button", { name: t("projectRowActionsNamed", { name: "Roadmap" }) }).click();
     await page.getByRole("menuitem", { name: t("projectArchive") }).click();
 
     await expect(page.getByText(t("projectArchivedPausedAutopilots", { count: 1 }))).toBeVisible();
     await expect(page.getByRole("link", { name: "Roadmap", exact: true })).toHaveCount(0);
-    await expect(scopes.getByRole("button", { name: t("projectScopeArchived") })).toContainText("1");
+    await expect(scopes.getByRole("button", { name: t("archived") })).toContainText("1");
 
     // Switch to Archived scope and open the archived project.
-    await scopes.getByRole("button", { name: t("projectScopeArchived") }).click();
+    await scopes.getByRole("button", { name: t("archived") }).click();
     await page.getByRole("link", { name: "Roadmap", exact: true }).click();
     await expect(page.getByText(t("projectArchivedBanner"))).toBeVisible();
 
@@ -83,7 +83,7 @@ test("archive/restore a project, pause autopilots, enforce 409 guard, and toggle
     // Back on Projects list, Roadmap is back in All scope and Archived count is 0.
     await page.goto(`/${owner.slug}/projects`);
     await expect(page.getByRole("link", { name: "Roadmap", exact: true })).toBeVisible();
-    await expect(page.getByRole("group", { name: t("projectScopeLabel") }).getByRole("button", { name: t("projectScopeArchived") })).toContainText("0");
+    await expect(page.getByRole("group", { name: t("projectScopeLabel") }).getByRole("button", { name: t("archived") })).toContainText("0");
 
     // Subscriber's inbox received project_archived and project_restored items that link to the project.
     await memberPage.goto(`/${owner.slug}/inbox`);

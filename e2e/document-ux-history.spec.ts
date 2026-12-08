@@ -90,7 +90,7 @@ test("KB editor ergonomics (formatting toolbar + highlight, slash mermaid/file, 
   await expect(inspector.getByText("Resolved discussion item")).toBeVisible();
 
   // K8: Open full-page split-pane rendered version history from ⋯ menu
-  await page.getByRole("button", { name: t("docMore") }).click();
+  await page.getByRole("button", { name: t("moreActions") }).click();
   await page.getByRole("button", { name: t("docTabHistory") }).click();
   await expect(page).toHaveURL(new RegExp(`${docUrl}/history$`));
 

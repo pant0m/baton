@@ -126,14 +126,22 @@ test("a local git directory in worktree mode delivers the run's work on a task b
       await expect(receipt.getByText(t("runContextStrategyLocalWorktree"), { exact: true })).toBeVisible();
       await expect(receipt.getByText(branch, { exact: true })).toBeVisible();
 
-      // The work lives on the task branch; the user's checkout and worktree list are untouched.
+      // The work lives on the task branch; the user's main checkout is untouched and the
+      // reusable issue slot stays detached so WarmPool can reuse its cwd without locking the branch.
       const deliveredRef = `refs/baton/delivered/${owner.id}/${issue.id}`;
       await expect.poll(() => git(repo, "for-each-ref", "--format=%(objectname)", deliveredRef)).toBe(git(repo, "rev-parse", branch));
       expect(git(repo, "show", `${deliveredRef}:release-notes.md`)).toBe("Drafted in an isolated worktree.");
       expect(existsSync(join(repo, "release-notes.md"))).toBe(false);
       expect(git(repo, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
       expect(git(repo, "status", "--porcelain")).toBe("");
-      expect(git(repo, "worktree", "list", "--porcelain").split("\n").filter(line => line.startsWith("worktree "))).toHaveLength(1);
+      const worktreeList = git(repo, "worktree", "list", "--porcelain");
+      expect(worktreeList).not.toContain(`branch refs/heads/${branch}`);
+      const slotEntries = worktreeList.split("\n\n").filter(entry => entry.includes(`/slot-${issue.id}/wt`));
+      expect(slotEntries).toHaveLength(1);
+      expect(slotEntries[0]).toContain("\ndetached");
+      // Because the reusable slot detached HEAD, the user's repo can freely check out the task branch.
+      git(repo, "checkout", branch);
+      git(repo, "checkout", "main");
     });
   });
 });
