@@ -3,7 +3,7 @@
 // the same way: the scrubbed daemon environment, the run environment and run token secrecy, signed comment
 // write-back through the real Baton CLI, and the test-controlled hold and release markers.
 import { spawnSync } from "node:child_process";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { setInterval } from "node:timers";
@@ -86,6 +86,27 @@ export function assertScrubbedDaemonEnv({ message = "Daemon credentials must not
 }
 
 /**
+ * Reads the active run environment: when BATON_RUN_ENV_FILE is set (warm-pooled runs
+ * rotate credentials per turn through this file), overlays it on top of process.env.
+ * @returns {Record<string, string | undefined>}
+ */
+export function readRunEnv() {
+  const path = process.env.BATON_RUN_ENV_FILE;
+  if (!path) return process.env;
+  /** @type {Record<string, string | undefined>} */
+  const env = { ...process.env };
+  const raw = readFileSync(path, "utf8");
+  for (const line of raw.split("\n")) {
+    const trimmed = line.replace(/\r$/u, "");
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    env[trimmed.slice(0, eq)] = trimmed.slice(eq + 1);
+  }
+  return env;
+}
+
+/**
  * Verifies the per-run environment Baton hands an agent, and that the run token was passed only through the
  * environment: it must never appear in the command line or the prompt.
  * @param {{ args: readonly string[], prompt: string, required?: readonly string[], message?: string, fail?: Fail }} options
@@ -95,10 +116,11 @@ export function assertRunEnvAndNoTokenLeak({
   args, prompt, required = ["BATON_CLI", "BATON_RUN_TOKEN", "BATON_RUN_ID"],
   message = "Expected the Baton run environment", fail: report = fail,
 }) {
+  const env = readRunEnv();
   /** @type {Record<string, string>} */
   const values = {};
   for (const name of new Set([...required, "BATON_RUN_TOKEN"])) {
-    const value = process.env[name];
+    const value = env[name];
     if (!value) report(message);
     values[name] = value;
   }
