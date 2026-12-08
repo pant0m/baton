@@ -98,8 +98,13 @@ func sendDaemonMessage(t *testing.T, conn *websocket.Conn, kind, requestID strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
-	if err := conn.WriteJSON(protocol.Envelope{Type: kind, RequestID: requestID, Payload: raw}); err != nil {
+	frame, err := json.Marshal(protocol.Envelope{Type: kind, RequestID: requestID, Payload: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Match daemonRPCTimeout (30s) and marshal before arming the socket deadline so >16 MiB frames under -race do not time out.
+	_ = conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
+	if err := conn.WriteMessage(websocket.TextMessage, frame); err != nil {
 		t.Fatal(err)
 	}
 }
