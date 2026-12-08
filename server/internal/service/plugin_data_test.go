@@ -11,6 +11,7 @@ import (
 )
 
 func TestPluginDataAccessAndQuota(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	s := service.NewPluginService(f.pool, f.q, statusClock)
 	owner := service.WithViewer(t.Context(), f.owner, service.RoleOwner)

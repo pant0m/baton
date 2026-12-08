@@ -46,6 +46,7 @@ func injectSkills(t *testing.T, ctx context.Context, manager SkillManager, id uu
 }
 
 func TestSkillsStagePrivatelyAndPreserveRepo(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	manager := SkillManager{DataDir: t.TempDir()}
 	repo := filepath.Join(work, skillBase, "existing")
@@ -138,6 +139,7 @@ func TestSkillsStagePrivatelyAndPreserveRepo(t *testing.T) {
 }
 
 func TestSkillStagingPreservesDistinctFloatAndIntegerKeys(t *testing.T) {
+	t.Parallel()
 	manager := SkillManager{DataDir: t.TempDir()}
 	const content = "---\nname: float-int-distinct\ndescription: Release notes\nmetadata: {!!float 10: a, 10: b}\n---\n"
 	paths, err := injectSkills(t, t.Context(), manager, uuid.New(), t.TempDir(), []protocol.SkillBundle{
@@ -157,6 +159,7 @@ func TestSkillStagingPreservesDistinctFloatAndIntegerKeys(t *testing.T) {
 }
 
 func TestDeterministicSkillStagingConcurrency(t *testing.T) {
+	t.Parallel()
 	manager := SkillManager{DataDir: t.TempDir()}
 	work := t.TempDir()
 	bundle := []protocol.SkillBundle{
@@ -217,6 +220,7 @@ func TestDeterministicSkillStagingConcurrency(t *testing.T) {
 }
 
 func TestPluginStagingPathValidationAndNonNativeFallback(t *testing.T) {
+	t.Parallel()
 	manager := SkillManager{DataDir: t.TempDir()}
 	pluginID := uuid.New()
 	plugin := protocol.PluginBundle{
@@ -318,6 +322,7 @@ func (c *cancelWhenStaged) Err() error {
 }
 
 func TestSkillStagingStopsBetweenFilesOnCancel(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	manager := SkillManager{DataDir: t.TempDir()}
 	id := uuid.New()
@@ -349,6 +354,7 @@ func TestSkillStagingStopsBetweenFilesOnCancel(t *testing.T) {
 }
 
 func TestSkillDiscoveryRejectsSymlink(t *testing.T) {
+	t.Parallel()
 	manager := SkillManager{DataDir: t.TempDir()}
 	work := t.TempDir()
 	outside := t.TempDir()
@@ -364,6 +370,7 @@ func TestSkillDiscoveryRejectsSymlink(t *testing.T) {
 }
 
 func TestLegacySkillRecoveryPreservesAndExcludesRoots(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	otherWork := t.TempDir()
 	data := t.TempDir()
@@ -406,6 +413,7 @@ func TestLegacySkillRecoveryPreservesAndExcludesRoots(t *testing.T) {
 }
 
 func TestRepoSkillDiscovery(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	fixtures := map[string]string{
 		"top.md":                "---\ndescription: Top level\n---\nbody",
@@ -435,6 +443,7 @@ func TestRepoSkillDiscovery(t *testing.T) {
 }
 
 func TestRepoSkillDiscoveryHonorsScopedIgnores(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	base := filepath.Join(work, skillBase)
 	for file, content := range map[string]string{
@@ -464,6 +473,7 @@ func TestRepoSkillDiscoveryHonorsScopedIgnores(t *testing.T) {
 }
 
 func TestRepoSkillDiscoveryMultiCLIAndDedup(t *testing.T) {
+	t.Parallel()
 	work := t.TempDir()
 	writeTestFile(t, filepath.Join(work, ".pi/skills/pi-only/SKILL.md"), "---\nname: pi-only\ndescription: Pi skill\n---\nbody")
 	writeTestFile(t, filepath.Join(work, ".agents/skills/agents-only/SKILL.md"), "---\nname: agents-only\ndescription: Agents skill\n---\nbody")
@@ -510,6 +520,7 @@ func TestRepoSkillDiscoveryMultiCLIAndDedup(t *testing.T) {
 }
 
 func TestRepoSkillDiscoveryRejectsAgentsAndClaudeSymlinks(t *testing.T) {
+	t.Parallel()
 	for _, dir := range []string{".agents", ".claude"} {
 		t.Run(dir, func(t *testing.T) {
 			manager := SkillManager{DataDir: t.TempDir()}

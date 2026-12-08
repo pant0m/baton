@@ -9,6 +9,7 @@ import (
 )
 
 func TestListWorkspaceMembers(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	other := f.otherWorkspace(t)
 	_, a := f.member(t, f.ws, "first-member@example.com", "admin")
@@ -52,6 +53,7 @@ func TestListWorkspaceMembers(t *testing.T) {
 }
 
 func TestListWorkspaceMembersTruncates(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	_, err := f.server.Pool.Exec(t.Context(), `
 		WITH added AS (

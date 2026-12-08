@@ -16,6 +16,7 @@ import (
 )
 
 func TestDocFoldersHTTPAndRealtime(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	socket := openRealtime(t, f.projectFixture)
 
@@ -82,6 +83,7 @@ func TestDocFoldersHTTPAndRealtime(t *testing.T) {
 }
 
 func TestDocAndFolderRunTokenPermissionMatrix(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
 	rt := registerTestDaemon(t, f.projectFixture, f.pat, testDaemonRegistration())
@@ -280,6 +282,7 @@ func TestDocAndFolderRunTokenPermissionMatrix(t *testing.T) {
 }
 
 func TestDocAndFolderDeleteRequiresHumanSessionAndOwnership(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
 

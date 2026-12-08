@@ -13,6 +13,7 @@ import (
 )
 
 func TestIMBindingCodeUseMigration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	files, err := fs.Glob(schema.FS, "???_im_binding_code_use.up.sql")
 	if err != nil || len(files) != 1 {

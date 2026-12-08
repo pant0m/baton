@@ -13,6 +13,7 @@ import (
 )
 
 func TestIssueReactionsMigrationRoundTrip(t *testing.T) {
+	t.Parallel()
 	files, err := fs.Glob(schema.FS, "*_issue_reactions.up.sql")
 	if err != nil || len(files) != 1 {
 		t.Fatalf("find issue reactions migration: %v, %v", files, err)

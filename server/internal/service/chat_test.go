@@ -56,6 +56,7 @@ func (f runFixture) startSteerable(t *testing.T, id uuid.UUID) {
 }
 
 func TestChatSkillSelectionRequiresNewTurn(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	chats, chat := newRunChat(t, f)
 	ctx := t.Context()
@@ -74,6 +75,7 @@ func TestChatSkillSelectionRequiresNewTurn(t *testing.T) {
 }
 
 func TestChatOwnershipFIFOAndFullCleanup(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	chats, chat := newRunChat(t, f)
@@ -264,6 +266,7 @@ var engineReplies = map[string]struct {
 }
 
 func TestChatStopWaitsForCommittedOutputAndRecoversDraft(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"thinking only":                      "",
 		"completed block and trailing delta": "first second",
@@ -359,6 +362,7 @@ func TestChatStopWaitsForCommittedOutputAndRecoversDraft(t *testing.T) {
 }
 
 func TestChatFailedRunKeepsStreamedReplyForEveryEngine(t *testing.T) {
+	t.Parallel()
 	for name, reply := range engineReplies {
 		t.Run(name, func(t *testing.T) {
 			f := newRunFixture(t)
@@ -403,6 +407,7 @@ func TestChatFailedRunKeepsStreamedReplyForEveryEngine(t *testing.T) {
 }
 
 func TestChatFailedSteerAcknowledgementDefersToStopOrDelete(t *testing.T) {
+	t.Parallel()
 	for _, remove := range []bool{false, true} {
 		t.Run(map[bool]string{false: "stop", true: "delete"}[remove], func(t *testing.T) {
 			f := newRunFixture(t)
@@ -454,6 +459,7 @@ func TestChatFailedSteerAcknowledgementDefersToStopOrDelete(t *testing.T) {
 }
 
 func TestChatFallbackAcknowledgementAndRetryKeepTurnOrder(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	chats, chat := newRunChat(t, f)
@@ -516,6 +522,7 @@ func TestChatFallbackAcknowledgementAndRetryKeepTurnOrder(t *testing.T) {
 }
 
 func TestChatTransientRetrySkipsEmptyFailedBubbleAndPreservesPartialOutput(t *testing.T) {
+	t.Parallel()
 	t.Run("empty attempt 1 then attempt 2 completes", func(t *testing.T) {
 		f := newRunFixture(t)
 		ctx := t.Context()
@@ -643,6 +650,7 @@ func TestChatTransientRetrySkipsEmptyFailedBubbleAndPreservesPartialOutput(t *te
 }
 
 func TestAgentArchiveFencesChatSendAndTerminalizesPendingInputs(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	f.agents.Runs = f.runs
 	chats, chat := newRunChat(t, f)
@@ -694,6 +702,7 @@ func TestAgentArchiveFencesChatSendAndTerminalizesPendingInputs(t *testing.T) {
 }
 
 func TestChatRecoveryAndFinishUseSameFinalizationFence(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	chats, chat := newRunChat(t, f)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -743,6 +752,7 @@ func TestChatRecoveryAndFinishUseSameFinalizationFence(t *testing.T) {
 }
 
 func TestDelayedChatRunEventRetainsAudienceAfterDelete(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	chats, chat := newRunChat(t, f)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -797,6 +807,7 @@ func TestDelayedChatRunEventRetainsAudienceAfterDelete(t *testing.T) {
 }
 
 func TestChatSendReplaysAfterZeroOutputStop(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	chats, chat := newRunChat(t, f)
@@ -829,6 +840,7 @@ func TestChatSendReplaysAfterZeroOutputStop(t *testing.T) {
 }
 
 func TestChatWithdrawnReceiptKeepsOriginalRun(t *testing.T) {
+	t.Parallel()
 	for _, fallback := range []bool{false, true} {
 		name := "transient retry"
 		if fallback {
@@ -902,6 +914,7 @@ func TestChatWithdrawnReceiptKeepsOriginalRun(t *testing.T) {
 }
 
 func TestChatQueriesRequireOwnerWithinWorkspace(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	chats, chat := newRunChat(t, f)
@@ -932,6 +945,7 @@ func TestChatQueriesRequireOwnerWithinWorkspace(t *testing.T) {
 }
 
 func TestChatGetIncludesRunSummaries(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -1043,6 +1057,7 @@ func TestChatGetIncludesRunSummaries(t *testing.T) {
 }
 
 func TestChatClaimChecksMemberBeforeDelivery(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"cancelled", "member removed"} {
 		t.Run(reason, func(t *testing.T) {
 			f := newRunFixture(t)
@@ -1097,6 +1112,7 @@ func TestChatClaimChecksMemberBeforeDelivery(t *testing.T) {
 }
 
 func TestChatDiscardQueuedMessage(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	chats, chat := newRunChat(t, f)

@@ -11,6 +11,7 @@ import (
 
 // The agent-facing routes (baton CLI and MCP) let a parent's run manage its sub-issues and nothing more.
 func TestParentRunManagesSubIssuesOverHTTP(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	rtID, rtGen := f.bundle.Run.RuntimeID, f.bundle.Run.Generation
 	leaderID := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"SquadLeader","runtime_id":%q}`, rtID))

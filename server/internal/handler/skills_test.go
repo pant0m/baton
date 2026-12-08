@@ -19,6 +19,7 @@ func skillRequest(t *testing.T, f projectFixture, method, path, input string) (*
 }
 
 func TestSkillRoutesRolesBindingAndFiles(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	admin, _ := f.member(t, f.ws, "skill-admin@x.com", "admin")
 	member, _ := f.member(t, f.ws, "skill-member@x.com", "member")
@@ -110,6 +111,7 @@ func TestSkillRoutesRolesBindingAndFiles(t *testing.T) {
 }
 
 func TestSkillMultipartRoutes(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	const manifest = "---\nname: checklist\ndescription: Review release notes\nmetadata: {author: team}\n---\n# Checklist"
 	upload := func(write func(*multipart.Writer)) (*http.Response, string) {
@@ -222,6 +224,7 @@ func TestSkillMultipartRoutes(t *testing.T) {
 }
 
 func TestSkillCreateValidatesYAMLFrontmatter(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	for _, tc := range []struct {
 		key, value string
@@ -252,6 +255,7 @@ func TestSkillCreateValidatesYAMLFrontmatter(t *testing.T) {
 }
 
 func TestSkillCreateAcceptsBundleAtSizeLimits(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	const header = "---\nname: large\ndescription: Full bundle\n---\n"
 	input := service.SkillImportBundle{
@@ -278,6 +282,7 @@ func TestSkillCreateAcceptsBundleAtSizeLimits(t *testing.T) {
 }
 
 func TestSkillFileJSONSurrogates(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	resp, body := skillRequest(t, f, "POST", "/api/skills",
 		`{"name":"unicode","description":"Review changes","files":[{"rel_path":"guide.md","content":"original"}]}`)
@@ -304,6 +309,7 @@ func TestSkillFileJSONSurrogates(t *testing.T) {
 }
 
 func TestSkillPatchPreservesNameAliasedToDescription(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	const manifest = "---\ndescription: &label checklist\nname: *label\n---\n# Checklist"
 	raw, err := json.Marshal(service.SkillImportBundle{Name: "checklist", Description: "checklist", Content: manifest})
@@ -323,6 +329,7 @@ func TestSkillPatchPreservesNameAliasedToDescription(t *testing.T) {
 }
 
 func TestSkillAutoBindAndAgentDefaultBinding(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 
 	// Create one skill with auto_bind: true and one with default (false).

@@ -14,6 +14,7 @@ import (
 )
 
 func TestDockerWorktreeCapabilityGatesImageValidationAndClaimDowngrade(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)

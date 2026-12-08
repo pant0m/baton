@@ -23,6 +23,7 @@ import (
 )
 
 func TestProjectlessAgentDeliveryAndReturn(t *testing.T) {
+	t.Parallel()
 	for _, early := range []bool{false, true} {
 		for _, reuse := range []bool{false, true} {
 			t.Run(fmt.Sprintf("returnBeforeFinish=%t/reuse=%t", early, reuse), func(t *testing.T) { testDeliveryReturn(t, early, reuse, nil) })
@@ -31,6 +32,7 @@ func TestProjectlessAgentDeliveryAndReturn(t *testing.T) {
 }
 
 func TestLegacyRepairSessionCannotReplaceContinuation(t *testing.T) {
+	t.Parallel()
 	testDeliveryReturn(t, false, true, func(f *runFixture, b *protocol.RunExecutionBundle) {
 		ctx := t.Context()
 		req := f.finishRequest("completed", "")
@@ -53,6 +55,7 @@ func TestLegacyRepairSessionCannotReplaceContinuation(t *testing.T) {
 }
 
 func TestRetrySavesOnlyConfirmedReviewFeedback(t *testing.T) {
+	t.Parallel()
 	for _, accepted := range []bool{true, false} {
 		t.Run(fmt.Sprintf("confirmed=%t", accepted), func(t *testing.T) {
 			testDeliveryReturn(t, false, true, func(f *runFixture, bundle *protocol.RunExecutionBundle) {
@@ -248,6 +251,7 @@ func testDeliveryReturn(t *testing.T, early, reuse bool, retry func(*runFixture,
 }
 
 func TestDeliveryCreatesOnlyReviewRequestInboxItem(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	inbox := service.NewInboxService(f.pool, f.q, statusClock)
 	f.issues.Inbox = inbox
@@ -389,6 +393,7 @@ func TestDeliveryCreatesOnlyReviewRequestInboxItem(t *testing.T) {
 }
 
 func TestDeliveryInboxWriteOrder(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	inbox := service.NewInboxService(f.pool, f.q, statusClock)
@@ -481,6 +486,7 @@ func TestDeliveryInboxWriteOrder(t *testing.T) {
 }
 
 func TestPrivateDeliverySelectsVisibleCreator(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	creator := addPhase3Member(t, f, "review-creator@example.test", service.RoleMember)
 	owner := addPhase3Member(t, f, "review-owner@example.test", service.RoleMember)
@@ -518,6 +524,7 @@ func TestPrivateDeliverySelectsVisibleCreator(t *testing.T) {
 }
 
 func TestHumanMovesWithoutDeliveryRound(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	for _, key := range []string{"done", "blocked", "cancelled", "in_review"} {
@@ -536,6 +543,7 @@ func TestHumanMovesWithoutDeliveryRound(t *testing.T) {
 }
 
 func TestUnownedAutomatedIssueCompletesWithoutReview(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	now := statusClock()
@@ -653,6 +661,7 @@ func mergeDeliveryPR(t *testing.T, f runFixture, issue service.Issue, vcs *servi
 	}
 }
 func TestDeliveryApprovalRaceTimeoutAndAllPRsMerged(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	issue, r, vcs := pendingDeliveryPR(t, f)
@@ -734,6 +743,7 @@ func TestDeliveryApprovalRaceTimeoutAndAllPRsMerged(t *testing.T) {
 }
 
 func TestDeliveryOfflineApproveOnlyAndEarlyMerge(t *testing.T) {
+	t.Parallel()
 	for _, only := range []bool{true, false} {
 		f := newRunFixture(t)
 		ctx := service.WithMemberActor(t.Context(), f.owner)
@@ -762,6 +772,7 @@ func TestDeliveryOfflineApproveOnlyAndEarlyMerge(t *testing.T) {
 }
 
 func TestHandledReviewStepRetainsExistingAgentCompletionRule(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	flow := workflowInput("Handled delivery", "in_progress", "in_review")
@@ -804,6 +815,7 @@ func TestHandledReviewStepRetainsExistingAgentCompletionRule(t *testing.T) {
 }
 
 func TestDepartingDeliveryReviewerFallsBackToWorkspaceOwner(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	reviewer := createWorkspaceUser(t, f.q, "departed@example.test")
@@ -840,6 +852,7 @@ func TestDepartingDeliveryReviewerFallsBackToWorkspaceOwner(t *testing.T) {
 }
 
 func TestHumanAssignedParentRequiresChildDeliveryButAllowsBlockedAndCancelled(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	parent, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Human parent"), SetAssignee: true, Assignee: &f.actor})

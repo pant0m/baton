@@ -8,6 +8,7 @@ import (
 )
 
 func TestReassignedCreatorGetsCompletion(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	inbox := service.NewInboxService(f.pool, f.q, statusClock)
 	f.issues.Inbox = inbox

@@ -13,6 +13,7 @@ import (
 )
 
 func TestChatAssistMigrationRoundTrip(t *testing.T) {
+	t.Parallel()
 	files, err := fs.Glob(schema.FS, "*_chat_assist.up.sql")
 	if err != nil || len(files) != 1 {
 		t.Fatalf("find chat title migration: %v, %v", files, err)

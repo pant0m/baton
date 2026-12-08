@@ -11,6 +11,7 @@ import (
 )
 
 func TestPendingIssueCompletionMigration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	files, err := fs.Glob(schema.FS, "???_pending_issue_completion.up.sql")

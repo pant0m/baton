@@ -26,6 +26,7 @@ func signInWithOIDC(t *testing.T, provider *fakeOIDCProvider, serverURL string) 
 }
 
 func TestSigningOutOfAnOIDCSessionSignsOutOfTheProvider(t *testing.T) {
+	t.Parallel()
 	provider := newFakeOIDCProvider(t)
 	provider.mu.Lock()
 	provider.idToken, provider.endSession = fakeOIDCIDToken, true
@@ -87,6 +88,7 @@ func TestSigningOutOfAnOIDCSessionSignsOutOfTheProvider(t *testing.T) {
 }
 
 func TestSigningOutWithoutAProviderSignOutStaysLocal(t *testing.T) {
+	t.Parallel()
 	provider := newFakeOIDCProvider(t)
 	provider.mu.Lock()
 	provider.idToken = fakeOIDCIDToken

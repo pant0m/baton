@@ -51,6 +51,7 @@ STREAM
 }
 
 func TestGenerateDraftRevisesCurrentDraft(t *testing.T) {
+	t.Parallel()
 	const id = "b6b526fd-c99d-4e88-995b-ce8ae08d6c09"
 	a := fakePi(t, `
 /bin/cat > stdin
@@ -73,6 +74,7 @@ STREAM
 }
 
 func TestGenerateDraftMalformed(t *testing.T) {
+	t.Parallel()
 	a := fakePi(t, `
 /bin/cat >/dev/null
 printf '%s\n' '{"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"faked private draft"}]}]}' '{"type":"agent_settled"}'

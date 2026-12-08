@@ -13,6 +13,7 @@ import (
 )
 
 func TestProjectArchiveSubscriptionsMigrationRoundTrip(t *testing.T) {
+	t.Parallel()
 	files, err := fs.Glob(schema.FS, "*_project_archive_subscriptions.up.sql")
 	if err != nil || len(files) != 1 {
 		t.Fatalf("find project archive migration: %v, %v", files, err)

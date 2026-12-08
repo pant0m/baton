@@ -12,6 +12,7 @@ import (
 )
 
 func TestV110CrossHarnessHandoffMigration054RoundTrips(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	if _, err := migrations.Up(ctx, pool, migrationsThrough(t, 53)); err != nil {

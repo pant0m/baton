@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 )
 
 var (
@@ -162,6 +163,11 @@ func lockGuestProjects(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids [
 	}
 	if len(locked) != len(ids) {
 		return locked, errGuestProjectMissing
+	}
+	for _, pid := range locked {
+		if err := ensureOptionalProjectIDVisible(ctx, q, wsID, pgconv.UUID(pid), errGuestProjectMissing); err != nil {
+			return nil, err
+		}
 	}
 	return locked, nil
 }

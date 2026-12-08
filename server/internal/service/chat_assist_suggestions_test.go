@@ -15,6 +15,7 @@ import (
 )
 
 func TestAssistSuggestionsPersistAndRefresh(t *testing.T) {
+	t.Parallel()
 	const message = "给咖啡店写周末海报"
 	const reply = "周末限定海报可以用暖色调，也可加入饮品照片。"
 	const batch = `[{"label":"用暖色调","prompt":"我想看使用暖色调的咖啡店海报文案。","primary":true},{"label":"加入饮品照片","prompt":"请给我的咖啡店海报配上饮品照片。","primary":false},{"label":"制作竖版","prompt":"请把我的周末海报改成竖版。","primary":false}]`
@@ -86,6 +87,7 @@ func TestAssistSuggestionsPersistAndRefresh(t *testing.T) {
 }
 
 func TestAssistSuggestionsPendingAndFailureClearsPending(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

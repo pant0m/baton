@@ -272,7 +272,8 @@ func prepareLocalWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirL
 		return work, release, nil
 	case "worktree", "docker_worktree":
 		defer work.close()
-		session, err := prepareLocalWorktreeSession(ctx, cfg, locks, work, bundle)
+		isContainer := res.Mode == "docker_worktree"
+		session, err := prepareLocalWorktreeSession(ctx, cfg, locks, work, bundle, isContainer)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -285,7 +286,7 @@ func prepareLocalWorkspace(ctx context.Context, cfg WorkspaceConfig, locks *DirL
 			return nil, nil, err
 		}
 		strategy := "local_worktree"
-		if res.Mode == "docker_worktree" {
+		if isContainer {
 			strategy = "docker_worktree"
 			session.container = true
 		}

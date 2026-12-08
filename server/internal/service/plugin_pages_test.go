@@ -11,6 +11,7 @@ import (
 )
 
 func TestPluginPageManifestInstallation(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	s := service.NewPluginService(f.pool, f.q, statusClock)
 	manifest := func(block string) string {
@@ -61,6 +62,7 @@ func TestPluginPageManifestInstallation(t *testing.T) {
 }
 
 func TestPluginPagesAcceptFutureBlocksAndLocalizedText(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	s := service.NewPluginService(f.pool, f.q, statusClock)
 	raw := `{"version":1,"pages":[{"id":"report","mount":"workspace","title":{"zh-CN":"报告","en":"Report"},"rows":[[
@@ -89,6 +91,7 @@ func TestPluginPagesAcceptFutureBlocksAndLocalizedText(t *testing.T) {
 }
 
 func TestPluginPageSyntaxErrorsPointAtLineAndColumn(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	s := service.NewPluginService(f.pool, f.q, statusClock)
 	_, err := s.PreviewUI(t.Context(), f.ws, service.PluginUIPreviewInput{Content: "{\n  \"version\": 1,\n  \"pages\": [,]\n}"})
@@ -99,6 +102,7 @@ func TestPluginPageSyntaxErrorsPointAtLineAndColumn(t *testing.T) {
 }
 
 func TestPluginPagePreviewWarnsAboutMissingStatusesAndProperties(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	s := service.NewPluginService(f.pool, f.q, statusClock)
 	f.createRunIssue(t, "todo")
@@ -122,6 +126,7 @@ func TestPluginPagePreviewWarnsAboutMissingStatusesAndProperties(t *testing.T) {
 }
 
 func TestPluginPageChangesRequireConfirmationOnEveryPath(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	s := service.NewPluginService(f.pool, f.q, statusClock)
 	pages := func(title string) []service.PluginFileInput {
@@ -173,6 +178,7 @@ func TestPluginPageChangesRequireConfirmationOnEveryPath(t *testing.T) {
 }
 
 func TestBuiltinTemplatesCarryBothUILanguages(t *testing.T) {
+	t.Parallel()
 	var walk func(path string, value any)
 	walk = func(path string, value any) {
 		switch v := value.(type) {

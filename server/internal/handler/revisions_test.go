@@ -7,6 +7,7 @@ import (
 )
 
 func TestSkillRevisionRoutes(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	admin, adminID := f.member(t, f.ws, "skill-history-admin@x.com", "admin")
 	member, _ := f.member(t, f.ws, "skill-history-member@x.com", "member")
@@ -76,6 +77,7 @@ func TestSkillRevisionRoutes(t *testing.T) {
 }
 
 func TestAgentPromptRevisionRoutes(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	admin, _ := f.member(t, f.ws, "prompt-history-admin@x.com", "admin")
 	member, _ := f.member(t, f.ws, "prompt-history-member@x.com", "member")

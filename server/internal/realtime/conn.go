@@ -21,6 +21,7 @@ type Connection struct {
 	hub                 *Hub
 	workspaceID, userID uuid.UUID
 	restricted          bool // guarded by hub.mu
+	connectedSeq        uint64
 	send                chan []byte
 	done                chan struct{}
 }

@@ -14,6 +14,7 @@ import (
 )
 
 func TestIMRepliesUseOneLanguage(t *testing.T) {
+	t.Parallel()
 	h := newIMHarness(t, "slack", service.UpsertIMChannelInput{})
 	ctx := t.Context()
 	member := addPhase3Member(t, h.f, "reader@example.test", "member")
@@ -71,6 +72,7 @@ func TestIMRepliesUseOneLanguage(t *testing.T) {
 }
 
 func TestIMChatTitleUsesLocalizedProvider(t *testing.T) {
+	t.Parallel()
 	h := newIMHarness(t, "feishu", service.UpsertIMChannelInput{ExternalBotID: new("ou_bot")})
 	ctx := t.Context()
 	message := func(sender, text string) service.IMInboundResponse {

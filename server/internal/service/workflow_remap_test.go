@@ -16,6 +16,7 @@ import (
 )
 
 func TestProjectWorkflowSwitchToDefaultRequiresRemap(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	q := db.New(f.pool)
@@ -136,6 +137,7 @@ func TestProjectlessIssueStatusUsesWorkspaceDefaultWorkflow(t *testing.T) {
 }
 
 func TestWorkflowRemapRollsBackLateFailureAndCanRetry(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	q := db.New(f.pool)

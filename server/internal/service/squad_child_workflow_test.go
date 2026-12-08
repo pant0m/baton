@@ -9,6 +9,7 @@ import (
 )
 
 func TestWorkflowLeaderMovesDirectChildToClosed(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	squad := createTestSquad(t, service.NewSquadService(f.pool, f.q, statusClock), f.ws, f.owner, f.agent, "Workflow squad",

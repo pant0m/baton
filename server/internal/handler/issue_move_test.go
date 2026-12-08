@@ -39,6 +39,7 @@ func (f issueFixture) assertColumnOrder(t *testing.T, status string, want []int)
 }
 
 func TestMoveBetweenNeighbours(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	bottom, _ := f.create(t, `{"title":"Bottom"}`)
 	top, _ := f.create(t, `{"title":"Top"}`)
@@ -66,6 +67,7 @@ func TestMoveBetweenNeighbours(t *testing.T) {
 }
 
 func TestMoveToTopAndBottom(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	bottom, _ := f.create(t, `{"title":"Bottom"}`)
 	middle, _ := f.create(t, `{"title":"Middle"}`)
@@ -83,6 +85,7 @@ func TestMoveToTopAndBottom(t *testing.T) {
 }
 
 func TestMoveAcrossColumnsChangesStatusAndFiresHandoff(t *testing.T) {
+	t.Parallel()
 	f, project, source, target := handoffFixture(t)
 	f.create(t, `{"title":"Already reviewing","status_key":"in_review"}`)
 	path, before := f.create(t, fmt.Sprintf(`{"title":"Card","project_id":"%s"}`, project))
@@ -98,6 +101,7 @@ func TestMoveAcrossColumnsChangesStatusAndFiresHandoff(t *testing.T) {
 }
 
 func TestMoveWithinColumnDoesNotHandOff(t *testing.T) {
+	t.Parallel()
 	f, project, _, _ := handoffFixture(t)
 	card, _ := f.create(t, fmt.Sprintf(`{"title":"Card","project_id":"%s","assignee":null}`, project))
 	f.create(t, `{"title":"At the top"}`)
@@ -107,6 +111,7 @@ func TestMoveWithinColumnDoesNotHandOff(t *testing.T) {
 }
 
 func TestMoveToStatusOutsideWorkflowIs409(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, _ := f.projectWithWorkflow(t, replacementWorkflowBody)
 	card, _ := f.create(t, fmt.Sprintf(`{"title":"Card","project_id":"%s"}`, project))
@@ -117,6 +122,7 @@ func TestMoveToStatusOutsideWorkflowIs409(t *testing.T) {
 }
 
 func TestMoveMayKeepStatusMissingFromWorkflow(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, workflow := f.projectWithWorkflow(t, workflowBody)
 	card, _ := f.create(t, fmt.Sprintf(`{"title":"Card","project_id":"%s","status_key":"in_review"}`, project))
@@ -129,6 +135,7 @@ func TestMoveMayKeepStatusMissingFromWorkflow(t *testing.T) {
 }
 
 func TestMoveValidatesRequest(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	card, _ := f.create(t, `{"title":"Card"}`)
 	archived := f.createIssueStatus(t, "Archived for move", "started")
@@ -152,6 +159,7 @@ func TestMoveValidatesRequest(t *testing.T) {
 }
 
 func TestStaleNeighboursAre409(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	bottom, _ := f.create(t, `{"title":"Bottom"}`)
 	middle, _ := f.create(t, `{"title":"Middle"}`)
@@ -182,6 +190,7 @@ func TestStaleNeighboursAre409(t *testing.T) {
 }
 
 func TestMoveBetweenNonAdjacentAnchors(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, rebalanced string
 		gap              float64
@@ -225,6 +234,7 @@ func TestMoveBetweenNonAdjacentAnchors(t *testing.T) {
 }
 
 func TestMoveCardAlreadyBetweenNonAdjacentAnchors(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	after, _ := f.create(t, `{"title":"After anchor"}`)
 	f.create(t, `{"title":"Second intervening card"}`)
@@ -237,6 +247,7 @@ func TestMoveCardAlreadyBetweenNonAdjacentAnchors(t *testing.T) {
 }
 
 func TestListAndMoveUseSameColumnOrder(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	tied := [...]string{
 		"/00000000-0000-4000-8000-000000000001",
@@ -287,6 +298,7 @@ func TestListAndMoveUseSameColumnOrder(t *testing.T) {
 }
 
 func TestMoveWithProjectFilteredAnchors(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	projectA, _ := f.projectFixture.create(t, `{"name":"Project A"}`)
 	projectB, _ := f.projectFixture.create(t, `{"name":"Project B"}`)
@@ -310,6 +322,7 @@ func TestMoveWithProjectFilteredAnchors(t *testing.T) {
 }
 
 func TestMoveOntoCurrentSlotIsNoOp(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	bottom, _ := f.create(t, `{"title":"Bottom"}`)
 	card, original := f.create(t, `{"title":"Card"}`)
@@ -339,6 +352,7 @@ func TestMoveOntoCurrentSlotIsNoOp(t *testing.T) {
 }
 
 func TestRepeatedInsertsTriggerTransparentRebalance(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	after, _ := f.create(t, `{"title":"Bottom boundary"}`)
 	before, _ := f.create(t, `{"title":"Top boundary"}`)
@@ -377,6 +391,7 @@ func TestRepeatedInsertsTriggerTransparentRebalance(t *testing.T) {
 }
 
 func TestRebalanceIsLimitedToOneColumnAndWorkspace(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	other := f
 	other.ws = f.otherWorkspace(t)
@@ -445,6 +460,7 @@ func TestRebalanceIsLimitedToOneColumnAndWorkspace(t *testing.T) {
 }
 
 func TestRebalanceWithinColumnIncludesMovedCardOnce(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	bottom, _ := f.create(t, `{"title":"Bottom"}`)
 	f.server.Clock.Advance(time.Second)
@@ -467,6 +483,7 @@ func TestRebalanceWithinColumnIncludesMovedCardOnce(t *testing.T) {
 }
 
 func TestMovePreservesAssigneeCommittedWhileWaitingForIssueLock(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	_, member := f.member(t, f.ws, "move-while-editing@x.com", "member")
 	card, _ := f.create(t, `{"title":"Card"}`)
@@ -501,6 +518,7 @@ func TestMovePreservesAssigneeCommittedWhileWaitingForIssueLock(t *testing.T) {
 }
 
 func TestMoveTakesWorkspaceRowLock(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	card, _ := f.create(t, `{"title":"Card"}`)
 	f.create(t, `{"title":"Top"}`)

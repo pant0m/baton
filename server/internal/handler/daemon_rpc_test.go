@@ -87,6 +87,7 @@ func answerDraftModels(t *testing.T, conn *websocket.Conn, ids ...string) {
 }
 
 func TestDaemonRPCBrowseScanAndErrors(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	member, _ := f.member(t, f.ws, "rpc-member@example.test", "member")
 	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
@@ -211,6 +212,7 @@ func TestDaemonRPCBrowseScanAndErrors(t *testing.T) {
 }
 
 func TestDaemonRPCImportReusesSkillPoliciesAndValidation(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
 	rt := registerTestDaemon(t, f, token.Token, testDaemonRegistration())
@@ -274,6 +276,7 @@ func TestDaemonRPCImportReusesSkillPoliciesAndValidation(t *testing.T) {
 }
 
 func TestDaemonRPCGenerateFiltersSkillSuggestions(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	admin, _ := f.member(t, f.ws, "rpc-admin@example.test", "admin")
 	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
@@ -354,6 +357,7 @@ func TestDaemonRPCGenerateFiltersSkillSuggestions(t *testing.T) {
 }
 
 func TestDaemonRPCGenerateRevisesCurrentDraft(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	admin, _ := f.member(t, f.ws, "rpc-reviser@example.test", "admin")
 	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
@@ -409,6 +413,7 @@ func TestDaemonRPCGenerateRevisesCurrentDraft(t *testing.T) {
 }
 
 func TestDaemonRPCGenerateConversationalDraft(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	admin, _ := f.member(t, f.ws, "rpc-builder@example.test", "admin")
 	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
@@ -500,6 +505,7 @@ func TestDaemonRPCGenerateConversationalDraft(t *testing.T) {
 }
 
 func TestDaemonRPCGenerateChecksModelsAfterAColdList(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	admin, _ := f.member(t, f.ws, "rpc-builder-models@example.test", "admin")
 	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
@@ -535,6 +541,7 @@ func TestDaemonRPCGenerateChecksModelsAfterAColdList(t *testing.T) {
 }
 
 func TestDaemonRPCGenerateValidatesConversationInput(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	admin, _ := f.member(t, f.ws, "rpc-builder-validation@example.test", "admin")
 	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)

@@ -16,6 +16,7 @@ import (
 )
 
 func TestCollaborationMigratesPopulatedPlan3(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	entries, err := fs.ReadDir(schema.FS, ".")

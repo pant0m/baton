@@ -40,6 +40,7 @@ func requireDependencyRuns(t *testing.T, f runFixture, issue service.Issue, n in
 }
 
 func TestRunTokenIssueDependencyRelease(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	dependent, blocker := f.createRunIssue(t, "todo"), f.createRunIssue(t, "todo")
@@ -81,6 +82,7 @@ func TestRunTokenIssueDependencyRelease(t *testing.T) {
 }
 
 func TestSquadLeaderCanSetChildDependencies(t *testing.T) {
+	t.Parallel()
 	f := newSquadChildrenFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	blocker := f.createRunIssue(t, "todo")
@@ -105,6 +107,7 @@ func TestSquadLeaderCanSetChildDependencies(t *testing.T) {
 }
 
 func TestChiefOfStaffRunIssueDependencyScope(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	chief, err := f.agents.EnsureChiefOfStaff(ctx, f.ws, f.owner)
@@ -146,6 +149,7 @@ func TestChiefOfStaffRunIssueDependencyScope(t *testing.T) {
 }
 
 func TestIssueDependencyRelease(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	b, c := f.createRunIssue(t, "todo"), f.createRunIssue(t, "todo")
@@ -191,6 +195,7 @@ func TestIssueDependencyRelease(t *testing.T) {
 }
 
 func TestIssueDependencyConcurrentCycle(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	a, b := f.createRunIssue(t, "todo"), f.createRunIssue(t, "todo")
@@ -229,6 +234,7 @@ func TestIssueDependencyConcurrentCycle(t *testing.T) {
 }
 
 func TestIssueDependencyCancelledThenRemoved(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	blocker := f.createRunIssue(t, "todo")
@@ -248,6 +254,7 @@ func TestIssueDependencyCancelledThenRemoved(t *testing.T) {
 }
 
 func TestIssueDependencySweeperCatchUp(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	blocker := f.createRunIssue(t, "todo")
 	d := createWaitingIssue(t, f, blocker.Identifier)
@@ -273,6 +280,7 @@ func TestIssueDependencySweeperCatchUp(t *testing.T) {
 }
 
 func TestIssueDependencyDeleteBlocker(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	blocker := f.createRunIssue(t, "cancelled")
@@ -289,6 +297,7 @@ func TestIssueDependencyDeleteBlocker(t *testing.T) {
 }
 
 func TestIssueDependencyHeldWorkflowKeepsStepInstructions(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	flow := workflowInput("Dependency workflow", "in_progress")
@@ -330,6 +339,7 @@ func TestIssueDependencyHeldWorkflowKeepsStepInstructions(t *testing.T) {
 }
 
 func TestIssueDependenciesReportHeldStart(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	blocker := f.createRunIssue(t, "todo")

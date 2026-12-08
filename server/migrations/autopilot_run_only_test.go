@@ -15,6 +15,7 @@ import (
 )
 
 func TestAutopilotRunOnlyMigrationRoundTrip(t *testing.T) {
+	t.Parallel()
 	files, err := fs.Glob(schema.FS, "*_autopilot_run_only.up.sql")
 	if err != nil || len(files) != 1 {
 		t.Fatalf("find autopilot run-only migration: %v, %v", files, err)

@@ -7,6 +7,7 @@ import (
 )
 
 func TestIssueDependenciesEndpoints(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	first, blocker := f.create(t, `{"title":"Prerequisite","status_key":"cancelled"}`)
 	second, dependent := f.create(t, fmt.Sprintf(`{"title":"Dependent","depends_on":[%s]}`, blocker["identifier"]))

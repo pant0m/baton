@@ -190,6 +190,7 @@ func deletionWorkspaceIDs(workspaces []service.AccountDeletionWorkspace) []uuid.
 }
 
 func TestAccountDeletionPreflightClassifiesWorkspaces(t *testing.T) {
+	t.Parallel()
 	f := newAccountDeletionFixture(t)
 	alice := f.alice.ID
 	bob := createWorkspaceUser(t, f.q, "bob@example.com")
@@ -228,6 +229,7 @@ func TestAccountDeletionPreflightClassifiesWorkspaces(t *testing.T) {
 }
 
 func TestSendAccountDeletionCodeChecksEmailBlockersAndCooldown(t *testing.T) {
+	t.Parallel()
 	f := newAccountDeletionFixture(t)
 	alice := f.alice.ID
 	bob := createWorkspaceUser(t, f.q, "bob@example.com")
@@ -282,6 +284,7 @@ func TestSendAccountDeletionCodeChecksEmailBlockersAndCooldown(t *testing.T) {
 }
 
 func TestDeleteAccountCodeIsSeparateLimitedAndExpires(t *testing.T) {
+	t.Parallel()
 	f := newAccountDeletionFixture(t)
 	solo := f.workspace(t, f.alice.ID, "solo-space", nil)
 	deletion := f.sendCode(t)
@@ -324,6 +327,7 @@ func TestDeleteAccountCodeIsSeparateLimitedAndExpires(t *testing.T) {
 }
 
 func TestDeleteAccountRefusesAPlanThatChangedUnderIt(t *testing.T) {
+	t.Parallel()
 	f := newAccountDeletionFixture(t)
 	alice := f.alice.ID
 	bob := createWorkspaceUser(t, f.q, "bob@example.com")
@@ -375,6 +379,7 @@ func TestDeleteAccountRefusesAPlanThatChangedUnderIt(t *testing.T) {
 }
 
 func TestDeleteAccountLeavesWorkspacesKeepsAuthoredWorkAndFreesTheEmail(t *testing.T) {
+	t.Parallel()
 	f := newAccountDeletionFixture(t)
 	ctx := t.Context()
 	alice := f.alice.ID
@@ -532,6 +537,7 @@ func TestDeleteAccountLeavesWorkspacesKeepsAuthoredWorkAndFreesTheEmail(t *testi
 }
 
 func TestDeletedAccountCannotSignIn(t *testing.T) {
+	t.Parallel()
 	f := newAccountDeletionFixture(t)
 	ctx := t.Context()
 	solo := f.workspace(t, f.alice.ID, "solo-space", nil)
@@ -568,6 +574,7 @@ func TestDeletedAccountCannotSignIn(t *testing.T) {
 }
 
 func TestDeleteAccountWithoutWorkspaces(t *testing.T) {
+	t.Parallel()
 	f := newAccountDeletionFixture(t)
 	plan, err := f.account.AccountDeletionPreflight(t.Context(), f.alice.ID)
 	if err != nil || !plan.CanDelete || len(plan.WorkspacesToDelete)+len(plan.WorkspacesToLeave)+len(plan.Blockers) != 0 {

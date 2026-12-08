@@ -10,6 +10,7 @@ import (
 )
 
 func TestPrivateDocPathsAndAgentDeletion(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	owner := service.Actor{Type: service.ActorMember, ID: f.owner}
 	ctx := service.WithMemberActor(t.Context(), f.owner)
@@ -79,7 +80,7 @@ func TestPrivateDocPathsAndAgentDeletion(t *testing.T) {
 		})
 	}
 	agent := service.Actor{Type: service.ActorAgent, ID: uuid.New()}
-	run := service.WithRunPrincipal(ctx, service.RunPrincipal{WorkspaceID: f.ws, AgentID: agent.ID, TriggerUserID: f.owner, IsChiefOfStaff: true}, "test")
+	run := seedActiveDocRunCtx(t, f.pool, ctx, service.RunPrincipal{WorkspaceID: f.ws, AgentID: agent.ID, TriggerUserID: f.owner, IsChiefOfStaff: true})
 	if _, err := docs.Update(run, f.ws, d.ID, agent, service.UpdateDocInput{ExpectedRevision: 1, Archived: new(true)}); err != nil {
 		t.Fatal(err)
 	}

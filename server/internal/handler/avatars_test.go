@@ -57,6 +57,7 @@ func testNoisyPNGDataURI(t *testing.T) string {
 }
 
 func TestMeAndMembersAvatarHTTP(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	_, memberID := f.member(t, f.ws, "avatar-peer@example.com", "member")
 
@@ -128,6 +129,7 @@ func TestMeAndMembersAvatarHTTP(t *testing.T) {
 }
 
 func TestAgentAvatarAndChiefOfStaffRenameHTTP(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 
 	// Default seeded Chief of Staff is named "接力官" with empty default avatar
@@ -188,6 +190,7 @@ func TestAgentAvatarAndChiefOfStaffRenameHTTP(t *testing.T) {
 }
 
 func TestSetupTokenPromptIncludesWindowsPowerShell(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	created := collaborationFields(t, f, http.MethodPost, "/api/daemon/setup-tokens", "", http.StatusCreated)
 	plain := teamModeString(t, created["token"])

@@ -13,6 +13,7 @@ import (
 )
 
 func TestWriteServiceError(t *testing.T) {
+	t.Parallel()
 	errDomain := errors.New("domain thing missing")
 	errOther := errors.New("other")
 	cases := []struct {

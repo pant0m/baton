@@ -35,6 +35,7 @@ func mergePrompt(w *localWorktreeSession) string {
 }
 
 func TestFinishedSourceWaitsForDelivery(t *testing.T) {
+	t.Parallel()
 	for _, timeout := range []bool{false, true} {
 		t.Run(map[bool]string{true: "timeout", false: "released"}[timeout], func(t *testing.T) {
 			f := newTaskRepo(t)
@@ -95,6 +96,7 @@ func TestFinishedSourceWaitsForDelivery(t *testing.T) {
 }
 
 func TestTaskMergeConflictSequenceAndFallback(t *testing.T) {
+	t.Parallel()
 	for _, resolve := range []bool{false, true} {
 		t.Run(map[bool]string{true: "edited", false: "markers"}[resolve], func(t *testing.T) {
 			f := newTaskRepo(t)
@@ -141,6 +143,7 @@ func TestTaskMergeConflictSequenceAndFallback(t *testing.T) {
 }
 
 func TestTaskMergeSquadPrerequisitesAndIdempotence(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	child := f.source(t, "BAT-1", "child", "child")
 	prereq := f.source(t, "BAT-2", "prereq", "prereq")
@@ -177,6 +180,7 @@ func TestTaskMergeSquadPrerequisitesAndIdempotence(t *testing.T) {
 }
 
 func TestTaskMergeMissingSource(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	f.b.TaskRelationships = &protocol.TaskRelationships{FinishedChildren: []protocol.RelatedIssue{newRelated("BAT-99")}}
 	w, release := f.prepare(t)
@@ -190,6 +194,7 @@ func TestTaskMergeMissingSource(t *testing.T) {
 	}
 }
 func TestIntegrationDisabledWithoutRelationshipsOnInheritedBranch(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	parent := protocol.RelatedIssue{ID: f.b.Issue.ID, Identifier: f.b.Issue.Identifier}
 	f.deliver(t)
@@ -210,6 +215,7 @@ func TestIntegrationDisabledWithoutRelationshipsOnInheritedBranch(t *testing.T) 
 }
 
 func TestFallbackCommitsEditedConflictAfterPrematureStaging(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	child := f.source(t, "BAT-2", "initial", "child\n")
 	parent := f.source(t, "BAT-7", "initial", "parent\n")
@@ -230,6 +236,7 @@ func TestFallbackCommitsEditedConflictAfterPrematureStaging(t *testing.T) {
 	}
 }
 func TestQueuedReceiverSnapshotsSourceAfterItsOwnTurnBegins(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	child := f.source(t, "BAT-8", "first", "first")
 	parent := newRelated("BAT-7")
@@ -278,6 +285,7 @@ func TestQueuedReceiverSnapshotsSourceAfterItsOwnTurnBegins(t *testing.T) {
 	}
 }
 func TestSourceWaitCycleSkipsWithoutBlocking(t *testing.T) {
+	t.Parallel()
 	var locks DirLocks
 	a, err := locks.acquire(t.Context(), "a")
 	if err != nil {
@@ -316,6 +324,7 @@ func TestSourceWaitCycleSkipsWithoutBlocking(t *testing.T) {
 }
 
 func TestReplayConflictDefersSourceAndAllowsPinnedHostMerge(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	child := f.source(t, "BAT-2", "child", "child")
 	parent := f.source(t, "BAT-7", "initial", "parent\n")
@@ -344,6 +353,7 @@ func TestReplayConflictDefersSourceAndAllowsPinnedHostMerge(t *testing.T) {
 	}
 }
 func TestSourceOwnershipVerifiesThePinnedRevision(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	branch := f.deliver(t)
 	owner := worktreeOwner{WorkspaceID: f.b.Run.WorkspaceID.String(), IssueID: f.b.Issue.ID.String(), taskModel: true}
@@ -360,6 +370,7 @@ func TestSourceOwnershipVerifiesThePinnedRevision(t *testing.T) {
 }
 
 func TestFinishedChildWithoutEditsHasNothingToMerge(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	child := newRelated("BAT-8")
 	f.selectIssue(child, &protocol.TaskRelationships{})
@@ -381,6 +392,7 @@ func TestFinishedChildWithoutEditsHasNothingToMerge(t *testing.T) {
 }
 
 func TestFailedFollowupPreservesEmptyDelivery(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	child := newRelated("BAT-8")
 	f.selectIssue(child, &protocol.TaskRelationships{})
@@ -421,6 +433,7 @@ func TestFailedFollowupPreservesEmptyDelivery(t *testing.T) {
 }
 
 func TestLegacyDeliveryResolution(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	child := f.source(t, "BAT-2", "first", "accepted")
 	child.DeliveryRunID = uuid.New()
@@ -467,6 +480,7 @@ func TestLegacyDeliveryResolution(t *testing.T) {
 }
 
 func TestLegacyDeliveryWithoutBranchOrDaemonAckSkipsStaleLocalBranch(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	child := f.source(t, "BAT-2", "stale_file", "stale from earlier run")
 	ref := deliveredTaskRef(f.b.Run.WorkspaceID.String(), child.ID.String())
@@ -490,6 +504,7 @@ func TestLegacyDeliveryWithoutBranchOrDaemonAckSkipsStaleLocalBranch(t *testing.
 }
 
 func TestNewDeliveryWinsOverWaitingParentClaim(t *testing.T) {
+	t.Parallel()
 	f := newTaskRepo(t)
 	child := f.source(t, "BAT-2", "child", "accepted")
 	ref := deliveredTaskRef(f.b.Run.WorkspaceID.String(), child.ID.String())

@@ -10,6 +10,7 @@ import (
 )
 
 func TestDocFoldersCRUDCycleDepthAndAtomicDelete(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, statusClock)

@@ -145,6 +145,7 @@ func getLocation(t *testing.T, client *http.Client, target string) string {
 }
 
 func TestOIDCSignInSendsAPKCEVerifierOnlyToTheTokenEndpoint(t *testing.T) {
+	t.Parallel()
 	provider := newFakeOIDCProvider(t)
 	srv := oidcServer(t, provider.URL)
 	client := noRedirectJarClient(t)
@@ -167,6 +168,7 @@ func TestOIDCSignInSendsAPKCEVerifierOnlyToTheTokenEndpoint(t *testing.T) {
 }
 
 func TestFailedSignInLandsOnTheSignInPageAndIsLogged(t *testing.T) {
+	t.Parallel()
 	provider := newFakeOIDCProvider(t)
 	srv := oidcServer(t, provider.URL, func(cfg *config.Config) {
 		cfg.AllowSignup = false
@@ -237,6 +239,7 @@ func TestFailedSignInLandsOnTheSignInPageAndIsLogged(t *testing.T) {
 }
 
 func TestFailedSignInStartLandsOnTheSignInPage(t *testing.T) {
+	t.Parallel()
 	down := httptest.NewServer(http.NotFoundHandler())
 	down.Close()
 	srv := oidcServer(t, down.URL)
@@ -255,6 +258,7 @@ func TestFailedSignInStartLandsOnTheSignInPage(t *testing.T) {
 }
 
 func TestFailedGitHubSignInIsLoggedWithTheUpstreamStatus(t *testing.T) {
+	t.Parallel()
 	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))

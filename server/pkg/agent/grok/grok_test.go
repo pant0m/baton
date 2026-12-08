@@ -61,6 +61,7 @@ func collect(t *testing.T, run agent.Session) (agent.Result, []agent.Event, []pr
 }
 
 func TestSampleStreams(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		file, reply, session string
 		total                int64
@@ -164,6 +165,7 @@ JSONL
 }
 
 func TestCancelProcessGroup(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	a := fake(t, `
 trap 'exit 0' TERM
@@ -252,6 +254,7 @@ esac
 }
 
 func TestEndKeepsPerModelCostAndTrailingEvents(t *testing.T) {
+	t.Parallel()
 	a := fake(t, `cat <<'JSONL'
 {"type":"usage","usage":{"input_tokens":999}}
 {"type":"end","sessionId":"session","usage":{"input_tokens":999},"total_cost_usd":0.50,"modelUsage":{"A":{"inputTokens":2,"cacheReadInputTokens":3,"outputTokens":4,"costUSD":0},"B":{"inputTokens":5,"cacheCreationInputTokens":6}}}
@@ -277,6 +280,7 @@ JSONL
 }
 
 func TestGrokXMLSkillsCatalogAndMCPSecretRedaction(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	a := fake(t, `
 while [ "$1" != --prompt-file ]; do shift; done
@@ -326,6 +330,7 @@ JSONL
 }
 
 func TestThoughtEventsAreReportedAsThinking(t *testing.T) {
+	t.Parallel()
 	a := fake(t, `cat <<'JSONL'
 {"type":"thought","data":"read the "}
 {"type":"thought","data":"task first"}
@@ -365,6 +370,7 @@ JSONL
 // Grok retries a silent model until its headless deadline and then gives up; another automatic
 // run would wait just as long.
 func TestRetryDeadlineIsAPermanentUnresponsiveModel(t *testing.T) {
+	t.Parallel()
 	for name, script := range map[string]string{
 		"stderr": `echo 'The model did not answer within 300s, the headless retry deadline' >&2
 exit 1
@@ -390,6 +396,7 @@ exit 1
 }
 
 func TestModelCheckFormMatchesTheGrokArguments(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ model, level, wantModel, wantLevel string }{
 		{" grok-4.7 ", "minimal", "grok-4.7", "low"},
 		{"grok-4.7", "max", "grok-4.7", "xhigh"},

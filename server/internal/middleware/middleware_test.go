@@ -74,6 +74,7 @@ func requireCookie(t *testing.T, cookies []*http.Cookie, name string) *http.Cook
 }
 
 func TestSessionIsReissuedPastHalfLife(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) {
 		cfg.JWTSecret = secret
 		cfg.AuthTokenTTL = 720 * time.Hour
@@ -113,6 +114,7 @@ func TestSessionIsReissuedPastHalfLife(t *testing.T) {
 }
 
 func TestSessionRenewalReplacesMissingOrInvalidCSRF(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	session := requireCookie(t, login(t, server), "baton_session")
 	server.Clock.Advance(400 * time.Hour)
@@ -142,6 +144,7 @@ func TestSessionRenewalReplacesMissingOrInvalidCSRF(t *testing.T) {
 }
 
 func TestSessionForDeletedUserIsUnauthorized(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	session := requireCookie(t, login(t, server), "baton_session")
 	tag, err := server.Pool.Exec(t.Context(), "DELETE FROM users WHERE email = $1", "alice@x.com")
@@ -155,6 +158,7 @@ func TestSessionForDeletedUserIsUnauthorized(t *testing.T) {
 }
 
 func TestBrokenCookieIs401(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) {
 		cfg.JWTSecret = secret
 	}))
@@ -178,6 +182,7 @@ func TestBrokenCookieIs401(t *testing.T) {
 }
 
 func TestCSRFWithoutAuthenticationFailsClosed(t *testing.T) {
+	t.Parallel()
 	handler := middleware.RequireCSRF(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -196,6 +201,7 @@ func TestCSRFWithoutAuthenticationFailsClosed(t *testing.T) {
 }
 
 func TestCSRFRequiredForCookieWrites(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	cookies := login(t, server)
 	csrf := requireCookie(t, cookies, "baton_csrf")
@@ -221,6 +227,7 @@ func TestCSRFRequiredForCookieWrites(t *testing.T) {
 }
 
 func TestCSRFNotRequiredForReads(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	session := requireCookie(t, login(t, server), "baton_session")
 	resp, body := request(t, server, http.MethodGet, "/api/me", "", "", session)
@@ -267,6 +274,7 @@ func TestAuthCookieSecureUsesConfiguredAppURL(t *testing.T) {
 }
 
 func TestCanceledContextSilencesErrorLogsWhileDBErrorsStillLog(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
 	nowFn := func() time.Time { return now }
 	cfg := config.Config{JWTSecret: secret, AuthTokenTTL: time.Hour}

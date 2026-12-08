@@ -41,3 +41,15 @@ DELETE FROM message_issue_drafts WHERE message_issue_drafts.workspace_id = ANY(@
     SELECT b.id FROM message_issue_drafts b WHERE b.workspace_id = ANY(@workspace_ids::uuid[]) AND b.user_id = @user_id
     ORDER BY b.id FOR UPDATE
 );
+
+-- name: LockWorkspaceMessageDraftSecretsForRotation :many
+SELECT id, reply_context_enc
+FROM message_issue_drafts
+WHERE workspace_id = @workspace_id AND reply_context_enc <> ''
+ORDER BY id ASC
+FOR UPDATE;
+
+-- name: UpdateMessageDraftReplyContextEnc :exec
+UPDATE message_issue_drafts
+SET reply_context_enc = @reply_context_enc
+WHERE workspace_id = @workspace_id AND id = @id;

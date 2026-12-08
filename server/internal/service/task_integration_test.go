@@ -24,6 +24,7 @@ import (
 // Exercise the boundary between an authenticated status change, the wakeup
 // claim, and the local task lock still held by the child's finishing run.
 func TestJoinedParentIntegratesFinishingChild(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := t.Context()
 	base, err := filepath.EvalSymlinks(t.TempDir())
@@ -129,6 +130,7 @@ func TestJoinedParentIntegratesFinishingChild(t *testing.T) {
 }
 
 func TestLocalDeliveryAcceptancePreservesUserDirectoryAndRefs(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	repo := t.TempDir()
@@ -244,6 +246,7 @@ func TestLocalDeliveryAcceptancePreservesUserDirectoryAndRefs(t *testing.T) {
 }
 
 func TestTerminalChildFailureAlertsRootCreatorAndLeader(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := t.Context()
 	leader := f.createBoundAgent(t, "Leader")
@@ -310,6 +313,7 @@ func TestTerminalChildFailureAlertsRootCreatorAndLeader(t *testing.T) {
 }
 
 func TestJoinedParentWithUnboundQueuedChild(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	leader := f.createBoundAgent(t, "leader")
@@ -367,6 +371,7 @@ func TestJoinedParentWithUnboundQueuedChild(t *testing.T) {
 }
 
 func TestSynthesisFinalAfterGraceAndOnChildCancelOrFail(t *testing.T) {
+	t.Parallel()
 	t.Run("provisional_synthesis_removed", func(t *testing.T) {
 		f := newMultiAgentSquadFixture(t)
 		ctx := service.WithMemberActor(t.Context(), f.owner)
@@ -494,6 +499,7 @@ func TestSynthesisFinalAfterGraceAndOnChildCancelOrFail(t *testing.T) {
 }
 
 func TestCancelledChildrenYieldSynthesisTokens(t *testing.T) {
+	t.Parallel()
 	t.Run("all_children_cancelled_including_created_terminal", func(t *testing.T) {
 		f := newMultiAgentSquadFixture(t)
 		ctx := service.WithMemberActor(t.Context(), f.owner)
@@ -562,6 +568,7 @@ func TestCancelledChildrenYieldSynthesisTokens(t *testing.T) {
 }
 
 func TestPeriodicSynthesisSweepAndMissingDirectCalls(t *testing.T) {
+	t.Parallel()
 	t.Run("periodic_sweep_heals_missed_call_after_first_sweep", func(t *testing.T) {
 		f := newMultiAgentSquadFixture(t)
 		ctx, cancel := context.WithCancel(service.WithMemberActor(t.Context(), f.owner))
@@ -763,6 +770,7 @@ func TestPeriodicSynthesisSweepAndMissingDirectCalls(t *testing.T) {
 // periodic sweep recovers a synthesis nobody queued; it does not repeat one
 // the responsible agent already tried.
 func TestFailedSynthesisIsNotRepeatedBySweep(t *testing.T) {
+	t.Parallel()
 	setup := func(t *testing.T) (multiAgentSquadFixture, context.Context, service.Issue, func() int) {
 		f := newMultiAgentSquadFixture(t)
 		ctx, cancel := context.WithCancel(service.WithMemberActor(t.Context(), f.owner))
@@ -865,6 +873,7 @@ func TestFailedSynthesisIsNotRepeatedBySweep(t *testing.T) {
 }
 
 func TestReopenedChildDelaysSynthesisRetry(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	leader := f.createBoundAgent(t, "leader")
@@ -900,6 +909,7 @@ func TestReopenedChildDelaysSynthesisRetry(t *testing.T) {
 }
 
 func TestQueuedSynthesisFollowsResponsibleAgent(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	old := f.createBoundAgent(t, "old")
@@ -943,6 +953,7 @@ func TestQueuedSynthesisFollowsResponsibleAgent(t *testing.T) {
 }
 
 func TestReparentReconcilesBothSynthesisQueues(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	leader := f.createBoundAgent(t, "leader")
@@ -987,6 +998,7 @@ func TestReparentReconcilesBothSynthesisQueues(t *testing.T) {
 	}
 }
 func TestLostSquadEligibilityDoesNotHoldSynthesis(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	owner := f.createBoundAgent(t, "Parent owner")
@@ -1032,6 +1044,7 @@ func TestLostSquadEligibilityDoesNotHoldSynthesis(t *testing.T) {
 }
 
 func TestLegacyDeliveryWithUnreportedLaterWorktree(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	issue := f.createRunIssue(t, "todo")
@@ -1062,6 +1075,7 @@ func TestLegacyDeliveryWithUnreportedLaterWorktree(t *testing.T) {
 }
 
 func TestLegacyDeliveryWithoutBranchOrDaemonAckIsUncertain(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	issue := f.createRunIssue(t, "todo")

@@ -11,6 +11,7 @@ import (
 )
 
 func TestAgentIssueCompletionMigration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	files, err := fs.Glob(schema.FS, "???_agent_issue_completion.up.sql")

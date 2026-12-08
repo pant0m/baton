@@ -15,6 +15,7 @@ import (
 )
 
 func TestMCPPatchAndEnabledSnapshotLayers(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)
@@ -134,6 +135,7 @@ func TestMCPPatchAndEnabledSnapshotLayers(t *testing.T) {
 }
 
 func TestMCPTransportValidation(t *testing.T) {
+	t.Parallel()
 	base := service.MCPInput{Name: new("valid"), Transport: new("stdio"), Command: new("tool")}
 	for _, tc := range []struct {
 		name, field string
@@ -168,6 +170,7 @@ func TestMCPTransportValidation(t *testing.T) {
 }
 
 func TestMCPSecretsRotateWithoutExposingValues(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	q := db.New(f.pool)

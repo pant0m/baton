@@ -434,8 +434,19 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 				return err
 			}
 		}
-		if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
-			return err
+		needExclusiveWorkspace := false
+		if run, fromRun := RunPrincipalFrom(ctx); fromRun && !run.IsChiefOfStaff && in.ParentID != nil && in.ParentID.Valid && in.SetAssignee {
+			// Serialize the per-parent 20 sub-issue cap for agent runs without locking the parent row.
+			needExclusiveWorkspace = true
+		}
+		if needExclusiveWorkspace {
+			if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+				return err
+			}
+		} else {
+			if err := lockIssueWorkspaceShare(ctx, q, wsID); err != nil {
+				return err
+			}
 		}
 		if in.messageDraft != nil {
 			d, err := lockPendingDraft(ctx, q, wsID, actor.ID, in.messageDraft.ID, s.now)
@@ -496,6 +507,12 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 			if err != nil {
 				return fmt.Errorf("load issue parent: %w", err)
 			}
+			if err := checkIssueVisible(ctx, q, wsID, parent); err != nil {
+				if errors.Is(err, ErrIssueNotFound) {
+					return ErrValidation{Field: "parent_id", Message: "parent must be an issue in this workspace"}
+				}
+				return err
+			}
 			if run, fromRun := RunPrincipalFrom(ctx); fromRun && !run.IsChiefOfStaff {
 				parentIdent := FormatIssueIdentifier(workspace.IssuePrefix, parent.Number)
 				if in.ProjectID != nil && *in.ProjectID != parent.ProjectID {
@@ -546,17 +563,33 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		if err := checkReviewPosition(steps, step, uuid.Nil, nil); err != nil {
 			return err
 		}
+		if err := checkAgentIssueCreateCompletion(ctx, q, workspace, row, steps, step); err != nil {
+			return err
+		}
 		if source := in.ChatSource; source != nil {
-			// Keep the source available until publication commits.
+			// Keep the source available until publication commits, then re-read the receipt
+			// under the chat row lock so concurrent publishes for the same message serialize.
 			chat, err := q.LockChat(ctx, db.LockChatParams{WorkspaceID: wsID, OwnerUserID: actor.ID, ID: source.ChatID})
 			if err != nil {
 				return chatLookupError(err)
 			}
 			receiptAudience = chatAudience(chat)
-		}
-		number, err := q.NextIssueNumber(ctx, wsID)
-		if err != nil {
-			return issueLookupError("allocate issue number", err)
+			owned, err := q.GetOwnedChatIssueReceipt(ctx, db.GetOwnedChatIssueReceiptParams{WorkspaceID: wsID, OwnerUserID: actor.ID, ChatID: source.ChatID, MessageID: source.MessageID})
+			if err != nil {
+				return chatLookupError(err)
+			}
+			if owned.PublishedIssueID.Valid && !owned.IssueDeleted {
+				published, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: wsID, ID: owned.PublishedIssueID.Bytes})
+				if err != nil {
+					return issueLookupError("load published issue", err)
+				}
+				replayed = true
+				issue, err = readIssueDetailWithAttachments(ctx, q, workspace.IssuePrefix, published)
+				return err
+			}
+			if owned.PublishedIssueID != pgconv.UUIDPtr(source.ReplaceDeletedIssueID) {
+				return ErrChatIssueDeleted
+			}
 		}
 		if in.SetLabels {
 			if err := lockIssueLabels(ctx, q, wsID, in.LabelIDs); err != nil {
@@ -574,6 +607,10 @@ func (s *IssueService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, 
 		position, err := IssuePositionAtTop(ctx, q, wsID, row.StatusKey)
 		if err != nil {
 			return err
+		}
+		number, err := q.NextIssueNumber(ctx, wsID)
+		if err != nil {
+			return issueLookupError("allocate issue number", err)
 		}
 
 		created, err := q.CreateIssue(ctx, db.CreateIssueParams{
@@ -883,7 +920,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 	var assignedMemberID, reviewReviewerID *uuid.UUID
 	var submittedReview *db.IssueReview
 	ctx, inboxHints := WithInboxHints(ctx)
-	update := func(tx pgx.Tx, lockWorkspace bool) error {
+	update := func(tx pgx.Tx, lockWorkspace, exclusiveWorkspace bool) error {
 		inboxHints.reset()
 		q := s.queries.WithTx(tx)
 		workspace, err := issueWorkspace(ctx, q, wsID)
@@ -895,6 +932,8 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 			return err
 		}
 		lockWorkspace = lockWorkspace || changesPlacement(before) || changesSquadAssignee(before) || in.CustomFields != nil || in.IssueTypeKey != nil || in.OwnerID != nil
+		// Reparenting keeps an exclusive workspace lock to prevent concurrent parent DAG cycles.
+		exclusiveWorkspace = exclusiveWorkspace || in.ParentID != nil
 		var target string
 		var deferredTarget string
 		var step Step
@@ -903,8 +942,14 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		var completionPlan *agentCompletionPlan
 		var completionOutcome *CompletionReviewOutcome
 		if lockWorkspace {
-			if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
-				return err
+			if exclusiveWorkspace {
+				if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+					return err
+				}
+			} else {
+				if err := lockIssueWorkspaceShare(ctx, q, wsID); err != nil {
+					return err
+				}
 			}
 			workspace, err = issueWorkspace(ctx, q, wsID)
 			if err != nil {
@@ -977,6 +1022,11 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		}
 		// A concurrent move can turn an echoed field into a change. Retry in lock order.
 		if !lockWorkspace && (changesPlacement(row) || changesSquadAssignee(row)) {
+			return errIssuePlacementChanged
+		}
+		// Under a shared workspace lock, a concurrent writer can update this issue
+		// between LoadIssue and lockIssueForUpdate; retry with the exclusive lock.
+		if lockWorkspace && !exclusiveWorkspace && (row.StatusKey != before.StatusKey || row.ProjectID != before.ProjectID || row.IssueTypeKey != before.IssueTypeKey) {
 			return errIssuePlacementChanged
 		}
 		if err := checkGuestTextEdit(ctx, actor, row.Description, in.Description); err != nil {
@@ -1237,11 +1287,11 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 		return err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return update(tx, in.ParentID != nil || runWrite && !runTextEdit && principal.WorkflowStep != "")
+		return update(tx, in.ParentID != nil || runWrite && !runTextEdit && principal.WorkflowStep != "", in.ParentID != nil)
 	})
 	if errors.Is(err, errIssuePlacementChanged) {
 		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-			return update(tx, true)
+			return update(tx, true, true)
 		})
 	}
 	if err == nil && fieldsChanged {
@@ -1303,6 +1353,7 @@ func (s *IssueService) update(ctx context.Context, wsID uuid.UUID, ref string, i
 
 func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, actor Actor, role string) error {
 	var deletedID uuid.UUID
+	var deletedProjectID pgtype.UUID
 	var parentID pgtype.UUID
 	var duplicateOfID pgtype.UUID
 	var dependents, dependencyNeighbors []uuid.UUID
@@ -1348,6 +1399,7 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 			return err
 		}
 		deletedID = row.ID
+		deletedProjectID = row.ProjectID
 		parentID = row.ParentID
 		duplicateOfID = row.DuplicateOfID
 		return nil
@@ -1356,7 +1408,7 @@ func (s *IssueService) Delete(ctx context.Context, wsID uuid.UUID, ref string, a
 		return err
 	}
 	s.Runs.reconcileParent(ctx, wsID, parentID.Bytes, actor)
-	s.publishIssueDeletedEffects(ctx, wsID, actor, deletedID, dependents, dependencyNeighbors, cancelled, children, childIDs)
+	s.publishIssueDeletedEffects(ctx, wsID, actor, deletedID, pgconv.PtrUUID(deletedProjectID), dependents, dependencyNeighbors, cancelled, children, childIDs)
 	if duplicateOfID.Valid {
 		for _, canonical := range s.readIssueEventSnapshots(ctx, s.pool, s.queries, wsID, []uuid.UUID{duplicateOfID.Bytes}) {
 			s.publishNoWebhook(wsID, actor, EventIssueUpdated, canonical)
@@ -1374,6 +1426,13 @@ func (s *IssueService) executeIssueDeleteTx(
 	actor Actor,
 	rejectActiveRun bool,
 ) (cancelled []db.Run, children []db.ClearIssueParentsRow, childIDs, dependents, dependencyNeighbors []uuid.UUID, err error) {
+	for _, hook := range []IssueDeletedHook{s.deleteActivities, s.deleteComments, s.deleteHooks.Attachments} {
+		if hook != nil {
+			if err := hook(ctx, tx, wsID, row.ID); err != nil {
+				return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue before cancelling runs: %w", err)
+			}
+		}
+	}
 	if s.deleteHooks.Deliverables != nil {
 		if err := s.deleteHooks.Deliverables(ctx, tx, wsID, row.ID); err != nil {
 			return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue deliverables: %w", err)
@@ -1384,13 +1443,6 @@ func (s *IssueService) executeIssueDeleteTx(
 		}
 		if err := q.DeleteIssueDeliverablesByIssue(ctx, db.DeleteIssueDeliverablesByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
 			return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue deliverables: %w", err)
-		}
-	}
-	for _, hook := range []IssueDeletedHook{s.deleteActivities, s.deleteComments, s.deleteHooks.Attachments} {
-		if hook != nil {
-			if err := hook(ctx, tx, wsID, row.ID); err != nil {
-				return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue before cancelling runs: %w", err)
-			}
 		}
 	}
 	cancelled, err = s.Runs.onIssueDeleted(ctx, tx, wsID, row.ID, rejectActiveRun)
@@ -1404,6 +1456,9 @@ func (s *IssueService) executeIssueDeleteTx(
 	}
 	if err := q.DeleteRunInputsByIssue(ctx, db.DeleteRunInputsByIssueParams{WorkspaceID: wsID, IssueID: pgconv.UUID(row.ID)}); err != nil {
 		return nil, nil, nil, nil, nil, err
+	}
+	if err := q.DeleteWakeupsByIssue(ctx, db.DeleteWakeupsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
+		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue wakeups: %w", err)
 	}
 	if err := q.DeleteIssuePeerAsks(ctx, db.DeleteIssuePeerAsksParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
 		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue peer asks: %w", err)
@@ -1437,9 +1492,6 @@ func (s *IssueService) executeIssueDeleteTx(
 	}
 	if err := q.DeleteIssueReactionsByIssue(ctx, db.DeleteIssueReactionsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
 		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue reactions: %w", err)
-	}
-	if err := q.DeleteWakeupsByIssue(ctx, db.DeleteWakeupsByIssueParams{WorkspaceID: wsID, IssueID: row.ID}); err != nil {
-		return nil, nil, nil, nil, nil, fmt.Errorf("clean up issue wakeups: %w", err)
 	}
 	if err := q.ClearIssueDuplicatesPointingTo(ctx, db.ClearIssueDuplicatesPointingToParams{
 		WorkspaceID:   wsID,
@@ -1505,12 +1557,13 @@ func (s *IssueService) publishIssueDeletedEffects(
 	wsID uuid.UUID,
 	actor Actor,
 	deletedID uuid.UUID,
+	projectID *uuid.UUID,
 	dependents, dependencyNeighbors []uuid.UUID,
 	cancelled []db.Run,
 	children []db.ClearIssueParentsRow,
 	childIDs []uuid.UUID,
 ) {
-	s.publish(wsID, actor, EventIssueDeleted, deletedID)
+	s.publishProjectEvent(wsID, actor, projectID, EventIssueDeleted, deletedID)
 	s.publishDependencyIssues(ctx, s.pool, s.queries, wsID, actor, dependencyNeighbors)
 	for _, id := range dependents {
 		s.publish(wsID, actor, EventActivityCreated, id)
@@ -1519,7 +1572,7 @@ func (s *IssueService) publishIssueDeletedEffects(
 		s.Runs.checkHeldIssues(ctx, wsID, actor, dependents)
 	}
 	for _, run := range cancelled {
-		s.Runs.publishCancelled(actor, run)
+		s.Runs.publishCancelledInProject(actor, run, projectID)
 	}
 	if s.publisher != nil && len(children) > 0 {
 		updates := s.readIssueEventSnapshots(ctx, s.pool, s.queries, wsID, childIDs)
@@ -1544,6 +1597,13 @@ func issueWorkspace(ctx context.Context, q *db.Queries, wsID uuid.UUID) (db.Work
 
 func lockIssueWorkspace(ctx context.Context, q *db.Queries, wsID uuid.UUID) error {
 	if _, err := q.LockWorkspaceForWrite(ctx, wsID); err != nil {
+		return issueLookupError("lock issue workspace", err)
+	}
+	return nil
+}
+
+func lockIssueWorkspaceShare(ctx context.Context, q *db.Queries, wsID uuid.UUID) error {
+	if _, err := q.LockActiveWorkspaceForShare(ctx, wsID); err != nil {
 		return issueLookupError("lock issue workspace", err)
 	}
 	return nil

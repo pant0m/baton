@@ -89,6 +89,7 @@ func ticketClaims(t *testing.T, ticket string) map[string]any {
 }
 
 func TestIssueTitleAndDescriptionRevisionsAreIndependent(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, issue := f.create(t, `{"title":"Title","description":"Before"}`)
 	issueField(t, issue, "title_revision", "1")
@@ -127,6 +128,7 @@ func TestIssueTitleAndDescriptionRevisionsAreIndependent(t *testing.T) {
 }
 
 func TestIssueCollabTicketHonoursVisibilityAndRunTokens(t *testing.T) {
+	t.Parallel()
 	solo := newIssueFixture(t)
 	_, plain := solo.create(t, `{"title":"Solo"}`)
 	if requestIssueTicket(t, solo.projectFixture, fieldID(t, plain["id"]), 200).Enabled {
@@ -184,6 +186,7 @@ func saveLiveIssue(t *testing.T, f runAuthFixture, id string, ticket issueTicket
 }
 
 func TestLiveIssueSavesCoalesceDescriptionActivity(t *testing.T) {
+	t.Parallel()
 	f, _ := newLiveIssueFixture(t)
 	path, issue := f.create(t, `{"title":"Live","description":"Start"}`)
 	id := fieldID(t, issue["id"])
@@ -222,6 +225,7 @@ func TestLiveIssueSavesCoalesceDescriptionActivity(t *testing.T) {
 }
 
 func TestIssueDescriptionWritesGoThroughTheLiveSession(t *testing.T) {
+	t.Parallel()
 	f, sidecar := newLiveIssueFixture(t)
 	path, issue := f.create(t, `{"title":"Shared","description":"one two"}`)
 	id := fieldID(t, issue["id"])

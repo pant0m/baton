@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	dbpkg "baton/server/pkg/db"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 )
@@ -18,6 +19,7 @@ func (s *WorkspaceService) Delete(ctx context.Context, wsID, actorID uuid.UUID) 
 	if _, ok := RunPrincipalFrom(ctx); ok {
 		return ErrRunForbidden
 	}
+	var revokedUsers []uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
 		member, err := q.LockWorkspaceMemberForUpdate(ctx, db.LockWorkspaceMemberForUpdateParams{
@@ -36,13 +38,38 @@ func (s *WorkspaceService) Delete(ctx context.Context, wsID, actorID uuid.UUID) 
 		} else if err != nil {
 			return fmt.Errorf("lock workspace: %w", err)
 		}
-		return q.SoftDeleteWorkspace(ctx, db.SoftDeleteWorkspaceParams{WorkspaceID: wsID, Now: pgconv.Timestamptz(s.now())})
+		now := s.now()
+		if err := q.SoftDeleteWorkspace(ctx, db.SoftDeleteWorkspaceParams{WorkspaceID: wsID, Now: pgconv.Timestamptz(now)}); err != nil {
+			return err
+		}
+		// Revoke sessions, PATs, and unused daemon setup tokens for other members who no
+		// longer belong to any active workspace after this deletion (the deleting owner
+		// stays signed in with workspaces: [] so they can create a new workspace).
+		revokedUsers, err = q.ListUsersWithNoOtherActiveWorkspaces(ctx, db.ListUsersWithNoOtherActiveWorkspacesParams{
+			WorkspaceID: wsID,
+			ActorID:     actorID,
+		})
+		if err != nil {
+			return fmt.Errorf("list members with no remaining workspaces: %w", err)
+		}
+		wsScope := []uuid.UUID{wsID}
+		for _, uid := range revokedUsers {
+			if err := revokeAccountAccessTx(ctx, q, uid, wsScope, now); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("soft-delete workspace: %w", err)
 	}
 	if s.OnWorkspaceDeleted != nil {
 		s.OnWorkspaceDeleted(wsID)
+	}
+	if s.OnAccountSignedOut != nil {
+		for _, uid := range revokedUsers {
+			s.OnAccountSignedOut(uid)
+		}
 	}
 	return nil
 }
@@ -80,61 +107,23 @@ func (s *WorkspaceService) PurgeDeletedWorkspace(ctx context.Context, wsID uuid.
 
 	q := s.queries
 	// Each call commits independently, including each batch of ranked rows.
-	purgeAttachments := func(ctx context.Context, wsID uuid.UUID) (int64, error) {
+	for {
 		n, err := q.PurgeWorkspaceAttachments(ctx, db.PurgeWorkspaceAttachmentsParams{WorkspaceID: wsID, Now: s.now()})
-		if err == nil && n != 0 && s.OnWorkspaceFilesQueued != nil {
+		if err != nil {
+			return fmt.Errorf("purge workspace attachments: %w", err)
+		}
+		if n == 0 {
+			break
+		}
+		if s.OnWorkspaceFilesQueued != nil {
 			s.OnWorkspaceFilesQueued()
 		}
-		return n, err
 	}
-	for _, purge := range []struct {
-		name string
-		run  func(context.Context, uuid.UUID) (int64, error)
-	}{
-		{"attachments", purgeAttachments},
-		{"issue statuses", q.PurgeWorkspaceIssueStatuses},
-		{"workflows", q.PurgeWorkspaceWorkflows},
-		{"project folders", q.PurgeWorkspaceProjectFolders},
-		{"projects", q.PurgeWorkspaceProjects},
-		{"issue properties", q.PurgeWorkspaceIssueProperties},
-		{"issues", q.PurgeWorkspaceIssues},
-		{"chats", q.PurgeWorkspaceChats},
-		{"labels", q.PurgeWorkspaceLabels},
-		{"comments", q.PurgeWorkspaceComments},
-		{"runtimes", q.PurgeWorkspaceRuntimes},
-		{"squads", q.PurgeWorkspaceSquads},
-		{"agents", q.PurgeWorkspaceAgents},
-		{"skills", q.PurgeWorkspaceSkills},
-		{"personal app connections", q.PurgeWorkspaceAppConnections},
-		{"MCP servers", q.PurgeWorkspaceMCPServers},
-		{"plugins", q.PurgeWorkspacePlugins},
-		{"runs", q.PurgeWorkspaceRuns},
-		{"run inputs", q.PurgeWorkspaceRunInputs},
-		{"peer asks", q.PurgeWorkspacePeerAsks},
-		{"plugin data", q.PurgeWorkspacePluginData},
-		{"members", q.PurgeWorkspaceMembers},
-		{"issue details", q.PurgeWorkspaceIssueDetails},
-		{"settings", q.PurgeWorkspaceSettings},
-		{"project and workflow details", q.PurgeWorkspaceProjectWorkflowDetails},
-		{"project activity details", q.PurgeWorkspaceProjectActivityDetails},
-		{"document details", q.PurgeWorkspaceDocumentDetails},
-		{"discussion details", q.PurgeWorkspaceDiscussionDetails},
-		{"agent details", q.PurgeWorkspaceAgentDetails},
-		{"skill and agent prompt revisions", q.PurgeWorkspaceRevisions},
-		{"runtime details", q.PurgeWorkspaceRuntimeDetails},
-		{"run details", q.PurgeWorkspaceRunDetails},
-		{"schedules", q.PurgeWorkspaceSchedules},
-		{"messaging binding codes", q.PurgeWorkspaceIMBindingCodes},
-		{"messaging sender bindings", q.PurgeWorkspaceIMBindings},
-		{"message task drafts", q.PurgeWorkspaceMessageDrafts},
-		{"messaging deduplication", q.PurgeWorkspaceIMDedup},
-		{"messaging", q.PurgeWorkspaceMessaging},
-		{"chat pinned agents", q.PurgeWorkspaceChatPinnedAgents},
-	} {
+	for _, step := range dbpkg.WorkspacePurgeSteps {
 		for {
-			n, err := purge.run(ctx, wsID)
+			n, err := dbpkg.PurgeWorkspaceBatch(ctx, s.pool, wsID, step)
 			if err != nil {
-				return fmt.Errorf("purge workspace %s: %w", purge.name, err)
+				return fmt.Errorf("purge workspace %s: %w", step.Table, err)
 			}
 			if n == 0 {
 				break

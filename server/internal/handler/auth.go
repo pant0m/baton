@@ -155,7 +155,8 @@ func clientIPFromRequest(r *http.Request) string {
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	user, _ := middleware.UserFrom(r.Context())
 	endSessionURL := ""
-	if sid, ok := middleware.SessionIDFrom(r.Context()); ok {
+	sid, hasSID := middleware.SessionIDFrom(r.Context())
+	if hasSID {
 		var err error
 		endSessionURL, err = h.account.SignOut(r.Context(), user.ID, sid)
 		if err != nil && !errors.Is(err, service.ErrSessionNotFound) {
@@ -174,4 +175,5 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}
 	h.deps.Realtime.DisconnectUser(user.ID)
+	h.closeLiveSocketsForUser(user.ID, sid)
 }

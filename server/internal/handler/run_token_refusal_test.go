@@ -24,6 +24,7 @@ func errorMessageFromBody(t *testing.T, body string) string {
 }
 
 func TestRunTokenRefusalReasonsAndUnknownRoute(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	otherWorkspace := f.otherWorkspace(t)
 

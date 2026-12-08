@@ -49,6 +49,7 @@ func TestGitRunnerHardening(t *testing.T) {
 }
 
 func TestGitRunnerReportsRedactedStderr(t *testing.T) {
+	t.Parallel()
 	_, err := localGit(WorkspaceConfig{}).Output(t.Context(), t.TempDir(), "ls-remote", "https://user:hunter2@127.0.0.1:9/repo.git")
 	var exitErr *exec.ExitError
 	if err == nil || !errors.As(err, &exitErr) || strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "user:") {
@@ -70,6 +71,7 @@ func TestGitRunnerReportsRedactedStderr(t *testing.T) {
 // credentials, terminal escapes, or megabytes of text, so every error built
 // from it goes through redactGitDiagnostic, as Raw does for stderr.
 func TestCombinedGitOutputIsRedactedInErrors(t *testing.T) {
+	t.Parallel()
 	paths, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -132,6 +134,7 @@ func TestCombinedGitOutputIsRedactedInErrors(t *testing.T) {
 }
 
 func TestRemoteGitCredentialsAreScopedAndRedacted(t *testing.T) {
+	t.Parallel()
 	const token = "example-agent-token"
 	var bundle protocol.RunExecutionBundle
 	bundle.Agent.EnvVars = map[string]string{"GITLAB_API_URL": "https://code.example.test/api/v4", "GITLAB_TOKEN": token}
@@ -205,6 +208,7 @@ exit 3
 }
 
 func TestMultiplePushCredentialsAreIndependent(t *testing.T) {
+	t.Parallel()
 	first, second := "https://one.example.test/team/repo", "https://two.example.test/team/repo"
 	runner := gitRunner{}.withRemoteAuth(first, remoteRepoInfo{Token: "fixture-one"}).withRemoteAuth(second, remoteRepoInfo{Token: "fixture-two", Provider: "gitlab"})
 	for remote, userToken := range map[string]string{first: "x-access-token:fixture-one", second: "oauth2:fixture-two"} {

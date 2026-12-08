@@ -21,6 +21,7 @@ func mentionRunTarget(kind string, id uuid.UUID) string {
 }
 
 func TestCommentRoutingBusyActionsReplayAndFrozenInputs(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	comments := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})
@@ -109,6 +110,7 @@ func TestCommentRoutingBusyActionsReplayAndFrozenInputs(t *testing.T) {
 }
 
 func TestCommentRoutingReadsBacklogAfterIssueLock(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	issue := f.createRunIssue(t, "todo")
 	comments := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})
@@ -138,6 +140,7 @@ func TestCommentRoutingReadsBacklogAfterIssueLock(t *testing.T) {
 }
 
 func TestCommentAndClaimSerializeOnAgent(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	issue := f.createRunIssue(t, "todo")
 	comments := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})
@@ -169,6 +172,7 @@ func TestCommentAndClaimSerializeOnAgent(t *testing.T) {
 }
 
 func TestCommentGuestSquadDedupAndSameLeaderIsolation(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
@@ -221,6 +225,7 @@ func TestCommentGuestSquadDedupAndSameLeaderIsolation(t *testing.T) {
 }
 
 func TestReverseMentionOrderAcrossIssuesDoesNotDeadlock(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	first := f.createRunIssue(t, "todo")
 	second := f.createRunIssue(t, "todo")
@@ -252,6 +257,7 @@ func TestReverseMentionOrderAcrossIssuesDoesNotDeadlock(t *testing.T) {
 }
 
 func TestIssueWorkflowRunSnapshotsAndMoveFences(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	reviewer, err := f.agents.Create(ctx, f.ws, f.owner, service.AgentInput{Name: new("Reviewer"), RuntimeID: new(pgconv.UUID(f.claim.RuntimeID))})
@@ -353,6 +359,7 @@ func TestIssueWorkflowRunSnapshotsAndMoveFences(t *testing.T) {
 }
 
 func TestMoveAndWorkflowSwitchSerializeAtStepEntry(t *testing.T) {
+	t.Parallel()
 	for _, switchFirst := range []bool{false, true} {
 		t.Run(map[bool]string{false: "move first", true: "switch first"}[switchFirst], func(t *testing.T) {
 			f := newRunFixture(t)
@@ -425,6 +432,7 @@ func TestMoveAndWorkflowSwitchSerializeAtStepEntry(t *testing.T) {
 }
 
 func TestCommentThreadPrefersParentThenMostRecentAgent(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	issue := f.createRunIssue(t, "todo")
@@ -465,6 +473,7 @@ func TestCommentThreadPrefersParentThenMostRecentAgent(t *testing.T) {
 }
 
 func TestIssueSteerFallbackReplaysWithoutDuplicatingWork(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	issue := f.createRunIssue(t, "todo")
@@ -502,6 +511,7 @@ func TestIssueSteerFallbackReplaysWithoutDuplicatingWork(t *testing.T) {
 }
 
 func TestCommentReplayPreservesInputFirstCoalescedOntoRetry(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	issue := f.createRunIssue(t, "todo")
@@ -536,6 +546,7 @@ func TestCommentReplayPreservesInputFirstCoalescedOntoRetry(t *testing.T) {
 }
 
 func TestCommentReplyUsesAuthoringGuestSquadWithNoRecipients(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
@@ -597,6 +608,7 @@ func TestCommentReplyUsesAuthoringGuestSquadWithNoRecipients(t *testing.T) {
 }
 
 func TestLeaderMentionSkipsSquadMemberWithOpenSubIssue(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	backend := createSquadAgent(t, f.agents, f.ws, f.owner, "Backend")

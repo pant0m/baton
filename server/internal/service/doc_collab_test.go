@@ -8,6 +8,7 @@ import (
 )
 
 func TestCollabSaveAtomicAndStale(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
@@ -35,6 +36,7 @@ func TestCollabSaveAtomicAndStale(t *testing.T) {
 }
 
 func TestLiveHistoryKeepsMovedBlockAuthorAndGroupsSingleWriter(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
@@ -66,6 +68,7 @@ func TestLiveHistoryKeepsMovedBlockAuthorAndGroupsSingleWriter(t *testing.T) {
 }
 
 func TestCollabHeadTracksEpochAndUTF8Bytes(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
@@ -88,6 +91,7 @@ func TestCollabHeadTracksEpochAndUTF8Bytes(t *testing.T) {
 }
 
 func TestTitleUpdateAcrossLiveBodySave(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
@@ -111,6 +115,7 @@ func TestTitleUpdateAcrossLiveBodySave(t *testing.T) {
 }
 
 func TestLiveWriterRangesUseUTF8Coordinates(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
@@ -140,6 +145,7 @@ func TestLiveWriterRangesUseUTF8Coordinates(t *testing.T) {
 }
 
 func TestCollabSnapshotNeutralizesLegacyDocMentions(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)
@@ -162,6 +168,7 @@ func TestCollabSnapshotNeutralizesLegacyDocMentions(t *testing.T) {
 }
 
 func TestLiveDuplicateParagraphRetainsNeighborAuthor(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	docs := service.NewDocService(f.pool, f.q, nil, nil, nil)

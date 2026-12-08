@@ -12,6 +12,7 @@ import (
 )
 
 func TestStuckValidationMessagesGiveNextStep(t *testing.T) {
+	t.Parallel()
 	f := newSquadChildrenFixture(t)
 	ctx := service.WithViewer(service.WithMemberActor(t.Context(), f.owner), f.owner, service.RoleOwner)
 	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Validation target")})

@@ -20,6 +20,7 @@ func (f *commentFixture) pin(t *testing.T, id uuid.UUID, pinned bool) service.Co
 }
 
 func TestPinCommentLimitKeepsFirstPinner(t *testing.T) {
+	t.Parallel()
 	f := newCommentFixture(t)
 	root := f.createComment(t, "Decision", nil)
 	reply := f.createComment(t, "Pull request link", &root.ID)
@@ -57,6 +58,7 @@ func TestPinCommentLimitKeepsFirstPinner(t *testing.T) {
 }
 
 func TestPinSurvivesEditAndEndsWithDelete(t *testing.T) {
+	t.Parallel()
 	f := newCommentFixture(t)
 	root := f.createComment(t, "Root", nil)
 	f.createComment(t, "Reply", &root.ID)
@@ -82,6 +84,7 @@ func TestPinSurvivesEditAndEndsWithDelete(t *testing.T) {
 }
 
 func TestRunPinsOnlyItsOwnIssue(t *testing.T) {
+	t.Parallel()
 	f := newCommentFixture(t)
 	comment := f.createComment(t, "Root", nil)
 	other := f.createIssue(t, f.ws)

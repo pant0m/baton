@@ -10,6 +10,7 @@ import (
 )
 
 func TestPrepareWorkspaceReportsStrategy(t *testing.T) {
+	t.Parallel()
 	browse, err := canonicalPath(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

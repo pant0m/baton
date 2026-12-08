@@ -12,6 +12,7 @@ import (
 )
 
 func TestRunDetailMarksDoneChecksThatPassedBeforeTheWork(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	agent := createAgent(t, f.projectFixture, `{"name":"Marker"}`)
 	_, issue := f.create(t, `{"title":"Checked","done_checks":[{"name":"unit","command":"make test"},{"name":"lint","command":"make lint"}]}`)

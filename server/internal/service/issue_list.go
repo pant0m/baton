@@ -225,6 +225,7 @@ func ValidateIssueFilterRules(field string, rules *IssueFilterRules) error {
 type issueFilterParams struct {
 	propertyValues      []byte
 	filterViewer        bool
+	viewerIsGuest       bool
 	viewerUserID        uuid.UUID
 	currentUserID       pgtype.UUID
 	projectIDs          []uuid.UUID
@@ -339,6 +340,7 @@ func buildIssueFilterParams(ctx context.Context, now time.Time, in IssueListInpu
 	}
 
 	filterViewer, viewerUserID := viewerProjectFilter(ctx)
+	isGuest := viewerIsGuest(ctx)
 	var currentUserID pgtype.UUID
 	if actor, err := ActorFromContext(ctx); err == nil && actor.Type == ActorMember && actor.ID != uuid.Nil {
 		currentUserID = pgconv.UUID(actor.ID)
@@ -371,6 +373,7 @@ func buildIssueFilterParams(ctx context.Context, now time.Time, in IssueListInpu
 	return issueFilterParams{
 		propertyValues:      properties,
 		filterViewer:        filterViewer,
+		viewerIsGuest:       isGuest,
 		viewerUserID:        viewerUserID,
 		currentUserID:       currentUserID,
 		projectIDs:          projectIDs,
@@ -426,6 +429,7 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 		WorkspaceID:           wsID,
 		PropertyValues:        fp.propertyValues,
 		FilterViewer:          fp.filterViewer,
+		ViewerIsGuest:         fp.viewerIsGuest,
 		ViewerUserID:          fp.viewerUserID,
 		AlwaysVisibleIssueID:  alwaysVisibleIssueID,
 		AlwaysVisibleChildren: alwaysVisibleChildren,
@@ -494,7 +498,7 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 				}
 			}
 		}
-		rows, err = q.ListIssues(ctx, params)
+		rows, err = listIssuesFastOrGeneral(ctx, q, fp, params)
 		if err != nil {
 			return fmt.Errorf("list issues: %w", err)
 		}
@@ -531,6 +535,132 @@ func (s *IssueService) List(ctx context.Context, wsID uuid.UUID, in IssueListInp
 		next = new(base64.RawURLEncoding.EncodeToString(raw))
 	}
 	return out, next, nil
+}
+
+func canUseIndexedIssueList(fp issueFilterParams, params db.ListIssuesParams) bool {
+	return params.ExactNumber == 0 &&
+		fp.pattern == "" &&
+		len(fp.creatorRefs) == 0 &&
+		len(fp.labelIDs) == 0 &&
+		!fp.createdAfter.Valid &&
+		!fp.updatedAfter.Valid &&
+		fp.agentStatus == "" &&
+		fp.readState == "" &&
+		fp.subscribedFilter == "" &&
+		fp.selfCompletedFilter == "" &&
+		fp.relation == "" &&
+		len(fp.projectStatuses) == 0 &&
+		fp.dueFilter == "" &&
+		fp.filterRulesOp == ""
+}
+
+func listIssuesFastOrGeneral(ctx context.Context, q *db.Queries, fp issueFilterParams, params db.ListIssuesParams) ([]db.ListIssuesRow, error) {
+	if canUseIndexedIssueList(fp, params) {
+		var afterTime time.Time
+		if params.HasCursor {
+			afterTime = time.UnixMicro(-params.AfterValue).UTC()
+		}
+		switch {
+		case params.SortKey == "position" && len(params.StatusKeys) == 1:
+			fast, err := q.ListIssuesByStatusPosition(ctx, db.ListIssuesByStatusPositionParams{
+				WorkspaceID:           params.WorkspaceID,
+				StatusKey:             params.StatusKeys[0],
+				FilterViewer:          params.FilterViewer,
+				AlwaysVisibleIssueID:  params.AlwaysVisibleIssueID,
+				AlwaysVisibleChildren: params.AlwaysVisibleChildren,
+				ViewerIsGuest:         params.ViewerIsGuest,
+				ViewerUserID:          params.ViewerUserID,
+				ProjectIds:            params.ProjectIds,
+				WithoutProject:        params.WithoutProject,
+				PropertyValues:        params.PropertyValues,
+				AssigneeRefs:          params.AssigneeRefs,
+				WithoutAssignee:       params.WithoutAssignee,
+				AssigneeTypeFilter:    params.AssigneeTypeFilter,
+				Priorities:            params.Priorities,
+				TypeKey:               params.TypeKey,
+				ParentID:              params.ParentID,
+				ExcludeSubtasks:       params.ExcludeSubtasks,
+				HasCursor:             params.HasCursor,
+				AfterPrimary:          params.AfterPrimary,
+				AfterTime:             afterTime,
+				AfterID:               params.AfterID,
+				PageSize:              params.PageSize,
+			})
+			if err != nil {
+				return nil, err
+			}
+			out := make([]db.ListIssuesRow, len(fast))
+			for i, r := range fast {
+				out[i] = db.ListIssuesRow(r)
+			}
+			return out, nil
+		case params.SortKey == "updated" && params.Direction == -1:
+			fast, err := q.ListIssuesByUpdatedDesc(ctx, db.ListIssuesByUpdatedDescParams{
+				WorkspaceID:           params.WorkspaceID,
+				FilterViewer:          params.FilterViewer,
+				AlwaysVisibleIssueID:  params.AlwaysVisibleIssueID,
+				AlwaysVisibleChildren: params.AlwaysVisibleChildren,
+				ViewerIsGuest:         params.ViewerIsGuest,
+				ViewerUserID:          params.ViewerUserID,
+				ProjectIds:            params.ProjectIds,
+				WithoutProject:        params.WithoutProject,
+				PropertyValues:        params.PropertyValues,
+				StatusKeys:            params.StatusKeys,
+				AssigneeRefs:          params.AssigneeRefs,
+				WithoutAssignee:       params.WithoutAssignee,
+				AssigneeTypeFilter:    params.AssigneeTypeFilter,
+				Priorities:            params.Priorities,
+				TypeKey:               params.TypeKey,
+				ParentID:              params.ParentID,
+				ExcludeSubtasks:       params.ExcludeSubtasks,
+				HasCursor:             params.HasCursor,
+				AfterTime:             afterTime,
+				AfterID:               params.AfterID,
+				PageSize:              params.PageSize,
+			})
+			if err != nil {
+				return nil, err
+			}
+			out := make([]db.ListIssuesRow, len(fast))
+			for i, r := range fast {
+				out[i] = db.ListIssuesRow(r)
+			}
+			return out, nil
+		case params.SortKey == "created" && params.Direction == -1:
+			fast, err := q.ListIssuesByCreatedDesc(ctx, db.ListIssuesByCreatedDescParams{
+				WorkspaceID:           params.WorkspaceID,
+				FilterViewer:          params.FilterViewer,
+				AlwaysVisibleIssueID:  params.AlwaysVisibleIssueID,
+				AlwaysVisibleChildren: params.AlwaysVisibleChildren,
+				ViewerIsGuest:         params.ViewerIsGuest,
+				ViewerUserID:          params.ViewerUserID,
+				ProjectIds:            params.ProjectIds,
+				WithoutProject:        params.WithoutProject,
+				PropertyValues:        params.PropertyValues,
+				StatusKeys:            params.StatusKeys,
+				AssigneeRefs:          params.AssigneeRefs,
+				WithoutAssignee:       params.WithoutAssignee,
+				AssigneeTypeFilter:    params.AssigneeTypeFilter,
+				Priorities:            params.Priorities,
+				TypeKey:               params.TypeKey,
+				ParentID:              params.ParentID,
+				ExcludeSubtasks:       params.ExcludeSubtasks,
+				HasCursor:             params.HasCursor,
+				AfterTime:             afterTime,
+				AfterID:               params.AfterID,
+				PageSize:              params.PageSize,
+			})
+			if err != nil {
+				return nil, err
+			}
+			out := make([]db.ListIssuesRow, len(fast))
+			for i, r := range fast {
+				out[i] = db.ListIssuesRow(r)
+			}
+			return out, nil
+		}
+	}
+	return q.ListIssues(ctx, params)
 }
 
 func attachIssueCardMeta(ctx context.Context, q *db.Queries, wsID uuid.UUID, issues []Issue) error {
@@ -595,6 +725,7 @@ func aggregateIssuesWithTx(ctx context.Context, q *db.Queries, wsID uuid.UUID, p
 		WorkspaceID:           wsID,
 		PropertyValues:        fp.propertyValues,
 		FilterViewer:          fp.filterViewer,
+		ViewerIsGuest:         fp.viewerIsGuest,
 		ViewerUserID:          fp.viewerUserID,
 		AlwaysVisibleIssueID:  alwaysVisibleIssueID,
 		AlwaysVisibleChildren: alwaysVisibleChildren,

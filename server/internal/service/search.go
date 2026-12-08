@@ -3,9 +3,12 @@ package service
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -13,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/sync/errgroup"
 
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
@@ -105,57 +109,119 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 	}
 
 	escaped := EscapeILIKE(q)
+	pattern := "%" + escaped + "%"
 	terms := buildSearchTerms(q)
 
-	var items []SearchResultItem
-	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		qtx := s.queries.WithTx(tx)
-		// The text index can still match a title embedded by an older client.
-		// Recheck just those candidates against the reference the reader receives.
-		visibleMatch := func(body *string, other string) (bool, error) {
-			clean := NeutralDocMentions(*body)
-			if clean == *body {
-				return true, nil
-			}
-			*body = clean
-			return qtx.SearchMatchesVisibleText(ctx, db.SearchMatchesVisibleTextParams{Body: other + " " + clean, Query: q, EscapedQuery: escaped})
-		}
-		ws, err := issueWorkspace(ctx, qtx, wsID)
-		if err != nil {
-			return err
-		}
+	ws, err := issueWorkspace(ctx, s.queries, wsID)
+	if err != nil {
+		return SearchResult{}, err
+	}
 
-		filterViewer, effectiveViewerID := viewerProjectFilter(ctx)
-		if _, hasViewer := ViewerFromContext(ctx); !hasViewer && viewerUserID != uuid.Nil {
-			member, mErr := qtx.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: viewerUserID})
-			if mErr == nil && member.Role == RoleOwner {
+	filterViewer, effectiveViewerID := viewerProjectFilter(ctx)
+	isGuest := viewerIsGuest(ctx)
+	if _, hasViewer := ViewerFromContext(ctx); !hasViewer && viewerUserID != uuid.Nil {
+		member, mErr := s.queries.GetMember(ctx, db.GetMemberParams{WorkspaceID: wsID, UserID: viewerUserID})
+		if mErr == nil {
+			isGuest = member.Role == RoleGuest
+			if member.Role == RoleOwner {
 				filterViewer = false
 			} else {
 				filterViewer = true
 				effectiveViewerID = viewerUserID
 			}
+		} else {
+			filterViewer = true
+			effectiveViewerID = viewerUserID
 		}
+	}
 
-		if category == "" || category == "issue" {
-			rows, err := qtx.SearchWorkspaceIssues(ctx, db.SearchWorkspaceIssuesParams{
-				WorkspaceID:  wsID,
-				FilterViewer: filterViewer,
-				ViewerUserID: effectiveViewerID,
-				Q:            q,
-				EscapedQ:     escaped,
-				IssuePrefix:  ws.IssuePrefix,
-				PageSize:     limit,
+	// The text index can still match a title embedded by an older client.
+	// Recheck just those candidates against the neutral reference the reader receives.
+	visibleMatch := func(body *string, other string) bool {
+		clean := NeutralDocMentions(*body)
+		if clean == *body {
+			return true
+		}
+		*body = clean
+		return matchesVisibleSearchText(other+" "+clean, q)
+	}
+
+	var (
+		mu    sync.Mutex
+		items []SearchResultItem
+	)
+	appendItems := func(batch []SearchResultItem) {
+		if len(batch) == 0 {
+			return
+		}
+		mu.Lock()
+		items = append(items, batch...)
+		mu.Unlock()
+	}
+
+	g, gctx := errgroup.WithContext(ctx)
+
+	if category == "" || category == "issue" {
+		g.Go(func() error {
+			rows, err := s.queries.SearchWorkspaceIssues(gctx, db.SearchWorkspaceIssuesParams{
+				WorkspaceID:   wsID,
+				FilterViewer:  filterViewer,
+				ViewerIsGuest: isGuest,
+				ViewerUserID:  effectiveViewerID,
+				Q:             q,
+				Pattern:       pattern,
+				PageSize:      limit,
 			})
 			if err != nil {
 				return fmt.Errorf("search issues: %w", err)
 			}
+			seen := make(map[uuid.UUID]bool, len(rows)+1)
+			for _, r := range rows {
+				seen[r.ID] = true
+			}
+			if num, ok := parseIssueSearchNumber(q, ws.IssuePrefix); ok {
+				exact, err := s.queries.GetSearchIssueByNumber(gctx, db.GetSearchIssueByNumberParams{
+					WorkspaceID:   wsID,
+					Number:        num,
+					FilterViewer:  filterViewer,
+					ViewerIsGuest: isGuest,
+					ViewerUserID:  effectiveViewerID,
+				})
+				if err == nil {
+					if !seen[exact.ID] {
+						seen[exact.ID] = true
+						rows = append([]db.SearchWorkspaceIssuesRow{db.SearchWorkspaceIssuesRow(exact)}, rows...)
+					}
+				} else if !errors.Is(err, pgx.ErrNoRows) {
+					return fmt.Errorf("search issue by number: %w", err)
+				}
+			}
+			if len(rows) < int(limit) && matchesIssuePrefixQuery(q, ws.IssuePrefix) {
+				recent, err := s.queries.ListRecentSearchIssues(gctx, db.ListRecentSearchIssuesParams{
+					WorkspaceID:   wsID,
+					FilterViewer:  filterViewer,
+					ViewerIsGuest: isGuest,
+					ViewerUserID:  effectiveViewerID,
+					PageSize:      limit,
+				})
+				if err != nil {
+					return fmt.Errorf("search issues by prefix: %w", err)
+				}
+				for _, r := range recent {
+					if seen[r.ID] {
+						continue
+					}
+					seen[r.ID] = true
+					rows = append(rows, db.SearchWorkspaceIssuesRow(r))
+					if len(rows) >= int(limit) {
+						break
+					}
+				}
+			}
+			batch := make([]SearchResultItem, 0, len(rows))
 			for _, r := range rows {
 				ident := FormatIssueIdentifier(ws.IssuePrefix, r.Number)
-				ok, err := visibleMatch(&r.Description, ident+" "+r.Title)
-				if err != nil {
-					return err
-				}
-				if !ok {
+				if !visibleMatch(&r.Description, ident+" "+r.Title) {
 					continue
 				}
 				snippet, ranges := selectBestSnippet(terms, r.Description, r.Title, ident+" "+r.Title)
@@ -165,7 +231,7 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 				} else if hasRuneMatch(r.Title, terms) {
 					rank = 1
 				}
-				items = append(items, SearchResultItem{
+				batch = append(batch, SearchResultItem{
 					Kind:            "issue",
 					ID:              r.ID,
 					Title:           r.Title,
@@ -178,31 +244,33 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 					rank:            rank,
 				})
 			}
-		}
+			appendItems(batch)
+			return nil
+		})
+	}
 
-		if category == "" || category == "comment" {
-			rows, err := qtx.SearchWorkspaceComments(ctx, db.SearchWorkspaceCommentsParams{
-				WorkspaceID:  wsID,
-				FilterViewer: filterViewer,
-				ViewerUserID: effectiveViewerID,
-				Q:            q,
-				EscapedQ:     escaped,
-				PageSize:     limit,
+	if category == "" || category == "comment" {
+		g.Go(func() error {
+			rows, err := s.queries.SearchWorkspaceComments(gctx, db.SearchWorkspaceCommentsParams{
+				WorkspaceID:   wsID,
+				FilterViewer:  filterViewer,
+				ViewerIsGuest: isGuest,
+				ViewerUserID:  effectiveViewerID,
+				Q:             q,
+				Pattern:       pattern,
+				PageSize:      limit,
 			})
 			if err != nil {
 				return fmt.Errorf("search comments: %w", err)
 			}
+			batch := make([]SearchResultItem, 0, len(rows))
 			for _, r := range rows {
 				ident := FormatIssueIdentifier(ws.IssuePrefix, r.IssueNumber)
-				ok, err := visibleMatch(&r.Body, "")
-				if err != nil {
-					return err
-				}
-				if !ok {
+				if !visibleMatch(&r.Body, "") {
 					continue
 				}
 				snippet, ranges := buildSearchSnippet(r.Body, terms)
-				items = append(items, SearchResultItem{
+				batch = append(batch, SearchResultItem{
 					Kind:            "comment",
 					ID:              r.ID,
 					Title:           r.IssueTitle,
@@ -215,31 +283,39 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 					rank:            2,
 				})
 			}
-		}
+			appendItems(batch)
+			return nil
+		})
+	}
 
-		if category == "" || category == "doc" {
-			filterViewer, effectiveViewerID := docViewer(ctx)
-			if !filterViewer && viewerUserID != uuid.Nil {
-				filterViewer, effectiveViewerID = true, viewerUserID
+	if category == "" || category == "doc" {
+		g.Go(func() error {
+			docFilterViewer, docEffectiveViewerID := docViewer(ctx)
+			if !docFilterViewer && viewerUserID != uuid.Nil {
+				docFilterViewer, docEffectiveViewerID = true, viewerUserID
 			}
-			rows, err := qtx.SearchWorkspaceDocs(ctx, db.SearchWorkspaceDocsParams{
-				WorkspaceID:  wsID,
-				FilterViewer: filterViewer,
-				ViewerUserID: effectiveViewerID,
-				Q:            q,
-				EscapedQ:     escaped,
-				PageSize:     limit,
+			docIsGuest := isGuest
+			if docFilterViewer && docEffectiveViewerID != uuid.Nil && docEffectiveViewerID != viewerUserID {
+				if role, rErr := memberRole(gctx, s.queries, wsID, docEffectiveViewerID); rErr == nil {
+					docIsGuest = role == RoleGuest
+				}
+			}
+			rows, err := s.queries.SearchWorkspaceDocs(gctx, db.SearchWorkspaceDocsParams{
+				WorkspaceID:   wsID,
+				FilterViewer:  docFilterViewer,
+				ViewerIsGuest: docIsGuest,
+				ViewerUserID:  docEffectiveViewerID,
+				Q:             q,
+				Pattern:       pattern,
+				PageSize:      limit,
 			})
 			if err != nil {
 				return fmt.Errorf("search docs: %w", err)
 			}
+			batch := make([]SearchResultItem, 0, len(rows))
 			for _, r := range rows {
 				docID := r.ID
-				ok, err := visibleMatch(&r.Content, r.Title)
-				if err != nil {
-					return err
-				}
-				if !ok {
+				if !visibleMatch(&r.Content, r.Title) {
 					continue
 				}
 				snippet, ranges := selectBestSnippet(terms, r.Content, r.Title)
@@ -247,7 +323,7 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 				if hasRuneMatch(r.Title, terms) {
 					rank = 1
 				}
-				items = append(items, SearchResultItem{
+				batch = append(batch, SearchResultItem{
 					Kind:        "doc",
 					ID:          r.ID,
 					Title:       r.Title,
@@ -260,27 +336,28 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 					rank:        rank,
 				})
 			}
-		}
+			appendItems(batch)
+			return nil
+		})
+	}
 
-		if (category == "" || category == "chat") && !viewerIsGuest(ctx) {
+	if (category == "" || category == "chat") && !isGuest {
+		g.Go(func() error {
 			seenChatMessages := make(map[uuid.UUID]bool)
-			msgRows, err := qtx.SearchWorkspaceChatMessages(ctx, db.SearchWorkspaceChatMessagesParams{
+			msgRows, err := s.queries.SearchWorkspaceChatMessages(gctx, db.SearchWorkspaceChatMessagesParams{
 				WorkspaceID:  wsID,
 				ViewerUserID: viewerUserID,
 				Q:            q,
-				EscapedQ:     escaped,
+				Pattern:      pattern,
 				PageSize:     limit,
 			})
 			if err != nil {
 				return fmt.Errorf("search chat messages: %w", err)
 			}
+			batch := make([]SearchResultItem, 0, len(msgRows))
 			for _, r := range msgRows {
 				chatID := r.ChatID
-				ok, err := visibleMatch(&r.Body, "")
-				if err != nil {
-					return err
-				}
-				if !ok {
+				if !visibleMatch(&r.Body, "") {
 					continue
 				}
 				snippet, ranges := buildSearchSnippet(r.Body, terms)
@@ -289,7 +366,7 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 				if r.Visibility == ChatVisibilityWorkspace || r.Visibility == "shared" {
 					subtitle = "Shared chat"
 				}
-				items = append(items, SearchResultItem{
+				batch = append(batch, SearchResultItem{
 					Kind:        "chat",
 					ID:          r.MessageID,
 					Title:       r.ChatTitle,
@@ -301,11 +378,11 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 					rank:        2,
 				})
 			}
-			titleRows, err := qtx.SearchWorkspaceChatsByTitle(ctx, db.SearchWorkspaceChatsByTitleParams{
+			titleRows, err := s.queries.SearchWorkspaceChatsByTitle(gctx, db.SearchWorkspaceChatsByTitleParams{
 				WorkspaceID:  wsID,
 				ViewerUserID: viewerUserID,
 				Q:            q,
-				EscapedQ:     escaped,
+				Pattern:      pattern,
 				PageSize:     limit,
 			})
 			if err != nil {
@@ -321,7 +398,7 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 				if r.Visibility == ChatVisibilityWorkspace || r.Visibility == "shared" {
 					subtitle = "Shared chat"
 				}
-				items = append(items, SearchResultItem{
+				batch = append(batch, SearchResultItem{
 					Kind:        "chat",
 					ID:          r.ChatID,
 					Title:       r.ChatTitle,
@@ -333,20 +410,26 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 					rank:        1,
 				})
 			}
-		}
+			appendItems(batch)
+			return nil
+		})
+	}
 
-		if category == "" || category == "project" {
-			rows, err := qtx.SearchWorkspaceProjects(ctx, db.SearchWorkspaceProjectsParams{
-				WorkspaceID:  wsID,
-				FilterViewer: filterViewer,
-				ViewerUserID: effectiveViewerID,
-				Q:            q,
-				EscapedQ:     escaped,
-				PageSize:     limit,
+	if category == "" || category == "project" {
+		g.Go(func() error {
+			rows, err := s.queries.SearchWorkspaceProjects(gctx, db.SearchWorkspaceProjectsParams{
+				WorkspaceID:   wsID,
+				FilterViewer:  filterViewer,
+				ViewerIsGuest: isGuest,
+				ViewerUserID:  effectiveViewerID,
+				Q:             q,
+				Pattern:       pattern,
+				PageSize:      limit,
 			})
 			if err != nil {
 				return fmt.Errorf("search projects: %w", err)
 			}
+			batch := make([]SearchResultItem, 0, len(rows))
 			for _, r := range rows {
 				projID := r.ID
 				snippet, ranges := selectBestSnippet(terms, r.Description, r.Name)
@@ -354,7 +437,7 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 				if hasRuneMatch(r.Name, terms) {
 					rank = 1
 				}
-				items = append(items, SearchResultItem{
+				batch = append(batch, SearchResultItem{
 					Kind:        "project",
 					ID:          r.ID,
 					Title:       r.Name,
@@ -366,10 +449,12 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 					rank:        rank,
 				})
 			}
-		}
-		return nil
-	})
-	if err != nil {
+			appendItems(batch)
+			return nil
+		})
+	}
+
+	if err := g.Wait(); err != nil {
 		return SearchResult{}, err
 	}
 
@@ -392,6 +477,93 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 		items = []SearchResultItem{}
 	}
 	return SearchResult{Query: q, Results: items}, nil
+}
+
+func parseIssueSearchNumber(q, issuePrefix string) (int32, bool) {
+	trimmed := strings.TrimSpace(q)
+	if trimmed == "" {
+		return 0, false
+	}
+	candidate := trimmed
+	prefixWithDash := issuePrefix + "-"
+	if len(trimmed) > len(prefixWithDash) && strings.EqualFold(trimmed[:len(prefixWithDash)], prefixWithDash) {
+		candidate = trimmed[len(prefixWithDash):]
+	}
+	if candidate == "" {
+		return 0, false
+	}
+	for _, r := range candidate {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.ParseInt(candidate, 10, 32)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return int32(n), true
+}
+
+func matchesIssuePrefixQuery(q, issuePrefix string) bool {
+	trimmed := strings.TrimSpace(q)
+	if trimmed == "" || issuePrefix == "" {
+		return false
+	}
+	return strings.EqualFold(trimmed, issuePrefix) || strings.EqualFold(trimmed, issuePrefix+"-")
+}
+
+// matchesVisibleSearchText mirrors SearchMatchesVisibleText in Go so mention
+// neutralization never needs a per-row SQL round-trip.
+func matchesVisibleSearchText(body, query string) bool {
+	lowerBody := strings.ToLower(body)
+	lowerQuery := strings.ToLower(strings.TrimSpace(query))
+	if lowerQuery == "" {
+		return false
+	}
+	if strings.Contains(lowerBody, lowerQuery) {
+		return true
+	}
+	qTokens := simpleSearchTokens(lowerQuery)
+	if len(qTokens) == 0 {
+		return false
+	}
+	bodyTokens := simpleSearchTokenSet(lowerBody)
+	for _, tok := range qTokens {
+		if !bodyTokens[tok] {
+			return false
+		}
+	}
+	return true
+}
+
+func simpleSearchTokens(s string) []string {
+	var out []string
+	start := -1
+	for i, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start >= 0 {
+			out = append(out, s[start:i])
+			start = -1
+		}
+	}
+	if start >= 0 {
+		out = append(out, s[start:])
+	}
+	return out
+}
+
+func simpleSearchTokenSet(s string) map[string]bool {
+	tokens := simpleSearchTokens(s)
+	set := make(map[string]bool, len(tokens))
+	for _, tok := range tokens {
+		set[tok] = true
+	}
+	return set
 }
 
 func buildSearchTerms(q string) [][]rune {

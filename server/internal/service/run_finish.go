@@ -384,11 +384,13 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			}
 			audience = chatAudience(chat)
 		} else {
-			if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+			if err := lockIssueWorkspaceShare(ctx, q, wsID); err != nil {
 				return err
 			}
-			if _, err := q.LockActiveIssueStatusForUse(ctx, db.LockActiveIssueStatusForUseParams{WorkspaceID: wsID, Key: "todo"}); err != nil {
-				return fmt.Errorf("lock todo status for run finish: %w", err)
+			if req.Outcome == "failed" {
+				if _, err := q.LockActiveIssueStatusForUse(ctx, db.LockActiveIssueStatusForUseParams{WorkspaceID: wsID, Key: "todo"}); err != nil {
+					return fmt.Errorf("lock todo status for run finish: %w", err)
+				}
 			}
 			issue, position, rebalanceColumn, err = lockRunIssue(ctx, q, wsID, initial.IssueID.Bytes, req.Outcome == "failed")
 			if err != nil {
@@ -1009,7 +1011,7 @@ func (s *RunService) RecoverStrandedFailoverRun(ctx context.Context, wsID, runID
 			}
 			audience = chatAudience(chat)
 		} else if initial.IssueID.Valid {
-			if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+			if err := lockIssueWorkspaceShare(ctx, q, wsID); err != nil {
 				return err
 			}
 			if _, err := q.LockActiveIssueStatusForUse(ctx, db.LockActiveIssueStatusForUseParams{WorkspaceID: wsID, Key: "todo"}); err != nil {

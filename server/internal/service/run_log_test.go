@@ -15,6 +15,7 @@ import (
 )
 
 func TestRunEventAcknowledgementReplayAndPaging(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	run := f.seedRun(t, f.createRunIssue(t, "todo").ID)
@@ -93,6 +94,7 @@ func TestRunEventAcknowledgementReplayAndPaging(t *testing.T) {
 }
 
 func TestRunUsageOrderingAndSessionFences(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	issue := f.createRunIssue(t, "todo")
@@ -171,6 +173,7 @@ func TestRunUsageOrderingAndSessionFences(t *testing.T) {
 }
 
 func TestReplacementMainSessionRecordsSyncPosition(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	issue := f.createRunIssue(t, "todo")
 	id := f.seedRun(t, issue.ID)
@@ -219,6 +222,7 @@ func TestReplacementMainSessionRecordsSyncPosition(t *testing.T) {
 }
 
 func TestFreshFallbackSessionPreservesCommentsAndNextTurnDeltaSync(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	comments := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})
@@ -284,6 +288,7 @@ func TestFreshFallbackSessionPreservesCommentsAndNextTurnDeltaSync(t *testing.T)
 }
 
 func TestFinishRunKeepSessionDecision(t *testing.T) {
+	t.Parallel()
 	runCase := func(t *testing.T, mutate func(t *testing.T, f runFixture, issue service.Issue)) bool {
 		t.Helper()
 		f := newRunFixture(t)

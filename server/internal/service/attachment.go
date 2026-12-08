@@ -269,8 +269,13 @@ func (s *AttachmentService) Delete(ctx context.Context, wsID, id uuid.UUID, acto
 			initial, description = row, isDescription
 			return bindingChanged
 		}
-		if !description && (row.UploaderType != actor.Type || row.UploaderID != actor.ID) && !CanAdministerWorkspace(role) {
-			return ErrAttachmentForbidden
+		if row.IssueID.Valid {
+			if _, err := visibleIssue(ctx, q, wsID, row.IssueID.Bytes); err != nil {
+				if errors.Is(err, ErrIssueNotFound) {
+					return ErrAttachmentNotFound
+				}
+				return err
+			}
 		}
 		referenced, err := q.AttachmentHasSavedReference(ctx, db.AttachmentHasSavedReferenceParams{
 			WorkspaceID:  wsID,
@@ -280,6 +285,16 @@ func (s *AttachmentService) Delete(ctx context.Context, wsID, id uuid.UUID, acto
 			return fmt.Errorf("check saved attachment reference: %w", err)
 		}
 		if referenced {
+			if !row.IssueID.Valid {
+				if _, readErr := readableAttachment(ctx, q, actor.ID, id); errors.Is(readErr, pgx.ErrNoRows) {
+					return ErrAttachmentNotFound
+				} else if readErr != nil {
+					return fmt.Errorf("check saved attachment visibility: %w", readErr)
+				}
+			}
+			return ErrAttachmentForbidden
+		}
+		if !description && (row.UploaderType != actor.Type || row.UploaderID != actor.ID) && !CanAdministerWorkspace(role) {
 			return ErrAttachmentForbidden
 		}
 		issueID = row.IssueID

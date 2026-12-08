@@ -52,10 +52,6 @@ DELETE FROM mcp_personal_connections WHERE mcp_personal_connections.workspace_id
 -- name: DeleteDepartingOAuthStates :exec
 DELETE FROM mcp_oauth_states WHERE workspace_id=ANY(@workspace_ids::uuid[]) AND user_id = @user_id;
 
--- name: PurgeWorkspaceAppConnections :execrows
-WITH batch AS (SELECT mcp_personal_connections.id FROM mcp_personal_connections WHERE mcp_personal_connections.workspace_id=$1 ORDER BY mcp_personal_connections.id LIMIT 500)
-DELETE FROM mcp_personal_connections WHERE mcp_personal_connections.workspace_id=$1 AND id IN (SELECT id FROM batch);
-
 -- name: LockAppConnectionsForRotation :many
 SELECT * FROM mcp_personal_connections WHERE mcp_personal_connections.workspace_id=$1 ORDER BY id FOR UPDATE;
 

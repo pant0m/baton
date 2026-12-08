@@ -11,11 +11,13 @@ import (
 
 	"baton/server/internal/service"
 	"baton/server/internal/testutil"
+	dbpkg "baton/server/pkg/db"
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
 )
 
 func TestSoftDeleteWorkspace(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
@@ -90,6 +92,7 @@ func TestSoftDeleteWorkspace(t *testing.T) {
 }
 
 func TestPurgeDeletedWorkspace(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewDB(t)
 	q := db.New(pool)
@@ -192,7 +195,7 @@ func TestPurgeDeletedWorkspace(t *testing.T) {
 	}
 
 	// Simulate a committed purge step followed by a worker restart.
-	if _, err := q.PurgeWorkspaceIssues(ctx, ws); err != nil {
+	if _, err := dbpkg.PurgeWorkspaceBatch(ctx, pool, ws, dbpkg.WorkspacePurgeStep{Table: "issues", OrderBy: "id", Limit: 500}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.PurgeDeletedWorkspaces(ctx); err != nil {

@@ -21,6 +21,7 @@ import (
 )
 
 func TestCLIInstallScriptEndpoint(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 
 	// Default origin from request Host.
@@ -121,6 +122,7 @@ func TestCLIInstallScriptEndpoint(t *testing.T) {
 }
 
 func TestCLIBinaryEndpointAndNativeFallback(t *testing.T) {
+	t.Parallel()
 	binRoot := t.TempDir()
 	distDir := filepath.Join(binRoot, "dist")
 	if err := os.MkdirAll(distDir, 0755); err != nil {
@@ -237,6 +239,7 @@ func TestCLIBinaryEndpointAndNativeFallback(t *testing.T) {
 }
 
 func TestCLIDistEndpointsRejectRunToken(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	for _, path := range []string{
 		"/api/cli/version",
@@ -250,6 +253,7 @@ func TestCLIDistEndpointsRejectRunToken(t *testing.T) {
 }
 
 func TestCLIVersionAndPowerShellEndpoints(t *testing.T) {
+	t.Parallel()
 	binRoot := t.TempDir()
 	distDir := filepath.Join(binRoot, "dist")
 	if err := os.MkdirAll(distDir, 0755); err != nil {

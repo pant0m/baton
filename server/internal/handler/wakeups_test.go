@@ -11,6 +11,7 @@ import (
 )
 
 func TestConditionWakeupHTTPContract(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	_, issue := f.create(t, `{"title":"Watched issue"}`)
 	agent := createAgent(t, f.projectFixture, `{"name":"Wakeup agent"}`)
@@ -85,6 +86,7 @@ func TestConditionWakeupHTTPContract(t *testing.T) {
 }
 
 func TestIssueRunWakeupCreationScope(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	in := `{"prompt":"Report back","condition":{"type":"children_done"}}`
 	resp, body := f.runRequest(t, http.MethodPost, f.issuePath+"/wakeups", in)

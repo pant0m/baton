@@ -182,19 +182,19 @@ func departWorkspacesTx(ctx context.Context, q *db.Queries, userID uuid.UUID, ws
 			return nil, fmt.Errorf("delete departing member's project grants: %w", err)
 		}
 	}
-	paused, err := q.PauseAutopilotsForDepartingUser(ctx, db.PauseAutopilotsForDepartingUserParams{WorkspaceIds: wsIDs, CreatedBy: userID, UpdatedAt: now})
-	if err != nil {
-		return nil, fmt.Errorf("pause departing member's autopilots: %w", err)
-	}
-	for _, row := range paused {
-		byWorkspace[row.WorkspaceID].changed(EventAutopilotChanged, row.ID, nil)
-	}
 	workflows, err := q.TransferDepartingWorkflowHandlers(ctx, db.TransferDepartingWorkflowHandlersParams{WorkspaceIds: wsIDs, Departed: pgconv.UUID(userID), UpdatedAt: now})
 	if err != nil {
 		return nil, fmt.Errorf("transfer workflow handlers: %w", err)
 	}
 	for _, row := range workflows {
 		byWorkspace[row.WorkspaceID].changed(EventWorkflowChanged, row.ID, nil)
+	}
+	paused, err := q.PauseAutopilotsForDepartingUser(ctx, db.PauseAutopilotsForDepartingUserParams{WorkspaceIds: wsIDs, CreatedBy: userID, UpdatedAt: now})
+	if err != nil {
+		return nil, fmt.Errorf("pause departing member's autopilots: %w", err)
+	}
+	for _, row := range paused {
+		byWorkspace[row.WorkspaceID].changed(EventAutopilotChanged, row.ID, nil)
 	}
 	issues, err := q.SettleDepartingIssueOwnersAndReviewers(ctx, db.SettleDepartingIssueOwnersAndReviewersParams{WorkspaceIds: wsIDs, Departed: pgconv.UUID(userID), UpdatedAt: now})
 	if err != nil {

@@ -20,6 +20,7 @@ import (
 )
 
 func TestBotMemberIdentityAndIssueDraft(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	peer := addPhase3Member(t, f, "member@example.test", "member")

@@ -9,6 +9,7 @@ import (
 )
 
 func TestRunOriginMemberVisibilityAndDepartureAcrossHops(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	// Complete the fixture's initial run so our runtime claims only the runs we enqueue below.
 	if _, err := f.server.Pool.Exec(t.Context(), `UPDATE runs SET status = 'completed' WHERE workspace_id = $1 AND id = $2`, f.ws, f.bundle.Run.ID); err != nil {

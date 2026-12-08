@@ -11,6 +11,7 @@ import (
 )
 
 func TestQuickActionsVisibilityPermissionsAndChiefOfStaff(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	memberA, memberAID := f.member(t, f.ws, "qa-member-a@example.com", "member")
 	memberB, _ := f.member(t, f.ws, "qa-member-b@example.com", "member")

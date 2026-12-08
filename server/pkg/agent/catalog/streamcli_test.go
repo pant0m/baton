@@ -22,6 +22,7 @@ func writeCLI(t *testing.T, path, script string) {
 }
 
 func TestHeadlessCommands(t *testing.T) {
+	t.Parallel()
 	const prompt = "reply to this"
 	for _, tc := range []struct {
 		kind, managed string
@@ -104,6 +105,7 @@ func TestCursorExecutableSelection(t *testing.T) {
 }
 
 func TestStreamCLIHandlesSplitSecretsAndFailure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "gemini")
 	writeCLI(t, binary, `cat <<'JSON'

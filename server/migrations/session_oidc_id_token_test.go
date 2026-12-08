@@ -12,6 +12,7 @@ import (
 )
 
 func TestSessionOIDCIDTokenMigration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	files, err := fs.Glob(schema.FS, "???_session_oidc_id_token.up.sql")

@@ -417,6 +417,7 @@ type writerFunc func([]byte) (int, error)
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 func TestResolveAdapters(t *testing.T) {
+	t.Parallel()
 	kindsOf := func(cfg Config) []string {
 		t.Helper()
 		adapters, err := resolveAdapters(cfg)
@@ -466,6 +467,7 @@ func TestResolveAdapters(t *testing.T) {
 }
 
 func TestProbeProviderReadiness(t *testing.T) {
+	t.Parallel()
 	kinds := []string{agent.KindClaude, agent.KindCodex}
 	cfg := Config{
 		CLIs: kinds,

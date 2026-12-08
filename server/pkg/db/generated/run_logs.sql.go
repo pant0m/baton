@@ -14,30 +14,27 @@ import (
 )
 
 const advanceRunEventAck = `-- name: AdvanceRunEventAck :one
-WITH RECURSIVE contiguous(seq) AS (
-    SELECT $3::bigint
-    UNION ALL
-    SELECT next_event.seq FROM contiguous c
-    CROSS JOIN LATERAL (
-        SELECT e.seq FROM run_events e
-        WHERE e.workspace_id = $1 AND e.run_id = $2
-            AND e.seq = NULLIF(c.seq, 9223372036854775807) + 1
-        LIMIT 1
-    ) next_event
+WITH ordered AS (
+    SELECT e.seq, e.seq - row_number() OVER (ORDER BY e.seq) AS grp
+    FROM run_events e
+    WHERE e.workspace_id = $2 AND e.run_id = $3 AND e.seq > $1::bigint
 )
-UPDATE runs r SET acked_seq = (SELECT max(seq) FROM contiguous)
-WHERE r.workspace_id = $1 AND r.id = $2
+UPDATE runs r SET acked_seq = COALESCE(
+    (SELECT max(seq) FROM ordered WHERE grp = $1::bigint),
+    $1::bigint
+)
+WHERE r.workspace_id = $2 AND r.id = $3
 RETURNING r.acked_seq
 `
 
 type AdvanceRunEventAckParams struct {
+	AfterSeq    int64     `json:"after_seq"`
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	RunID       uuid.UUID `json:"run_id"`
-	AfterSeq    int64     `json:"after_seq"`
 }
 
 func (q *Queries) AdvanceRunEventAck(ctx context.Context, arg AdvanceRunEventAckParams) (int64, error) {
-	row := q.db.QueryRow(ctx, advanceRunEventAck, arg.WorkspaceID, arg.RunID, arg.AfterSeq)
+	row := q.db.QueryRow(ctx, advanceRunEventAck, arg.AfterSeq, arg.WorkspaceID, arg.RunID)
 	var acked_seq int64
 	err := row.Scan(&acked_seq)
 	return acked_seq, err
@@ -90,6 +87,41 @@ func (q *Queries) DeleteRunEvents(ctx context.Context, arg DeleteRunEventsParams
 	return result.RowsAffected(), nil
 }
 
+const hasConflictingRunEvents = `-- name: HasConflictingRunEvents :one
+SELECT EXISTS (
+    SELECT 1
+    FROM unnest($1::bigint[]) WITH ORDINALITY AS s(seq, ord)
+    JOIN unnest($2::text[]) WITH ORDINALITY AS k(kind, ord) USING (ord)
+    JOIN unnest($3::text[]) WITH ORDINALITY AS p(payload, ord) USING (ord)
+    WHERE NOT EXISTS (
+        SELECT 1 FROM run_events e
+        WHERE e.workspace_id = $4 AND e.run_id = $5
+            AND e.seq = s.seq AND e.kind = k.kind AND e.payload = p.payload::jsonb
+    )
+)
+`
+
+type HasConflictingRunEventsParams struct {
+	Seqs        []int64   `json:"seqs"`
+	Kinds       []string  `json:"kinds"`
+	Payloads    []string  `json:"payloads"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	RunID       uuid.UUID `json:"run_id"`
+}
+
+func (q *Queries) HasConflictingRunEvents(ctx context.Context, arg HasConflictingRunEventsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasConflictingRunEvents,
+		arg.Seqs,
+		arg.Kinds,
+		arg.Payloads,
+		arg.WorkspaceID,
+		arg.RunID,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertRunEvent = `-- name: InsertRunEvent :execrows
 INSERT INTO run_events (workspace_id, run_id, seq, kind, payload, created_at)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -118,6 +150,53 @@ func (q *Queries) InsertRunEvent(ctx context.Context, arg InsertRunEventParams) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const insertRunEventsBatch = `-- name: InsertRunEventsBatch :many
+INSERT INTO run_events (workspace_id, run_id, seq, kind, payload, created_at)
+SELECT $1, $2, s.seq, k.kind, p.payload::jsonb, c.created_at
+FROM unnest($3::bigint[]) WITH ORDINALITY AS s(seq, ord)
+JOIN unnest($4::text[]) WITH ORDINALITY AS k(kind, ord) USING (ord)
+JOIN unnest($5::text[]) WITH ORDINALITY AS p(payload, ord) USING (ord)
+JOIN unnest($6::timestamptz[]) WITH ORDINALITY AS c(created_at, ord) USING (ord)
+ON CONFLICT (run_id, seq) DO NOTHING
+RETURNING seq
+`
+
+type InsertRunEventsBatchParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	RunID       uuid.UUID   `json:"run_id"`
+	Seqs        []int64     `json:"seqs"`
+	Kinds       []string    `json:"kinds"`
+	Payloads    []string    `json:"payloads"`
+	CreatedAts  []time.Time `json:"created_ats"`
+}
+
+func (q *Queries) InsertRunEventsBatch(ctx context.Context, arg InsertRunEventsBatchParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, insertRunEventsBatch,
+		arg.WorkspaceID,
+		arg.RunID,
+		arg.Seqs,
+		arg.Kinds,
+		arg.Payloads,
+		arg.CreatedAts,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var seq int64
+		if err := rows.Scan(&seq); err != nil {
+			return nil, err
+		}
+		items = append(items, seq)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listChatRunEventsAfter = `-- name: ListChatRunEventsAfter :many
@@ -373,34 +452,6 @@ func (q *Queries) ListRunUsage(ctx context.Context, arg ListRunUsageParams) ([]L
 		return nil, err
 	}
 	return items, nil
-}
-
-const matchesRunEvent = `-- name: MatchesRunEvent :one
-SELECT EXISTS (
-    SELECT 1 FROM run_events WHERE workspace_id = $1 AND run_id = $2 AND seq = $3
-        AND kind = $4 AND payload = $5
-)
-`
-
-type MatchesRunEventParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	RunID       uuid.UUID `json:"run_id"`
-	Seq         int64     `json:"seq"`
-	Kind        string    `json:"kind"`
-	Payload     []byte    `json:"payload"`
-}
-
-func (q *Queries) MatchesRunEvent(ctx context.Context, arg MatchesRunEventParams) (bool, error) {
-	row := q.db.QueryRow(ctx, matchesRunEvent,
-		arg.WorkspaceID,
-		arg.RunID,
-		arg.Seq,
-		arg.Kind,
-		arg.Payload,
-	)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
 }
 
 const upsertRunUsage = `-- name: UpsertRunUsage :exec

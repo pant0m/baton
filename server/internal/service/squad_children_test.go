@@ -69,6 +69,7 @@ func newSquadChildrenFixture(t *testing.T) squadChildrenFixture {
 }
 
 func TestParentRunManagesItsSubIssues(t *testing.T) {
+	t.Parallel()
 	f := newSquadChildrenFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 
@@ -122,6 +123,7 @@ func TestParentRunManagesItsSubIssues(t *testing.T) {
 }
 
 func TestAgentCommentsOnAFinishedIssueStartNoRuns(t *testing.T) {
+	t.Parallel()
 	f := newSquadChildrenFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	for _, status := range []string{"done", "cancelled"} {
@@ -165,6 +167,7 @@ func TestAgentCommentsOnAFinishedIssueStartNoRuns(t *testing.T) {
 }
 
 func TestParentRunManagesOnlyWhatItMay(t *testing.T) {
+	t.Parallel()
 	f := newSquadChildrenFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	principal, _ := service.RunPrincipalFrom(f.leaderCtx)
@@ -239,6 +242,7 @@ func TestParentRunManagesOnlyWhatItMay(t *testing.T) {
 }
 
 func TestCancellingTheLastSubIssueWakesTheParent(t *testing.T) {
+	t.Parallel()
 	f := newSquadChildrenFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	principal, _ := service.RunPrincipalFrom(f.leaderCtx)

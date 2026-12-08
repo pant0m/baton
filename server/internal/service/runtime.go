@@ -290,17 +290,6 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 				replaced = append(replaced, runtime)
 			}
 		}
-		if len(replaced) != 0 {
-			runtimeIDs := make([]uuid.UUID, 0, len(replaced))
-			for _, row := range replaced {
-				runtimeIDs = append(runtimeIDs, row.ID)
-			}
-			if err := q.ClearSupersededDirectoryWaits(ctx, db.ClearSupersededDirectoryWaitsParams{
-				WorkspaceID: wsID, RuntimeIds: runtimeIDs, Generation: generation,
-			}); err != nil {
-				return fmt.Errorf("clear superseded directory waits: %w", err)
-			}
-		}
 		if len(result.Runtimes) > 0 {
 			chief, err := q.GetWorkspaceChiefOfStaff(ctx, wsID)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -330,6 +319,17 @@ func (s *RuntimeService) Register(ctx context.Context, wsID, ownerUserID uuid.UU
 						boundChiefID = bound.ID
 					}
 				}
+			}
+		}
+		if len(replaced) != 0 {
+			runtimeIDs := make([]uuid.UUID, 0, len(replaced))
+			for _, row := range replaced {
+				runtimeIDs = append(runtimeIDs, row.ID)
+			}
+			if err := q.ClearSupersededDirectoryWaits(ctx, db.ClearSupersededDirectoryWaitsParams{
+				WorkspaceID: wsID, RuntimeIds: runtimeIDs, Generation: generation,
+			}); err != nil {
+				return fmt.Errorf("clear superseded directory waits: %w", err)
 			}
 		}
 		return nil
@@ -474,6 +474,12 @@ func (s *RuntimeService) Delete(ctx context.Context, wsID, id uuid.UUID) (Delete
 		}
 		if err := q.DeleteRuntimeRateLimitsByRuntime(ctx, db.DeleteRuntimeRateLimitsByRuntimeParams{WorkspaceID: wsID, RuntimeID: id}); err != nil {
 			return fmt.Errorf("delete runtime rate limits: %w", err)
+		}
+		if err := q.DeleteAgentIssueSessionsByRuntime(ctx, db.DeleteAgentIssueSessionsByRuntimeParams{WorkspaceID: wsID, RuntimeID: id}); err != nil {
+			return fmt.Errorf("delete runtime agent issue sessions: %w", err)
+		}
+		if err := q.DeleteAgentChatSessionsByRuntime(ctx, db.DeleteAgentChatSessionsByRuntimeParams{WorkspaceID: wsID, RuntimeID: id}); err != nil {
+			return fmt.Errorf("delete runtime agent chat sessions: %w", err)
 		}
 		deleted, err := q.DeleteRuntime(ctx, db.DeleteRuntimeParams{WorkspaceID: wsID, ID: id})
 		if err != nil {

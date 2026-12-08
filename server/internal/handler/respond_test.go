@@ -33,6 +33,7 @@ func (b jsonDeadlineBody) Read(p []byte) (int, error) { return b.read(p) }
 func (b jsonDeadlineBody) Close() error               { return b.close() }
 
 func TestJSONRejectClosesBodyBeforeClearingDeadline(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, contentType string
 		read              func([]byte) (int, error)
@@ -68,6 +69,7 @@ func TestJSONRejectClosesBodyBeforeClearingDeadline(t *testing.T) {
 }
 
 func TestDecodeJSONRejectsUnknownFieldsOutsideDaemonRoutes(t *testing.T) {
+	t.Parallel()
 	type request struct {
 		Name string `json:"name"`
 	}
@@ -100,6 +102,7 @@ func TestDecodeJSONRejectsUnknownFieldsOutsideDaemonRoutes(t *testing.T) {
 }
 
 func TestReadCollaborationJSONDecodeErrors(t *testing.T) {
+	t.Parallel()
 	type payload struct {
 		Name  string    `json:"name"`
 		Count int32     `json:"count"`
@@ -213,6 +216,7 @@ func TestReadCollaborationJSONDecodeErrors(t *testing.T) {
 }
 
 func TestReadResourceIDNamesResourceKindAndNonUUID(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		pattern  string

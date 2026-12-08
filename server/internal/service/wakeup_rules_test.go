@@ -66,6 +66,7 @@ func (f *wakeupRuleFixture) finish(t *testing.T, id uuid.UUID, outcome string) {
 }
 
 func TestChatWakeupReschedulesIdenticalPendingCondition(t *testing.T) {
+	t.Parallel()
 	f := newWakeupRuleFixture(t)
 	_, chat := newRunChat(t, f.runFixture)
 	schedule := func(in service.CreateChatWakeupInput) service.Wakeup {
@@ -122,6 +123,7 @@ func TestChatWakeupReschedulesIdenticalPendingCondition(t *testing.T) {
 }
 
 func TestWakeupSummaryLength(t *testing.T) {
+	t.Parallel()
 	f := newWakeupRuleFixture(t)
 	in := service.CreateIssueWakeupInput{AgentID: &f.agent, Prompt: "Report", DelayMinutes: new(10), Summary: strings.Repeat("字", 161)}
 	_, err := f.wakeups.CreateForIssue(f.ctx, f.ws, f.issue.Identifier, f.actor, in)
@@ -137,6 +139,7 @@ func TestWakeupSummaryLength(t *testing.T) {
 }
 
 func TestWakeupRuleIssueRunRepeatIgnoresItsRuns(t *testing.T) {
+	t.Parallel()
 	f := newWakeupRuleFixture(t)
 	w := f.create(t, service.CreateIssueWakeupInput{
 		Mode: "repeat", MaxFires: new(2),
@@ -168,6 +171,7 @@ func TestWakeupRuleIssueRunRepeatIgnoresItsRuns(t *testing.T) {
 }
 
 func TestWakeupRulePeriodicAndQuietDeadline(t *testing.T) {
+	t.Parallel()
 	f := newWakeupRuleFixture(t)
 	end := f.now.Add(4 * time.Hour)
 	periodic := f.create(t, service.CreateIssueWakeupInput{
@@ -196,6 +200,7 @@ func TestWakeupRulePeriodicAndQuietDeadline(t *testing.T) {
 }
 
 func TestWakeupRuleEditWakeAndWithdraw(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"cancel", "delete"} {
 		t.Run(action, func(t *testing.T) {
 			f := newWakeupRuleFixture(t)
@@ -241,6 +246,7 @@ func TestWakeupRuleEditWakeAndWithdraw(t *testing.T) {
 }
 
 func TestWakeupRuleMemberCommentMergesIntoRoutedRun(t *testing.T) {
+	t.Parallel()
 	f := newWakeupRuleFixture(t)
 	issue, err := f.issues.Update(f.ctx, f.ws, f.issue.Identifier, service.IssueInput{
 		SetAssignee: true, Assignee: &service.Actor{Type: service.ActorAgent, ID: f.agent},
@@ -275,6 +281,7 @@ func TestWakeupRuleMemberCommentMergesIntoRoutedRun(t *testing.T) {
 }
 
 func TestWakeupRuleIssueFieldsAndPRChecks(t *testing.T) {
+	t.Parallel()
 	f := newWakeupRuleFixture(t)
 	clock := func() time.Time { return f.now }
 	f.issues = service.NewIssueService(f.pool, f.q, clock, f.statuses, nil)
@@ -351,6 +358,7 @@ func TestWakeupRuleIssueFieldsAndPRChecks(t *testing.T) {
 }
 
 func TestWakeupRulePeriodicIntervalChange(t *testing.T) {
+	t.Parallel()
 	f := newWakeupRuleFixture(t)
 	end := f.now.Add(6 * time.Hour)
 	periodic := f.create(t, service.CreateIssueWakeupInput{

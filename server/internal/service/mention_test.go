@@ -13,6 +13,7 @@ import (
 )
 
 func TestParseMentions(t *testing.T) {
+	t.Parallel()
 	id := uuid.New()
 	link := func(kind string) string { return fmt.Sprintf("[@Name](mention://%s/%s)", kind, id) }
 	member := link("member")
@@ -151,6 +152,7 @@ func TestParseMentions(t *testing.T) {
 }
 
 func TestParseMentionsPathologicalBodies(t *testing.T) {
+	t.Parallel()
 	id := uuid.New()
 	link := fmt.Sprintf("[@Name](mention://member/%s)", id)
 	const size = 100000
@@ -198,6 +200,7 @@ func TestParseMentionsPathologicalBodies(t *testing.T) {
 }
 
 func TestIsNote(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		body string
 		want bool

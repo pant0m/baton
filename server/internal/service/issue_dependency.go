@@ -248,6 +248,67 @@ func (s *RunService) recordDependencyActivity(ctx context.Context, q *db.Queries
 	return nil
 }
 
+type DependencyEdge struct {
+	IssueID   uuid.UUID `json:"issue_id"`
+	BlockerID uuid.UUID `json:"blocker_id"`
+	State     string    `json:"state"`
+}
+
+// DependenciesAmong returns dependency edges whose endpoints are both in issueIDs
+// and visible to the caller, letting views like Gantt load all visible edges in one request.
+func (s *IssueService) DependenciesAmong(ctx context.Context, wsID uuid.UUID, issueIDs []uuid.UUID) ([]DependencyEdge, error) {
+	if len(issueIDs) > 200 {
+		return nil, ErrValidation{Field: "issue_ids", Message: "issue_ids must contain at most 200 IDs"}
+	}
+	if len(issueIDs) == 0 {
+		return []DependencyEdge{}, nil
+	}
+	seen := make(map[uuid.UUID]bool, len(issueIDs))
+	unique := make([]uuid.UUID, 0, len(issueIDs))
+	for _, id := range issueIDs {
+		if id == uuid.Nil || seen[id] {
+			continue
+		}
+		seen[id] = true
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return []DependencyEdge{}, nil
+	}
+	visible, err := visibleIssueFilter(ctx, s.queries, wsID, unique)
+	if err != nil {
+		return nil, err
+	}
+	if visible != nil {
+		filtered := unique[:0]
+		for _, id := range unique {
+			if visible[id] {
+				filtered = append(filtered, id)
+			}
+		}
+		unique = filtered
+	}
+	if len(unique) == 0 {
+		return []DependencyEdge{}, nil
+	}
+	rows, err := s.queries.ListDependenciesAmongIssues(ctx, db.ListDependenciesAmongIssuesParams{
+		WorkspaceID: wsID,
+		IssueIds:    unique,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list dependencies among issues: %w", err)
+	}
+	edges := make([]DependencyEdge, 0, len(rows))
+	for _, row := range rows {
+		edges = append(edges, DependencyEdge{
+			IssueID:   row.IssueID,
+			BlockerID: row.BlockerID,
+			State:     dependencyState(row.BlockerCategory),
+		})
+	}
+	return edges, nil
+}
+
 func attachIssueDependencyCounts(ctx context.Context, q *db.Queries, ws uuid.UUID, issues []Issue) error {
 	if len(issues) == 0 {
 		return nil
@@ -339,7 +400,7 @@ func (s *RunService) releaseHeldIssue(ctx context.Context, ws, id uuid.UUID, act
 	var queued []db.Run
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if err := lockIssueWorkspace(ctx, q, ws); err != nil {
+		if err := lockIssueWorkspaceShare(ctx, q, ws); err != nil {
 			return err
 		}
 		issue, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: ws, ID: id})

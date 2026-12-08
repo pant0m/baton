@@ -31,6 +31,7 @@ func decodeIssueDuplicates(t *testing.T, raw json.RawMessage) []issueDuplicateSu
 }
 
 func TestIssueReverseDuplicatesAndVisibility(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	peerFixture, _ := f.member(t, f.ws, "rev-dup-peer@example.com", "member")
 	peer := issueFixture{peerFixture}
@@ -107,6 +108,7 @@ func TestIssueReverseDuplicatesAndVisibility(t *testing.T) {
 }
 
 func TestIssueManageOtherSubscribersPermissionsAndVisibility(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	adminFix, _ := f.member(t, f.ws, "sub-admin@example.com", "admin")
 	assigneeFix, assigneeID := f.member(t, f.ws, "sub-assignee@example.com", "member")

@@ -919,6 +919,49 @@ func (s *WakeupService) processWakeupCandidate(ctx context.Context, candidate db
 				failure = wakeupUnavailable("target agent is unavailable")
 			}
 		}
+		if failure == nil && w.IssueID.Valid {
+			creatorUserID := w.CreatorUserID.Bytes
+			if !w.CreatorUserID.Valid && w.CreatedByType == ActorMember {
+				creatorUserID = w.CreatedByID
+			}
+			if creatorUserID != uuid.Nil {
+				member, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: w.WorkspaceID, UserID: creatorUserID})
+				switch {
+				case errors.Is(err, pgx.ErrNoRows):
+					failure = wakeupUnavailable("wakeup creator is no longer a workspace member")
+				case err != nil:
+					return fmt.Errorf("read wakeup creator member: %w", err)
+				case dest.issue.ProjectID.Valid:
+					if member.Role != RoleOwner {
+						proj, err := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: w.WorkspaceID, ID: dest.issue.ProjectID.Bytes})
+						if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+							return fmt.Errorf("read wakeup issue project: %w", err)
+						}
+						if err == nil {
+							if member.Role == RoleGuest {
+								if _, pmErr := q.GetProjectMemberRole(ctx, db.GetProjectMemberRoleParams{
+									WorkspaceID: w.WorkspaceID, ProjectID: proj.ID, UserID: creatorUserID,
+								}); errors.Is(pmErr, pgx.ErrNoRows) {
+									failure = wakeupUnavailable("target issue is no longer accessible")
+								} else if pmErr != nil {
+									return fmt.Errorf("check wakeup guest project access: %w", pmErr)
+								}
+							} else {
+								visible, visErr := isProjectVisibleToUser(ctx, q, proj, creatorUserID)
+								if visErr != nil {
+									return visErr
+								}
+								if !visible {
+									failure = wakeupUnavailable("target issue is no longer accessible")
+								}
+							}
+						}
+					}
+				case member.Role == RoleGuest:
+					failure = wakeupUnavailable("target issue is no longer accessible")
+				}
+			}
+		}
 
 		if failure == nil {
 			d, err := wakeupDispatchBody(ctx, q, w, now, manual != nil)
@@ -988,13 +1031,17 @@ func (s *WakeupService) dispatchDueWakeupTx(ctx context.Context, q *db.Queries, 
 	actor := Actor{Type: w.CreatedByType, ID: w.CreatedByID}
 	ctx = withAppActor(ctx, actor)
 	var originUserID pgtype.UUID
+	var createdRun db.Run
+	var hasCreatedRun bool
 	switch {
 	case w.CreatedRunID.Valid:
-		createdRun, err := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: w.WorkspaceID, ID: w.CreatedRunID.Bytes})
+		row, err := q.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: w.WorkspaceID, ID: w.CreatedRunID.Bytes})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return wakeupFireEffect{}, fmt.Errorf("read wakeup creator run: %w", err)
 		}
 		if err == nil {
+			createdRun = row
+			hasCreatedRun = true
 			originUserID = runRowOriginUserID(createdRun)
 		} else {
 			originUserID = w.CreatorUserID
@@ -1009,7 +1056,11 @@ func (s *WakeupService) dispatchDueWakeupTx(ctx context.Context, q *db.Queries, 
 	if w.CreatorUserID.Valid {
 		if w.CreatedByType == ActorMember {
 			trigger = Actor{Type: ActorMember, ID: w.CreatorUserID.Bytes}
-		} else {
+		} else if w.CreatedByType == ActorAgent && w.AgentID == w.CreatedByID &&
+			hasCreatedRun && createdRun.TriggeredByType == ActorMember && createdRun.TriggeredByID == w.CreatorUserID.Bytes {
+			// Only a self-wakeup scheduled during a directly member-triggered run
+			// keeps that member as its direct trigger; cross-agent and chained
+			// wakeups stay agent-triggered and inherit visibility via OriginUserID only.
 			_, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: w.WorkspaceID, UserID: w.CreatorUserID.Bytes})
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return wakeupFireEffect{}, fmt.Errorf("read wakeup creator membership: %w", err)

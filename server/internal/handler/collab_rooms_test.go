@@ -30,6 +30,7 @@ func roomFrame(room string, kind uint64, payload ...byte) []byte {
 }
 
 func TestReadCollabFrame(t *testing.T) {
+	t.Parallel()
 	room, kind, ok := readCollabFrame(roomFrame("a/b", 0, 1, 2))
 	if !ok || room != "a/b" || kind != 0 {
 		t.Fatalf("room=%q kind=%d ok=%v", room, kind, ok)
@@ -49,6 +50,7 @@ func TestReadCollabFrame(t *testing.T) {
 }
 
 func TestLiveSocketBindsSeveralRoomsOfOneMember(t *testing.T) {
+	t.Parallel()
 	socket := newLiveSocket(nil, nil)
 	member, ws := uuid.New(), uuid.New()
 	a := liveTicket{Workspace: ws, Doc: uuid.New(), Epoch: uuid.New(), ID: member, Type: "member"}
@@ -176,6 +178,7 @@ func (r *relayHarness) expectClient(t *testing.T, want []byte) {
 }
 
 func TestCollabRelayExpiresOneRoomAndKeepsTheOthers(t *testing.T) {
+	t.Parallel()
 	var now atomic.Int64
 	start := time.Now().Unix()
 	now.Store(start)
@@ -227,6 +230,7 @@ func TestCollabRelayExpiresOneRoomAndKeepsTheOthers(t *testing.T) {
 }
 
 func TestCollabRelayWithholdsContentOfUnauthorizedRooms(t *testing.T) {
+	t.Parallel()
 	h := &Handler{deps: Deps{Now: time.Now}}
 	r := newRelayHarness(t, h)
 	room := uuid.NewString() + "/" + uuid.NewString()
@@ -300,6 +304,7 @@ func collabTestPool(t *testing.T) *pgxpool.Pool {
 }
 
 func TestArchivingOneDocClosesOnlyItsRoom(t *testing.T) {
+	t.Parallel()
 	pool := collabTestPool(t)
 	wsID, userID := uuid.New(), uuid.New()
 	if _, err := pool.Exec(t.Context(), `INSERT INTO workspaces (id) VALUES ($1)`, wsID); err != nil {

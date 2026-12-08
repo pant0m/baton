@@ -8,6 +8,7 @@ import (
 )
 
 func TestPluginDataWriteCredentials(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	cookie := func(method, path, body string) (*http.Response, string) {
 		return workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, method, path, body)
@@ -37,6 +38,7 @@ func TestPluginDataWriteCredentials(t *testing.T) {
 }
 
 func TestPluginDataErrorsExplainTheRequirement(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	cookie := func(method, path, body string) (*http.Response, string) {
 		return workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, method, path, body)

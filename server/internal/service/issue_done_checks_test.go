@@ -12,6 +12,7 @@ import (
 )
 
 func TestNormalizeIssueDoneChecks(t *testing.T) {
+	t.Parallel()
 	earlier := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	now := earlier.Add(time.Hour)
 	previous := []IssueDoneCheck{
@@ -66,6 +67,7 @@ func TestNormalizeIssueDoneChecks(t *testing.T) {
 }
 
 func TestIssueDoneCheckStatuses(t *testing.T) {
+	t.Parallel()
 	setAt := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
 	checks := []IssueDoneCheck{
 		{Name: "unit", Command: "go test", TimeoutSeconds: 120, SetAt: setAt},
@@ -111,6 +113,7 @@ func TestIssueDoneCheckStatuses(t *testing.T) {
 }
 
 func TestCountRunVerificationSkipsBaseline(t *testing.T) {
+	t.Parallel()
 	passed, total := countRunVerification([]byte(`[{"name":"unit","passed":true,"source":"issue","baseline":true},{"name":"unit","passed":false,"source":"issue"},{"name":"lint","passed":true}]`))
 	if passed != 1 || total != 2 {
 		t.Fatalf("passed=%d total=%d", passed, total)

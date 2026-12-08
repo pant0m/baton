@@ -19,6 +19,7 @@ func runtimeDeleteRequest(t *testing.T, f projectFixture, id string) (*http.Resp
 }
 
 func TestDeleteRuntimeEndpoint(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	member, _ := f.member(t, f.ws, "runtime-member@x.com", "member")
 	admin, _ := f.member(t, f.ws, "runtime-admin@x.com", "admin")

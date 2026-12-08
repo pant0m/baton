@@ -23,6 +23,7 @@ func noRedirectClient(jar http.CookieJar) *http.Client {
 }
 
 func TestOAuthProvidersGitHubAndOIDCFlowsWithSignupEnforcement(t *testing.T) {
+	t.Parallel()
 	// Mock GitHub OAuth & API server.
 	ghServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -219,6 +220,7 @@ func TestOAuthProvidersGitHubAndOIDCFlowsWithSignupEnforcement(t *testing.T) {
 }
 
 func TestStatefulUserSessionsListRevokeRevokeOthersAndLogoutRevocation(t *testing.T) {
+	t.Parallel()
 	srv := testutil.NewServer(t)
 
 	// Sign in on 3 distinct device clients for alice@x.com.

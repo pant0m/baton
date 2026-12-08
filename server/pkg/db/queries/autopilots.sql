@@ -117,3 +117,24 @@ LIMIT @page_size;
 UPDATE autopilots SET enabled = FALSE, next_run_at = NULL, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND project_id = @project_id::uuid AND enabled
 RETURNING id;
+
+-- name: PauseAndClearProjectAutopilots :many
+UPDATE autopilots SET enabled = FALSE, next_run_at = NULL, project_id = NULL, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND project_id = @project_id::uuid
+RETURNING id;
+
+-- name: LockAgentAutopilots :many
+SELECT id FROM autopilots
+WHERE workspace_id = @workspace_id AND assignee_type = 'agent' AND assignee_id = @agent_id::uuid AND enabled
+ORDER BY id FOR UPDATE;
+
+-- name: PauseAutopilotsByIDs :many
+UPDATE autopilots SET enabled = FALSE, next_run_at = NULL, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[]) AND enabled
+RETURNING id;
+
+-- name: HasEnabledAgentAutopilot :one
+SELECT EXISTS (
+    SELECT 1 FROM autopilots
+    WHERE workspace_id = @workspace_id AND assignee_type = 'agent' AND assignee_id = @agent_id::uuid AND enabled
+);

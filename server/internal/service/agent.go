@@ -745,92 +745,146 @@ func (s *AgentService) setArchived(ctx context.Context, wsID, id uuid.UUID, arch
 	var issueTypes []uuid.UUID
 	var removedPinUsers []uuid.UUID
 	var failedPeerAsks []db.PeerAsk
-	view, err := s.write(ctx, wsID, func(tx pgx.Tx, q *db.Queries) (db.Agent, error) {
-		actor, _ := ActorFromContext(ctx)
-		if requester := agentRequester(ctx, actor); !archive && requester != uuid.Nil {
-			if err := lockActiveMember(ctx, q, wsID, requester); err != nil {
+	var pausedAutopilotIDs []uuid.UUID
+	retryAutopilots := errors.New("retry agent archive for newly created autopilot")
+	runAttempt := func() (AgentResponse, error) {
+		cancelled = nil
+		cancelledWakeups = nil
+		issueTypes = nil
+		removedPinUsers = nil
+		failedPeerAsks = nil
+		pausedAutopilotIDs = nil
+		return s.write(ctx, wsID, func(tx pgx.Tx, q *db.Queries) (db.Agent, error) {
+			actor, _ := ActorFromContext(ctx)
+			if requester := agentRequester(ctx, actor); !archive && requester != uuid.Nil {
+				if err := lockActiveMember(ctx, q, wsID, requester); err != nil {
+					return db.Agent{}, err
+				}
+			}
+			var lockedAutopilots []uuid.UUID
+			if archive {
+				var err error
+				lockedAutopilots, err = q.LockAgentAutopilots(ctx, db.LockAgentAutopilotsParams{
+					WorkspaceID: wsID, AgentID: id,
+				})
+				if err != nil {
+					return db.Agent{}, fmt.Errorf("lock archived agent's autopilots: %w", err)
+				}
+			}
+			row, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: wsID, ID: id})
+			if err != nil {
+				return db.Agent{}, agentWriteError("lock agent for archive or restore", err)
+			}
+			if err := requireAgentAccess(ctx, q, row, agentRequester(ctx, actor), ErrAgentNotFound); err != nil {
 				return db.Agent{}, err
 			}
-		}
-		row, err := q.LockAgentForWrite(ctx, db.LockAgentForWriteParams{WorkspaceID: wsID, ID: id})
-		if err != nil {
-			return db.Agent{}, agentWriteError("lock agent for archive or restore", err)
-		}
-		if err := requireAgentAccess(ctx, q, row, agentRequester(ctx, actor), ErrAgentNotFound); err != nil {
-			return db.Agent{}, err
-		}
-		if archive && row.ArchivedAt.Valid {
-			return db.Agent{}, ErrAgentAlreadyArchived
-		}
-		if !archive && !row.ArchivedAt.Valid {
-			return db.Agent{}, ErrAgentNotArchived
-		}
-		now := s.now()
-		row, err = q.SetAgentArchivedAt(ctx, db.SetAgentArchivedAtParams{
-			WorkspaceID: wsID, ID: id, ArchivedAt: pgconv.TimestamptzIf(now, archive), UpdatedAt: now,
-		})
-		if err != nil {
-			return db.Agent{}, agentWriteError("set agent archive state", err)
-		}
-		if archive {
-			removedPinUsers, err = q.DeleteChatPinnedAgentsByAgent(ctx, db.DeleteChatPinnedAgentsByAgentParams{
-				WorkspaceID: wsID, AgentID: id,
+			if archive && row.ArchivedAt.Valid {
+				return db.Agent{}, ErrAgentAlreadyArchived
+			}
+			if !archive && !row.ArchivedAt.Valid {
+				return db.Agent{}, ErrAgentNotArchived
+			}
+			now := s.now()
+			row, err = q.SetAgentArchivedAt(ctx, db.SetAgentArchivedAtParams{
+				WorkspaceID: wsID, ID: id, ArchivedAt: pgconv.TimestamptzIf(now, archive), UpdatedAt: now,
 			})
 			if err != nil {
-				return db.Agent{}, fmt.Errorf("clear archived agent's chat pins: %w", err)
+				return db.Agent{}, agentWriteError("set agent archive state", err)
 			}
-			issueTypes, err = q.ClearIssueTypeAssignee(ctx, db.ClearIssueTypeAssigneeParams{
-				WorkspaceID: wsID, ActorType: pgconv.Text(ActorAgent), ActorID: pgconv.UUID(id), UpdatedAt: now,
-			})
-			if err != nil {
-				return db.Agent{}, fmt.Errorf("clear archived agent's issue type defaults: %w", err)
-			}
-			cancelled, err = s.Runs.archiveAgentRuns(ctx, tx, row)
-			if err != nil {
-				return db.Agent{}, err
-			}
-			wakeups, err := q.CancelPendingWakeupsByAgent(ctx, db.CancelPendingWakeupsByAgentParams{
-				WorkspaceID: wsID,
-				AgentID:     id,
-				UpdatedAt:   now,
-			})
-			if err != nil {
-				return db.Agent{}, fmt.Errorf("cancel pending wakeups for archived agent: %w", err)
-			}
-			for _, w := range wakeups {
-				var aud *uuid.UUID
-				if w.ChatID.Valid {
-					chat, chatErr := q.GetChatInternal(ctx, db.GetChatInternalParams{WorkspaceID: wsID, ID: w.ChatID.Bytes})
-					if chatErr == nil {
-						aud = chatAudience(chat)
-					} else if !errors.Is(chatErr, pgx.ErrNoRows) {
-						return db.Agent{}, fmt.Errorf("read wakeup chat audience: %w", chatErr)
-					} else {
-						continue
+			if archive {
+				if len(lockedAutopilots) > 0 {
+					pausedAutopilotIDs, err = q.PauseAutopilotsByIDs(ctx, db.PauseAutopilotsByIDsParams{
+						WorkspaceID: wsID,
+						Ids:         lockedAutopilots,
+						UpdatedAt:   now,
+					})
+					if err != nil {
+						return db.Agent{}, fmt.Errorf("pause archived agent's autopilots: %w", err)
 					}
 				}
-				cancelledWakeups = append(cancelledWakeups, cancelledAgentWakeup{wakeup: w, audience: aud})
-			}
-			for _, hook := range s.OnAgentArchived {
-				if err := hook(ctx, tx, row); err != nil {
-					return db.Agent{}, fmt.Errorf("run agent archive hook: %w", err)
+				hasMore, err := q.HasEnabledAgentAutopilot(ctx, db.HasEnabledAgentAutopilotParams{
+					WorkspaceID: wsID, AgentID: id,
+				})
+				if err != nil {
+					return db.Agent{}, fmt.Errorf("recheck archived agent's autopilots: %w", err)
+				}
+				if hasMore {
+					return db.Agent{}, retryAutopilots
+				}
+				removedPinUsers, err = q.DeleteChatPinnedAgentsByAgent(ctx, db.DeleteChatPinnedAgentsByAgentParams{
+					WorkspaceID: wsID, AgentID: id,
+				})
+				if err != nil {
+					return db.Agent{}, fmt.Errorf("clear archived agent's chat pins: %w", err)
+				}
+				issueTypes, err = q.ClearIssueTypeAssignee(ctx, db.ClearIssueTypeAssigneeParams{
+					WorkspaceID: wsID, ActorType: pgconv.Text(ActorAgent), ActorID: pgconv.UUID(id), UpdatedAt: now,
+				})
+				if err != nil {
+					return db.Agent{}, fmt.Errorf("clear archived agent's issue type defaults: %w", err)
+				}
+				cancelled, err = s.Runs.archiveAgentRuns(ctx, tx, row)
+				if err != nil {
+					return db.Agent{}, err
+				}
+				wakeups, err := q.CancelPendingWakeupsByAgent(ctx, db.CancelPendingWakeupsByAgentParams{
+					WorkspaceID: wsID,
+					AgentID:     id,
+					UpdatedAt:   now,
+				})
+				if err != nil {
+					return db.Agent{}, fmt.Errorf("cancel pending wakeups for archived agent: %w", err)
+				}
+				for _, w := range wakeups {
+					var aud *uuid.UUID
+					if w.ChatID.Valid {
+						chat, chatErr := q.GetChatInternal(ctx, db.GetChatInternalParams{WorkspaceID: wsID, ID: w.ChatID.Bytes})
+						if chatErr == nil {
+							aud = chatAudience(chat)
+						} else if !errors.Is(chatErr, pgx.ErrNoRows) {
+							return db.Agent{}, fmt.Errorf("read wakeup chat audience: %w", chatErr)
+						} else {
+							continue
+						}
+					}
+					cancelledWakeups = append(cancelledWakeups, cancelledAgentWakeup{wakeup: w, audience: aud})
+				}
+				for _, hook := range s.OnAgentArchived {
+					if err := hook(ctx, tx, row); err != nil {
+						return db.Agent{}, fmt.Errorf("run agent archive hook: %w", err)
+					}
+				}
+				failedPeerAsks, err = q.FailPeerAsksForArchivedAgent(ctx, db.FailPeerAsksForArchivedAgentParams{
+					WorkspaceID: wsID,
+					AgentID:     id,
+					Now:         pgconv.Timestamptz(now),
+				})
+				if err != nil {
+					return db.Agent{}, fmt.Errorf("fail peer asks for archived agent: %w", err)
+				}
+				if err := q.DisconnectAgentMessagingChannels(ctx, db.DisconnectAgentMessagingChannelsParams{
+					WorkspaceID: wsID,
+					AgentID:     id,
+					LastError:   "agent archived",
+					UpdatedAt:   now,
+				}); err != nil {
+					return db.Agent{}, fmt.Errorf("disconnect archived agent's messaging channels: %w", err)
 				}
 			}
-			failedPeerAsks, err = q.FailPeerAsksForArchivedAgent(ctx, db.FailPeerAsksForArchivedAgentParams{
-				WorkspaceID: wsID,
-				AgentID:     id,
-				Now:         pgconv.Timestamptz(now),
-			})
-			if err != nil {
-				return db.Agent{}, fmt.Errorf("fail peer asks for archived agent: %w", err)
-			}
-		}
-		return row, nil
-	})
+			return row, nil
+		})
+	}
+	view, err := runAttempt()
+	for errors.Is(err, retryAutopilots) {
+		view, err = runAttempt()
+	}
 	if err == nil {
 		actor, _ := ActorFromContext(ctx)
 		for _, id := range issueTypes {
 			s.publish(wsID, actor, EventIssueTypeChanged, id)
+		}
+		for _, autopilotID := range pausedAutopilotIDs {
+			s.publish(wsID, actor, EventAutopilotChanged, autopilotID)
 		}
 		for _, uid := range removedPinUsers {
 			s.publishScoped(wsID, actor, &uid, EventChatPinnedAgentsChanged, nil)

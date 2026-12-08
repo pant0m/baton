@@ -74,6 +74,7 @@ func kinds(events []agent.Event) []string {
 }
 
 func TestProbe(t *testing.T) {
+	t.Parallel()
 	a := fakeClaude(t, `test "$1" = --version; printf '2.1.332 (Claude Code)\n'`)
 	info, err := a.Probe(t.Context())
 	if err != nil || info != (agent.ProbeInfo{CLIKind: "claude", Version: "2.1.332", Available: true, MidRunInput: true}) {
@@ -120,6 +121,7 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"a
 `
 
 func TestStartStreamsEventsUsageAndSession(t *testing.T) {
+	t.Parallel()
 	a := fakeClaude(t, streamScript)
 	dir := t.TempDir()
 	skillDir := filepath.Join(t.TempDir(), "staged", "baton-1-review")
@@ -244,6 +246,7 @@ func containsRun(args, want []string) bool {
 }
 
 func TestStartOmitsOptionalFlags(t *testing.T) {
+	t.Parallel()
 	a := fakeClaude(t, `printf '%s\n' "$@" > args.txt
 printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"fallback text"}]}}' '{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s2","modelUsage":{"claude-opus-4-6":{"inputTokens":1,"outputTokens":2,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":0.5},"claude-haiku-4-5":{"inputTokens":3,"outputTokens":4,"costUSD":0.01}}}'
 `)
@@ -278,6 +281,7 @@ printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"
 }
 
 func TestRunFailures(t *testing.T) {
+	t.Parallel()
 	for name, test := range map[string]struct {
 		script, kind, message string
 	}{
@@ -304,6 +308,7 @@ func TestRunFailures(t *testing.T) {
 }
 
 func TestCancelTerminatesProcessGroup(t *testing.T) {
+	t.Parallel()
 	a := fakeClaude(t, `
 trap 'exit 0' TERM
 (
@@ -348,6 +353,7 @@ wait
 }
 
 func TestTimeoutFailsRun(t *testing.T) {
+	t.Parallel()
 	a := fakeClaude(t, "exec /bin/sleep 30\n")
 	s, err := a.Start(t.Context(), agent.RunOptions{WorkDir: t.TempDir(), Timeout: 200 * time.Millisecond})
 	if err != nil {
@@ -398,6 +404,7 @@ printf '%s\n' '`+output+`'
 }
 
 func TestProviderStatus(t *testing.T) {
+	t.Parallel()
 	expiry := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
 	for name, test := range map[string]struct {
 		script, status, authType, reason string
@@ -595,6 +602,7 @@ func TestPluginDirToolSearchSSEAndAutoBatonMCP(t *testing.T) {
 }
 
 func TestStartRelocatesClaudeSessionAcrossWorktrees(t *testing.T) {
+	t.Parallel()
 	cfgDir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

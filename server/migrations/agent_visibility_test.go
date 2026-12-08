@@ -13,6 +13,7 @@ import (
 )
 
 func TestAgentVisibilityMigration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	files, err := fs.Glob(schema.FS, "???_agent_visibility.up.sql")
@@ -57,6 +58,7 @@ func TestAgentVisibilityMigration(t *testing.T) {
 }
 
 func TestNamedAgentMigrationDowngradeKeepsAgentsPrivate(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	files, err := fs.Glob(schema.FS, "???_agent_shared_members.up.sql")

@@ -28,6 +28,7 @@ func rpcDecode[T any](t *testing.T, out protocol.RPCResponsePayload) (value T) {
 }
 
 func TestBrowseDirsLimitAndEscape(t *testing.T) {
+	t.Parallel()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -71,6 +72,7 @@ func TestBrowseDirsLimitAndEscape(t *testing.T) {
 }
 
 func TestSkillRPCOpaqueCandidateAndLimits(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	dir := filepath.Join(base, "local-name")
 	doc := "---\nname: useful\ndescription: Helpful tool\n---\nInstructions."
@@ -108,6 +110,7 @@ func TestSkillRPCOpaqueCandidateAndLimits(t *testing.T) {
 }
 
 func TestGenerateAgentRPCWithFakePi(t *testing.T) {
+	t.Parallel()
 	path := fakePi(t, `
 case " $* " in *" --no-tools "*" --no-extensions "*) ;; *) exit 1 ;; esac
 /bin/cat | /usr/bin/grep -q 'Triage issues'
@@ -123,6 +126,7 @@ printf '%s\n' '{"type":"agent_end","messages":[{"role":"assistant","stopReason":
 }
 
 func TestGenerateAgentRPCPassesCurrentDraft(t *testing.T) {
+	t.Parallel()
 	path := fakePi(t, `
 /bin/cat | /usr/bin/grep -Fq '"current_draft":{"name":"Edited name"'
 printf '%s\n' '{"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"{\"name\":\"Edited name\",\"description\":\"Strict\",\"instructions\":\"Check\",\"suggested_skill_ids\":[]}"}]}]}' '{"type":"agent_settled"}'
@@ -153,6 +157,7 @@ func piDraftReply(t *testing.T, draft any) string {
 }
 
 func TestGenerateAgentRPCForwardsConversationAndModels(t *testing.T) {
+	t.Parallel()
 	listed := filepath.Join(t.TempDir(), "listed")
 	path := fakePi(t, fmt.Sprintf(`
 case " $* " in *" --mode rpc "*) : > %q; exit 1 ;; esac
@@ -185,6 +190,7 @@ printf '%%s' "$input" | /usr/bin/grep -Fq '"conversation_starters":[{"label":"Re
 }
 
 func TestGenerateAgentRPCListsLocalModelsWhenServerSentNone(t *testing.T) {
+	t.Parallel()
 	path := fakePi(t, `
 case " $* " in *" --mode rpc "*)
   /bin/cat >/dev/null
@@ -203,6 +209,7 @@ esac
 }
 
 func TestListModelsRPCWithFakePi(t *testing.T) {
+	t.Parallel()
 	path := fakePi(t, `
 case " $* " in *" --mode rpc "*" --no-session "*) ;; *) exit 1 ;; esac
 /bin/cat >/dev/null
@@ -216,6 +223,7 @@ echo '{"id":"1","type":"response","command":"get_available_models","success":tru
 }
 
 func TestListModelsRPCFailureIsLoggedButGenericOnTheWire(t *testing.T) {
+	t.Parallel()
 	path := fakePi(t, "/bin/cat >/dev/null\necho 'no providers configured in /home/me/.pi' >&2\nexit 2\n")
 	var logged []error
 	rpc := rpcHandler{adapter: pi.Adapter{BinaryPath: path, LocalUserConfigDir: t.TempDir()}, log: func(err error) { logged = append(logged, err) }}
@@ -248,6 +256,7 @@ func TestScanRootSymlinkRejected(t *testing.T) {
 }
 
 func TestSkillRPCSupportingBudget(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	dir := filepath.Join(base, "one")
 	writeTestFile(t, filepath.Join(dir, "SKILL.md"), "---\nname: one\ndescription: One\n---\nbody")
@@ -272,6 +281,7 @@ func TestSkillRPCSupportingBudget(t *testing.T) {
 }
 
 func TestSkillDirSource(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		dir  string
 		want string
@@ -377,6 +387,7 @@ func TestScanSkillsMultiCLISources(t *testing.T) {
 }
 
 func TestSkillRPCFileCap512(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	dir := filepath.Join(base, "large-skill")
 	writeTestFile(t, filepath.Join(dir, "SKILL.md"), "---\nname: large-skill\ndescription: Many supporting files\n---\nbody")

@@ -252,6 +252,9 @@ WHERE workspace_id = @workspace_id AND chat_id = @chat_id AND agent_id = @agent_
 -- name: DeleteAgentChatSession :exec
 DELETE FROM agent_chat_sessions WHERE workspace_id = @workspace_id AND chat_id = @chat_id;
 
+-- name: DeleteAgentChatSessionsByRuntime :exec
+DELETE FROM agent_chat_sessions WHERE workspace_id = @workspace_id AND runtime_id = @runtime_id;
+
 -- name: ListChatMessagesForRun :many
 WITH eligible AS NOT MATERIALIZED (
     SELECT m.* FROM chat_messages m

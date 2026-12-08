@@ -8,6 +8,7 @@ import (
 )
 
 func TestRunEvidenceLevelMatrix(t *testing.T) {
+	t.Parallel()
 	passed := protocol.VerificationCheckResult{Name: "unit", Passed: true, Attempt: 1}
 	failed := protocol.VerificationCheckResult{Name: "unit", Passed: false, ExitCode: 1, Attempt: 1}
 	lint := protocol.VerificationCheckResult{Name: "lint", Passed: true, Attempt: 1}
@@ -43,6 +44,7 @@ func TestRunEvidenceLevelMatrix(t *testing.T) {
 }
 
 func TestTDDGateTemplateSaysWhatItEnforces(t *testing.T) {
+	t.Parallel()
 	tpl, ok := findPluginTemplate("tdd-verification-gate")
 	if !ok {
 		t.Fatal("template missing")

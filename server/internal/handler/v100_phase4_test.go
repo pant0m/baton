@@ -29,6 +29,7 @@ import (
 )
 
 func TestV100Phase4SearchHTTP(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	peerFixture, _ := f.member(t, f.ws, "phase4-http-peer@example.com", "member")
 	peer := issueFixture{peerFixture}
@@ -94,6 +95,7 @@ func TestV100Phase4SearchHTTP(t *testing.T) {
 }
 
 func TestV100Phase4IMChannelsHTTP(t *testing.T) {
+	t.Parallel()
 	var outboundMu sync.Mutex
 	var outboundBodies []string
 	imMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -294,6 +296,7 @@ func TestV100Phase4IMChannelsHTTP(t *testing.T) {
 }
 
 func TestV100Phase4AutopilotMultiTriggerHTTP(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	conn := openRealtime(t, f.projectFixture)
 
@@ -354,6 +357,7 @@ func TestV100Phase4AutopilotMultiTriggerHTTP(t *testing.T) {
 }
 
 func TestV100Phase4MCPOAuthAndChatSuggestionsHTTP(t *testing.T) {
+	t.Parallel()
 	var challengeSeen string
 	oauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()

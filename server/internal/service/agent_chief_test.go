@@ -10,6 +10,7 @@ import (
 )
 
 func TestEnableChiefOfStaff(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	if _, err := f.pool.Exec(ctx, `DELETE FROM agents WHERE workspace_id=$1 AND is_chief_of_staff`, f.ws); err != nil {

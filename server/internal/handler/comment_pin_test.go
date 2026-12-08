@@ -8,6 +8,7 @@ import (
 )
 
 func TestCommentPinRoute(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	ids := make([]string, 4)

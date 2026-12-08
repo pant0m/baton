@@ -56,6 +56,20 @@ func (q *Queries) AttachDocCommentRun(ctx context.Context, arg AttachDocCommentR
 	return i, err
 }
 
+const clearDocCommentsChat = `-- name: ClearDocCommentsChat :exec
+UPDATE doc_comments SET chat_id = NULL WHERE workspace_id = $1 AND chat_id = $2::uuid
+`
+
+type ClearDocCommentsChatParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ChatID      uuid.UUID `json:"chat_id"`
+}
+
+func (q *Queries) ClearDocCommentsChat(ctx context.Context, arg ClearDocCommentsChatParams) error {
+	_, err := q.db.Exec(ctx, clearDocCommentsChat, arg.WorkspaceID, arg.ChatID)
+	return err
+}
+
 const clearDocsProject = `-- name: ClearDocsProject :exec
 UPDATE docs
 SET project_id = NULL,

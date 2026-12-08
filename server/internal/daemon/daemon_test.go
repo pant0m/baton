@@ -387,6 +387,7 @@ printf '%s\n' '{"type":"session","id":"fake-session"}'
 }
 
 func TestRegisterRecoversStaleGenerationAndRedactsErrors(t *testing.T) {
+	t.Parallel()
 	var firstBoot uuid.UUID
 	var registrations int
 	data := t.TempDir()
@@ -440,6 +441,7 @@ func TestRegisterRecoversStaleGenerationAndRedactsErrors(t *testing.T) {
 }
 
 func TestClaimUsesLongerTimeoutAndDecodesLargeSkillBundle(t *testing.T) {
+	t.Parallel()
 	runID := uuid.New()
 	skill := protocol.SkillBundle{Name: "large", Content: "body"}
 	content := strings.Repeat("a", 1<<20)
@@ -467,6 +469,7 @@ func TestClaimUsesLongerTimeoutAndDecodesLargeSkillBundle(t *testing.T) {
 }
 
 func TestSendEventsPreservesLargeEventAndSequence(t *testing.T) {
+	t.Parallel()
 	var items []protocol.RunEventItem
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
@@ -507,6 +510,7 @@ func TestSendEventsPreservesLargeEventAndSequence(t *testing.T) {
 }
 
 func TestSendEventsRedactsValuesAndPreservesProtocol(t *testing.T) {
+	t.Parallel()
 	items := make(chan []protocol.RunEventItem, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		in := readRequest[protocol.EventsBatchRequest](t, r)
@@ -584,6 +588,7 @@ func newRunTestDaemonWithStarts(t *testing.T, script string, runID uuid.UUID, ha
 }
 
 func TestRunCancelsLocallyWhenHeartbeatLeaseExpires(t *testing.T) {
+	t.Parallel()
 	for _, waiting := range []bool{false, true} {
 		t.Run(fmt.Sprint("waiting=", waiting), func(t *testing.T) {
 			work, err := filepath.EvalSymlinks(t.TempDir())
@@ -652,6 +657,7 @@ func TestRunCancelsLocallyWhenHeartbeatLeaseExpires(t *testing.T) {
 }
 
 func TestRunDeliveryFencesAndSessionValidation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		action, code string
 		status       int
@@ -720,6 +726,7 @@ printf '%s\n' '{"type":"message_end","message":{"role":"assistant","provider":"t
 }
 
 func TestRunUsesLocalWorktreeWithDirtyCheckout(t *testing.T) {
+	t.Parallel()
 	source, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -810,6 +817,7 @@ printf '%s\n' '{"type":"message_end","message":{"role":"assistant","stopReason":
 }
 
 func TestRunShutdownSkipsFinishWithPendingEvents(t *testing.T) {
+	t.Parallel()
 	runID := uuid.New()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

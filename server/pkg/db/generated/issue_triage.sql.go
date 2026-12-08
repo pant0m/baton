@@ -79,6 +79,26 @@ func (q *Queries) DeleteIssueSubscribersByIssue(ctx context.Context, arg DeleteI
 	return err
 }
 
+const deleteIssueSubscribersForProjectUser = `-- name: DeleteIssueSubscribersForProjectUser :exec
+DELETE FROM issue_subscribers
+WHERE issue_subscribers.workspace_id = $1
+  AND issue_subscribers.user_id = $2
+  AND issue_subscribers.issue_id IN (
+      SELECT i.id FROM issues i WHERE i.workspace_id = $1 AND i.project_id = $3::uuid
+  )
+`
+
+type DeleteIssueSubscribersForProjectUserParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	ProjectID   uuid.UUID `json:"project_id"`
+}
+
+func (q *Queries) DeleteIssueSubscribersForProjectUser(ctx context.Context, arg DeleteIssueSubscribersForProjectUserParams) error {
+	_, err := q.db.Exec(ctx, deleteIssueSubscribersForProjectUser, arg.WorkspaceID, arg.UserID, arg.ProjectID)
+	return err
+}
+
 const listIssueDuplicatesPointingToIssues = `-- name: ListIssueDuplicatesPointingToIssues :many
 SELECT id, duplicate_of_id, number, title, status_key, project_id, is_private
 FROM (
@@ -199,6 +219,43 @@ func (q *Queries) ListIssueReadsForUser(ctx context.Context, arg ListIssueReadsF
 	for rows.Next() {
 		var i ListIssueReadsForUserRow
 		if err := rows.Scan(&i.IssueID, &i.LastReadAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIssueReadsForUsers = `-- name: ListIssueReadsForUsers :many
+SELECT user_id, last_read_at
+FROM issue_reads
+WHERE workspace_id = $1 AND issue_id = $2 AND user_id = ANY($3::uuid[])
+`
+
+type ListIssueReadsForUsersParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	IssueID     uuid.UUID   `json:"issue_id"`
+	UserIds     []uuid.UUID `json:"user_ids"`
+}
+
+type ListIssueReadsForUsersRow struct {
+	UserID     uuid.UUID `json:"user_id"`
+	LastReadAt time.Time `json:"last_read_at"`
+}
+
+func (q *Queries) ListIssueReadsForUsers(ctx context.Context, arg ListIssueReadsForUsersParams) ([]ListIssueReadsForUsersRow, error) {
+	rows, err := q.db.Query(ctx, listIssueReadsForUsers, arg.WorkspaceID, arg.IssueID, arg.UserIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueReadsForUsersRow{}
+	for rows.Next() {
+		var i ListIssueReadsForUsersRow
+		if err := rows.Scan(&i.UserID, &i.LastReadAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

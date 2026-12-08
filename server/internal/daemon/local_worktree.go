@@ -23,6 +23,8 @@ import (
 const (
 	localWorktreeDirName          = "wt"
 	localWorktreeSnapshotIndex    = ".baton-snapshot-index"
+	localWorktreeReusableMarker   = ".baton-reusable"
+	localWorktreeRunIDMarker      = ".baton-run-id"
 	localWorktreeMaxUntrackedNum  = 2000
 	localWorktreeMaxUntrackedByte = 200 << 20 // 200 MiB
 	localWorktreeGitTimeout       = 2 * time.Minute
@@ -94,6 +96,7 @@ type localWorktreeSession struct {
 	targetBranch      string
 	integration       bool
 	container         bool
+	reusable          bool
 	sources           []taskSource
 	markerless        map[string]conflictFile
 	mergeConflicts    []string
@@ -172,6 +175,7 @@ func prepareLocalWorktreeSession(
 	locks *DirLocks,
 	work *workspace,
 	bundle *protocol.RunExecutionBundle,
+	container bool,
 ) (*localWorktreeSession, error) {
 	source := filepath.Clean(work.Name())
 	runGitSource := func(args ...string) (string, error) {
@@ -224,7 +228,14 @@ func prepareLocalWorktreeSession(
 	} else if bundle != nil && bundle.Run.IssueID.String() != "00000000-0000-0000-0000-000000000000" {
 		runSegment = bundle.Run.IssueID.String()
 	}
-	runEnvDir, err := canonicalPath(filepath.Join(cfg.DataDir, "worktrees", projectSegment, runSegment))
+	taskModel := bundle != nil && bundle.BranchModel == protocol.BranchModelTask
+	readOnly := taskModel && bundle.Run.TriggerKind == "squad_parallel"
+	reusableSlot := taskModel && !container && !readOnly && bundle.Run.IssueID != uuid.Nil
+	slotSegment := runSegment
+	if reusableSlot {
+		slotSegment = "slot-" + bundle.Run.IssueID.String()
+	}
+	runEnvDir, err := canonicalPath(filepath.Join(cfg.DataDir, "worktrees", projectSegment, slotSegment))
 	if err != nil {
 		return nil, err
 	}
@@ -237,8 +248,6 @@ func prepareLocalWorktreeSession(
 	if err != nil {
 		return nil, err
 	}
-	taskModel := bundle != nil && bundle.BranchModel == protocol.BranchModelTask
-	readOnly := taskModel && bundle.Run.TriggerKind == "squad_parallel"
 	var sources []taskSource
 	var releaseTaskLock func()
 	if taskModel {
@@ -275,19 +284,46 @@ func prepareLocalWorktreeSession(
 	if err := work.verify(); err != nil {
 		return nil, err
 	}
+	reuseExisting := false
 	if _, statErr := os.Stat(worktreePath); statErr == nil {
-		if taskModel {
+		if reusableSlot {
+			if isReusableWorktreeSlot(runEnvDir) {
+				reuseExisting = true
+				_ = os.Remove(filepath.Join(runEnvDir, localWorktreeReusableMarker))
+			} else {
+				// Preserve any unfinalized failed worktree left on disk from an earlier run.
+				if prevRun, _ := os.ReadFile(filepath.Join(runEnvDir, localWorktreeRunIDMarker)); strings.TrimSpace(string(prevRun)) == runSegment {
+					return nil, &PreparationError{"worktree_replay_failed", "earlier worktree for this run is preserved on disk"}
+				}
+				reusableSlot = false
+				runEnvDir, err = canonicalPath(filepath.Join(cfg.DataDir, "worktrees", projectSegment, runSegment))
+				if err != nil {
+					return nil, err
+				}
+				worktreePath = filepath.Join(runEnvDir, localWorktreeDirName)
+				if _, runStatErr := os.Stat(worktreePath); runStatErr == nil {
+					return nil, &PreparationError{"worktree_replay_failed", "earlier worktree for this run is preserved on disk"}
+				}
+			}
+		} else if taskModel {
 			return nil, &PreparationError{"worktree_replay_failed", "earlier worktree for this run is preserved on disk"}
+		} else {
+			_ = removeLocalWorktreeDir(ctx, cfg, gitRoot, worktreePath)
 		}
-		_ = removeLocalWorktreeDir(ctx, cfg, gitRoot, worktreePath)
 	}
-	_ = os.RemoveAll(runEnvDir)
-	if err := os.MkdirAll(runEnvDir, 0700); err != nil {
-		return nil, err
+	if !reuseExisting {
+		_ = os.RemoveAll(runEnvDir)
+		if err := os.MkdirAll(runEnvDir, 0700); err != nil {
+			return nil, err
+		}
 	}
+	_ = os.WriteFile(filepath.Join(runEnvDir, localWorktreeRunIDMarker), []byte(runSegment+"\n"), 0600)
 	cleanupEnvOnErr := true
 	defer func() {
 		if cleanupEnvOnErr {
+			if reuseExisting {
+				_ = removeLocalWorktreeDir(ctx, cfg, gitRoot, worktreePath)
+			}
 			_ = os.RemoveAll(runEnvDir)
 		}
 	}()
@@ -355,7 +391,28 @@ func prepareLocalWorktreeSession(
 		}
 
 	}
-	actualBranch, createdBranch, err := addLocalWorktreeForPlan(ctx, cfg, gitRoot, worktreePath, plan, runSegment)
+	var actualBranch string
+	var createdBranch bool
+	if reuseExisting {
+		reusedBranch, reusedCreated, reusedOK, reuseErr := reuseLocalWorktreeForPlan(ctx, cfg, gitRoot, worktreePath, plan)
+		if reuseErr != nil {
+			return nil, reuseErr
+		}
+		if reusedOK {
+			actualBranch, createdBranch = reusedBranch, reusedCreated
+		} else {
+			reuseExisting = false
+			_ = removeLocalWorktreeDir(ctx, cfg, gitRoot, worktreePath)
+			_ = os.RemoveAll(runEnvDir)
+			if mkErr := os.MkdirAll(runEnvDir, 0700); mkErr != nil {
+				return nil, mkErr
+			}
+			_ = os.WriteFile(filepath.Join(runEnvDir, localWorktreeRunIDMarker), []byte(runSegment+"\n"), 0600)
+			actualBranch, createdBranch, err = addLocalWorktreeForPlan(ctx, cfg, gitRoot, worktreePath, plan, runSegment)
+		}
+	} else {
+		actualBranch, createdBranch, err = addLocalWorktreeForPlan(ctx, cfg, gitRoot, worktreePath, plan, runSegment)
+	}
 	if err != nil {
 		var prep *PreparationError
 		if errors.As(err, &prep) {
@@ -366,6 +423,7 @@ func prepareLocalWorktreeSession(
 
 	wt := &localWorktreeSession{
 		taskModel:     plan.taskModel,
+		reusable:      reusableSlot,
 		parentStarted: parentStarted, targetBranch: plan.targetBranch,
 		cfg:             cfg,
 		locks:           locks,
@@ -561,12 +619,26 @@ func (w *localWorktreeSession) finalizeGit(ctx context.Context) (localWorktreeOu
 		}
 	}
 
-	if removeErr := removeLocalWorktreeDir(ctx, w.cfg, w.gitRoot, w.worktreePath); removeErr != nil {
-		outcome.PreservedPath = w.worktreePath
-		outcome.FailureCode = "worktree_delivery_refused"
-		return outcome, fmt.Errorf("remove finalized worktree for %s: %w (remains at %s)", w.branch, removeErr, w.worktreePath)
+	keptReusable := false
+	if w.reusable && !dropped && !w.readOnly {
+		// Detach HEAD at tip so the task branch is never locked against user
+		// checkout/merge/delete in the main repository, while keeping the slot
+		// alive on disk for WarmPool and fast next-turn reuse.
+		if _, detachErr := localGit(w.cfg).Combined(ctx, w.worktreePath, "update-ref", "--no-deref", "HEAD", tip, tip); detachErr == nil {
+			if markErr := writeReusableWorktreeMarker(w.runEnvDir, w.gitRoot); markErr == nil {
+				touchManagedWorktreeActivity(w.cfg.DataDir, w.worktreePath, time.Now())
+				keptReusable = true
+			}
+		}
 	}
-	_ = os.RemoveAll(w.runEnvDir)
+	if !keptReusable {
+		if removeErr := removeLocalWorktreeDir(ctx, w.cfg, w.gitRoot, w.worktreePath); removeErr != nil {
+			outcome.PreservedPath = w.worktreePath
+			outcome.FailureCode = "worktree_delivery_refused"
+			return outcome, fmt.Errorf("remove finalized worktree for %s: %w (remains at %s)", w.branch, removeErr, w.worktreePath)
+		}
+		_ = os.RemoveAll(w.runEnvDir)
+	}
 
 	if w.taskModel && w.tracksState {
 		outcome.deliveredObject = tip
@@ -979,6 +1051,15 @@ func isBatonSidecarRelPath(rel string) bool {
 }
 
 func captureUserWorkingSnapshot(ctx context.Context, cfg WorkspaceConfig, gitRoot, runEnvDir, headSHA string) (string, error) {
+	// Clean-tree fast path: skip copying .git/index, git add -A, and write-tree when
+	// there are no staged, unstaged, or untracked changes outside .baton/.
+	if statusOut, err := localGit(cfg).Output(ctx, gitRoot, "status", "--porcelain=v1", "--untracked-files=normal", "--", ".", ":(exclude,glob)**/.baton/**"); err == nil && statusOut == "" {
+		args := append(gitCommitIdentityArgs(ctx, cfg, gitRoot), "commit-tree", headSHA+"^{tree}", "-p", headSHA, "-m", "baton: local directory snapshot")
+		if snapshot, commitErr := localGit(cfg).Output(ctx, gitRoot, args...); commitErr == nil && snapshot != "" {
+			return snapshot, nil
+		}
+	}
+
 	indexPath := filepath.Join(runEnvDir, localWorktreeSnapshotIndex)
 	_ = os.Remove(indexPath)
 	defer os.Remove(indexPath)
@@ -1185,36 +1266,105 @@ func readVerifiedBranchRecord(ctx context.Context, cfg WorkspaceConfig, gitRoot,
 	return rec, true
 }
 
+func isReusableWorktreeSlot(runEnvDir string) bool {
+	info, err := os.Lstat(filepath.Join(runEnvDir, localWorktreeReusableMarker))
+	return err == nil && info.Mode().IsRegular()
+}
+
+func writeReusableWorktreeMarker(runEnvDir, gitRoot string) error {
+	return os.WriteFile(filepath.Join(runEnvDir, localWorktreeReusableMarker), []byte(gitRoot+"\n"), 0600)
+}
+
+func detachManagedWorktreesForBranch(ctx context.Context, cfg WorkspaceConfig, gitRoot, branch, keepPath string) error {
+	raw, err := localGit(cfg).Output(ctx, gitRoot, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return err
+	}
+	managed, err := canonicalPath(filepath.Join(cfg.DataDir, "worktrees"))
+	if err != nil {
+		return err
+	}
+	keepReal := keepPath
+	if resolved, rErr := filepath.EvalSymlinks(keepPath); rErr == nil {
+		keepReal = resolved
+	}
+	var checkout, tip string
+	for field := range strings.SplitSeq(raw, "\x00") {
+		key, value, _ := strings.Cut(field, " ")
+		switch key {
+		case "worktree":
+			checkout = value
+			tip = ""
+		case "HEAD":
+			tip = value
+		case "branch":
+			if value != "refs/heads/"+branch {
+				continue
+			}
+			checkoutReal := checkout
+			if resolved, rErr := filepath.EvalSymlinks(checkout); rErr == nil {
+				checkoutReal = resolved
+			}
+			if keepPath != "" && checkoutReal == keepReal {
+				continue
+			}
+			if !insideManagedDirectory(managed, checkout) {
+				return &PreparationError{"worktree_branch_checked_out", fmt.Sprintf("task branch %s is checked out in %s; switch that checkout to another branch and retry", branch, checkout)}
+			}
+			if _, err := localGit(cfg).Combined(ctx, checkout, "update-ref", "--no-deref", "HEAD", tip, tip); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// reuseLocalWorktreeForPlan re-attaches a clean detached-HEAD slot worktree to
+// plan.name without recreating the worktree from scratch, preserving the directory
+// path so parked WarmPool sessions reuse the same working tree.
+func reuseLocalWorktreeForPlan(ctx context.Context, cfg WorkspaceConfig, gitRoot, wtPath string, plan localBranchPlan) (string, bool, bool, error) {
+	if plan.taskModel {
+		if err := detachManagedWorktreesForBranch(ctx, cfg, gitRoot, plan.name, wtPath); err != nil {
+			var prep *PreparationError
+			if errors.As(err, &prep) {
+				return "", false, false, prep
+			}
+			return "", false, false, nil
+		}
+	}
+	commonDir, err := localGit(cfg).Output(ctx, gitRoot, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil || commonDir == "" {
+		return "", false, false, nil
+	}
+	wtCommonDir, err := localGit(cfg).Output(ctx, wtPath, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil || filepath.Clean(wtCommonDir) != filepath.Clean(commonDir) {
+		return "", false, false, nil
+	}
+	if dirty, err := isWorktreeDirty(ctx, cfg, wtPath); err != nil || dirty {
+		return "", false, false, nil
+	}
+	if unmerged, err := listUnmergedPaths(ctx, cfg, wtPath); err != nil || len(unmerged) > 0 {
+		return "", false, false, nil
+	}
+	var args []string
+	switch {
+	case plan.continues:
+		args = []string{"checkout", plan.name}
+	case plan.reset:
+		args = []string{"checkout", "-B", plan.name, plan.base}
+	default:
+		args = []string{"checkout", "-b", plan.name, plan.base}
+	}
+	if _, err := localGit(cfg).Combined(ctx, wtPath, args...); err != nil {
+		return "", false, false, nil
+	}
+	return plan.name, !plan.continues && !(plan.taskModel && plan.reset), true, nil
+}
+
 func addLocalWorktreeForPlan(ctx context.Context, cfg WorkspaceConfig, gitRoot, wtPath string, plan localBranchPlan, runID string) (string, bool, error) {
 	if plan.taskModel {
-		raw, err := localGit(cfg).Output(ctx, gitRoot, "worktree", "list", "--porcelain", "-z")
-		if err != nil {
+		if err := detachManagedWorktreesForBranch(ctx, cfg, gitRoot, plan.name, ""); err != nil {
 			return "", false, err
-		}
-		managed, err := canonicalPath(filepath.Join(cfg.DataDir, "worktrees"))
-		if err != nil {
-			return "", false, err
-		}
-		var checkout, tip string
-		for field := range strings.SplitSeq(raw, "\x00") {
-			key, value, _ := strings.Cut(field, " ")
-			switch key {
-			case "worktree":
-				checkout = value
-				tip = ""
-			case "HEAD":
-				tip = value
-			case "branch":
-				if value != "refs/heads/"+plan.name {
-					continue
-				}
-				if !insideManagedDirectory(managed, checkout) {
-					return "", false, &PreparationError{"worktree_branch_checked_out", fmt.Sprintf("task branch %s is checked out in %s; switch that checkout to another branch and retry", plan.name, checkout)}
-				}
-				if _, err := localGit(cfg).Combined(ctx, checkout, "update-ref", "--no-deref", "HEAD", tip, tip); err != nil {
-					return "", false, err
-				}
-			}
 		}
 	}
 	var args []string
@@ -1521,35 +1671,57 @@ func deleteBranchLeftoverRefs(ctx context.Context, cfg WorkspaceConfig, gitRoot,
 }
 
 func pruneOrphanedLocalRefs(ctx context.Context, cfg WorkspaceConfig, gitRoot string) {
-	if out, err := localGit(cfg).Output(ctx, gitRoot, "for-each-ref", "--format=%(refname)", localStateRefPrefix); err == nil && out != "" {
-		for ref := range strings.SplitSeq(out, "\n") {
-			ref = strings.TrimSpace(ref)
-			branch, ok := strings.CutPrefix(ref, localStateRefPrefix)
-			if !ok || branch == "" {
-				continue
-			}
-			if _, err := localGit(cfg).Combined(ctx, gitRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
-				_, _ = localGit(cfg).Combined(ctx, gitRoot, "update-ref", "-d", ref)
-			}
+	// Single-pass ref scan + batched stdin deletion avoids O(branches) git show-ref
+	// subprocesses inside the exclusive repository lock.
+	out, err := localGit(cfg).Output(ctx, gitRoot, "for-each-ref", "--format=%(refname)", "refs/heads/", localStateRefPrefix, leftoverRefPrefix)
+	if err != nil || out == "" {
+		return
+	}
+	heads := make(map[string]struct{})
+	var stateRefs, leftoverRefs []string
+	for ref := range strings.SplitSeq(out, "\n") {
+		ref = strings.TrimSpace(ref)
+		if ref == "" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(ref, "refs/heads/"):
+			heads[strings.TrimPrefix(ref, "refs/heads/")] = struct{}{}
+		case strings.HasPrefix(ref, localStateRefPrefix):
+			stateRefs = append(stateRefs, ref)
+		case strings.HasPrefix(ref, leftoverRefPrefix):
+			leftoverRefs = append(leftoverRefs, ref)
 		}
 	}
-	if out, err := localGit(cfg).Output(ctx, gitRoot, "for-each-ref", "--format=%(refname)", leftoverRefPrefix); err == nil && out != "" {
-		for ref := range strings.SplitSeq(out, "\n") {
-			ref = strings.TrimSpace(ref)
-			rest, ok := strings.CutPrefix(ref, leftoverRefPrefix)
-			if !ok {
-				continue
-			}
-			slash := strings.LastIndexByte(rest, '/')
-			if slash <= 0 {
-				continue
-			}
-			branch := rest[:slash]
-			if _, err := localGit(cfg).Combined(ctx, gitRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
-				_, _ = localGit(cfg).Combined(ctx, gitRoot, "update-ref", "-d", ref)
-			}
+	var deletions strings.Builder
+	for _, ref := range stateRefs {
+		branch := strings.TrimPrefix(ref, localStateRefPrefix)
+		if branch == "" {
+			continue
+		}
+		if _, ok := heads[branch]; !ok {
+			deletions.WriteString("delete ")
+			deletions.WriteString(ref)
+			deletions.WriteByte('\n')
 		}
 	}
+	for _, ref := range leftoverRefs {
+		rest := strings.TrimPrefix(ref, leftoverRefPrefix)
+		slash := strings.LastIndexByte(rest, '/')
+		if slash <= 0 {
+			continue
+		}
+		branch := rest[:slash]
+		if _, ok := heads[branch]; !ok {
+			deletions.WriteString("delete ")
+			deletions.WriteString(ref)
+			deletions.WriteByte('\n')
+		}
+	}
+	if deletions.Len() == 0 {
+		return
+	}
+	_, _ = localGit(cfg).CombinedInput(ctx, gitRoot, deletions.String(), "update-ref", "--stdin")
 }
 
 func gitTreeEntry(ctx context.Context, cfg WorkspaceConfig, dir, treeish, relPath string) (mode, hash string, ok bool) {

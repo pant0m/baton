@@ -11,6 +11,7 @@ import (
 )
 
 func TestInboxAndReviewQueueFollowProjectMembership(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	member := addPhase3Member(t, f, "inbox-reader@example.test", service.RoleMember)

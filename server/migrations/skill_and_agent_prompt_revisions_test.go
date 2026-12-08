@@ -14,6 +14,7 @@ import (
 )
 
 func TestSkillAndAgentPromptRevisionsMigrationRoundTrip(t *testing.T) {
+	t.Parallel()
 	files, err := fs.Glob(schema.FS, "*_skill_and_agent_prompt_revisions.up.sql")
 	if err != nil || len(files) != 1 {
 		t.Fatalf("find revisions migration: %v, %v", files, err)

@@ -70,6 +70,7 @@ func propertyValues(t *testing.T, fields map[string]json.RawMessage) map[string]
 }
 
 func TestIssuePropertyDefinitionLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	if rows := listProperties(t, f); len(rows) != 0 {
 		t.Fatalf("initial properties = %v", rows)
@@ -169,6 +170,7 @@ func TestIssuePropertyDefinitionLifecycle(t *testing.T) {
 }
 
 func TestIssuePropertyActiveLimit(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	var first string
 	for i := range service.MaxActiveIssueProperties {
@@ -222,6 +224,7 @@ func claimChatRun(t *testing.T, f runAuthFixture, user projectFixture, rt servic
 }
 
 func TestIssuePropertyDefinitionsAreForSignedInOwnersAndAdmins(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
 	rt := registerTestDaemon(t, f.projectFixture, f.pat, testDaemonRegistration())
@@ -296,6 +299,7 @@ func TestIssuePropertyDefinitionsAreForSignedInOwnersAndAdmins(t *testing.T) {
 }
 
 func TestIssuePropertyValuesAreTyped(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	admin, adminID := f.member(t, f.ws, "property-values-admin@example.com", "admin")
 	owner := f.userID(t)
@@ -409,6 +413,7 @@ func TestIssuePropertyValuesAreTyped(t *testing.T) {
 }
 
 func TestIssuePropertyValuesStayWithinTheSizeCap(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Large values"}`)
 	long := `"` + strings.Repeat("x", 2000) + `"`
@@ -433,6 +438,7 @@ func TestIssuePropertyValuesStayWithinTheSizeCap(t *testing.T) {
 }
 
 func TestIssuePropertyConcurrentWritesKeepEveryKey(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	alpha, _ := createProperty(t, f.projectFixture, `{"name":"Alpha","kind":"text"}`)
 	beta, _ := createProperty(t, f.projectFixture, `{"name":"Beta","kind":"number"}`)
@@ -459,6 +465,7 @@ func TestIssuePropertyConcurrentWritesKeepEveryKey(t *testing.T) {
 }
 
 func TestIssuePropertyValueChangesReachOpenClients(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	id, _ := createProperty(t, f.projectFixture, `{"name":"Severity","kind":"select","options":["Low","High"]}`)
 	path, issue := f.create(t, `{"title":"Live"}`)

@@ -8,6 +8,7 @@ import (
 )
 
 func TestCustomArgsCannotOverrideManagedFlags(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{
 		{"--permission-mode", "default"},
 		{"--output-format", "json"},
@@ -28,6 +29,7 @@ func TestCustomArgsCannotOverrideManagedFlags(t *testing.T) {
 }
 
 func TestCredentialsNeverEnterArgv(t *testing.T) {
+	t.Parallel()
 	_, err := Adapter{BinaryPath: "/nonexistent/grok"}.Start(t.Context(), agent.RunOptions{
 		WorkDir: t.TempDir(), Prompt: "p", Model: "model-hunter22", EnvVars: map[string]string{"API_TOKEN": "model-hunter22"},
 	})

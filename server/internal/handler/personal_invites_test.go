@@ -9,6 +9,7 @@ import (
 )
 
 func TestEmailInvitationConflictsHTTP(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	const path = "/api/workspace/invites"
 	t.Run("existing member", func(t *testing.T) {
@@ -23,6 +24,7 @@ func TestEmailInvitationConflictsHTTP(t *testing.T) {
 }
 
 func TestPersonalInvitationResponsesHTTP(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	const email = "recipient@example.com"
 	const path = "/api/me/invites"
@@ -99,6 +101,7 @@ func TestPersonalInvitationResponsesHTTP(t *testing.T) {
 }
 
 func TestInviteNotificationReachesRecipientInAnotherWorkspace(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	other := f.otherWorkspace(t)
 	recipient, _ := f.member(t, other, "recipient@example.com", "guest")

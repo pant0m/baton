@@ -19,6 +19,7 @@ import (
 )
 
 func TestChiefOfStaffSeedingAutoBindAndArchiveProtection(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewDB(t)
 	ctx := t.Context()
 	q := db.New(pool)
@@ -110,6 +111,7 @@ func (f testEventPublisher) Publish(ev service.Event) {
 }
 
 func TestSixKindMentionsParsingAndValidation(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := t.Context()
 
@@ -192,6 +194,7 @@ func TestSixKindMentionsParsingAndValidation(t *testing.T) {
 }
 
 func TestChatContextSkillAndAboutMeBundleAssembly(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := t.Context()
 
@@ -314,6 +317,7 @@ func TestChatContextSkillAndAboutMeBundleAssembly(t *testing.T) {
 }
 
 func TestJoinedParentWakeup(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := t.Context()
 
@@ -435,6 +439,7 @@ func TestJoinedParentWakeup(t *testing.T) {
 }
 
 func TestSquadBriefPreviewAndAccountAboutMe(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := t.Context()
 
@@ -533,6 +538,7 @@ func claimAssignedIssue(t *testing.T, f multiAgentSquadFixture, agentID uuid.UUI
 }
 
 func TestClaimedChiefRunCarriesBuiltinInstructions(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := t.Context()
 	chief, err := f.agents.EnsureChiefOfStaff(ctx, f.ws, f.owner)
@@ -570,6 +576,7 @@ func TestClaimedChiefRunCarriesBuiltinInstructions(t *testing.T) {
 }
 
 func TestClaimedOrdinaryAgentInstructionsUnchanged(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	worker := f.createBoundAgent(t, "Worker")
 	const notes = "build things"
@@ -583,6 +590,7 @@ func TestClaimedOrdinaryAgentInstructionsUnchanged(t *testing.T) {
 }
 
 func TestAgentResponseExposesBuiltinInstructionsOnlyForChief(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	chief, err := f.agents.EnsureChiefOfStaff(t.Context(), f.ws, f.owner)
 	if err != nil {

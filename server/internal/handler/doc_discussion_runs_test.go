@@ -10,6 +10,7 @@ import (
 )
 
 func TestDocumentDiscussionRunStatusAndStop(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	reader, _ := f.member(t, f.ws, "discussion-reader@example.com", "member")
 	pat := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token

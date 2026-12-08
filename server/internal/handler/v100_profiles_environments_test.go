@@ -41,6 +41,7 @@ func daemonPATRequest(t *testing.T, f projectFixture, pat, method, path, body st
 }
 
 func TestV100RuntimeProfilesWireContract(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	member, _ := f.member(t, f.ws, "v100-wire-member@example.test", "member")
 	token := createAccessToken(t, f.server, f.projectFixture.client, f.projectFixture.csrf, tokenPayload)
@@ -140,6 +141,7 @@ func TestV100RuntimeProfilesWireContract(t *testing.T) {
 }
 
 func TestV100IssueEnvironmentsWireContract(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	token := createAccessToken(t, f.server, f.projectFixture.client, f.projectFixture.csrf, tokenPayload)
 	reg := testDaemonRegistration()

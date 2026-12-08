@@ -9,6 +9,7 @@ import (
 // fields an older server does not know yet. The routes it writes to must ignore
 // them; browser-only management routes keep rejecting unknown fields.
 func TestCLIWriteRoutesTolerateUnknownFields(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	created := f.write(t, "POST", "", `{"title":"From a newer CLI","added_by_newer_cli":{"x":1}}`, http.StatusCreated)
 	issueField(t, created, "title", `"From a newer CLI"`)

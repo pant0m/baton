@@ -3,25 +3,39 @@ INSERT INTO run_events (workspace_id, run_id, seq, kind, payload, created_at)
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (run_id, seq) DO NOTHING;
 
--- name: MatchesRunEvent :one
+-- name: InsertRunEventsBatch :many
+INSERT INTO run_events (workspace_id, run_id, seq, kind, payload, created_at)
+SELECT @workspace_id, @run_id, s.seq, k.kind, p.payload::jsonb, c.created_at
+FROM unnest(@seqs::bigint[]) WITH ORDINALITY AS s(seq, ord)
+JOIN unnest(@kinds::text[]) WITH ORDINALITY AS k(kind, ord) USING (ord)
+JOIN unnest(@payloads::text[]) WITH ORDINALITY AS p(payload, ord) USING (ord)
+JOIN unnest(@created_ats::timestamptz[]) WITH ORDINALITY AS c(created_at, ord) USING (ord)
+ON CONFLICT (run_id, seq) DO NOTHING
+RETURNING seq;
+
+-- name: HasConflictingRunEvents :one
 SELECT EXISTS (
-    SELECT 1 FROM run_events WHERE workspace_id = $1 AND run_id = $2 AND seq = $3
-        AND kind = $4 AND payload = $5
+    SELECT 1
+    FROM unnest(@seqs::bigint[]) WITH ORDINALITY AS s(seq, ord)
+    JOIN unnest(@kinds::text[]) WITH ORDINALITY AS k(kind, ord) USING (ord)
+    JOIN unnest(@payloads::text[]) WITH ORDINALITY AS p(payload, ord) USING (ord)
+    WHERE NOT EXISTS (
+        SELECT 1 FROM run_events e
+        WHERE e.workspace_id = @workspace_id AND e.run_id = @run_id
+            AND e.seq = s.seq AND e.kind = k.kind AND e.payload = p.payload::jsonb
+    )
 );
 
 -- name: AdvanceRunEventAck :one
-WITH RECURSIVE contiguous(seq) AS (
-    SELECT sqlc.arg(after_seq)::bigint
-    UNION ALL
-    SELECT next_event.seq FROM contiguous c
-    CROSS JOIN LATERAL (
-        SELECT e.seq FROM run_events e
-        WHERE e.workspace_id = @workspace_id AND e.run_id = @run_id
-            AND e.seq = NULLIF(c.seq, 9223372036854775807) + 1
-        LIMIT 1
-    ) next_event
+WITH ordered AS (
+    SELECT e.seq, e.seq - row_number() OVER (ORDER BY e.seq) AS grp
+    FROM run_events e
+    WHERE e.workspace_id = @workspace_id AND e.run_id = @run_id AND e.seq > sqlc.arg(after_seq)::bigint
 )
-UPDATE runs r SET acked_seq = (SELECT max(seq) FROM contiguous)
+UPDATE runs r SET acked_seq = COALESCE(
+    (SELECT max(seq) FROM ordered WHERE grp = sqlc.arg(after_seq)::bigint),
+    sqlc.arg(after_seq)::bigint
+)
 WHERE r.workspace_id = @workspace_id AND r.id = @run_id
 RETURNING r.acked_seq;
 

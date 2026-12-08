@@ -28,6 +28,7 @@ func stepKeys(steps []service.Step) []string {
 }
 
 func TestNormalizeStepsFixesHeadAndTail(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ input, want []string }{
 		{[]string{"done", "review", "todo", "cancelled", "backlog", "blocked", "in_progress"},
 			[]string{"backlog", "todo", "review", "in_progress", "blocked", "done", "cancelled"}},
@@ -47,6 +48,7 @@ func TestNormalizeStepsFixesHeadAndTail(t *testing.T) {
 }
 
 func TestRequiredStatuses(t *testing.T) {
+	t.Parallel()
 	required := []string{"todo", "done", "cancelled"}
 	for i, missing := range required {
 		t.Run(missing, func(t *testing.T) {
@@ -63,6 +65,7 @@ func TestRequiredStatuses(t *testing.T) {
 }
 
 func TestWorkflowNoHandoffOnBacklogDoneCancelled(t *testing.T) {
+	t.Parallel()
 	for _, i := range []int{0, 2, 3} {
 		steps := workflowSteps("backlog", "todo", "done", "cancelled")
 		t.Run(steps[i].StatusKey, func(t *testing.T) {
@@ -75,6 +78,7 @@ func TestWorkflowNoHandoffOnBacklogDoneCancelled(t *testing.T) {
 }
 
 func TestWorkflowSquadHandlerRequiresID(t *testing.T) {
+	t.Parallel()
 	steps := workflowSteps("todo", "in_review", "done", "cancelled")
 	for _, id := range []*uuid.UUID{nil, new(uuid.Nil)} {
 		steps[1].Handler = service.StepHandler{Type: "squad", ID: id}
@@ -89,6 +93,7 @@ func TestWorkflowSquadHandlerRequiresID(t *testing.T) {
 }
 
 func TestNextAndBackMustBeOtherStepsOfTheWorkflow(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"next_status_key", "back_status_key"} {
 		for _, target := range []string{"todo", "unknown", "done"} {
 			t.Run(field+"/"+target, func(t *testing.T) {
@@ -112,6 +117,7 @@ func TestNextAndBackMustBeOtherStepsOfTheWorkflow(t *testing.T) {
 }
 
 func TestDefaultNext(t *testing.T) {
+	t.Parallel()
 	steps := workflowSteps("backlog", "todo", "in_progress", "in_review", "custom_closed", "blocked", "custom_done", "done", "cancelled")
 	steps[4].Category, steps[6].Category, steps[7].Category, steps[8].Category = "closed", "done", "done", "closed"
 	for _, tc := range []struct{ key, want string }{
@@ -128,6 +134,7 @@ func TestDefaultNext(t *testing.T) {
 }
 
 func TestStepLimit(t *testing.T) {
+	t.Parallel()
 	keys := []string{"todo", "done", "cancelled"}
 	for i := range 48 {
 		keys = append(keys, fmt.Sprintf("custom_%d", i))
@@ -139,6 +146,7 @@ func TestStepLimit(t *testing.T) {
 }
 
 func TestWorkflowRejectsStoredForbiddenHandler(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	for _, key := range []string{"backlog", "done", "cancelled"} {
 		t.Run(key, func(t *testing.T) {

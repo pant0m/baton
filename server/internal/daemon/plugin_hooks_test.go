@@ -29,6 +29,7 @@ func engineKindMatching(t *testing.T, pred func(agent.EngineCapabilities) bool) 
 }
 
 func TestExtractPluginHooksParsingAndNativeDeduplication(t *testing.T) {
+	t.Parallel()
 	diskDir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(diskDir, "hooks"), 0700); err != nil {
 		t.Fatal(err)
@@ -112,6 +113,7 @@ func TestExtractPluginHooksParsingAndNativeDeduplication(t *testing.T) {
 }
 
 func TestMergeVerificationPolicyAndFormatInstructions(t *testing.T) {
+	t.Parallel()
 	if got := mergeVerificationPolicy(nil, extractedPluginHooks{}); got != nil {
 		t.Fatalf("empty merge = %+v, want nil", got)
 	}
@@ -186,6 +188,7 @@ func TestMergeVerificationPolicyAndFormatInstructions(t *testing.T) {
 }
 
 func TestPluginHooksEndToEndCommandRepairAndNativeDedup(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX sh plugin hook fixture")
 	}
@@ -438,6 +441,7 @@ func TestPluginHooksEndToEndCommandRepairAndNativeDedup(t *testing.T) {
 }
 
 func TestPluginHooksBlockingFailurePreventsShip(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX sh plugin hook fixture")
 	}
@@ -525,6 +529,7 @@ func TestPluginHooksBlockingFailurePreventsShip(t *testing.T) {
 }
 
 func TestPluginHooksEnforceTurnRunsReviewBeforeVerification(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX sh plugin hook fixture")
 	}
@@ -827,6 +832,7 @@ func (s *staticOutcomeSession) Wait() (agent.Result, error)           { return s
 func (s *staticOutcomeSession) Cancel()                               {}
 
 func TestPluginHooksEnforceTurnSessionOutcomeFailedBlocksCompletion(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX sh plugin hook fixture")
 	}
@@ -931,6 +937,7 @@ func TestPluginHooksEnforceTurnSessionOutcomeFailedBlocksCompletion(t *testing.T
 }
 
 func TestPluginHooksUnquotedPathWithSpacesAndExecutableCacheVersion(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX sh executable permission fixture")
 	}

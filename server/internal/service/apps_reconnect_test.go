@@ -121,6 +121,7 @@ func (f *appFixture) expire(t *testing.T) {
 }
 
 func TestFailedAppRefreshAsksForReconnect(t *testing.T) {
+	t.Parallel()
 	f := newAppFixture(t)
 	ctx := t.Context()
 	f.connect(t, f.owner, "team", "team")
@@ -166,6 +167,7 @@ func TestFailedAppRefreshAsksForReconnect(t *testing.T) {
 }
 
 func TestNarrowedAppPolicyIsStatedInRunContext(t *testing.T) {
+	t.Parallel()
 	f := newAppFixture(t)
 	ctx := t.Context()
 	f.connect(t, f.owner, "team", "team")
@@ -185,6 +187,7 @@ func TestNarrowedAppPolicyIsStatedInRunContext(t *testing.T) {
 }
 
 func TestAppOAuthReturnsToItsStartPage(t *testing.T) {
+	t.Parallel()
 	f := newAppFixture(t)
 	ctx := t.Context()
 	start, err := f.mcp.StartOAuth(ctx, f.ws, f.app.ID, f.owner, appCallback, "apps")
@@ -226,6 +229,7 @@ func TestAppOAuthReturnsToItsStartPage(t *testing.T) {
 }
 
 func TestMachineOptionWithoutPersonalConnection(t *testing.T) {
+	t.Parallel()
 	f := newAppFixture(t)
 	if err := f.mcp.UpdatePersonalMachine(t.Context(), f.ws, f.app.ID, f.owner, true); !errors.Is(err, service.ErrAppConnectionNotFound) {
 		t.Fatalf("machine option without a connection: %v", err)
@@ -233,6 +237,7 @@ func TestMachineOptionWithoutPersonalConnection(t *testing.T) {
 }
 
 func TestAppCredentialChangesReportGrantedAgents(t *testing.T) {
+	t.Parallel()
 	f := newAppFixture(t)
 	ctx := t.Context()
 	f.connect(t, f.owner, "team", "team")
@@ -271,6 +276,7 @@ func TestAppCredentialChangesReportGrantedAgents(t *testing.T) {
 }
 
 func TestAppNoticeNamesTheTaskThatNeededIt(t *testing.T) {
+	t.Parallel()
 	f := newAppFixture(t)
 	ctx := t.Context()
 	if _, err := f.mcp.AssignScope(ctx, f.ws, f.agent, f.app.ID, true, "personal"); err != nil {
@@ -287,6 +293,7 @@ func TestAppNoticeNamesTheTaskThatNeededIt(t *testing.T) {
 }
 
 func TestExpiredTeamAccountIsLeftOutAndAdminsAskedOnce(t *testing.T) {
+	t.Parallel()
 	f := newAppFixture(t)
 	ctx := t.Context()
 	admin := addPhase3Member(t, f.runFixture, "admin@example.test", "admin")
@@ -368,6 +375,7 @@ func (f *appFixture) keepsSession(t *testing.T, scope string, change func()) boo
 }
 
 func TestSessionIsNotParkedWithChangedAppAccess(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, scope string
 		change      func(t *testing.T, f *appFixture)

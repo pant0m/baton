@@ -14,6 +14,7 @@ import (
 )
 
 func TestIMSenderAddressing(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		provider, bot, payload, sender, text string
 		ignored                              bool
@@ -45,6 +46,7 @@ func TestIMSenderAddressing(t *testing.T) {
 }
 
 func TestMessageIssueCommand(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		input, title, description string
 		command                   bool
@@ -78,6 +80,7 @@ func TestMessageIssueCommand(t *testing.T) {
 }
 
 func TestMessageDraftMentionsAreReadable(t *testing.T) {
+	t.Parallel()
 	s := &IMChannelService{}
 	feishu, err := s.verifyAndParseInbound("feishu", "", "ou_bot", IMInboundRequest{Method: http.MethodPost, RawBody: []byte(`{"event":{"sender":{"sender_type":"user","sender_id":{"open_id":"ou_member"}},"message":{"chat_type":"group","message_type":"text","content":"{\"text\":\"@_user_1 /任务 请 @_user_2 跟进 @_user_3\"}","mentions":[{"key":"@_user_1","name":"Helper","id":{"open_id":"ou_bot"}},{"key":"@_user_2","name":"Alice","id":{"open_id":"ou_alice"}},{"key":"@_user_3","id":{"open_id":"ou_nameless"}}]}}}`)})
 	if err != nil {
@@ -103,6 +106,7 @@ func TestMessageDraftMentionsAreReadable(t *testing.T) {
 }
 
 func TestSlackConfiguredBotMentionAnywhere(t *testing.T) {
+	t.Parallel()
 	s := &IMChannelService{}
 	raw := []byte(`{"type":"event_callback","event":{"type":"app_mention","user":"U1","channel":"C1","ts":"1.0","text":"<@U234> 请和 <@UBOT> 一起看"}}`)
 	ev, err := s.parseChannelInbound(t.Context(), db.AgentMessagingChannel{Provider: "slack", ExternalBotID: "UBOT"}, "", IMInboundRequest{Method: http.MethodPost, RawBody: raw})
@@ -112,6 +116,7 @@ func TestSlackConfiguredBotMentionAnywhere(t *testing.T) {
 }
 
 func TestSlackBotMentionWithoutAuthorizations(t *testing.T) {
+	t.Parallel()
 	var lookups atomic.Int32
 	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/auth.test" || r.Header.Get("Authorization") != "Bearer xoxb-fixture" {
@@ -151,6 +156,7 @@ func TestSlackBotMentionWithoutAuthorizations(t *testing.T) {
 }
 
 func TestIMReplyDestination(t *testing.T) {
+	t.Parallel()
 	s := &IMChannelService{}
 	slack, err := s.verifyAndParseInbound("slack", "", "", IMInboundRequest{Method: "POST", RawBody: []byte(`{"event":{"type":"message","user":"U1","channel":"D1","ts":"1.0","text":"first"}}`)})
 	if err != nil || slack.ExternalThreadKey != "D1" {
@@ -192,6 +198,7 @@ func TestIMReplyDestination(t *testing.T) {
 }
 
 func TestIMReplyChecksPlatformAcknowledgment(t *testing.T) {
+	t.Parallel()
 	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"ok":false,"error":"channel_not_found"}`))
 	}))

@@ -19,6 +19,7 @@ import (
 )
 
 func TestTeamModeInviteHTTP(t *testing.T) {
+	t.Parallel()
 	type emailMessage struct {
 		To   []string `json:"to"`
 		Text string   `json:"text"`
@@ -129,6 +130,7 @@ func TestTeamModeInviteHTTP(t *testing.T) {
 }
 
 func TestTeamModeMemberRemovalDisconnectsOnlyAffectedWorkspace(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	owner, err := db.New(f.server.Pool).GetUserByEmail(t.Context(), "alice@x.com")
 	if err != nil {
@@ -189,6 +191,7 @@ func TestTeamModeMemberRemovalDisconnectsOnlyAffectedWorkspace(t *testing.T) {
 }
 
 func TestTeamModeSharedChatHTTP(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	peer, _ := f.member(t, f.ws, "shared-peer@example.com", "member")
 	admin, _ := f.member(t, f.ws, "shared-admin@example.com", "admin")
@@ -254,6 +257,7 @@ func TestTeamModeSharedChatHTTP(t *testing.T) {
 }
 
 func TestTeamModeSetupTokenHTTP(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	pat := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
 	registerTestDaemon(t, f, pat, testDaemonRegistration())
@@ -313,6 +317,7 @@ func TestTeamModeSetupTokenHTTP(t *testing.T) {
 }
 
 func TestTeamModeChiefCanReadProjectResources(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
 	rt := registerTestDaemon(t, f.projectFixture, f.pat, testDaemonRegistration())

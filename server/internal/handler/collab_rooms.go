@@ -81,6 +81,12 @@ func (s *liveSocket) close(reason string) {
 	})
 }
 
+func (s *liveSocket) memberID() uuid.UUID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.member
+}
+
 func (s *liveSocket) room(name string) *liveRoom {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -19,6 +19,7 @@ import (
 // TestRealClaudeSteerAndResume spends two short model runs: one that takes input during a
 // tool call, and one that resumes its session.
 func TestRealClaudeSteerAndResume(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("BATON_RUN_REAL_AGENT_SMOKE") != "1" {
 		t.Skip("set BATON_RUN_REAL_AGENT_SMOKE=1 to run the installed Claude Code")
 	}

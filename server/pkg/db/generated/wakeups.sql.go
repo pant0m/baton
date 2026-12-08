@@ -138,6 +138,103 @@ func (q *Queries) CancelPendingWakeupsByChat(ctx context.Context, arg CancelPend
 	return items, nil
 }
 
+const cancelPendingWakeupsForProjectUser = `-- name: CancelPendingWakeupsForProjectUser :many
+WITH locked AS (
+    SELECT w.id FROM wakeups w
+    JOIN issues i ON i.workspace_id = w.workspace_id AND i.id = w.issue_id
+    WHERE w.workspace_id = $2
+      AND i.project_id = $3::uuid
+      AND w.status = 'pending'
+      AND (w.creator_user_id = $4::uuid OR (w.created_by_type = 'member' AND w.created_by_id = $4::uuid))
+    ORDER BY w.id FOR UPDATE OF w
+)
+UPDATE wakeups
+SET status = 'cancelled',
+    next_fire_at = NULL,
+    updated_at = $1
+WHERE wakeups.workspace_id = $2 AND wakeups.id IN (SELECT id FROM locked)
+RETURNING wakeups.id, wakeups.workspace_id, wakeups.issue_id, wakeups.chat_id, wakeups.agent_id, wakeups.created_by_type, wakeups.created_by_id, wakeups.prompt, wakeups.fire_at, wakeups.status, wakeups.fired_run_id, wakeups.failure_reason, wakeups.created_at, wakeups.updated_at, wakeups.kind, wakeups.condition_type, wakeups.watched_issue_id, wakeups.watched_issue_identifier, wakeups.watched_issue_title, wakeups.watched_statuses, wakeups.watched_pr_states, wakeups.watched_run_id, wakeups.watched_member_id, wakeups.created_run_id, wakeups.creator_user_id, wakeups.fired_reason, wakeups.observed, wakeups.mode, wakeups.max_fires, wakeups.fire_count, wakeups.deadline_action, wakeups.next_fire_at, wakeups.interval_minutes, wakeups.daily_time, wakeups.time_zone, wakeups.watched_assignee_type, wakeups.watched_assignee_id, wakeups.watched_label_id, wakeups.watched_agent_id, wakeups.watched_outcomes, wakeups.event_at, wakeups.event_id, wakeups.matched_keys, wakeups.last_checkin_at, wakeups.last_checkin_note, wakeups.summary
+`
+
+type CancelPendingWakeupsForProjectUserParams struct {
+	UpdatedAt   time.Time `json:"updated_at"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ProjectID   uuid.UUID `json:"project_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) CancelPendingWakeupsForProjectUser(ctx context.Context, arg CancelPendingWakeupsForProjectUserParams) ([]Wakeup, error) {
+	rows, err := q.db.Query(ctx, cancelPendingWakeupsForProjectUser,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.UserID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Wakeup{}
+	for rows.Next() {
+		var i Wakeup
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.ChatID,
+			&i.AgentID,
+			&i.CreatedByType,
+			&i.CreatedByID,
+			&i.Prompt,
+			&i.FireAt,
+			&i.Status,
+			&i.FiredRunID,
+			&i.FailureReason,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Kind,
+			&i.ConditionType,
+			&i.WatchedIssueID,
+			&i.WatchedIssueIdentifier,
+			&i.WatchedIssueTitle,
+			&i.WatchedStatuses,
+			&i.WatchedPrStates,
+			&i.WatchedRunID,
+			&i.WatchedMemberID,
+			&i.CreatedRunID,
+			&i.CreatorUserID,
+			&i.FiredReason,
+			&i.Observed,
+			&i.Mode,
+			&i.MaxFires,
+			&i.FireCount,
+			&i.DeadlineAction,
+			&i.NextFireAt,
+			&i.IntervalMinutes,
+			&i.DailyTime,
+			&i.TimeZone,
+			&i.WatchedAssigneeType,
+			&i.WatchedAssigneeID,
+			&i.WatchedLabelID,
+			&i.WatchedAgentID,
+			&i.WatchedOutcomes,
+			&i.EventAt,
+			&i.EventID,
+			&i.MatchedKeys,
+			&i.LastCheckinAt,
+			&i.LastCheckinNote,
+			&i.Summary,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countPendingChatWakeups = `-- name: CountPendingChatWakeups :one
 SELECT count(*) FROM wakeups
 WHERE workspace_id = $1 AND chat_id = $2::uuid AND status = 'pending'

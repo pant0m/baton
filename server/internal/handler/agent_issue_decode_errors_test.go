@@ -8,6 +8,7 @@ import (
 )
 
 func TestAgentAndIssueJSONDecodeErrorsNameFieldAndExpectedType(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	issuePath, _ := f.create(t, `{"title":"Decode check"}`)
 	agentID := createAgent(t, f.projectFixture, `{"name":"Decode Target"}`)

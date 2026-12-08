@@ -91,6 +91,7 @@ func newCompletedSession(sessionID, text string) agent.Session {
 }
 
 func TestPreCompleteVerificationRepairLoopEventsAndRedaction(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX sh verification command fixture")
 	}
@@ -272,6 +273,7 @@ func TestPreCompleteVerificationRepairLoopEventsAndRedaction(t *testing.T) {
 }
 
 func TestPreCompleteVerificationSkipOnNoCodeChange(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX sh verification command fixture")
 	}
@@ -348,6 +350,7 @@ func TestPreCompleteVerificationSkipOnNoCodeChange(t *testing.T) {
 }
 
 func TestPreCompleteVerificationBlockOnFailureSkipsShip(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX sh verification command fixture")
 	}

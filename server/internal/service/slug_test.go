@@ -8,6 +8,7 @@ import (
 )
 
 func TestValidSlug(t *testing.T) {
+	t.Parallel()
 	for _, slug := range []string{"ab", "acme-inc", "a1", "123", strings.Repeat("a", 40)} {
 		if !service.ValidSlug(slug) {
 			t.Errorf("ValidSlug(%q) = false, want true", slug)
@@ -21,6 +22,7 @@ func TestValidSlug(t *testing.T) {
 }
 
 func TestValidIssuePrefix(t *testing.T) {
+	t.Parallel()
 	for _, prefix := range []string{"AB", "ACM", "A123456789"} {
 		if !service.ValidIssuePrefix(prefix) {
 			t.Errorf("ValidIssuePrefix(%q) = false, want true", prefix)
@@ -34,6 +36,7 @@ func TestValidIssuePrefix(t *testing.T) {
 }
 
 func TestDeriveIssuePrefix(t *testing.T) {
+	t.Parallel()
 	for slug, want := range map[string]string{
 		"acme-inc": "ACM",
 		"go":       "GO",

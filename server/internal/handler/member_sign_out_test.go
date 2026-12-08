@@ -42,6 +42,7 @@ func activeCredentials(t *testing.T, f projectFixture, userID uuid.UUID) (sessio
 }
 
 func TestEndingTheLastMembershipRevokesSessionsAndTokens(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	other := f
 	other.ws = f.otherWorkspace(t)
@@ -84,6 +85,7 @@ func TestEndingTheLastMembershipRevokesSessionsAndTokens(t *testing.T) {
 }
 
 func TestSignOutMemberEverywhere(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	owner, err := db.New(f.server.Pool).GetUserByEmail(t.Context(), "alice@x.com")
 	if err != nil {

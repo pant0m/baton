@@ -12,6 +12,7 @@ import (
 )
 
 func TestArchivedPrivateProjectIsNotNamedToOutsiders(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
 	creator := addPhase3Member(t, f, "archived-creator@example.com", service.RoleMember)
@@ -66,6 +67,7 @@ func TestArchivedPrivateProjectIsNotNamedToOutsiders(t *testing.T) {
 }
 
 func TestMembersOutsideAPrivateProjectCannotPutIssuesIntoIt(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
 	creator := addPhase3Member(t, f, "private-creator@example.com", service.RoleMember)

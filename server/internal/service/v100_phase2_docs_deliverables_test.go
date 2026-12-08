@@ -23,6 +23,7 @@ import (
 )
 
 func TestV100Phase2DocsOptimisticConcurrencyTreeDepthAndLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	ownerActor := service.Actor{Type: service.ActorMember, ID: f.owner}
@@ -199,6 +200,7 @@ func TestV100Phase2DocsOptimisticConcurrencyTreeDepthAndLifecycle(t *testing.T) 
 }
 
 func TestV100Phase2DocCommentsAndAgentWakeupLoopPrevention(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	ownerActor := service.Actor{Type: service.ActorMember, ID: f.owner}
@@ -276,6 +278,7 @@ func TestV100Phase2DocCommentsAndAgentWakeupLoopPrevention(t *testing.T) {
 }
 
 func TestV100Phase2DeliverablesConcurrencySignoffFreezeAndOrphanProtection(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	ownerActor := service.Actor{Type: service.ActorMember, ID: f.owner}

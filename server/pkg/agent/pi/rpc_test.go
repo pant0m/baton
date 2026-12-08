@@ -723,6 +723,7 @@ func TestRPCStartArgvAndGetStateSessionID(t *testing.T) {
 }
 
 func TestRPCPromptDispositionsAndErrors(t *testing.T) {
+	t.Parallel()
 	t.Run("queued disposition", func(t *testing.T) {
 		a := fakeRPCPi(t, "prompt_queued")
 		s, err := a.Start(t.Context(), agent.RunOptions{WorkDir: t.TempDir(), Mode: "rpc", Prompt: "hi", Timeout: 5 * time.Second})
@@ -922,6 +923,7 @@ func TestRPCSteerLifecycle(t *testing.T) {
 }
 
 func TestRPCSettledWithFullEventChannel(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	a := fakeRPCPi(t, "steer_after_settled_full_events", fmt.Sprintf("FAKE_RPC_RECORD_DIR=%q", dir))
 	s, err := a.Start(t.Context(), agent.RunOptions{WorkDir: dir, Mode: "rpc", Prompt: "fast", Timeout: 5 * time.Second})
@@ -956,6 +958,7 @@ func TestRPCSettledWithFullEventChannel(t *testing.T) {
 }
 
 func TestRPCSteerResponseDispositions(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		scenario string
 		want     agent.SteerOutcome
@@ -994,6 +997,7 @@ func TestRPCSteerResponseDispositions(t *testing.T) {
 }
 
 func TestRPCSteerWriteDeadline(t *testing.T) {
+	t.Parallel()
 	a := fakeRPCPi(t, "steer_blocked_stdin")
 	sessionCtx, stop := context.WithCancel(t.Context())
 	defer stop()
@@ -1065,6 +1069,7 @@ func TestRPCSteerWriteDeadline(t *testing.T) {
 }
 
 func TestRPCExtensionUIRequests(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	a := fakeRPCPi(t, "extension_ui", fmt.Sprintf("FAKE_RPC_RECORD_DIR=%q", dir))
 	s, err := a.Start(t.Context(), agent.RunOptions{WorkDir: dir, Mode: "rpc", Prompt: "ui test", Timeout: 4 * time.Second})
@@ -1096,6 +1101,7 @@ func TestRPCExtensionUIRequests(t *testing.T) {
 }
 
 func TestRPCFramingUnicodeSeparatorsAndInterleaving(t *testing.T) {
+	t.Parallel()
 	a := fakeRPCPi(t, "framing_and_interleaving")
 	s, err := a.Start(t.Context(), agent.RunOptions{
 		WorkDir: t.TempDir(), Mode: "rpc", Prompt: "frame test", Timeout: 10 * time.Second,
@@ -1137,6 +1143,7 @@ func TestRPCFramingUnicodeSeparatorsAndInterleaving(t *testing.T) {
 }
 
 func TestRPCCancelCleanAbortAndSIGKILLFallback(t *testing.T) {
+	t.Parallel()
 	t.Run("clean abort writes clear_queue and abort", func(t *testing.T) {
 		dir := t.TempDir()
 		a := fakeRPCPi(t, "cancel_clean_abort", fmt.Sprintf("FAKE_RPC_RECORD_DIR=%q", dir))
@@ -1209,6 +1216,7 @@ while :; do /bin/sleep 1; done
 }
 
 func TestBatonToolsRunScope(t *testing.T) {
+	t.Parallel()
 	nodeBin, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

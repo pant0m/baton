@@ -15,6 +15,7 @@ import (
 )
 
 func TestBuiltinSkillsCatalogAndEngineNeutrality(t *testing.T) {
+	t.Parallel()
 	chiefSkills := service.BuiltinSkillsForRun(true)
 	if len(chiefSkills) == 0 {
 		t.Fatal("expected at least one built-in skill for Chief of Staff")
@@ -87,6 +88,7 @@ func TestBuiltinSkillsCatalogAndEngineNeutrality(t *testing.T) {
 }
 
 func TestComposeChiefPlatformInstructions(t *testing.T) {
+	t.Parallel()
 	if got := service.ComposeChiefPlatformInstructions("接力官", nil); got != nil {
 		t.Fatalf("nil chat returned %+v, want nil", got)
 	}
@@ -146,6 +148,7 @@ func TestComposeChiefPlatformInstructions(t *testing.T) {
 }
 
 func TestRunClaimCapabilityMatrixReceiptAndResolveAuthorization(t *testing.T) {
+	t.Parallel()
 	f := newMultiAgentSquadFixture(t)
 	ctx := t.Context()
 

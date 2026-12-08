@@ -12,6 +12,7 @@ import (
 )
 
 func TestInvalidWorkspaceEnumCap(t *testing.T) {
+	t.Parallel()
 	many := []string{"s1", "s2", "s3", "s4", "s5"}
 	capped := service.InvalidWorkspaceEnumError("status_key", "bad", many, 3, "baton status list")
 	if capped.Field != "status_key" || !strings.Contains(capped.Message, `"bad"`) ||
@@ -22,6 +23,7 @@ func TestInvalidWorkspaceEnumCap(t *testing.T) {
 }
 
 func TestEnumValidationSites(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)

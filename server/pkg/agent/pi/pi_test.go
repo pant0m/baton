@@ -58,6 +58,7 @@ func collect(s agent.Session) ([]agent.Event, []protocol.UsageSnapshot, []string
 }
 
 func TestProbe(t *testing.T) {
+	t.Parallel()
 	a := fakePi(t, `test "$1" = "--version"; printf '1.6.1\n'`)
 	if got, err := a.Probe(t.Context()); err != nil || !got.Available || got.CLIKind != "pi" || got.Version != "1.6.1" {
 		t.Fatalf("probe = %+v, %v", got, err)
@@ -69,6 +70,7 @@ func TestProbe(t *testing.T) {
 }
 
 func TestValidateCustomArgs(t *testing.T) {
+	t.Parallel()
 	if err := ValidateCustomArgs([]string{"--offline", "--verbose", "--no-context-files"}); err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +89,7 @@ func TestValidateCustomArgs(t *testing.T) {
 }
 
 func TestStartValidation(t *testing.T) {
+	t.Parallel()
 	a := fakePi(t, "exit 99")
 	for _, opts := range []agent.RunOptions{
 		{Mode: "interactive"}, {Prompt: strings.Repeat("x", cliproc.MaxPromptBytes+1)}, {SessionID: "no-dir"},
@@ -239,6 +242,7 @@ printf 'harmless warning\n' >&2
 }
 
 func TestRunOutcomes(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, script, outcome, failure, message string
 	}{
@@ -279,6 +283,7 @@ func TestRunOutcomes(t *testing.T) {
 }
 
 func TestCancelTerminatesProcessGroup(t *testing.T) {
+	t.Parallel()
 	a := fakePi(t, `
 trap 'exit 0' TERM
 (
@@ -326,6 +331,7 @@ wait
 }
 
 func TestSurvivingLocalMCPSecrets(t *testing.T) {
+	t.Parallel()
 	a := fakePi(t, `
 printf '%s\n' '{"type":"tool_execution_end","toolCallId":"1","isError":true,"result":{"content":[{"type":"text","text":"bearer-secret, basic-secret, literal-env-secret, repo-header-secret, sample$value, prefix!secret, sample$$value, prefix$!secret, !escaped$token, $!escaped$$token, ${escaped}"}]}}'
 `)
@@ -400,6 +406,7 @@ func TestOversizedMCPConfig(t *testing.T) {
 }
 
 func TestLeaderExitTerminatesProcessGroup(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ exit, outcome string }{{"0", "completed"}, {"2", "failed"}} {
 		t.Run(test.exit, func(t *testing.T) {
 			a := fakePi(t, `

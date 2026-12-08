@@ -18,6 +18,7 @@ import (
 )
 
 func TestMessagingBindingRoutesRejectUnknownFields(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	for _, tc := range []struct {
 		method, path, body string
@@ -39,6 +40,7 @@ func TestMessagingBindingRoutesRejectUnknownFields(t *testing.T) {
 }
 
 func TestMessagingBindingsRequireMemberSessions(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	for _, tc := range []struct{ method, path, body string }{
 		{"GET", "/api/me/messaging-bindings", ""},
@@ -56,6 +58,7 @@ func TestMessagingBindingsRequireMemberSessions(t *testing.T) {
 }
 
 func TestIMWebhookExtractsSenderAndDropsUnaddressedGroups(t *testing.T) {
+	t.Parallel()
 	s := testutil.NewServerWithDeps(t, handler.Deps{IMHTTPClient: http.DefaultClient})
 	client, csrf := loginClient(t, s)
 	f := projectFixture{s, client, csrf, createStatusWorkspace(t, s, client, csrf)}
@@ -98,6 +101,7 @@ func TestIMWebhookExtractsSenderAndDropsUnaddressedGroups(t *testing.T) {
 }
 
 func TestIMWebhookResponseCarriesNoInternalIDs(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var sent []string
 	out := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

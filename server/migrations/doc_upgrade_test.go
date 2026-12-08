@@ -14,6 +14,7 @@ import (
 )
 
 func TestV120DocumentHistoryUpgrade(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	// Migrations 001–057 are byte-identical to the v1.2.0 tag and checksum guarded.
@@ -60,6 +61,7 @@ func TestV120DocumentHistoryUpgrade(t *testing.T) {
 }
 
 func TestDiscussionCarrierDowngrade(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	through := migrationsThrough(t, 59)
@@ -85,6 +87,7 @@ func TestDiscussionCarrierDowngrade(t *testing.T) {
 }
 
 func TestDocUpgradeLockBounds(t *testing.T) {
+	t.Parallel()
 	for _, file := range []string{"058_doc_history.up.sql", "059_doc_discussions.up.sql", "060_doc_reply_notices.up.sql", "061_doc_revision_pins.up.sql", "062_doc_attachment_references.up.sql", "063_doc_collab.up.sql"} {
 		data, err := schema.FS.ReadFile(file)
 		if err != nil {

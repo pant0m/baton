@@ -1,3 +1,13 @@
+-- name: ConnectedProjectReaders :many
+SELECT m.user_id FROM members m
+JOIN projects p ON p.workspace_id = m.workspace_id AND p.id = @project_id
+WHERE m.workspace_id = @workspace_id AND m.user_id = ANY(@user_ids::uuid[])
+  AND ((m.role <> 'guest' AND (m.role = 'owner' OR p.visibility = 'workspace'
+      OR (p.creator_type = 'member' AND p.creator_id = m.user_id)
+      OR (p.lead_type = 'member' AND p.lead_id = m.user_id)))
+    OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.workspace_id = p.workspace_id
+        AND pm.project_id = p.id AND pm.user_id = m.user_id));
+
 -- name: CountProjectContents :one
 SELECT (SELECT count(*) FROM issues i WHERE i.workspace_id = @workspace_id AND i.project_id = @project_id::uuid) AS tasks,
        (SELECT count(*) FROM docs d WHERE d.workspace_id = @workspace_id AND d.project_id = @project_id::uuid) AS docs;

@@ -9,6 +9,7 @@ import (
 )
 
 func TestP1AgentGuardrailsProjectShipAndIssueCIRoutes(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 
 	// 1. Agent wire JSON contract for max_run_tokens, max_run_cost_usd, doom_loop_protection.

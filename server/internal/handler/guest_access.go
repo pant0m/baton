@@ -77,6 +77,7 @@ var guestRoutes = map[string]bool{
 	"DELETE /api/issues/{issue}/subscribers/{user_id}":           true,
 	"POST /api/issues/{issue}/read":                              true,
 	"GET /api/issues/{issue}/children":                           true,
+	"GET /api/issues/dependencies":                               true,
 	"GET /api/issues/{issue}/dependencies":                       true,
 	"GET /api/issues/{issue}/activities":                         true,
 	"GET /api/issues/{issue}/attachments":                        true,

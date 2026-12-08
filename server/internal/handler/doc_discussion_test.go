@@ -13,6 +13,7 @@ import (
 )
 
 func TestChiefDocumentDiscussionEditsAndRepliesWithoutIssue(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
 	rt := registerTestDaemon(t, f.projectFixture, f.pat, testDaemonRegistration())

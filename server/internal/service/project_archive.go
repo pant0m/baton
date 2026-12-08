@@ -164,6 +164,9 @@ func (s *ProjectService) setArchived(ctx context.Context, wsID, id, originator u
 		if err != nil {
 			return err
 		}
+		if err := fenceRunTokenWrite(ctx, q, wsID, s.now); err != nil {
+			return err
+		}
 		out.Project, err = loadProjectDetails(ctx, q, row)
 		return err
 	})

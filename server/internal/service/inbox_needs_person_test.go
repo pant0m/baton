@@ -14,6 +14,7 @@ import (
 // The inbox holds only what a person has to act on.
 
 func TestAgentMovingIssueToBlockedNeedsThePeopleResponsible(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	inbox := service.NewInboxService(f.pool, f.q, statusClock)
 	f.issues.Inbox = inbox
@@ -103,6 +104,7 @@ func TestAgentMovingIssueToBlockedNeedsThePeopleResponsible(t *testing.T) {
 }
 
 func TestFailedRunReachesInboxOnlyWhenNothingRetriesIt(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	inbox := service.NewInboxService(f.pool, f.q, statusClock)
 	f.issues.Inbox = inbox
@@ -150,6 +152,7 @@ func TestFailedRunReachesInboxOnlyWhenNothingRetriesIt(t *testing.T) {
 }
 
 func TestAgentBlockingAgentCreatedIssueNotifiesMemberOwner(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	inbox := service.NewInboxService(f.pool, f.q, statusClock)

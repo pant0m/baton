@@ -64,10 +64,11 @@ func (s *PinService) Create(ctx context.Context, wsID, userID uuid.UUID, itemTyp
 			if err != nil {
 				return pinTargetError(err)
 			}
-			if viewerIsGuest(ctx) {
-				if _, err := visibleIssue(ctx, q, wsID, itemID); err != nil {
+			if _, err := visibleIssue(ctx, q, wsID, itemID); err != nil {
+				if errors.Is(err, ErrIssueNotFound) {
 					return ErrPinNotFound
 				}
+				return err
 			}
 			pin.Title, pin.IssueNumber = issue.Title, issue.Number
 		case "project":
@@ -75,10 +76,11 @@ func (s *PinService) Create(ctx context.Context, wsID, userID uuid.UUID, itemTyp
 			if err != nil {
 				return pinTargetError(err)
 			}
-			if viewerIsGuest(ctx) {
-				if _, err := visibleProject(ctx, q, wsID, itemID); err != nil {
+			if _, err := visibleProject(ctx, q, wsID, itemID); err != nil {
+				if errors.Is(err, ErrProjectNotFound) {
 					return ErrPinNotFound
 				}
+				return err
 			}
 			pin.Title, pin.Icon = project.Name, project.Icon
 		default:

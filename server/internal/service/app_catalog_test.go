@@ -11,6 +11,7 @@ import (
 )
 
 func TestAppCatalogDiscoveryAndRegistration(t *testing.T) {
+	t.Parallel()
 	var origin string
 	callback := "https://baton.example.test/api/mcp/oauth/callback"
 	var registered atomic.Bool
@@ -45,6 +46,7 @@ func TestAppCatalogDiscoveryAndRegistration(t *testing.T) {
 }
 
 func TestCatalogManualClientAndKeyHeader(t *testing.T) {
+	t.Parallel()
 	s := NewMCPService(nil, nil, nil)
 	entry := AppCatalogEntry{URL: "https://remote.example.test/mcp", Auth: "oauth"}
 	manual := AppInstallInput{ClientID: "manual", AuthURL: "https://accounts.example.test/authorize", TokenURL: "https://accounts.example.test/token"}
@@ -63,6 +65,7 @@ func TestCatalogManualClientAndKeyHeader(t *testing.T) {
 }
 
 func TestAppCatalogEntriesAreRemoteOAuthServices(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	for _, entry := range AppCatalog() {
 		if entry.ID == "" || seen[entry.ID] || entry.Name == "" || entry.Description == "" {

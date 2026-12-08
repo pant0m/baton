@@ -30,6 +30,7 @@ func issueLabelIDs(issue service.Issue) []uuid.UUID {
 }
 
 func TestBatchUpdateRemovesAndClearsLabels(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	labels := service.NewLabelService(f.pool, f.q, statusClock)
@@ -73,6 +74,7 @@ func TestBatchUpdateRemovesAndClearsLabels(t *testing.T) {
 }
 
 func TestBatchUpdateSetsAndClearsDates(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	a, b := f.createRunIssue(t, "todo"), f.createRunIssue(t, "todo")
@@ -110,6 +112,7 @@ func TestBatchUpdateSetsAndClearsDates(t *testing.T) {
 }
 
 func TestBatchUpdateSetsAndClearsParent(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	parent, a, b := f.createRunIssue(t, "todo"), f.createRunIssue(t, "todo"), f.createRunIssue(t, "todo")

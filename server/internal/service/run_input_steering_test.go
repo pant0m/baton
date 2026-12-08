@@ -70,6 +70,7 @@ func inputChanges(publisher *testutil.RecordingPublisher) []service.RunInputChan
 }
 
 func TestAcknowledgedInputIsNotOfferedAgainAfterReconnect(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	comments := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})
@@ -135,6 +136,7 @@ func TestAcknowledgedInputIsNotOfferedAgainAfterReconnect(t *testing.T) {
 }
 
 func TestUnacknowledgedIssueInputFallsBackOnce(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name string
 		end  func(t *testing.T, f runFixture, ctx context.Context, runID, inputID uuid.UUID) string
@@ -203,6 +205,7 @@ func chatRunCount(t *testing.T, f runFixture, chat uuid.UUID) int {
 }
 
 func TestUnacknowledgedChatInputFallsBackExactlyOnce(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -271,6 +274,7 @@ func TestUnacknowledgedChatInputFallsBackExactlyOnce(t *testing.T) {
 }
 
 func TestBusyRecipientTellsEngineLimitFromNotReady(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	comments := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})

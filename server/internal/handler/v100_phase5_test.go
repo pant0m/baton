@@ -17,6 +17,7 @@ import (
 )
 
 func TestV100Phase5DashboardRuntimeMetricsAndModelPricingHTTP(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	memberFixture, _ := f.member(t, f.ws, "phase5-http-member@example.com", "member")
 	adminFixture, _ := f.member(t, f.ws, "phase5-http-admin@example.com", "admin")
@@ -167,10 +168,11 @@ func TestV100Phase5DashboardRuntimeMetricsAndModelPricingHTTP(t *testing.T) {
 }
 
 func TestV100Phase5SecurityEncryptionPrivateProjectsAndInvitesHTTP(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	creatorFixture, _ := f.member(t, f.ws, "http-creator@example.com", "member")
 	teammateFixture, teammateID := f.member(t, f.ws, "http-teammate@example.com", "member")
-	outsiderFixture, _ := f.member(t, f.ws, "http-outsider@example.com", "member")
+	outsiderFixture, outsiderID := f.member(t, f.ws, "http-outsider@example.com", "member")
 	adminFixture, _ := f.member(t, f.ws, "http-admin@example.com", "admin")
 
 	// --- 1. Envelope Encryption, Online Rotation & Non-Owner Run Event Redaction ---
@@ -293,13 +295,18 @@ func TestV100Phase5SecurityEncryptionPrivateProjectsAndInvitesHTTP(t *testing.T)
 	if len(attachmentRows(t, outSearch["results"])) != 0 {
 		t.Fatalf("outsider saw private search results: %s", outSearch["results"])
 	}
-	rForbid, bForbid := collaborationRequest(t, outsiderFixture, "POST", "/api/projects/"+privProjID+"/members",
+	// Outsider receives 404 (not 403) so private project existence is not leaked.
+	rNotFound, bNotFound := collaborationRequest(t, outsiderFixture, "POST", "/api/projects/"+privProjID+"/members",
 		fmt.Sprintf(`{"user_id":%q,"role":"member"}`, teammateID))
-	assertStatusError(t, rForbid, bForbid, http.StatusForbidden, "forbidden", "")
+	assertStatusError(t, rNotFound, bNotFound, http.StatusNotFound, "not_found", "")
 
 	// Creator adds teammate -> teammate sees all 4 surfaces!
 	collaborationFields(t, creatorFixture, "POST", "/api/projects/"+privProjID+"/members",
 		fmt.Sprintf(`{"user_id":%q,"role":"member"}`, teammateID), http.StatusCreated)
+	// A non-lead member inside the private project can see it, so trying to manage membership gets 403.
+	rForbid, bForbid := collaborationRequest(t, teammateFixture, "POST", "/api/projects/"+privProjID+"/members",
+		fmt.Sprintf(`{"user_id":%q,"role":"member"}`, outsiderID))
+	assertStatusError(t, rForbid, bForbid, http.StatusForbidden, "forbidden", "")
 	teamSearch := collaborationFields(t, teammateFixture, "GET", "/api/search?q=ProjectCodenameOmega", "", http.StatusOK)
 	if len(attachmentRows(t, teamSearch["results"])) != 4 {
 		t.Fatalf("teammate expected 4 search results, got %s", teamSearch["results"])

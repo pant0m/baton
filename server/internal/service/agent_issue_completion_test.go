@@ -17,6 +17,7 @@ import (
 )
 
 func TestAgentIssueCompletionGateMatrix(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		level     string
@@ -83,6 +84,7 @@ func TestAgentIssueCompletionGateMatrix(t *testing.T) {
 }
 
 func TestAgentIssueCompletionThreeLevelsAndSubIssues(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	f.issues.Runs = f.runs
 	f.issues.Inbox = service.NewInboxService(f.pool, f.q, statusClock)
@@ -278,6 +280,7 @@ func TestAgentIssueCompletionThreeLevelsAndSubIssues(t *testing.T) {
 }
 
 func TestAgentIssueCompletionReviewerFallbackOrder(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	wsSvc := service.NewWorkspaceService(f.pool, f.q, statusClock)
 	projSvc := service.NewProjectService(f.pool, f.q, statusClock, nil)
@@ -510,6 +513,7 @@ func TestAgentIssueCompletionReviewerFallbackOrder(t *testing.T) {
 }
 
 func TestAgentIssueCompletionNoReviewStepRefusesWithGuidance(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	f.issues.Runs = f.runs
 	wsSvc := service.NewWorkspaceService(f.pool, f.q, statusClock)
@@ -563,6 +567,7 @@ func TestAgentIssueCompletionNoReviewStepRefusesWithGuidance(t *testing.T) {
 }
 
 func TestSelfCompletedClearedOnMemberReviewOrReopen(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	f.issues.Runs = f.runs
 	ctx := service.WithMemberActor(t.Context(), f.owner)
@@ -650,6 +655,7 @@ func TestSelfCompletedClearedOnMemberReviewOrReopen(t *testing.T) {
 }
 
 func TestSelfCompletedFilterAggregateAndSavedViews(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	f.issues.Runs = f.runs
 	ctx := service.WithMemberActor(t.Context(), f.owner)
@@ -726,6 +732,7 @@ func TestSelfCompletedFilterAggregateAndSavedViews(t *testing.T) {
 }
 
 func TestAgentIssueCompletionWorkingRunDeferredOutcomes(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	inbox := service.NewInboxService(f.pool, f.q, statusClock)
 	f.issues.Runs = f.runs
@@ -1093,6 +1100,7 @@ func TestAgentIssueCompletionWorkingRunDeferredOutcomes(t *testing.T) {
 }
 
 func TestAgentIssueCompletionCheckedNoReviewStepAndPermissions(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	inbox := service.NewInboxService(f.pool, f.q, statusClock)
 	f.issues.Runs = f.runs
@@ -1297,6 +1305,7 @@ func TestAgentIssueCompletionCheckedNoReviewStepAndPermissions(t *testing.T) {
 }
 
 func TestAgentIssueCompletionCheckedRecoveryAfterStop(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	inbox := service.NewInboxService(f.pool, f.q, statusClock)
 	f.issues.Runs = f.runs

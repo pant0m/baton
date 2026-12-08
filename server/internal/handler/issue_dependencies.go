@@ -2,11 +2,42 @@ package handler
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"baton/server/internal/middleware"
+	"baton/server/internal/service"
 )
+
+func (h *Handler) listIssueDependenciesAmong(w http.ResponseWriter, r *http.Request) {
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	rawParams := r.URL.Query()["issue_ids"]
+	var ids []uuid.UUID
+	for _, raw := range rawParams {
+		for part := range strings.SplitSeq(raw, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			id, err := uuid.Parse(part)
+			if err != nil {
+				writeValidationError(w, "issue_ids", "expected comma-separated issue UUIDs")
+				return
+			}
+			ids = append(ids, id)
+		}
+	}
+	edges, err := h.issues.DependenciesAmong(r.Context(), ws.ID, ids)
+	if err != nil {
+		h.writeIssueError(w, "list dependencies among issues", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Edges []service.DependencyEdge `json:"edges"`
+	}{Edges: edges})
+}
 
 func (h *Handler) listIssueDependencies(w http.ResponseWriter, r *http.Request) {
 	ws, _, _ := middleware.WorkspaceFrom(r.Context())

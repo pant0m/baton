@@ -13,6 +13,7 @@ import (
 )
 
 func TestLoadIssueNotFoundRepeatsReferenceAndPrefix(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	missingUUID := uuid.NewString()

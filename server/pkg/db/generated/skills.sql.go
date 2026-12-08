@@ -377,6 +377,46 @@ func (q *Queries) ListSkillFiles(ctx context.Context, arg ListSkillFilesParams) 
 	return items, nil
 }
 
+const listSkillFilesBySkillIDs = `-- name: ListSkillFilesBySkillIDs :many
+SELECT id, workspace_id, skill_id, rel_path, content, size_bytes, created_at, updated_at FROM skill_files
+WHERE workspace_id = $1 AND skill_id = ANY($2::uuid[])
+ORDER BY skill_id, rel_path
+`
+
+type ListSkillFilesBySkillIDsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	SkillIds    []uuid.UUID `json:"skill_ids"`
+}
+
+func (q *Queries) ListSkillFilesBySkillIDs(ctx context.Context, arg ListSkillFilesBySkillIDsParams) ([]SkillFile, error) {
+	rows, err := q.db.Query(ctx, listSkillFilesBySkillIDs, arg.WorkspaceID, arg.SkillIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SkillFile{}
+	for rows.Next() {
+		var i SkillFile
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.SkillID,
+			&i.RelPath,
+			&i.Content,
+			&i.SizeBytes,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSkills = `-- name: ListSkills :many
 SELECT id, workspace_id, name, description, source_kind, source_url, source_ref,
        created_by, created_at, updated_at, auto_bind

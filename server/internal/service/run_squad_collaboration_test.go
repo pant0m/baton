@@ -71,6 +71,7 @@ func (f squadRoutingFixture) seedDirectLeg(t *testing.T, from, to uuid.UUID, at 
 }
 
 func TestSquadHandoffWindowSerializesAcrossThreadRoots(t *testing.T) {
+	t.Parallel()
 	f := newSquadRoutingFixture(t, "direct_handoff")
 	comments := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -128,6 +129,7 @@ func TestSquadHandoffWindowSerializesAcrossThreadRoots(t *testing.T) {
 }
 
 func TestSquadPairHandoffCapsAndDurableLeaderReset(t *testing.T) {
+	t.Parallel()
 	for _, alternate := range []bool{false, true} {
 		t.Run(map[bool]string{false: "six same direction legs", true: "three rounds"}[alternate], func(t *testing.T) {
 			f := newSquadRoutingFixture(t, "direct_handoff")
@@ -171,6 +173,7 @@ func TestSquadPairHandoffCapsAndDurableLeaderReset(t *testing.T) {
 }
 
 func TestSquadMemberCommentReturnsOrWaitsWithAttachment(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"leader_dispatch", "direct_handoff"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newSquadRoutingFixture(t, mode)
@@ -212,6 +215,7 @@ func TestSquadMemberCommentReturnsOrWaitsWithAttachment(t *testing.T) {
 }
 
 func TestSquadMemberFailureEscalatesOnceAndSerializesWithLeaderArchive(t *testing.T) {
+	t.Parallel()
 	for _, archive := range []bool{false, true} {
 		t.Run(map[bool]string{false: "active leader", true: "leader archives first"}[archive], func(t *testing.T) {
 			f := newSquadRoutingFixture(t, "leader_dispatch")
@@ -263,6 +267,7 @@ func TestSquadMemberFailureEscalatesOnceAndSerializesWithLeaderArchive(t *testin
 }
 
 func TestSquadArchiveAndIssueAssignmentFollowWorkspaceLock(t *testing.T) {
+	t.Parallel()
 	for _, archiveFirst := range []bool{false, true} {
 		t.Run(map[bool]string{false: "assignment first", true: "archive first"}[archiveFirst], func(t *testing.T) {
 			f := newRunFixture(t)

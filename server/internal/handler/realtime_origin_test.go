@@ -10,6 +10,7 @@ import (
 )
 
 func TestRealtimeLoopbackOriginAlias(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		env, appHost, origin string
 		want                 bool

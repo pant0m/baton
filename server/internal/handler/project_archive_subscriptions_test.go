@@ -14,6 +14,7 @@ import (
 )
 
 func TestProjectArchiveRestorePermissionsAutopilotsAndIssueGuards(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	admin, adminID := f.member(t, f.ws, "archive-admin@example.com", "admin")
 	lead, leadID := f.member(t, f.ws, "archive-lead@example.com", "member")
@@ -292,6 +293,7 @@ func TestProjectArchiveRestorePermissionsAutopilotsAndIssueGuards(t *testing.T) 
 }
 
 func TestProjectSubscriptionsInboxFanoutDedupAndCleanup(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	alice, aliceID := f.member(t, f.ws, "sub-alice@example.com", "member")
 	bob, bobID := f.member(t, f.ws, "sub-bob@example.com", "member")

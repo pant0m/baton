@@ -11,6 +11,7 @@ import (
 )
 
 func TestMCPEndpointsRolesAndWriteOnlyFields(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	admin, _ := f.member(t, f.ws, "mcp-admin@x.com", "admin")
 	member, _ := f.member(t, f.ws, "mcp-member@x.com", "member")
@@ -139,6 +140,7 @@ func TestMCPEndpointsRolesAndWriteOnlyFields(t *testing.T) {
 }
 
 func TestMCPArgumentNull(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	path := "/api/mcp-servers"
 	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "POST", path,

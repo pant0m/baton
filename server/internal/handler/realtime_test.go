@@ -77,6 +77,7 @@ func rejectedRealtime(t *testing.T, f projectFixture, workspace, origin, bearer 
 const forbiddenRealtime = `{"error":{"code":"forbidden","message":"forbidden"}}`
 
 func TestUpgradeRequiresMembership(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	outside := f
 	outside.client = nil
@@ -89,6 +90,7 @@ func TestUpgradeRequiresMembership(t *testing.T) {
 }
 
 func TestUpgradeChecksOrigin(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	rejectedRealtime(t, f, f.ws.String(), "http://evil.example", "", 403, forbiddenRealtime)
 	rejectedRealtime(t, f, f.ws.String(), realtimeOrigin+"/", "", 403, forbiddenRealtime)
@@ -134,6 +136,7 @@ func sameRealtimeJSON(t *testing.T, a, b []byte) {
 }
 
 func TestIssueLifecycleEventsArriveAfterCommit(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	conn := openRealtime(t, f.projectFixture)
 	path, created := f.create(t, `{"title":"Before"}`)
@@ -155,6 +158,7 @@ func TestIssueLifecycleEventsArriveAfterCommit(t *testing.T) {
 }
 
 func TestFailedWritePublishesNothing(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Before"}`)
 	f.write(t, "PATCH", path, `{"title":"After","revision":1}`, 200)
@@ -189,6 +193,7 @@ func expectPayload(t *testing.T, conn *websocket.Conn, ws uuid.UUID, kind, paylo
 }
 
 func TestUpgradeConnectionLimit(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	var first *websocket.Conn
 	for range 20 {
@@ -214,6 +219,7 @@ func TestUpgradeConnectionLimit(t *testing.T) {
 }
 
 func TestUpgradeFailureReleasesReservation(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	for range 21 {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.server.URL+"/api/realtime?workspace_id="+f.ws.String(), nil)
@@ -235,6 +241,7 @@ func TestUpgradeFailureReleasesReservation(t *testing.T) {
 }
 
 func TestUpgradeConnectionLimitConcurrent(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	type result struct {
 		conn   *websocket.Conn
@@ -296,6 +303,7 @@ func realtimeClose(t *testing.T, conn *websocket.Conn, code int) {
 }
 
 func TestUpgradeAllowsConfiguredOriginAndRejectsRepeatedOrigin(t *testing.T) {
+	t.Parallel()
 	const allowed = "https://app.example:8043"
 	s := testutil.NewServer(t, testutil.WithConfig(func(c *config.Config) {
 		c.AllowedOrigins = []string{allowed}
@@ -335,6 +343,7 @@ func TestUpgradeMatchesCanonicalConfiguredOrigins(t *testing.T) {
 }
 
 func TestUpgradeClosesRevokedBearer(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	token := createAccessToken(t, f.server, f.client, f.csrf, `{"name":"Realtime","expires_in_days":null}`)
 	conn, resp, err := dialRealtime(t, f, f.ws.String(), "", token.Token)
@@ -348,6 +357,7 @@ func TestUpgradeClosesRevokedBearer(t *testing.T) {
 }
 
 func TestUpgradeRejectsBearerRevokedDuringHandshake(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	token := createAccessToken(t, f.server, f.client, f.csrf, `{"name":"Realtime","expires_in_days":null}`)
 	ctx, finish := concurrencyTestContext(t, f.server.Pool)
@@ -398,6 +408,7 @@ func TestUpgradeRejectsBearerRevokedDuringHandshake(t *testing.T) {
 }
 
 func TestUpgradeClosesLoggedOutUserAcrossWorkspaces(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	second := f
 	second.ws = f.otherWorkspace(t)
@@ -418,6 +429,7 @@ func TestUpgradeClosesLoggedOutUserAcrossWorkspaces(t *testing.T) {
 }
 
 func TestUpgradeClosesExpiredCredentials(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	cookie := openRealtime(t, f.projectFixture)
 	token := createAccessToken(t, f.server, f.client, f.csrf, `{"name":"Realtime","expires_in_days":30}`)
@@ -434,6 +446,7 @@ func TestUpgradeClosesExpiredCredentials(t *testing.T) {
 }
 
 func TestUpgradeClosesIdleExpiredSession(t *testing.T) {
+	t.Parallel()
 	var secret []byte
 	s := testutil.NewServer(t, testutil.WithConfig(func(c *config.Config) {
 		secret = c.JWTSecret
@@ -461,6 +474,7 @@ func TestUpgradeClosesIdleExpiredSession(t *testing.T) {
 }
 
 func TestUpgradeInboundLimitAndShutdown(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	conn := openRealtime(t, f)
 	if err := conn.WriteMessage(websocket.TextMessage, []byte("ignored")); err != nil {
@@ -480,6 +494,7 @@ func TestUpgradeInboundLimitAndShutdown(t *testing.T) {
 }
 
 func TestUpgradeRejectsOversizedFragmentedMessage(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	conn := openRealtime(t, f)
 	writer, err := conn.NextWriter(websocket.BinaryMessage)
@@ -500,6 +515,7 @@ func TestUpgradeRejectsOversizedFragmentedMessage(t *testing.T) {
 }
 
 func TestCommentAndActivityEvents(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, issue := f.create(t, `{"title":"Issue"}`)
 	conn := openRealtime(t, f.projectFixture)
@@ -533,6 +549,7 @@ func TestCommentAndActivityEvents(t *testing.T) {
 }
 
 func TestPinEventIsPrivate(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, issue := f.create(t, `{"title":"Pin"}`)
 	_, project := f.projectFixture.create(t, `{"name":"Project"}`)
@@ -565,6 +582,7 @@ func TestPinEventIsPrivate(t *testing.T) {
 }
 
 func TestStatusAndWorkflowEventsCarryNoRows(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	conn := openRealtime(t, f.projectFixture)
 	for _, step := range []struct {
@@ -597,6 +615,7 @@ func TestStatusAndWorkflowEventsCarryNoRows(t *testing.T) {
 }
 
 func TestRebalanceEmitsPositionsChanged(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	f.create(t, `{"title":"Crowded","status_key":"in_progress"}`)
 	card, _ := f.create(t, `{"title":"Card"}`)
@@ -619,6 +638,7 @@ func TestRebalanceEmitsPositionsChanged(t *testing.T) {
 }
 
 func TestRealtimeProjectAndResourceWrites(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	conn := openRealtime(t, f.projectFixture)
 	project, row := f.projectFixture.create(t, `{"name":"Project"}`)
@@ -647,6 +667,7 @@ func TestRealtimeProjectAndResourceWrites(t *testing.T) {
 }
 
 func TestRealtimeIssueAttachmentWrites(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, issue := f.create(t, `{"title":"Issue"}`)
 	conn := openRealtime(t, f.projectFixture)
@@ -666,6 +687,7 @@ func TestRealtimeIssueAttachmentWrites(t *testing.T) {
 }
 
 func TestRealtimeWorkflowRemapWrites(t *testing.T) {
+	t.Parallel()
 	for _, editing := range []bool{false, true} {
 		for _, count := range []int{1, 20, 21} {
 			failSnapshot := count == 1
@@ -741,6 +763,7 @@ func TestRealtimeWorkflowRemapWrites(t *testing.T) {
 }
 
 func TestRealtimeIssueDeleteDetachesChildren(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{1, 2, 21} {
 		failSnapshot := count == 2
 		t.Run(fmt.Sprintf("count=%d/snapshot_failure=%t", count, failSnapshot), func(t *testing.T) {

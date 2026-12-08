@@ -1,0 +1,15 @@
+DROP INDEX IF EXISTS issues_workspace_created_desc_idx;
+DROP INDEX IF EXISTS issues_workspace_updated_desc_idx;
+DROP INDEX IF EXISTS issues_workspace_status_pos_created_idx;
+DROP INDEX IF EXISTS issues_property_values_gin_idx;
+DROP INDEX IF EXISTS run_usage_workspace_run_idx;
+DROP INDEX IF EXISTS runs_workspace_created_idx;
+DROP INDEX IF EXISTS chats_title_trgm_idx;
+DROP INDEX IF EXISTS chat_messages_body_trgm_idx;
+DROP INDEX IF EXISTS projects_description_trgm_idx;
+DROP INDEX IF EXISTS projects_name_trgm_idx;
+DROP INDEX IF EXISTS docs_content_trgm_idx;
+DROP INDEX IF EXISTS docs_title_trgm_idx;
+DROP INDEX IF EXISTS comments_body_trgm_idx;
+DROP INDEX IF EXISTS issues_description_trgm_idx;
+DROP INDEX IF EXISTS issues_title_trgm_idx;

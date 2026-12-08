@@ -16,6 +16,7 @@ import (
 )
 
 func TestCollabControlRefusalAndFallback(t *testing.T) {
+	t.Parallel()
 	code := 400
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Collab-Secret") != "test-only-secret-at-least-32-bytes" {
@@ -36,6 +37,7 @@ func TestCollabControlRefusalAndFallback(t *testing.T) {
 }
 
 func TestCollabProxyForwardsOnlyWebSocketHandshake(t *testing.T) {
+	t.Parallel()
 	seen := make(chan *http.Request, 1)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen <- r.Clone(r.Context())
@@ -62,6 +64,7 @@ func TestCollabProxyForwardsOnlyWebSocketHandshake(t *testing.T) {
 }
 
 func TestCollabCommittedWriteIsNotRepeatedAfterUpstreamFailure(t *testing.T) {
+	t.Parallel()
 	h := &Handler{deps: Deps{Config: config.Config{CollabSecret: "test-only-secret-at-least-32-bytes"}}}
 	private := httptest.NewServer(h.CollabInternal())
 	defer private.Close()
@@ -93,6 +96,7 @@ func TestCollabCommittedWriteIsNotRepeatedAfterUpstreamFailure(t *testing.T) {
 }
 
 func TestCollabProxyClosesStalledClientOnWriteTimeout(t *testing.T) {
+	t.Parallel()
 	socketIDCh := make(chan string, 1)
 	upstreamClosed := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -8,6 +8,7 @@ import (
 )
 
 func TestRunQuickActionReturnsTriggeredRunsAndRunInputs(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
 	rt := registerTestDaemon(t, f.projectFixture, f.pat, testDaemonRegistration())
@@ -92,6 +93,7 @@ func TestRunQuickActionReturnsTriggeredRunsAndRunInputs(t *testing.T) {
 
 // A quick action that names the status the issue already has posts its comment and moves nothing.
 func TestRunQuickActionOnIssueAlreadyInItsTargetStatus(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	issuePath, _ := f.create(t, `{"title":"Already triaged","status_key":"todo"}`)
 	resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/quick-actions",

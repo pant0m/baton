@@ -2,6 +2,7 @@ package realtime
 
 import (
 	"errors"
+	"math"
 	"sync"
 	"time"
 
@@ -21,8 +22,17 @@ type Hub struct {
 	pingInterval time.Duration
 	mu           sync.Mutex
 	closed       bool
+	nextSeq      uint64
 	workspaces   map[uuid.UUID]map[uuid.UUID]map[*Connection]struct{}
 	running      sync.WaitGroup
+}
+
+// CurrentSeq returns the current monotonic connection epoch so asynchronous
+// event dispatch only delivers to sockets that existed before the event.
+func (h *Hub) CurrentSeq() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.nextSeq
 }
 
 func NewHub() *Hub {
@@ -59,13 +69,19 @@ func (h *Hub) reserve(workspaceID, userID uuid.UUID, restricted bool) (*Connecti
 		connections = make(map[*Connection]struct{})
 		users[userID] = connections
 	}
-	c := &Connection{hub: h, workspaceID: workspaceID, userID: userID, restricted: restricted, send: make(chan []byte, queueSize), done: make(chan struct{})}
+	h.nextSeq++
+	c := &Connection{hub: h, workspaceID: workspaceID, userID: userID, restricted: restricted, connectedSeq: h.nextSeq, send: make(chan []byte, queueSize), done: make(chan struct{})}
 	connections[c] = struct{}{}
 	return c, nil
 }
 
 // ConnectedUserIDs returns a snapshot of user IDs currently connected to workspaceID.
 func (h *Hub) ConnectedUserIDs(workspaceID uuid.UUID) []uuid.UUID {
+	return h.ConnectedUserIDsUpTo(workspaceID, math.MaxUint64)
+}
+
+// ConnectedUserIDsUpTo returns user IDs with a connection opened at or before maxSeq.
+func (h *Hub) ConnectedUserIDsUpTo(workspaceID uuid.UUID, maxSeq uint64) []uuid.UUID {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	users := h.workspaces[workspaceID]
@@ -74,8 +90,11 @@ func (h *Hub) ConnectedUserIDs(workspaceID uuid.UUID) []uuid.UUID {
 	}
 	out := make([]uuid.UUID, 0, len(users))
 	for id, connections := range users {
-		if len(connections) > 0 {
-			out = append(out, id)
+		for c := range connections {
+			if c.connectedSeq <= maxSeq {
+				out = append(out, id)
+				break
+			}
 		}
 	}
 	return out
@@ -84,6 +103,11 @@ func (h *Hub) ConnectedUserIDs(workspaceID uuid.UUID) []uuid.UUID {
 // Publish shares an immutable frame and does no socket I/O. A frame without
 // a user skips restricted connections; see PublishRestricted.
 func (h *Hub) Publish(workspaceID uuid.UUID, userID *uuid.UUID, frame []byte) {
+	h.PublishUpTo(workspaceID, userID, math.MaxUint64, frame)
+}
+
+// PublishUpTo delivers frame only to connections opened at or before maxSeq.
+func (h *Hub) PublishUpTo(workspaceID uuid.UUID, userID *uuid.UUID, maxSeq uint64, frame []byte) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for id, connections := range h.workspaces[workspaceID] {
@@ -91,6 +115,9 @@ func (h *Hub) Publish(workspaceID uuid.UUID, userID *uuid.UUID, frame []byte) {
 			continue
 		}
 		for c := range connections {
+			if c.connectedSeq > maxSeq {
+				continue
+			}
 			if userID == nil && c.restricted {
 				continue
 			}
@@ -101,23 +128,35 @@ func (h *Hub) Publish(workspaceID uuid.UUID, userID *uuid.UUID, frame []byte) {
 
 // PublishUser delivers account events even when the user is viewing a different workspace.
 func (h *Hub) PublishUser(userID uuid.UUID, frame []byte) {
+	h.PublishUserUpTo(userID, math.MaxUint64, frame)
+}
+
+// PublishUserUpTo delivers account events only to connections opened at or before maxSeq.
+func (h *Hub) PublishUserUpTo(userID uuid.UUID, maxSeq uint64, frame []byte) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, users := range h.workspaces {
 		for c := range users[userID] {
-			c.enqueue(frame)
+			if c.connectedSeq <= maxSeq {
+				c.enqueue(frame)
+			}
 		}
 	}
 }
 
 // RestrictedUserIDs returns the users with a restricted connection to workspaceID.
 func (h *Hub) RestrictedUserIDs(workspaceID uuid.UUID) []uuid.UUID {
+	return h.RestrictedUserIDsUpTo(workspaceID, math.MaxUint64)
+}
+
+// RestrictedUserIDsUpTo returns users with a restricted connection opened at or before maxSeq.
+func (h *Hub) RestrictedUserIDsUpTo(workspaceID uuid.UUID, maxSeq uint64) []uuid.UUID {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var out []uuid.UUID
 	for id, connections := range h.workspaces[workspaceID] {
 		for c := range connections {
-			if c.restricted {
+			if c.restricted && c.connectedSeq <= maxSeq {
 				out = append(out, id)
 				break
 			}
@@ -128,11 +167,16 @@ func (h *Hub) RestrictedUserIDs(workspaceID uuid.UUID) []uuid.UUID {
 
 // PublishRestricted shares a workspace-wide frame with restricted connections only.
 func (h *Hub) PublishRestricted(workspaceID uuid.UUID, frame []byte) {
+	h.PublishRestrictedUpTo(workspaceID, math.MaxUint64, frame)
+}
+
+// PublishRestrictedUpTo delivers frame to restricted connections opened at or before maxSeq.
+func (h *Hub) PublishRestrictedUpTo(workspaceID uuid.UUID, maxSeq uint64, frame []byte) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, connections := range h.workspaces[workspaceID] {
 		for c := range connections {
-			if c.restricted {
+			if c.restricted && c.connectedSeq <= maxSeq {
 				c.enqueue(frame)
 			}
 		}

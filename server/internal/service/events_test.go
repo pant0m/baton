@@ -24,6 +24,7 @@ func (o *issueCommitObserver) Publish(event service.Event) {
 }
 
 func TestIssuePublisherObservesCommitAndSkipsFailedCommit(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	issues := service.NewIssueService(f.pool, q, statusClock, f.statuses, nil)

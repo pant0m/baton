@@ -242,6 +242,9 @@ func (s *WorkspaceService) Create(ctx context.Context, userID uuid.UUID, in Crea
 		case err != nil:
 			return fmt.Errorf("insert workspace: %w", err)
 		}
+		if err := q.InitWorkspaceIssueCounter(ctx, created.ID); err != nil {
+			return fmt.Errorf("init workspace issue counter: %w", err)
+		}
 		if _, err := q.CreateMember(ctx, db.CreateMemberParams{
 			WorkspaceID: created.ID, UserID: userID, Role: RoleOwner,
 		}); err != nil {

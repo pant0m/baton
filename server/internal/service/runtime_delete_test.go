@@ -14,6 +14,7 @@ import (
 )
 
 func TestRuntimeDeleteRefusesOnlineUnknownAndBusyRuntimes(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	now := statusNow
 	s := service.NewRuntimeService(f.pool, db.New(f.pool), func() time.Time { return now })
@@ -53,6 +54,7 @@ func TestRuntimeDeleteRefusesOnlineUnknownAndBusyRuntimes(t *testing.T) {
 }
 
 func TestRuntimeDeleteUnbindsAgentsAndKeepsRunHistory(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	now := statusNow
 	s := service.NewRuntimeService(f.pool, db.New(f.pool), func() time.Time { return now })

@@ -16,6 +16,7 @@ import (
 )
 
 func TestAppOAuthCallbackReturnsToTheStartPage(t *testing.T) {
+	t.Parallel()
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "app-access", "refresh_token": "app-refresh"})
 	}))
@@ -86,6 +87,7 @@ func TestAppOAuthCallbackReturnsToTheStartPage(t *testing.T) {
 }
 
 func TestAppOAuthCallbackThatCannotCompleteEndsOnAPage(t *testing.T) {
+	t.Parallel()
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "app-access"})
 	}))

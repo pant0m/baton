@@ -7,6 +7,7 @@ import (
 )
 
 func TestChiefRuntimeProviderPreference(t *testing.T) {
+	t.Parallel()
 	first, second := agent.KindClaude, agent.KindCodex
 	runtimes := []Runtime{{CLIKind: second}, {CLIKind: first}}
 	for _, tc := range []struct{ firstStatus, secondStatus, want string }{

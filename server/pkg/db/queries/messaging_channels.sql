@@ -124,5 +124,32 @@ SET chat_id = excluded.chat_id, updated_at = excluded.updated_at;
 -- name: DeleteIMThreadSessionsByChannel :exec
 DELETE FROM im_thread_sessions WHERE workspace_id = @workspace_id AND channel_id = @channel_id;
 
+-- name: DeleteIMThreadSessionsByChat :exec
+DELETE FROM im_thread_sessions WHERE workspace_id = @workspace_id AND chat_id = @chat_id;
+
+-- name: ClearMessagingChannelActiveChat :exec
+UPDATE agent_messaging_channels
+SET active_chat_id = NULL, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND active_chat_id = @chat_id::uuid;
+
+-- name: DisconnectAgentMessagingChannels :exec
+UPDATE agent_messaging_channels
+SET status = 'disconnected', last_error = @last_error, updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND agent_id = @agent_id AND status = 'connected';
+
 -- name: DeleteIMInboundDedupByChannel :exec
 DELETE FROM im_inbound_dedup WHERE workspace_id = @workspace_id AND channel_id = @channel_id;
+
+-- name: LockWorkspaceMessagingChannelSecretsForRotation :many
+SELECT id, bot_token_enc, signing_secret_enc
+FROM agent_messaging_channels
+WHERE workspace_id = @workspace_id AND (bot_token_enc <> '' OR signing_secret_enc <> '')
+ORDER BY id ASC
+FOR UPDATE;
+
+-- name: UpdateMessagingChannelSecrets :exec
+UPDATE agent_messaging_channels
+SET bot_token_enc = @bot_token_enc,
+    signing_secret_enc = @signing_secret_enc,
+    updated_at = @updated_at
+WHERE workspace_id = @workspace_id AND id = @id;

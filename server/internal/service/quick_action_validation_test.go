@@ -9,6 +9,7 @@ import (
 )
 
 func TestQuickActionPromptValidationRejectsTemplatesAndEmbeddedMentions(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	comments := service.NewCommentService(f.pool, f.q, statusClock, service.CommentHooks{})

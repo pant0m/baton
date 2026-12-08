@@ -7,6 +7,7 @@ import (
 )
 
 func TestIssueHandoffTruthTable(t *testing.T) {
+	t.Parallel()
 	member := uuid.New()
 	memberHandler := StepHandler{Type: "member", ID: &member}
 	for _, tc := range []struct {

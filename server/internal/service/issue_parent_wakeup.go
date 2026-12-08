@@ -70,7 +70,7 @@ func (s *RunService) reconcileParent(ctx context.Context, ws, parentID uuid.UUID
 	var ended []db.Run
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		if err := lockIssueWorkspace(ctx, q, ws); err != nil {
+		if err := lockIssueWorkspaceShare(ctx, q, ws); err != nil {
 			return err
 		}
 		parent, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: ws, ID: parentID})

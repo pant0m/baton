@@ -263,6 +263,26 @@ func buildSubtaskGraphTx(ctx context.Context, q *db.Queries, workspace db.Worksp
 		return SubtaskGraph{}, fmt.Errorf("list latest runs for subtask graph: %w", err)
 	}
 	runByIssue := make(map[uuid.UUID]*SubtaskGraphRun, len(latestRuns))
+	runIDs := make([]uuid.UUID, 0, len(latestRuns))
+	for _, r := range latestRuns {
+		if !r.IssueID.Valid {
+			continue
+		}
+		runIDs = append(runIDs, r.ID)
+	}
+	diffStatsByRun := make(map[uuid.UUID]db.ListRunDiffStatsByRunIDsRow, len(runIDs))
+	if len(runIDs) > 0 {
+		diffStats, dErr := q.ListRunDiffStatsByRunIDs(ctx, db.ListRunDiffStatsByRunIDsParams{
+			WorkspaceID: wsID,
+			RunIds:      runIDs,
+		})
+		if dErr != nil {
+			return SubtaskGraph{}, fmt.Errorf("list run diff stats for subtask graph: %w", dErr)
+		}
+		for _, stat := range diffStats {
+			diffStatsByRun[stat.RunID] = stat
+		}
+	}
 	for _, r := range latestRuns {
 		if !r.IssueID.Valid {
 			continue
@@ -280,11 +300,10 @@ func buildSubtaskGraphTx(ctx context.Context, q *db.Queries, workspace db.Worksp
 			VerificationPassed: passed,
 			VerificationTotal:  total,
 		}
-		if diffRow, dErr := q.GetRunDiff(ctx, db.GetRunDiffParams{WorkspaceID: wsID, RunID: r.ID}); dErr == nil {
-			diffView := decodeRunDiffView(diffRow)
-			entry.DiffAdditions = diffView.TotalAdditions
-			entry.DiffDeletions = diffView.TotalDeletions
-			entry.DiffFiles = len(diffView.Files)
+		if stat, ok := diffStatsByRun[r.ID]; ok {
+			entry.DiffAdditions = int(stat.TotalAdditions)
+			entry.DiffDeletions = int(stat.TotalDeletions)
+			entry.DiffFiles = int(stat.FileCount)
 		}
 		runByIssue[r.IssueID.Bytes] = entry
 	}

@@ -100,6 +100,7 @@ func agentListByID(t *testing.T, resp *http.Response, body string) map[string]ma
 }
 
 func TestRunTokenAgentRuntimeStatus(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	onlineAgent := f.bundle.Run.AgentID.String()
 	offline := registerTestDaemon(t, f.projectFixture, f.pat, testDaemonRegistration())
@@ -167,6 +168,7 @@ func TestRunTokenAgentRuntimeStatus(t *testing.T) {
 }
 
 func TestRunTokenReadAndWriteAllowlist(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	agentPath := "/api/agents/" + f.bundle.Run.AgentID.String()
 	for _, path := range []string{
@@ -269,6 +271,7 @@ func TestRunTokenReadAndWriteAllowlist(t *testing.T) {
 }
 
 func TestRunTokenIssueDependencyWrites(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	blocker, fields := f.create(t, `{"title":"Prerequisite"}`)
 	path := f.issuePath + "/dependencies"
@@ -289,6 +292,7 @@ func TestRunTokenIssueDependencyWrites(t *testing.T) {
 }
 
 func TestRunTokenUpdatesOnlyOwnIssueText(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	otherPath, _ := f.create(t, `{"title":"Another issue"}`)
 	for _, tc := range []struct{ path, input string }{
@@ -309,6 +313,7 @@ func TestRunTokenUpdatesOnlyOwnIssueText(t *testing.T) {
 }
 
 func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	id := uuid.NewString()
 	attachment := "/api/attachments/" + id
@@ -430,6 +435,7 @@ func TestRunTokenDeniedRoutesAndFields(t *testing.T) {
 }
 
 func TestRunTokenInvalidNeverFallsBackToCookie(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	resp, body := f.bearer(t, "bat_run_invalid", "GET", "/api/issues", "", f.ws.String())
 	assertStatusError(t, resp, body, 401, "unauthorized", "")
@@ -468,6 +474,7 @@ func TestRunTokenInvalidNeverFallsBackToCookie(t *testing.T) {
 }
 
 func TestCancelRunFencesCommentAfterHTTPAuthentication(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	assertFencedComment(t, f, func() {
 		resp, body := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, "POST", "/api/runs/"+f.bundle.Run.ID.String()+"/cancel", "")
@@ -476,6 +483,7 @@ func TestCancelRunFencesCommentAfterHTTPAuthentication(t *testing.T) {
 }
 
 func TestRevokedPresentedRunTokenFencesCommentAfterHTTPAuthentication(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	run := f.bundle.Run.ID
 	presented := fmt.Sprintf("%x", sha256.Sum256([]byte(f.bundle.RunToken)))
@@ -577,6 +585,7 @@ func assertFencedComment(t *testing.T, f runAuthFixture, revoke func()) {
 }
 
 func TestRunLogHTTPRoutes(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	id := f.bundle.Run.ID.String()
 	daemon := "/api/daemon/runs/" + id
@@ -662,6 +671,7 @@ func TestRunLogHTTPRoutes(t *testing.T) {
 }
 
 func TestSquadLeaderSubIssueDecompositionEndToEnd(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	// Register a second runtime or reuse the existing one via the registered runtime ID from f.bundle.
 	rtID := f.bundle.Run.RuntimeID
@@ -800,6 +810,7 @@ func TestSquadLeaderSubIssueDecompositionEndToEnd(t *testing.T) {
 }
 
 func TestMemberlessRunDocumentFilesAndDeliverables(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	if _, err := f.server.Pool.Exec(t.Context(), "update runs set triggered_by_type='agent',triggered_by_id=agent_id,origin_user_id=null where id=$1", f.bundle.Run.ID); err != nil {
 		t.Fatal(err)
@@ -916,6 +927,7 @@ func jsonIDs(ids ...string) string {
 }
 
 func TestRunTokenUploadsAndBindsOwnAttachments(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	token := f.bundle.RunToken
 	agent := fmt.Sprintf(`{"type":"agent","id":%q}`, f.bundle.Run.AgentID)
@@ -1034,6 +1046,7 @@ func TestRunTokenUploadsAndBindsOwnAttachments(t *testing.T) {
 }
 
 func TestRunTokenCannotBindAnotherAgentsUpload(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	reviewer := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"Reviewer","runtime_id":%q}`, f.bundle.Run.RuntimeID))
 	review, _ := f.create(t, fmt.Sprintf(`{"title":"Review","assignee":{"type":"agent","id":%q}}`, reviewer))

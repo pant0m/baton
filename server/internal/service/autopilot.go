@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/robfig/cron/v3"
 
 	db "baton/server/pkg/db/generated"
 	"baton/server/pkg/db/pgconv"
@@ -48,91 +49,83 @@ func isAutopilotExecution(ctx context.Context) bool {
 	return active
 }
 
+var standardCronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
+
 type CronSchedule struct {
-	minutes [60]bool
-	hours   [24]bool
-	dom     [32]bool
-	months  [13]bool
-	dow     [7]bool
-	domWild bool
-	dowWild bool
+	sched cron.Schedule
 }
 
-func parseCronField(field string, minVal, maxVal int, isDOW bool) ([]bool, bool, error) {
-	size := maxVal + 1
-	if isDOW {
-		size = 7
+func parseCronDOWAtom(s string) (int, bool) {
+	switch strings.ToLower(s) {
+	case "sun":
+		return 0, true
+	case "mon":
+		return 1, true
+	case "tue":
+		return 2, true
+	case "wed":
+		return 3, true
+	case "thu":
+		return 4, true
+	case "fri":
+		return 5, true
+	case "sat":
+		return 6, true
 	}
-	bits := make([]bool, size)
-	field = strings.TrimSpace(field)
-	if field == "" {
-		return nil, false, errors.New("empty cron field")
+	if len(s) != 1 || s[0] < '0' || s[0] > '7' {
+		return 0, false
 	}
-	if field == "*" {
-		for i := minVal; i <= maxVal; i++ {
-			if isDOW && i == 7 {
-				bits[0] = true
-			} else {
-				bits[i] = true
-			}
-		}
-		return bits, true, nil
-	}
+	return int(s[0] - '0'), true
+}
+
+// normalizeCronDOWField rewrites POSIX day-of-week 7 (Sunday) to 0 so robfig/cron
+// (which accepts 0-6) stays compatible with standard 5-field cron expressions.
+func normalizeCronDOWField(field string) string {
 	parts := strings.Split(field, ",")
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			return nil, false, fmt.Errorf("empty cron list item in %q", field)
+	out := make([]string, 0, len(parts))
+	for _, seg := range parts {
+		rangePart, stepPart, hasStep := strings.Cut(seg, "/")
+		if !strings.Contains(rangePart, "7") {
+			out = append(out, seg)
+			continue
 		}
-		rangePart, stepStr, hasStep := strings.Cut(part, "/")
 		step := 1
 		if hasStep {
-			n, err := strconv.Atoi(stepStr)
-			if err != nil || n < 1 {
-				return nil, false, fmt.Errorf("invalid cron step %q", stepStr)
+			n, err := strconv.Atoi(stepPart)
+			if err != nil || n <= 0 {
+				out = append(out, seg)
+				continue
 			}
 			step = n
 		}
 		var start, end int
-		if rangePart == "*" {
-			start, end = minVal, maxVal
-			if isDOW {
-				end = 6
+		if lo, hi, isRange := strings.Cut(rangePart, "-"); isRange {
+			var ok1, ok2 bool
+			start, ok1 = parseCronDOWAtom(lo)
+			end, ok2 = parseCronDOWAtom(hi)
+			if !ok1 || !ok2 || start > end {
+				out = append(out, seg)
+				continue
 			}
-		} else if aStr, bStr, hasDash := strings.Cut(rangePart, "-"); hasDash {
-			a, err1 := strconv.Atoi(aStr)
-			b, err2 := strconv.Atoi(bStr)
-			if err1 != nil || err2 != nil {
-				return nil, false, fmt.Errorf("invalid cron range %q", rangePart)
-			}
-			if a < minVal || a > maxVal || b < minVal || b > maxVal || a > b {
-				return nil, false, fmt.Errorf("cron range %q out of bounds [%d,%d]", rangePart, minVal, maxVal)
-			}
-			start, end = a, b
 		} else {
-			v, err := strconv.Atoi(rangePart)
-			if err != nil || v < minVal || v > maxVal {
-				return nil, false, fmt.Errorf("cron value %q out of bounds [%d,%d]", rangePart, minVal, maxVal)
+			var ok bool
+			start, ok = parseCronDOWAtom(rangePart)
+			if !ok {
+				out = append(out, seg)
+				continue
 			}
-			start = v
-			if hasStep {
-				end = maxVal
-				if isDOW && end == 7 {
-					end = 6
-				}
-			} else {
-				end = v
-			}
+			end = start
 		}
+		var seen [7]bool
 		for v := start; v <= end; v += step {
-			if isDOW && v == 7 {
-				bits[0] = true
-			} else {
-				bits[v] = true
+			day := v % 7
+			if !seen[day] {
+				seen[day] = true
+				out = append(out, strconv.Itoa(day))
 			}
 		}
 	}
-	return bits, false, nil
+	return strings.Join(out, ",")
 }
 
 // ParseCron parses a standard 5-field cron expression: min hour dom month dow.
@@ -141,42 +134,16 @@ func ParseCron(expr string) (*CronSchedule, error) {
 	if len(fields) != 5 {
 		return nil, errors.New("cron expression must have exactly 5 fields (minute hour day-of-month month day-of-week)")
 	}
-	mins, _, err := parseCronField(fields[0], 0, 59, false)
+	upperFirst := strings.ToUpper(fields[0])
+	if strings.HasPrefix(upperFirst, "TZ=") || strings.HasPrefix(upperFirst, "CRON_TZ=") {
+		return nil, errors.New("inline timezone prefixes are not allowed in cron expressions")
+	}
+	fields[4] = normalizeCronDOWField(fields[4])
+	sched, err := standardCronParser.Parse(strings.Join(fields, " "))
 	if err != nil {
-		return nil, fmt.Errorf("minute: %w", err)
+		return nil, err
 	}
-	hours, _, err := parseCronField(fields[1], 0, 23, false)
-	if err != nil {
-		return nil, fmt.Errorf("hour: %w", err)
-	}
-	doms, domWild, err := parseCronField(fields[2], 1, 31, false)
-	if err != nil {
-		return nil, fmt.Errorf("day-of-month: %w", err)
-	}
-	months, _, err := parseCronField(fields[3], 1, 12, false)
-	if err != nil {
-		return nil, fmt.Errorf("month: %w", err)
-	}
-	dows, dowWild, err := parseCronField(fields[4], 0, 7, true)
-	if err != nil {
-		return nil, fmt.Errorf("day-of-week: %w", err)
-	}
-	sched := &CronSchedule{domWild: domWild, dowWild: dowWild}
-	copy(sched.minutes[:], mins)
-	copy(sched.hours[:], hours)
-	copy(sched.dom[:], doms)
-	copy(sched.months[:], months)
-	copy(sched.dow[:], dows)
-	return sched, nil
-}
-
-func (c *CronSchedule) dayMatches(t time.Time) bool {
-	domMatch := c.dom[t.Day()]
-	dowMatch := c.dow[int(t.Weekday())]
-	if !c.domWild && !c.dowWild {
-		return domMatch || dowMatch
-	}
-	return domMatch && dowMatch
+	return &CronSchedule{sched: sched}, nil
 }
 
 // Next returns the next execution time strictly after `after` in `loc`.
@@ -184,28 +151,12 @@ func (c *CronSchedule) Next(after time.Time, loc *time.Location) (time.Time, err
 	if loc == nil {
 		loc = time.UTC
 	}
-	t := after.In(loc).Truncate(time.Minute).Add(time.Minute)
-	limit := t.AddDate(4, 0, 0)
-	for t.Before(limit) {
-		if !c.months[int(t.Month())] {
-			t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, loc)
-			continue
-		}
-		if !c.dayMatches(t) {
-			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, loc)
-			continue
-		}
-		if !c.hours[t.Hour()] {
-			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, loc)
-			continue
-		}
-		if !c.minutes[t.Minute()] {
-			t = t.Add(time.Minute)
-			continue
-		}
-		return t, nil
+	base := after.In(loc)
+	next := c.sched.Next(base)
+	if next.IsZero() || next.After(base.AddDate(4, 0, 0)) {
+		return time.Time{}, errors.New("no matching cron occurrence within 4 years")
 	}
-	return time.Time{}, errors.New("no matching cron occurrence within 4 years")
+	return next, nil
 }
 
 type CronPreviewResult struct {
@@ -690,12 +641,17 @@ func (s *AutopilotService) validateAutopilotConfig(
 		return
 	}
 	if projectID.Valid {
-		if _, pErr := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: projectID.Bytes}); pErr != nil {
+		proj, pErr := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: projectID.Bytes})
+		if pErr != nil {
 			if errors.Is(pErr, pgx.ErrNoRows) {
 				err = ErrValidation{Field: "project_id", Message: "project must belong to this workspace"}
 				return
 			}
 			err = fmt.Errorf("check autopilot project: %w", pErr)
+			return
+		}
+		if vErr := ensureProjectVisible(ctx, q, proj, ErrValidation{Field: "project_id", Message: "project must belong to this workspace"}); vErr != nil {
+			err = vErr
 			return
 		}
 	}
@@ -757,6 +713,27 @@ func (s *AutopilotService) validateAutopilotConfig(
 	return
 }
 
+func ensureAutopilotVisible(ctx context.Context, q *db.Queries, ap db.Autopilot) error {
+	return ensureOptionalProjectIDVisible(ctx, q, ap.WorkspaceID, ap.ProjectID, ErrAutopilotNotFound)
+}
+
+func autopilotCreatorCanViewProject(ctx context.Context, q *db.Queries, proj db.Project, creatorID uuid.UUID) (bool, error) {
+	if proj.Visibility != ProjectVisibilityPrivate {
+		return true, nil
+	}
+	role, err := memberRole(ctx, q, proj.WorkspaceID, creatorID)
+	if err != nil {
+		return false, err
+	}
+	if role == "" {
+		return false, nil
+	}
+	if role == RoleOwner {
+		return true, nil
+	}
+	return isProjectVisibleToUser(ctx, q, proj, creatorID)
+}
+
 func (s *AutopilotService) List(ctx context.Context, wsID uuid.UUID) ([]AutopilotView, error) {
 	rows, err := s.q.ListAutopilots(ctx, wsID)
 	if err != nil {
@@ -764,6 +741,12 @@ func (s *AutopilotService) List(ctx context.Context, wsID uuid.UUID) ([]Autopilo
 	}
 	out := make([]AutopilotView, 0, len(rows))
 	for _, r := range rows {
+		if err := ensureAutopilotVisible(ctx, s.q, r); err != nil {
+			if errors.Is(err, ErrAutopilotNotFound) {
+				continue
+			}
+			return nil, err
+		}
 		out = append(out, toAutopilotView(r))
 	}
 	return out, nil
@@ -776,6 +759,9 @@ func (s *AutopilotService) Get(ctx context.Context, wsID, id uuid.UUID) (Autopil
 	}
 	if err != nil {
 		return AutopilotView{}, fmt.Errorf("get autopilot: %w", err)
+	}
+	if err := ensureAutopilotVisible(ctx, s.q, row); err != nil {
+		return AutopilotView{}, err
 	}
 	return toAutopilotView(row), nil
 }
@@ -841,7 +827,7 @@ func (s *AutopilotService) Create(ctx context.Context, wsID, actorID uuid.UUID, 
 	if err != nil {
 		return AutopilotView{}, err
 	}
-	s.publish(wsID, Actor{Type: ActorMember, ID: actorID}, EventAutopilotChanged, row.ID)
+	s.publishProjectEvent(wsID, Actor{Type: ActorMember, ID: actorID}, pgconv.PtrUUID(row.ProjectID), EventAutopilotChanged, row.ID)
 	return toAutopilotView(row), nil
 }
 
@@ -855,6 +841,9 @@ func (s *AutopilotService) Update(ctx context.Context, wsID, id uuid.UUID, in Up
 		}
 		if err != nil {
 			return fmt.Errorf("get autopilot for update: %w", err)
+		}
+		if err := ensureAutopilotVisible(ctx, q, cur); err != nil {
+			return err
 		}
 		name, desc, mode, triggerKind, enabled := cur.Name, cur.Description, cur.ExecutionMode, cur.TriggerKind, cur.Enabled
 		if mode == "" {
@@ -965,13 +954,25 @@ func (s *AutopilotService) Update(ctx context.Context, wsID, id uuid.UUID, in Up
 	if err != nil {
 		return AutopilotView{}, err
 	}
-	s.publishByContext(ctx, wsID, EventAutopilotChanged, updated.ID)
+	s.publishProjectScoped(ctx, wsID, pgconv.PtrUUID(updated.ProjectID), EventAutopilotChanged, updated.ID)
 	return toAutopilotView(updated), nil
 }
 
 func (s *AutopilotService) Delete(ctx context.Context, wsID, id uuid.UUID) error {
+	var deletedProjectID *uuid.UUID
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
+		cur, err := q.LockAutopilot(ctx, db.LockAutopilotParams{WorkspaceID: wsID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrAutopilotNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("lock autopilot for delete: %w", err)
+		}
+		if err := ensureAutopilotVisible(ctx, q, cur); err != nil {
+			return err
+		}
+		deletedProjectID = pgconv.PtrUUID(cur.ProjectID)
 		affected, err := q.DeleteAutopilot(ctx, db.DeleteAutopilotParams{WorkspaceID: wsID, ID: id})
 		if err != nil {
 			return fmt.Errorf("delete autopilot: %w", err)
@@ -982,17 +983,21 @@ func (s *AutopilotService) Delete(ctx context.Context, wsID, id uuid.UUID) error
 		return q.DeleteAutopilotRuns(ctx, db.DeleteAutopilotRunsParams{WorkspaceID: wsID, AutopilotID: id})
 	})
 	if err == nil {
-		s.publishByContext(ctx, wsID, EventAutopilotChanged, id)
+		s.publishProjectScoped(ctx, wsID, deletedProjectID, EventAutopilotChanged, id)
 	}
 	return err
 }
 
 func (s *AutopilotService) ListRuns(ctx context.Context, wsID, autopilotID uuid.UUID, limit int32) ([]AutopilotRunView, error) {
-	if _, err := s.q.GetAutopilot(ctx, db.GetAutopilotParams{WorkspaceID: wsID, ID: autopilotID}); err != nil {
+	ap, err := s.q.GetAutopilot(ctx, db.GetAutopilotParams{WorkspaceID: wsID, ID: autopilotID})
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrAutopilotNotFound
 		}
 		return nil, fmt.Errorf("get autopilot for runs: %w", err)
+	}
+	if err := ensureAutopilotVisible(ctx, s.q, ap); err != nil {
+		return nil, err
 	}
 	if limit <= 0 {
 		limit = 50
@@ -1038,6 +1043,9 @@ func (s *AutopilotService) TriggerManual(ctx context.Context, wsID, id uuid.UUID
 	if err != nil {
 		return AutopilotRunView{}, fmt.Errorf("get autopilot for trigger: %w", err)
 	}
+	if err := ensureAutopilotVisible(ctx, s.q, ap); err != nil {
+		return AutopilotRunView{}, err
+	}
 	return s.executeAutopilotWithProvenance(ctx, ap, "manual", payload, nil, nil)
 }
 
@@ -1080,7 +1088,7 @@ func (s *AutopilotService) TriggerWebhook(ctx context.Context, token string, pay
 			if recErr != nil {
 				return AutopilotRunView{}, fmt.Errorf("record skipped autopilot webhook run: %w", recErr)
 			}
-			s.publish(ap.WorkspaceID, Actor{Type: ActorMember, ID: ap.CreatedBy}, EventAutopilotChanged, ap.ID)
+			s.publishProjectEvent(ap.WorkspaceID, Actor{Type: ActorMember, ID: ap.CreatedBy}, pgconv.PtrUUID(ap.ProjectID), EventAutopilotChanged, ap.ID)
 			return toAutopilotRunView(runRow), nil
 		}
 	}
@@ -1131,6 +1139,17 @@ func (s *AutopilotService) OnIssueStatusChanged(
 			"status_key": issue.StatusKey,
 		},
 	}
+	var issueProject *db.Project
+	if issue.ProjectID.Valid {
+		proj, pErr := s.q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: issue.ProjectID.Bytes})
+		if pErr != nil && !errors.Is(pErr, pgx.ErrNoRows) {
+			s.logger.WarnContext(ctx, "load issue project for status autopilot", "workspace_id", wsID, "project_id", issue.ProjectID.Bytes, "error", pErr)
+			return
+		}
+		if pErr == nil {
+			issueProject = &proj
+		}
+	}
 	for _, ap := range list {
 		conds := decodeAutopilotConditions(ap)
 		if conds.StatusTrigger == nil || !conds.StatusTrigger.Enabled {
@@ -1141,6 +1160,12 @@ func (s *AutopilotService) OnIssueStatusChanged(
 		}
 		if ap.ProjectID.Valid && (!issue.ProjectID.Valid || issue.ProjectID.Bytes != ap.ProjectID.Bytes) {
 			continue
+		}
+		if issueProject != nil && issueProject.Visibility == ProjectVisibilityPrivate {
+			visible, vErr := autopilotCreatorCanViewProject(ctx, s.q, *issueProject, ap.CreatedBy)
+			if vErr != nil || !visible {
+				continue
+			}
 		}
 		if conds.StatusTrigger.ToStatusKey != issue.StatusKey {
 			continue
@@ -1202,6 +1227,17 @@ func (s *AutopilotService) OnCommentCreated(
 			"body": comment.Body,
 		},
 	}
+	var issueProject *db.Project
+	if issue.ProjectID.Valid {
+		proj, pErr := s.q.GetProject(ctx, db.GetProjectParams{WorkspaceID: wsID, ID: issue.ProjectID.Bytes})
+		if pErr != nil && !errors.Is(pErr, pgx.ErrNoRows) {
+			s.logger.WarnContext(ctx, "load issue project for comment autopilot", "workspace_id", wsID, "project_id", issue.ProjectID.Bytes, "error", pErr)
+			return
+		}
+		if pErr == nil {
+			issueProject = &proj
+		}
+	}
 	for _, ap := range list {
 		conds := decodeAutopilotConditions(ap)
 		if conds.CommentTrigger == nil || !conds.CommentTrigger.Enabled {
@@ -1212,6 +1248,12 @@ func (s *AutopilotService) OnCommentCreated(
 		}
 		if ap.ProjectID.Valid && (!issue.ProjectID.Valid || issue.ProjectID.Bytes != ap.ProjectID.Bytes) {
 			continue
+		}
+		if issueProject != nil && issueProject.Visibility == ProjectVisibilityPrivate {
+			visible, vErr := autopilotCreatorCanViewProject(ctx, s.q, *issueProject, ap.CreatedBy)
+			if vErr != nil || !visible {
+				continue
+			}
 		}
 		phrase := strings.ToLower(strings.TrimSpace(conds.CommentTrigger.Phrase))
 		if phrase == "" || !strings.Contains(bodyLower, phrase) {
@@ -1369,6 +1411,22 @@ func (s *AutopilotService) executeRunOnlyAutopilot(
 		if !member {
 			return autopilotRunFailureError{message: "autopilot creator is no longer a member of this workspace"}
 		}
+		if locked.ProjectID.Valid {
+			proj, pErr := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: locked.WorkspaceID, ID: locked.ProjectID.Bytes})
+			if errors.Is(pErr, pgx.ErrNoRows) {
+				return autopilotRunFailureError{message: "autopilot project was deleted"}
+			}
+			if pErr != nil {
+				return fmt.Errorf("load autopilot project: %w", pErr)
+			}
+			canView, vErr := autopilotCreatorCanViewProject(ctx, q, proj, locked.CreatedBy)
+			if vErr != nil {
+				return fmt.Errorf("check autopilot creator project access: %w", vErr)
+			}
+			if !canView {
+				return autopilotRunFailureError{message: "autopilot creator no longer has access to the target project"}
+			}
+		}
 
 		reuseChat := false
 		if locked.RunChatID.Valid {
@@ -1507,7 +1565,7 @@ func (s *AutopilotService) executeRunOnlyAutopilot(
 			if recErr != nil {
 				return AutopilotRunView{}, fmt.Errorf("record failed run-only autopilot run: %w", recErr)
 			}
-			s.publish(ap.WorkspaceID, Actor{Type: ActorMember, ID: ap.CreatedBy}, EventAutopilotChanged, ap.ID)
+			s.publishProjectEvent(ap.WorkspaceID, Actor{Type: ActorMember, ID: ap.CreatedBy}, pgconv.PtrUUID(ap.ProjectID), EventAutopilotChanged, ap.ID)
 			return toAutopilotRunView(failedRow), nil
 		}
 		return AutopilotRunView{}, txErr
@@ -1520,7 +1578,7 @@ func (s *AutopilotService) executeRunOnlyAutopilot(
 	if s.Runs != nil {
 		s.Runs.publishQueued(autopilotActor, run, audience)
 	}
-	s.publish(ap.WorkspaceID, Actor{Type: ActorMember, ID: ap.CreatedBy}, EventAutopilotChanged, ap.ID)
+	s.publishProjectEvent(ap.WorkspaceID, Actor{Type: ActorMember, ID: ap.CreatedBy}, pgconv.PtrUUID(ap.ProjectID), EventAutopilotChanged, ap.ID)
 	return toAutopilotRunView(runRow), nil
 }
 
@@ -1572,12 +1630,25 @@ func (s *AutopilotService) executeAutopilotWithProvenance(
 		in.Assignee = &Actor{Type: ap.AssigneeType, ID: ap.AssigneeID.Bytes}
 	}
 
-	actorCtx := withAutopilotExecution(WithMemberActor(ctx, ap.CreatedBy), ap.CreatedBy)
-	creator := Actor{Type: ActorMember, ID: ap.CreatedBy}
-	if triggerSource == "schedule" {
-		creator = Actor{Type: "system", ID: ap.ID}
+	creatorRole, roleErr := memberRole(ctx, s.q, ap.WorkspaceID, ap.CreatedBy)
+	if roleErr != nil {
+		return AutopilotRunView{}, fmt.Errorf("check autopilot creator membership: %w", roleErr)
 	}
-	created, createErr := s.issues.Create(actorCtx, ap.WorkspaceID, creator, in)
+	var createErr error
+	var created Issue
+	if creatorRole == "" {
+		createErr = errors.New("autopilot creator is no longer a member of this workspace")
+	} else {
+		actorCtx := withExplicitRunOrigin(
+			withAutopilotExecution(WithViewer(WithMemberActor(ctx, ap.CreatedBy), ap.CreatedBy, creatorRole), ap.CreatedBy),
+			pgconv.UUID(ap.CreatedBy),
+		)
+		creator := Actor{Type: ActorMember, ID: ap.CreatedBy}
+		if triggerSource == "schedule" {
+			creator = Actor{Type: "system", ID: ap.ID}
+		}
+		created, createErr = s.issues.Create(actorCtx, ap.WorkspaceID, creator, in)
+	}
 	if createErr != nil {
 		errMsg := truncateInboxText(createErr.Error(), 500)
 		runRow, recErr := s.q.CreateAutopilotRun(ctx, db.CreateAutopilotRunParams{
@@ -1594,7 +1665,7 @@ func (s *AutopilotService) executeAutopilotWithProvenance(
 		if recErr != nil {
 			return AutopilotRunView{}, fmt.Errorf("record failed autopilot run: %w", recErr)
 		}
-		s.publish(ap.WorkspaceID, Actor{Type: ActorMember, ID: ap.CreatedBy}, EventAutopilotChanged, ap.ID)
+		s.publishProjectEvent(ap.WorkspaceID, Actor{Type: ActorMember, ID: ap.CreatedBy}, pgconv.PtrUUID(ap.ProjectID), EventAutopilotChanged, ap.ID)
 		return toAutopilotRunView(runRow), nil
 	}
 	_ = s.q.RecordAutopilotExecution(ctx, db.RecordAutopilotExecutionParams{
@@ -1618,7 +1689,7 @@ func (s *AutopilotService) executeAutopilotWithProvenance(
 	if err != nil {
 		return AutopilotRunView{}, fmt.Errorf("record completed autopilot run: %w", err)
 	}
-	s.publish(ap.WorkspaceID, Actor{Type: ActorMember, ID: ap.CreatedBy}, EventAutopilotChanged, ap.ID)
+	s.publishProjectEvent(ap.WorkspaceID, Actor{Type: ActorMember, ID: ap.CreatedBy}, pgconv.PtrUUID(ap.ProjectID), EventAutopilotChanged, ap.ID)
 	return toAutopilotRunView(runRow), nil
 }
 
@@ -1681,7 +1752,7 @@ func (s *AutopilotService) RunDueOnce(ctx context.Context) {
 			}); recErr != nil {
 				s.logger.WarnContext(ctx, "record skipped stale autopilot run", "autopilot_id", claimed.ID, "error", recErr)
 			}
-			s.publish(claimed.WorkspaceID, Actor{Type: ActorMember, ID: claimed.CreatedBy}, EventAutopilotChanged, claimed.ID)
+			s.publishProjectEvent(claimed.WorkspaceID, Actor{Type: ActorMember, ID: claimed.CreatedBy}, pgconv.PtrUUID(claimed.ProjectID), EventAutopilotChanged, claimed.ID)
 			continue
 		}
 		if _, execErr := s.executeAutopilotWithProvenance(ctx, claimed, "schedule", nil, nil, nil); execErr != nil {

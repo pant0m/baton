@@ -7,6 +7,7 @@ import (
 )
 
 func TestLeaderReplyOnReassignedChildReachesCurrentAgent(t *testing.T) {
+	t.Parallel()
 	f := newSquadChildrenFixture(t)
 	previous := service.Actor{Type: "agent", ID: f.backend.ID}
 	comment, err := f.comments.Create(t.Context(), f.ws, f.child.Identifier, previous, service.CreateCommentInput{Body: "Initial progress"})

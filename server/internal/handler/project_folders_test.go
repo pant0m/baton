@@ -10,6 +10,7 @@ import (
 )
 
 func TestProjectFoldersCRUDPermissionsAndProjectAssignment(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	admin, adminID := f.member(t, f.ws, "folder-admin@example.com", "admin")
 	member, memberID := f.member(t, f.ws, "folder-member@example.com", "member")

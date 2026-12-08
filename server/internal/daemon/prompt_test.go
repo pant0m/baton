@@ -14,6 +14,7 @@ import (
 )
 
 func TestTruncateUTF8PreservesRunes(t *testing.T) {
+	t.Parallel()
 	// Each CJK rune is 3 bytes in UTF-8.
 	s := "你好世界测试"
 	got := truncateUTF8(s, 7)
@@ -44,6 +45,7 @@ func piSessionHeaderLine(t *testing.T, id, cwd string) string {
 }
 
 func TestHasLocalSession(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	workDir := t.TempDir()
 	otherWorkDir := t.TempDir()
@@ -86,6 +88,7 @@ func TestHasLocalSession(t *testing.T) {
 }
 
 func TestHasLocalSessionMatchesPiLookup(t *testing.T) {
+	t.Parallel()
 	dir, workDir := t.TempDir(), t.TempDir()
 	alias := filepath.Join(t.TempDir(), "work-alias")
 	if err := os.Symlink(workDir, alias); err != nil {
@@ -109,6 +112,7 @@ func TestHasLocalSessionMatchesPiLookup(t *testing.T) {
 }
 
 func TestBuildIssuePromptWorkflowSquadAndGuest(t *testing.T) {
+	t.Parallel()
 	leaderID := uuid.New()
 	memberAgentID := uuid.New()
 	humanMemberID := uuid.New()
@@ -216,6 +220,7 @@ func TestBuildIssuePromptWorkflowSquadAndGuest(t *testing.T) {
 }
 
 func TestIssuePromptAsksForBlockedOnlyWhenTheWorkflowHasIt(t *testing.T) {
+	t.Parallel()
 	bundle := protocol.RunExecutionBundle{Issue: protocol.IssueSnapshot{Identifier: "ENG-42"}}
 	if prompt := buildRunPrompt(&bundle, false); !strings.Contains(prompt, "move ENG-42 to `blocked`") {
 		t.Fatalf("prompt does not ask for blocked: %s", prompt)
@@ -228,6 +233,7 @@ func TestIssuePromptAsksForBlockedOnlyWhenTheWorkflowHasIt(t *testing.T) {
 }
 
 func TestIssuePromptIdentifiesDirectHandoffForASquadMember(t *testing.T) {
+	t.Parallel()
 	bundle := protocol.RunExecutionBundle{Issue: protocol.IssueSnapshot{Identifier: "ENG-42", DirectAssignee: true}}
 	prompt := buildRunPrompt(&bundle, false)
 	if !strings.Contains(prompt, "assigned directly to you") || !strings.Contains(prompt, `"$BATON_CLI" issue status ENG-42`) {
@@ -240,6 +246,7 @@ func TestIssuePromptIdentifiesDirectHandoffForASquadMember(t *testing.T) {
 }
 
 func TestBuildIssuePromptCommentsTruncatesOldestAt64KiB(t *testing.T) {
+	t.Parallel()
 	// 5 comments of 20 KiB each -> 100 KiB total; newest 2 (~40 KiB) fit in 64 KiB, oldest are dropped.
 	var inputs []protocol.RunInputSnapshot
 	for i := 1; i <= 5; i++ {
@@ -282,6 +289,7 @@ func TestBuildIssuePromptCommentsTruncatesOldestAt64KiB(t *testing.T) {
 }
 
 func TestBuildChatPromptNeverAsksForFollowUps(t *testing.T) {
+	t.Parallel()
 	// An older server still sends the flag; follow-up suggestions now come only from the helper model.
 	var bundle protocol.RunExecutionBundle
 	if err := json.Unmarshal([]byte(`{"run":{"scope":"chat"},"chat":{"trigger_body":"123123","session_synced":true,"suggest_follow_ups":true}}`), &bundle); err != nil {
@@ -295,6 +303,7 @@ func TestBuildChatPromptNeverAsksForFollowUps(t *testing.T) {
 }
 
 func TestBuildChatPromptOpeningAlreadySent(t *testing.T) {
+	t.Parallel()
 	bundle := &protocol.RunExecutionBundle{
 		Run:   protocol.RunDescriptor{Scope: "chat"},
 		Agent: protocol.AgentExecutionConfig{IsChiefOfStaff: true},
@@ -315,6 +324,7 @@ func TestBuildChatPromptOpeningAlreadySent(t *testing.T) {
 }
 
 func TestBuildChatPromptSessionContinuityNotice(t *testing.T) {
+	t.Parallel()
 	chatID := uuid.New()
 	bundle := &protocol.RunExecutionBundle{
 		Run: protocol.RunDescriptor{Scope: "chat", ChatID: &chatID, SessionID: "sess-prev-123"},
@@ -348,6 +358,7 @@ func TestBuildChatPromptSessionContinuityNotice(t *testing.T) {
 }
 
 func TestBuildChatPromptResumedVsFreshAnd64KiBCap(t *testing.T) {
+	t.Parallel()
 	chatID := uuid.New()
 	bundle := &protocol.RunExecutionBundle{
 		Run: protocol.RunDescriptor{Scope: "chat", ChatID: &chatID},
@@ -453,6 +464,7 @@ func TestBuildChatPromptResumedVsFreshAnd64KiBCap(t *testing.T) {
 }
 
 func TestHasLocalSessionIgnoresSymlinkAndDirectory(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	workDir := t.TempDir()
 	outside := t.TempDir()
@@ -478,6 +490,7 @@ func TestHasLocalSessionIgnoresSymlinkAndDirectory(t *testing.T) {
 }
 
 func TestSquadRosterMentionTokensParseCleanly(t *testing.T) {
+	t.Parallel()
 	devTeamID := uuid.New()
 	backslashID := uuid.New()
 	backtickID := uuid.New()
@@ -564,6 +577,7 @@ func parseTestPromptMentions(body string) []testPromptMention {
 }
 
 func TestPromptSquadModesAndCIFixInstructions(t *testing.T) {
+	t.Parallel()
 	leaderID, makerID := uuid.New(), uuid.New()
 	roster := []protocol.SquadMemberSnapshot{
 		{MemberType: "agent", MemberID: leaderID, Name: "Checker Lead", IsLeader: true},
@@ -619,6 +633,7 @@ func TestPromptSquadModesAndCIFixInstructions(t *testing.T) {
 }
 
 func TestPromptUserAboutMeJoinedChildrenAndChatContextSkill(t *testing.T) {
+	t.Parallel()
 	// Issue prompt prepends UserAboutMe and appends JoinedChildren.
 	issueBundle := &protocol.RunExecutionBundle{
 		Run:         protocol.RunDescriptor{Scope: "issue"},
@@ -698,6 +713,7 @@ func TestPromptUserAboutMeJoinedChildrenAndChatContextSkill(t *testing.T) {
 }
 
 func TestPromptUserTimezoneIncludedOnFreshAndResumedRuns(t *testing.T) {
+	t.Parallel()
 	issueBundle := &protocol.RunExecutionBundle{
 		Run:          protocol.RunDescriptor{Scope: "issue"},
 		UserAboutMe:  "Prefers concise summaries.",
@@ -754,6 +770,7 @@ func TestPromptUserTimezoneIncludedOnFreshAndResumedRuns(t *testing.T) {
 }
 
 func TestV110ChatPromptDeltaSteeredAndUnsyncedFallback(t *testing.T) {
+	t.Parallel()
 	chatID := uuid.New()
 	bundle := &protocol.RunExecutionBundle{
 		Run:         protocol.RunDescriptor{Scope: "chat", ChatID: &chatID},
@@ -873,6 +890,7 @@ func TestV110ChatPromptDeltaSteeredAndUnsyncedFallback(t *testing.T) {
 }
 
 func TestV110IssuePromptResumedDeltaPeerContextAndCheckpoints(t *testing.T) {
+	t.Parallel()
 	askID := uuid.New()
 	parentID := uuid.New()
 	wt := &localWorktreeSession{branch: "baton/eng-200", baseCommit: "deadbeef1234"}
@@ -1034,6 +1052,7 @@ func TestV110IssuePromptResumedDeltaPeerContextAndCheckpoints(t *testing.T) {
 }
 
 func TestPromptDescribesSharedTaskBranch(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	writeWorktreeSections(&b, &localWorktreeSession{branch: "baton/bat-7", baseCommit: "abc", taskModel: true})
 	if !strings.Contains(b.String(), "Every run on this issue uses this branch") {
@@ -1042,6 +1061,7 @@ func TestPromptDescribesSharedTaskBranch(t *testing.T) {
 }
 
 func TestPromptForReadOnlySnapshot(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	writeWorktreeSections(&b, &localWorktreeSession{baseCommit: "abc", taskModel: true, readOnly: true})
 	if !strings.Contains(b.String(), "## Read-Only Snapshot") || strings.Contains(b.String(), "Task Branch & Delivery Rules") {
@@ -1050,6 +1070,7 @@ func TestPromptForReadOnlySnapshot(t *testing.T) {
 }
 
 func TestPromptLegacyBranchWordingUnchanged(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	writeWorktreeSections(&b, &localWorktreeSession{branch: "baton/maker/bat-7", baseCommit: "abc"})
 	want := "\n## Task Branch & Delivery Rules\n" +
@@ -1063,6 +1084,7 @@ func TestPromptLegacyBranchWordingUnchanged(t *testing.T) {
 }
 
 func TestPromptNamesConflictResolutionOnlyWhenThereIsSomethingToResolve(t *testing.T) {
+	t.Parallel()
 	const sentence = "Resolve conflicts in the files."
 	finished := taskSource{issue: protocol.RelatedIssue{Identifier: "BAT-2"}, kind: "sub-issue", branch: "baton/maker/bat-2", tip: "def", status: "merged"}
 	pending := taskSource{issue: protocol.RelatedIssue{Identifier: "BAT-3"}, kind: "prerequisite", branch: "baton/maker/bat-3", tip: "fed", status: "pending"}
@@ -1096,6 +1118,7 @@ func TestPromptNamesConflictResolutionOnlyWhenThereIsSomethingToResolve(t *testi
 }
 
 func TestPeerInstructionsReleaseTaskForReply(t *testing.T) {
+	t.Parallel()
 	b := &protocol.RunExecutionBundle{}
 	b.Issue.Identifier = "BAT-7"
 	for _, resumed := range []bool{false, true} {
@@ -1110,6 +1133,7 @@ func TestPeerInstructionsReleaseTaskForReply(t *testing.T) {
 }
 
 func TestFreshPromptIncludesTaskComments(t *testing.T) {
+	t.Parallel()
 	bundle := &protocol.RunExecutionBundle{
 		Run: protocol.RunDescriptor{Scope: "issue", SessionID: "dead-sess"},
 		Issue: protocol.IssueSnapshot{
@@ -1143,6 +1167,7 @@ func TestFreshPromptIncludesTaskComments(t *testing.T) {
 }
 
 func TestChatPromptIncludesAttachmentDownloadForFreshAndResumedRuns(t *testing.T) {
+	t.Parallel()
 	id := uuid.NewString()
 	var chat protocol.ChatExecutionSnapshot
 	raw := `{"session_synced":true,"trigger_attachments":[{"id":"` + id + `","filename":"mock.png","content_type":"image/png","size":42}]}`
@@ -1160,6 +1185,7 @@ func TestChatPromptIncludesAttachmentDownloadForFreshAndResumedRuns(t *testing.T
 }
 
 func TestChatPromptIncludesAutopilotModeInstructions(t *testing.T) {
+	t.Parallel()
 	got := buildChatPrompt(&protocol.RunExecutionBundle{
 		Run: protocol.RunDescriptor{Scope: "chat", TriggerKind: "autopilot"},
 		Chat: &protocol.ChatExecutionSnapshot{

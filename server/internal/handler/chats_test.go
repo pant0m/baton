@@ -14,6 +14,7 @@ import (
 )
 
 func TestPrivateChatHTTPRealtimeAndRunTokens(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	admin, _ := f.member(t, f.ws, "chat-admin@example.com", "admin")
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
@@ -195,6 +196,7 @@ func TestPrivateChatHTTPRealtimeAndRunTokens(t *testing.T) {
 }
 
 func TestChatGetRunSummaries(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token
 	rt := registerTestDaemon(t, f.projectFixture, f.pat, testDaemonRegistration())

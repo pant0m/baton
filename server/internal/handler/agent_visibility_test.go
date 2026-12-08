@@ -8,6 +8,7 @@ import (
 )
 
 func TestAgentVisibilityAcrossMemberAndRunRequests(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	admin, _ := f.member(t, f.ws, "visibility-admin@example.com", "admin")
 	member, _ := f.member(t, f.ws, "visibility-member@example.com", "member")
@@ -91,6 +92,7 @@ func TestAgentVisibilityAcrossMemberAndRunRequests(t *testing.T) {
 }
 
 func TestNamedAgentGrantsAndRevocation(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	admin, _ := f.member(t, f.ws, "grant-admin@example.com", "admin")
 	listed, listedID := f.member(t, f.ws, "grant-member@example.com", "member")
@@ -200,6 +202,7 @@ func TestNamedAgentGrantsAndRevocation(t *testing.T) {
 }
 
 func TestNamedAgentDiscussionAndHeldStartUseCurrentGrant(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	creator, creatorID := f.member(t, f.ws, "named-creator@example.com", "admin")
 	recipient, recipientID := f.member(t, f.ws, "named-recipient@example.com", "member")
@@ -246,6 +249,7 @@ func TestNamedAgentDiscussionAndHeldStartUseCurrentGrant(t *testing.T) {
 }
 
 func TestNamedAgentRevocationFencesQueuedAndActiveRuns(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	member, userID := f.member(t, f.ws, "dispatch-member@example.com", "member")
 	agent := createAgent(t, f.projectFixture, fmt.Sprintf(`{"name":"Named worker","visibility":"members","shared_user_ids":[%q],"runtime_id":%q}`, userID, f.bundle.Run.RuntimeID))
@@ -276,6 +280,7 @@ func TestNamedAgentRevocationFencesQueuedAndActiveRuns(t *testing.T) {
 }
 
 func TestNamedAgentVisibilityTransitionsWithPersonalWork(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	listed, listedID := f.member(t, f.ws, "personal-target@example.com", "member")
 	agent := createAgent(t, f.projectFixture, `{"name":"Personal reviewer","visibility":"private"}`)

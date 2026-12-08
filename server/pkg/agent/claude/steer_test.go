@@ -141,6 +141,7 @@ func (r *steerRun) stdin(t *testing.T) []stdinLine {
 }
 
 func TestSteerIsDeliveredWhenTheCLIReplaysTheInput(t *testing.T) {
+	t.Parallel()
 	run := startSteerRun(t, `
 replay "$prompt_id"
 printf '%s\n' '{"type":"assistant","session_id":"sess-1","message":{"content":[{"type":"text","text":"working"}]}}'
@@ -203,6 +204,7 @@ drain
 }
 
 func TestSteerNotTakenUpInTimeIsWithdrawn(t *testing.T) {
+	t.Parallel()
 	run := startSteerRun(t, `
 replay "$prompt_id"
 next
@@ -227,6 +229,7 @@ drain
 }
 
 func TestSteerWithdrawalOutcomes(t *testing.T) {
+	t.Parallel()
 	previous := withdrawWait
 	withdrawWait = 300 * time.Millisecond
 	t.Cleanup(func() { withdrawWait = previous })
@@ -265,6 +268,7 @@ drain
 }
 
 func TestSteerIsUncertainWhenTheCLIExitsBeforeReplaying(t *testing.T) {
+	t.Parallel()
 	run := startSteerRun(t, `
 replay "$prompt_id"
 next
@@ -281,6 +285,7 @@ exit 3
 }
 
 func TestSteerIsRefusedUntilTheCLIReplaysThePrompt(t *testing.T) {
+	t.Parallel()
 	run := startSteerRun(t, `
 while [ ! -e go ]; do sleep 0.05; done
 replay "$prompt_id"
@@ -314,6 +319,7 @@ drain
 }
 
 func TestSessionWithoutPromptReplayStaysSingleTurn(t *testing.T) {
+	t.Parallel()
 	run := startSteerRun(t, `
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"plain done","session_id":"sess-1"}'
 drain
@@ -334,6 +340,7 @@ drain
 }
 
 func TestQueuedInputKeepsTheSessionOpenForItsOwnTurn(t *testing.T) {
+	t.Parallel()
 	run := startSteerRun(t, `
 replay "$prompt_id"
 next
@@ -365,6 +372,7 @@ drain
 }
 
 func TestCancelReleasesAnInputInFlight(t *testing.T) {
+	t.Parallel()
 	run := startSteerRun(t, `
 replay "$prompt_id"
 drain
@@ -398,6 +406,7 @@ func (r *steerRun) stdinRaw() []string {
 }
 
 func TestJSONModeStaysSingleShot(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	s, err := fakeClaude(t, `printf '%s\n' "$@" > args.txt
 /bin/cat > prompt.txt

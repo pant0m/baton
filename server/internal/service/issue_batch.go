@@ -150,6 +150,10 @@ func (s *IssueService) Batch(ctx context.Context, wsID uuid.UUID, actor Actor, r
 	if err != nil {
 		return BatchIssuesResult{}, err
 	}
+	visible, err := visibleIssueFilter(ctx, s.queries, wsID, dedupIDs)
+	if err != nil {
+		return BatchIssuesResult{}, fmt.Errorf("filter batch issue identifiers: %w", err)
+	}
 	numRows, err := s.queries.ListIssueNumbersByIDs(ctx, db.ListIssueNumbersByIDsParams{
 		WorkspaceID: wsID,
 		Ids:         dedupIDs,
@@ -159,6 +163,9 @@ func (s *IssueService) Batch(ctx context.Context, wsID uuid.UUID, actor Actor, r
 	}
 	identByID := make(map[uuid.UUID]string, len(numRows))
 	for _, r := range numRows {
+		if visible != nil && !visible[r.ID] {
+			continue
+		}
 		identByID[r.ID] = FormatIssueIdentifier(workspace.IssuePrefix, r.Number)
 	}
 
@@ -420,6 +427,7 @@ func (s *IssueService) batchDeleteOne(ctx context.Context, wsID, issueID uuid.UU
 		skipped             *BatchSkippedIssue
 		ident               string
 		deletedID           uuid.UUID
+		deletedProjectID    pgtype.UUID
 		parentID            pgtype.UUID
 		dependents          []uuid.UUID
 		dependencyNeighbors []uuid.UUID
@@ -446,6 +454,14 @@ func (s *IssueService) batchDeleteOne(ctx context.Context, wsID, issueID uuid.UU
 		if err != nil {
 			return fmt.Errorf("load batch delete issue: %w", err)
 		}
+		if err := checkIssueVisible(ctx, q, wsID, row); err != nil {
+			if errors.Is(err, ErrIssueNotFound) {
+				missing := newBatchSkippedIssue(issueID, "", ErrIssueNotFound)
+				skipped = &missing
+				return nil
+			}
+			return err
+		}
 		ident = FormatIssueIdentifier(workspace.IssuePrefix, row.Number)
 		_, fromRun := RunPrincipalFrom(ctx)
 		if (row.CreatorType != actor.Type || row.CreatorID != actor.ID) && (fromRun || !CanAdministerWorkspace(role)) {
@@ -463,6 +479,7 @@ func (s *IssueService) batchDeleteOne(ctx context.Context, wsID, issueID uuid.UU
 			return errExec
 		}
 		deletedID = row.ID
+		deletedProjectID = row.ProjectID
 		parentID = row.ParentID
 		return nil
 	})
@@ -477,6 +494,6 @@ func (s *IssueService) batchDeleteOne(ctx context.Context, wsID, issueID uuid.UU
 		return skipped, nil
 	}
 	s.Runs.reconcileParent(ctx, wsID, parentID.Bytes, actor)
-	s.publishIssueDeletedEffects(ctx, wsID, actor, deletedID, dependents, dependencyNeighbors, cancelled, children, childIDs)
+	s.publishIssueDeletedEffects(ctx, wsID, actor, deletedID, pgconv.PtrUUID(deletedProjectID), dependents, dependencyNeighbors, cancelled, children, childIDs)
 	return nil, nil
 }

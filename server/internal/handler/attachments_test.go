@@ -73,6 +73,7 @@ func attachmentRequest(t *testing.T, client *http.Client, req *http.Request) (*h
 }
 
 func TestUploadSniffsTypeAndSanitisesName(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	resp, body := sendAttachment(t, f, f.csrf, "../../etc\\bad\t.png", []byte("\x89PNG\r\n\x1a\n"))
 	fields := projectFields(t, resp, body, 201)
@@ -83,6 +84,7 @@ func TestUploadSniffsTypeAndSanitisesName(t *testing.T) {
 }
 
 func TestUploadWithoutCSRFIs403(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	resp, body := sendAttachment(t, f, "", "file.txt", []byte("contents"))
 	assertStatusError(t, resp, body, 403, "csrf", "")
@@ -100,6 +102,7 @@ func uploadAttachment(t *testing.T, f projectFixture, filename string, payload [
 }
 
 func TestUploadOverLimitIs413(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) { cfg.MaxUploadMB = 1 }))
 	client, csrf := loginClient(t, server)
 	f := projectFixture{server, client, csrf, createStatusWorkspace(t, server, client, csrf)}
@@ -117,6 +120,7 @@ func TestUploadOverLimitIs413(t *testing.T) {
 }
 
 func TestChunkedUploadCapsTheMultipartEnvelope(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) { cfg.MaxUploadMB = 1 }))
 	client, csrf := loginClient(t, server)
 	ws := createStatusWorkspace(t, server, client, csrf)
@@ -152,6 +156,7 @@ func TestChunkedUploadCapsTheMultipartEnvelope(t *testing.T) {
 }
 
 func TestUploadRejectsInvalidForms(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	for _, name := range []string{"", "empty.txt"} {
 		resp, body := sendAttachment(t, f, f.csrf, name, nil)
@@ -172,6 +177,7 @@ func TestUploadRejectsInvalidForms(t *testing.T) {
 }
 
 func TestUploadMultipartPartRules(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, firstName string
 		boundary        bool
@@ -237,6 +243,7 @@ func TestUploadMultipartPartRules(t *testing.T) {
 }
 
 func TestDownloadSanitisedFilenamesRoundTrip(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	const prefix = "%0d%0a-"
 	for _, tc := range []struct{ name, input, want string }{
@@ -313,6 +320,7 @@ func checkAttachmentFile(t *testing.T, f projectFixture, id string, exists bool)
 }
 
 func TestBindToCommentOnCreate(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	description := uploadAttachment(t, f.projectFixture, "description.txt", []byte("description"))
@@ -338,6 +346,7 @@ func TestBindToCommentOnCreate(t *testing.T) {
 }
 
 func TestBindDescriptionReplacesTheSet(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, issue := f.create(t, `{"title":"Issue"}`)
 	old := uploadAttachment(t, f.projectFixture, "old.txt", []byte("old"))
@@ -397,6 +406,7 @@ func TestBindDescriptionReplacesTheSet(t *testing.T) {
 }
 
 func TestDescriptionAttachmentRevision(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, initial := f.create(t, `{"title":"Issue","description":"Initial"}`)
 	editor, _ := f.member(t, f.ws, "stale-attachment-editor@x.com", "member")
@@ -448,6 +458,7 @@ func TestDescriptionAttachmentRevision(t *testing.T) {
 }
 
 func TestCannotBindSomeoneElsesOrOtherWorkspaceOrAlreadyBound(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	member, _ := f.member(t, f.ws, "other-uploader@x.com", "member")
@@ -515,6 +526,7 @@ func TestCannotBindSomeoneElsesOrOtherWorkspaceOrAlreadyBound(t *testing.T) {
 }
 
 func TestBindFailsWhenCommentWasDeleted(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	root := f.createComment(t, path+"/comments", `{"body":"Root"}`)
@@ -534,6 +546,7 @@ func TestBindFailsWhenCommentWasDeleted(t *testing.T) {
 }
 
 func TestConcurrentCommentAttachmentBinding(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	first, _ := f.create(t, `{"title":"First"}`)
 	second, _ := f.create(t, `{"title":"Second"}`)
@@ -608,6 +621,7 @@ func download(t *testing.T, f projectFixture, suffix, byteRange string) (*http.R
 }
 
 func TestDownloadRequiresMembershipOfTheAttachmentsWorkspace(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	id := uploadAttachment(t, f, "private.txt", []byte("private"))
 	other, _ := f.member(t, f.otherWorkspace(t), "attachment-outsider@x.com", "member")
@@ -651,6 +665,7 @@ func assertDownloadSecurityHeaders(t *testing.T, header http.Header) {
 }
 
 func TestDownloadHeaders(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	for _, tc := range []struct {
 		name, contents, disposition string
@@ -689,6 +704,7 @@ func TestDownloadHeaders(t *testing.T) {
 }
 
 func TestDownloadSupportsRange(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	id := uploadAttachment(t, f, "range.txt", []byte("0123456789"))
 	resp, body := download(t, f, id, "bytes=2-4")
@@ -707,6 +723,7 @@ func TestDownloadSupportsRange(t *testing.T) {
 }
 
 func TestDeleteRequiresUploaderOrAdmin(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	author, _ := f.member(t, f.ws, "attachment-author@x.com", "member")
 	member, _ := f.member(t, f.ws, "attachment-member@x.com", "member")
@@ -740,6 +757,7 @@ func TestDeleteRequiresUploaderOrAdmin(t *testing.T) {
 }
 
 func TestDeletingCommentOrIssueRemovesFiles(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	rootFile := uploadAttachment(t, f.projectFixture, "root.txt", []byte("root"))
@@ -778,6 +796,7 @@ func TestDeletingCommentOrIssueRemovesFiles(t *testing.T) {
 }
 
 func TestPendingAttachmentIsInvisible(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Target issue"}`)
 	user, err := db.New(f.server.Pool).GetUserByEmail(t.Context(), "alice@x.com")
@@ -809,6 +828,7 @@ func TestPendingAttachmentIsInvisible(t *testing.T) {
 }
 
 func TestUploadReadDeadlineCleansUp(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		idle, absolute time.Duration
@@ -880,6 +900,7 @@ func (s pausedUploadStore) Put(ctx context.Context, key string, body io.Reader) 
 }
 
 func TestConcurrentAttachmentUploadReleasesConnection(t *testing.T) {
+	t.Parallel()
 	observer := testutil.NewDB(t)
 	cfg := observer.Config()
 	cfg.MaxConns = 1
@@ -954,6 +975,7 @@ func TestConcurrentAttachmentUploadReleasesConnection(t *testing.T) {
 }
 
 func TestUploadIdleDeadlineRollsWhileClientSendsData(t *testing.T) {
+	t.Parallel()
 	const idle = time.Second
 	server := testutil.NewServerWithUploadTimeouts(t, idle, 5*time.Second)
 	client, csrf := loginClient(t, server)
@@ -998,6 +1020,7 @@ func (timedOutUploadStore) Put(context.Context, string, io.Reader) (int64, error
 }
 
 func TestUploadStorageTimeoutIsInternal(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServerWithAttachmentStore(t, nil, timedOutUploadStore{})
 	client, csrf := loginClient(t, server)
 	ws := createStatusWorkspace(t, server, client, csrf)
@@ -1016,6 +1039,7 @@ func TestUploadStorageTimeoutIsInternal(t *testing.T) {
 }
 
 func TestDeleteAttachmentPermissionsByBinding(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	uploader, _ := f.member(t, f.ws, "delete-uploader@x.com", "member")
 	member, memberID := f.member(t, f.ws, "delete-member@x.com", "member")
@@ -1068,6 +1092,7 @@ func TestDeleteAttachmentPermissionsByBinding(t *testing.T) {
 }
 
 func TestConcurrentDescriptionAttachmentBindAndDelete(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	member, _ := f.member(t, f.ws, "concurrent-description-delete@x.com", "member")
 	path, issue := f.create(t, `{"title":"Issue"}`)

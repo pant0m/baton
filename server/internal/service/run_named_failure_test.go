@@ -14,6 +14,7 @@ import (
 // Each named failure arrives from an executor that classified it and from one that only reports
 // the CLI's words; both end the run for good with its own public text.
 func TestNamedFailuresFinishPermanentlyWithTheirOwnText(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		message string
@@ -69,6 +70,7 @@ func TestNamedFailuresFinishPermanentlyWithTheirOwnText(t *testing.T) {
 // The executor's model check reports the code; the server names the model, the CLI and the machine
 // from its own records.
 func TestModelCheckFailuresNameTheModelCLIAndMachine(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		code, model, level, want string
 	}{
@@ -109,6 +111,7 @@ func TestModelCheckFailuresNameTheModelCLIAndMachine(t *testing.T) {
 
 // A conversation that no longer fits must not resume in the same session on the next run.
 func TestContextExhaustedDropsTheIssueSession(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		message     string
 		keepSession bool
@@ -142,6 +145,7 @@ func TestContextExhaustedDropsTheIssueSession(t *testing.T) {
 // Like an authentication failure, a model the runtime cannot run fails over to a route that names
 // another runtime or model when the person asked for it.
 func TestModelFailuresFailOverWhenARouteAsksForThem(t *testing.T) {
+	t.Parallel()
 	for _, code := range []string{agent.FailureCodeModelUnavailable, agent.FailureCodeThinkingLevelUnsupported} {
 		t.Run(code, func(t *testing.T) {
 			f := newRunFixture(t)
@@ -182,6 +186,7 @@ func TestModelFailuresFailOverWhenARouteAsksForThem(t *testing.T) {
 }
 
 func TestPublicRunFailureMessageKeepsOnlyKnownModelTexts(t *testing.T) {
+	t.Parallel()
 	for stored, want := range map[string]string{
 		`run failed (model "grok-9" is not available in Grok on build-mac)`:                                 `run failed (model "grok-9" is not available in Grok on build-mac)`,
 		`run failed (thinking level "max" is not available for model "opus" in Claude Code on Alice's Mac)`: `run failed (thinking level "max" is not available for model "opus" in Claude Code on Alice's Mac)`,

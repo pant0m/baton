@@ -9,6 +9,7 @@ import (
 )
 
 func TestIMReplyWhenAgentDoesNotPickUpTheMessage(t *testing.T) {
+	t.Parallel()
 	h := newIMHarness(t, "slack", service.UpsertIMChannelInput{})
 	h.s.RunPollInterval = 10 * time.Millisecond
 	h.s.ReplyTimeout = 150 * time.Millisecond

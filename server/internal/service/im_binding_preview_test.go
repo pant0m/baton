@@ -9,6 +9,7 @@ import (
 )
 
 func TestIMBindingPreviewAndList(t *testing.T) {
+	t.Parallel()
 	h := newIMHarness(t, "slack", service.UpsertIMChannelInput{})
 	ctx := t.Context()
 	peer := addPhase3Member(t, h.f, "peer@example.test", "member")

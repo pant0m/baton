@@ -10,6 +10,7 @@ import (
 )
 
 func TestDelegateIssueCreationBindsProjectAttributionAndSubscription(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	member, memberID := f.member(t, f.ws, "delegate-requester@example.com", "member")
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token

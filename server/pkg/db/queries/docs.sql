@@ -285,3 +285,6 @@ RETURNING *;
 
 -- name: ConnectedDocReaders :many
 SELECT user_id FROM doc_readers WHERE workspace_id = @workspace_id AND doc_id = @doc_id AND user_id = ANY(@user_ids::uuid[]);
+
+-- name: ClearDocCommentsChat :exec
+UPDATE doc_comments SET chat_id = NULL WHERE workspace_id = @workspace_id AND chat_id = @chat_id::uuid;

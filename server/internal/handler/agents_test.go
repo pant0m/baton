@@ -29,6 +29,7 @@ func createAgent(t *testing.T, f projectFixture, data string) string {
 }
 
 func TestAgentEndpointsRolesAndPublicEnvironment(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	member, _ := f.member(t, f.ws, "agent-member@x.com", "member")
 	admin, _ := f.member(t, f.ws, "agent-admin@x.com", "admin")
@@ -82,6 +83,7 @@ func TestAgentEndpointsRolesAndPublicEnvironment(t *testing.T) {
 }
 
 func TestDaemonRegistrationRequiresPATAndOmitsSecret(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	member, _ := f.member(t, f.ws, "runtime-member@x.com", "member")
 	token := createAccessToken(t, f.server, member.client, member.csrf, tokenPayload)
@@ -145,6 +147,7 @@ func TestDaemonRegistrationRequiresPATAndOmitsSecret(t *testing.T) {
 }
 
 func TestIssueAgentAssignmentAndWorkflowHandoff(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	id := createAgent(t, f.projectFixture, `{"name":"Agent"}`)
 	assignee := fmt.Sprintf(`{"type":"agent","id":"%s"}`, id)
@@ -181,6 +184,7 @@ func TestIssueAgentAssignmentAndWorkflowHandoff(t *testing.T) {
 }
 
 func TestEnableChiefOfStaffEndpoint(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	admin, _ := f.member(t, f.ws, "chief-admin@x.test", "admin")
 	member, _ := f.member(t, f.ws, "chief-member@x.test", "member")

@@ -13,6 +13,7 @@ import (
 )
 
 func TestRepositoryIndexSizeErrorMapsToURLValidation(t *testing.T) {
+	t.Parallel()
 	pgErr := &pgconn.PgError{Code: "54000"}
 	err := projectResourceWriteError("add project resource", fmt.Errorf("insert: %w", pgErr))
 	var validation ErrValidation
@@ -22,6 +23,7 @@ func TestRepositoryIndexSizeErrorMapsToURLValidation(t *testing.T) {
 }
 
 func TestRepositorySSHMatchesGitDestination(t *testing.T) {
+	t.Parallel()
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Skipf("git is unavailable: %v", err)

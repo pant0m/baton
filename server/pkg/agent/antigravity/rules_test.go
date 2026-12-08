@@ -16,6 +16,7 @@ import (
 )
 
 func TestSplitRuntimeRulesMultiHeadingOver60KB(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	b.WriteString("# Baton Runtime Rules\n\nIntroductory instructions.\n")
 	for i := 1; i <= 40; i++ {
@@ -50,6 +51,7 @@ func TestSplitRuntimeRulesMultiHeadingOver60KB(t *testing.T) {
 }
 
 func TestSplitRuntimeRulesOversizedSingleCJKLineIsRuneSafe(t *testing.T) {
+	t.Parallel()
 	// 9,000 CJK runes * 3 bytes/rune = 27,000 bytes on a single line with no newlines.
 	singleLine := strings.Repeat("测", 9_000)
 	if len(singleLine) <= 25_000 {
@@ -96,6 +98,7 @@ func runGitInTest(t *testing.T, dir string, extraEnv map[string]string, args ...
 }
 
 func TestStageAntigravityRulesKeepsGitRepoCleanAndRemovesOnCleanup(t *testing.T) {
+	t.Parallel()
 	repoDir := t.TempDir()
 	runGitInTest(t, repoDir, nil, "init")
 	if err := os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("# Demo\n"), 0o600); err != nil {
@@ -179,6 +182,7 @@ func TestStageAntigravityRulesKeepsGitRepoCleanAndRemovesOnCleanup(t *testing.T)
 }
 
 func TestStartStagesAntigravityRulesWithoutDirtyingGitOrDuplicatingPrompt(t *testing.T) {
+	t.Parallel()
 	repoDir := t.TempDir()
 	runGitInTest(t, repoDir, nil, "init")
 	if err := os.WriteFile(filepath.Join(repoDir, "main.go"), []byte("package main\n"), 0o600); err != nil {

@@ -9,6 +9,7 @@ import (
 )
 
 func TestMeTimezone(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 

@@ -15,6 +15,7 @@ import (
 )
 
 func TestConcurrentDuplicateProjectResources(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		refs [2]service.ResourceRefInput
@@ -71,6 +72,7 @@ func TestConcurrentDuplicateProjectResources(t *testing.T) {
 }
 
 func TestProjectDeleteHookSharesTransaction(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	hookFailure := errors.New("hook failed")
@@ -98,6 +100,7 @@ func TestProjectDeleteHookSharesTransaction(t *testing.T) {
 }
 
 func TestProjectInputValidationPrecedesTransaction(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	s := service.NewProjectService(f.pool, db.New(f.pool), statusClock, nil)
 	ctx, cancel := context.WithCancel(t.Context())

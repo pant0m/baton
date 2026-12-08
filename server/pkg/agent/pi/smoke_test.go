@@ -8,6 +8,7 @@ import (
 )
 
 func TestRealPiSmoke(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("BATON_RUN_REAL_AGENT_SMOKE") != "1" {
 		t.Skip("set BATON_RUN_REAL_AGENT_SMOKE=1 to probe the installed Pi")
 	}

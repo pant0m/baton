@@ -276,17 +276,19 @@ func (h *Handler) claimRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, member, _ := middleware.WorkspaceFrom(r.Context())
-	bundle, err := h.runs.Claim(r.Context(), ws.ID, member.UserID, in)
+	rawJSON, err := h.runs.ClaimJSON(r.Context(), ws.ID, member.UserID, in)
 	if err != nil {
 		h.writeRunError(w, "claim run", err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	if bundle == nil {
+	if len(rawJSON) == 0 {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	writeJSON(w, http.StatusOK, bundle)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(rawJSON)
 }
 
 func (h *Handler) resolveRunSkills(w http.ResponseWriter, r *http.Request) {

@@ -22,6 +22,7 @@ import (
 )
 
 func TestWebhooksCRUDSSRFOutboundDispatchAndInboundIMBot(t *testing.T) {
+	t.Parallel()
 	// 1. Default server (AllowPrivateWebhookURLs = false) blocks loopback/private target_url!
 	strictFixture := newIssueFixture(t)
 	resp, body := workspaceResourceRequest(t, strictFixture.client, strictFixture.server, strictFixture.ws, strictFixture.csrf,
@@ -310,6 +311,7 @@ func TestWebhooksCRUDSSRFOutboundDispatchAndInboundIMBot(t *testing.T) {
 }
 
 func TestRunReplayExportHTMLAndMermaidXSSSafety(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
 	daemonReq := func(path string, input any) (*http.Response, string) {

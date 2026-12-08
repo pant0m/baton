@@ -66,6 +66,7 @@ func assertWorkspaceError(t *testing.T, status int, body string, wantStatus int,
 }
 
 func TestWorkspaceHeaderRequired(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	cookies := login(t, server)
 	for _, id := range []string{"", "abc"} {
@@ -75,6 +76,7 @@ func TestWorkspaceHeaderRequired(t *testing.T) {
 }
 
 func TestNonMemberIsForbidden(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	cookies := login(t, server)
 	workspace := createOtherWorkspace(t, server)
@@ -83,6 +85,7 @@ func TestNonMemberIsForbidden(t *testing.T) {
 }
 
 func TestUnknownWorkspaceIsForbiddenNotNotFound(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	cookies := login(t, server)
 	workspace := createOtherWorkspace(t, server)

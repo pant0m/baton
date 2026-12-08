@@ -249,7 +249,7 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 			lockWorkspace = true
 		}
 		if lockWorkspace {
-			if err := lockIssueWorkspace(ctx, q, wsID); err != nil {
+			if err := lockIssueWorkspaceShare(ctx, q, wsID); err != nil {
 				return err
 			}
 			ws, err = issueWorkspace(ctx, q, wsID)
@@ -665,6 +665,12 @@ func (s *CommentService) Edit(ctx context.Context, wsID, id uuid.UUID, actor Act
 		if err != nil {
 			return err
 		}
+		if _, err := visibleIssue(ctx, q, wsID, row.IssueID); err != nil {
+			if errors.Is(err, ErrIssueNotFound) {
+				return ErrCommentNotFound
+			}
+			return err
+		}
 		if !canModifyComment(row, actor, role) {
 			return ErrCommentForbidden
 		}
@@ -734,6 +740,12 @@ func (s *CommentService) Delete(ctx context.Context, wsID, id uuid.UUID, actor A
 		}
 		if _, err := q.LockIssueForComment(ctx, db.LockIssueForCommentParams{WorkspaceID: wsID, ID: initial.IssueID}); err != nil {
 			return commentLookupError("lock issue for comment delete", err)
+		}
+		if _, err := visibleIssue(ctx, q, wsID, initial.IssueID); err != nil {
+			if errors.Is(err, ErrIssueNotFound) {
+				return ErrCommentNotFound
+			}
+			return err
 		}
 		root, err := lockComment(ctx, q, wsID, commentRootID(initial))
 		if err != nil {

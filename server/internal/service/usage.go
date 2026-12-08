@@ -1,17 +1,18 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -172,44 +173,54 @@ func (s *UsageService) Summary(ctx context.Context, wsID, caller uuid.UUID, rang
 	}
 
 	out := UsageSummary{Range: rangeKey, Scope: scope, Daily: []UsageDay{}, ByModel: []UsageModel{}, ByAgent: []UsageAgent{}}
-	var (
-		totals  db.UsageTotalsRow
-		daily   []db.UsageDailyRow
-		byModel []db.UsageByModelRow
-		byAgent []db.UsageByAgentRow
-	)
-	// One snapshot keeps totals, daily buckets, and breakdowns consistent with each other.
 	filter, viewer := viewerProjectFilter(ctx)
-	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		q := s.queries.WithTx(tx)
-		var err error
-		if totals, err = q.UsageTotals(ctx, db.UsageTotalsParams{WorkspaceID: wsID, Since: since, ChatOwner: chatOwner, FilterViewer: filter, ViewerUserID: viewer}); err != nil {
-			return fmt.Errorf("usage totals: %w", err)
-		}
-		if daily, err = q.UsageDaily(ctx, db.UsageDailyParams{WorkspaceID: wsID, Since: since, ChatOwner: chatOwner, FilterViewer: filter, ViewerUserID: viewer}); err != nil {
-			return fmt.Errorf("usage daily: %w", err)
-		}
-		if byModel, err = q.UsageByModel(ctx, db.UsageByModelParams{WorkspaceID: wsID, Since: since, ChatOwner: chatOwner, FilterViewer: filter, ViewerUserID: viewer}); err != nil {
-			return fmt.Errorf("usage by model: %w", err)
-		}
-		if byAgent, err = q.UsageByAgent(ctx, db.UsageByAgentParams{WorkspaceID: wsID, Since: since, ChatOwner: chatOwner, FilterViewer: filter, ViewerUserID: viewer}); err != nil {
-			return fmt.Errorf("usage by agent: %w", err)
-		}
-		return nil
+	isGuest := viewerIsGuest(ctx)
+	rows, err := s.queries.UsageSummaryRows(ctx, db.UsageSummaryRowsParams{
+		WorkspaceID:   wsID,
+		Since:         since,
+		ChatOwner:     chatOwner,
+		FilterViewer:  filter,
+		ViewerIsGuest: isGuest,
+		ViewerUserID:  viewer,
 	})
 	if err != nil {
-		return UsageSummary{}, err
+		return UsageSummary{}, fmt.Errorf("usage summary: %w", err)
 	}
 
-	out.Totals = UsageTotals{
-		RunCount: totals.RunCount, CompletedRuns: totals.CompletedRuns, FailedRuns: totals.FailedRuns, CancelledRuns: totals.CancelledRuns,
-		DurationMS:  totals.DurationMs,
-		InputTokens: totals.InputTokens, OutputTokens: totals.OutputTokens,
-		CacheReadTokens: totals.CacheReadTokens, CacheWriteTokens: totals.CacheWriteTokens, TotalTokens: totals.TotalTokens,
-		CostUSD:          reportedCost(totals.CostUsd, totals.CostReportedRows),
-		CostReportedRows: totals.CostReportedRows, CostTotalRows: totals.CostTotalRows,
+	var daily []db.UsageSummaryRowsRow
+	for _, row := range rows {
+		switch row.Section {
+		case "totals":
+			out.Totals = UsageTotals{
+				RunCount: row.RunCount, CompletedRuns: row.CompletedRuns, FailedRuns: row.FailedRuns, CancelledRuns: row.CancelledRuns,
+				DurationMS:  row.DurationMs,
+				InputTokens: row.InputTokens, OutputTokens: row.OutputTokens,
+				CacheReadTokens: row.CacheReadTokens, CacheWriteTokens: row.CacheWriteTokens, TotalTokens: row.TotalTokens,
+				CostUSD:          reportedCost(row.CostUsd, row.CostReportedRows),
+				CostReportedRows: row.CostReportedRows, CostTotalRows: row.CostTotalRows,
+			}
+		case "daily":
+			daily = append(daily, row)
+		case "model":
+			out.ByModel = append(out.ByModel, UsageModel{
+				Provider: row.Provider, Model: row.Model, RunCount: row.RunCount, DurationMS: row.DurationMs,
+				InputTokens: row.InputTokens, OutputTokens: row.OutputTokens,
+				CacheReadTokens: row.CacheReadTokens, CacheWriteTokens: row.CacheWriteTokens, TotalTokens: row.TotalTokens,
+				CostUSD:          reportedCost(row.CostUsd, row.CostReportedRows),
+				CostReportedRows: row.CostReportedRows, CostTotalRows: row.CostTotalRows,
+			})
+		case "agent":
+			out.ByAgent = append(out.ByAgent, UsageAgent{
+				AgentID: row.AgentID, RunCount: row.RunCount, CompletedRuns: row.CompletedRuns, FailedRuns: row.FailedRuns,
+				DurationMS:       row.DurationMs,
+				TotalTokens:      row.TotalTokens,
+				CostUSD:          reportedCost(row.CostUsd, row.CostReportedRows),
+				CostReportedRows: row.CostReportedRows, CostTotalRows: row.CostTotalRows,
+				CostMissingRuns: row.CostMissingRuns,
+			})
+		}
 	}
-	toDay := func(row db.UsageDailyRow) UsageDay {
+	toDay := func(row db.UsageSummaryRowsRow) UsageDay {
 		return UsageDay{
 			Date:             row.Day,
 			RunCount:         row.RunCount,
@@ -223,7 +234,7 @@ func (s *UsageService) Summary(ctx context.Context, wsID, caller uuid.UUID, rang
 		}
 	}
 	if days > 0 {
-		byDate := make(map[string]db.UsageDailyRow, len(daily))
+		byDate := make(map[string]db.UsageSummaryRowsRow, len(daily))
 		for _, row := range daily {
 			byDate[row.Day] = row
 		}
@@ -237,29 +248,31 @@ func (s *UsageService) Summary(ctx context.Context, wsID, caller uuid.UUID, rang
 			}
 		}
 	} else {
+		slices.SortFunc(daily, func(a, b db.UsageSummaryRowsRow) int {
+			return cmp.Compare(a.Day, b.Day)
+		})
 		for _, row := range daily {
 			out.Daily = append(out.Daily, toDay(row))
 		}
 	}
-	for _, row := range byModel {
-		out.ByModel = append(out.ByModel, UsageModel{
-			Provider: row.Provider, Model: row.Model, RunCount: row.RunCount, DurationMS: row.DurationMs,
-			InputTokens: row.InputTokens, OutputTokens: row.OutputTokens,
-			CacheReadTokens: row.CacheReadTokens, CacheWriteTokens: row.CacheWriteTokens, TotalTokens: row.TotalTokens,
-			CostUSD:          reportedCost(row.CostUsd, row.CostReportedRows),
-			CostReportedRows: row.CostReportedRows, CostTotalRows: row.CostTotalRows,
-		})
-	}
-	for _, row := range byAgent {
-		out.ByAgent = append(out.ByAgent, UsageAgent{
-			AgentID: row.AgentID, RunCount: row.RunCount, CompletedRuns: row.CompletedRuns, FailedRuns: row.FailedRuns,
-			DurationMS:       row.DurationMs,
-			TotalTokens:      row.TotalTokens,
-			CostUSD:          reportedCost(row.CostUsd, row.CostReportedRows),
-			CostReportedRows: row.CostReportedRows, CostTotalRows: row.CostTotalRows,
-			CostMissingRuns: row.CostMissingRuns,
-		})
-	}
+	slices.SortFunc(out.ByModel, func(a, b UsageModel) int {
+		if c := cmp.Compare(b.TotalTokens, a.TotalTokens); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.Provider, b.Provider); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Model, b.Model)
+	})
+	slices.SortFunc(out.ByAgent, func(a, b UsageAgent) int {
+		if c := cmp.Compare(b.TotalTokens, a.TotalTokens); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(b.RunCount, a.RunCount); c != 0 {
+			return c
+		}
+		return slices.Compare(a.AgentID[:], b.AgentID[:])
+	})
 	return out, nil
 }
 

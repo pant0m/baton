@@ -44,6 +44,7 @@ func squadRequestBody(name, leader string) string {
 }
 
 func TestSquadHTTPRoutes(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	member, _ := f.member(t, f.ws, "squad-member@example.com", "member")
 	leader := createAgent(t, f.projectFixture, `{"name":"Squad lead"}`)

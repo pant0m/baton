@@ -11,6 +11,7 @@ import (
 )
 
 func TestMigration048RoundTripsWithExistingIssues(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := testutil.NewEmptyDB(t)
 	if _, err := migrations.Up(ctx, pool, migrationsThrough(t, 47)); err != nil {

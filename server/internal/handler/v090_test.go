@@ -15,6 +15,7 @@ import (
 )
 
 func TestV090IssueTypeAndOwnerWireContract(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	member, memberID := f.member(t, f.ws, "v090-member@example.com", "member")
 	ownerID := f.userID(t)
@@ -180,6 +181,7 @@ func TestV090IssueTypeAndOwnerWireContract(t *testing.T) {
 }
 
 func TestV090SummonWireContract(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	member, memberID := f.member(t, f.ws, "v090-summoner@example.com", "member")
 	agentID := createAgent(t, f.projectFixture, `{"name":"Agent responder"}`)
@@ -289,6 +291,7 @@ func TestV090SummonWireContract(t *testing.T) {
 }
 
 func TestV090SmokeProbeAndWorkloadPrivacy(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	member, memberID := f.member(t, f.ws, "v090-probe@example.com", "member")
 	rt := testutil.InsertRuntime(t, f.server.Pool, f.ws, f.userID(t), f.server.Clock.Now())
@@ -375,6 +378,7 @@ func TestV090SmokeProbeAndWorkloadPrivacy(t *testing.T) {
 }
 
 func TestV090RunPrincipalCanReadAndCreateTypedIssues(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	for _, path := range []string{"/api/issue-types", f.issuePath + "/summons"} {
 		resp, body := f.runRequest(t, "GET", path, "")
@@ -398,6 +402,7 @@ func TestV090RunPrincipalCanReadAndCreateTypedIssues(t *testing.T) {
 }
 
 func TestV090TypeWorkflowReviewAndBundleWireContract(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	reviewer, reviewerID := f.member(t, f.ws, "v090-wire-reviewer@example.com", "member")
 	ownerID := f.userID(t)

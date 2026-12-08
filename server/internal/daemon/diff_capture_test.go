@@ -79,6 +79,7 @@ func gitCommitAllTest(t *testing.T, runner gitRunner, repoDir, msg string) strin
 }
 
 func TestCaptureWorktreeRunDiffStatsPatchAndExclusions(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	repoDir, baseCommit, runner := initDiffTestRepo(t)
 
@@ -182,6 +183,7 @@ func TestCaptureWorktreeRunDiffStatsPatchAndExclusions(t *testing.T) {
 }
 
 func TestCaptureWorktreeRunDiffOnlyExcludedFilesReturnsNoDiff(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	repoDir, baseCommit, runner := initDiffTestRepo(t)
 
@@ -201,6 +203,7 @@ func TestCaptureWorktreeRunDiffOnlyExcludedFilesReturnsNoDiff(t *testing.T) {
 }
 
 func TestCaptureWorktreeRunDiffUncommittedAndCrossBranchIsolation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	repoDir, baseCommit, runner := initDiffTestRepo(t)
 
@@ -258,6 +261,7 @@ func TestCaptureWorktreeRunDiffUncommittedAndCrossBranchIsolation(t *testing.T) 
 }
 
 func TestCaptureWorktreeRunDiffTruncationPreservesUTF8(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 
 	t.Run("multiline UTF-8 snaps to line boundary", func(t *testing.T) {
@@ -316,6 +320,7 @@ func TestCaptureWorktreeRunDiffTruncationPreservesUTF8(t *testing.T) {
 }
 
 func TestCaptureWorktreeRunDiffSecretRedaction(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	repoDir, baseCommit, runner := initDiffTestRepo(t)
 
@@ -358,6 +363,7 @@ func TestCaptureWorktreeRunDiffSecretRedaction(t *testing.T) {
 }
 
 func TestCaptureWorktreeRunDiffRedactsRemovedSecretsAndKnownRunSecrets(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 
 	t.Run("removed secret line in cleanup commit is still fail-closed redacted", func(t *testing.T) {
@@ -413,6 +419,7 @@ func TestCaptureWorktreeRunDiffRedactsRemovedSecretsAndKnownRunSecrets(t *testin
 }
 
 func TestClientUploadRunDiffHTTPContract(t *testing.T) {
+	t.Parallel()
 	wsID, runID, runtimeID := uuid.New(), uuid.New(), uuid.New()
 
 	var (
@@ -499,6 +506,7 @@ func TestClientUploadRunDiffHTTPContract(t *testing.T) {
 }
 
 func TestDaemonPublishesTaskDeliveryAfterSuccessfulFinish(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		diffStatus  int
@@ -698,6 +706,7 @@ func TestDaemonPublishesTaskDeliveryAfterSuccessfulFinish(t *testing.T) {
 }
 
 func TestCumulativeDeliveryDiffReadsOnlyCommittedTaskHistory(t *testing.T) {
+	t.Parallel()
 	repo, base, git := initDiffTestRepo(t)
 	ctx := t.Context()
 	if _, err := git.Combined(ctx, repo, "switch", "-c", "baton/task"); err != nil {

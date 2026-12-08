@@ -15,6 +15,7 @@ import (
 )
 
 func TestChainedRunVisibilityFollowsOriginMemberInServices(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	f.issues.Runs = f.runs

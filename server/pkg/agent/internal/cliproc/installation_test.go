@@ -14,6 +14,7 @@ import (
 
 // The test executable carries ordinary readable environment metadata on both hosts.
 func TestRestartSelectsOnlyThisInstallation(t *testing.T) {
+	t.Parallel()
 	if ready := os.Getenv("CLIPROC_TEST_READY"); ready != "" {
 		if err := os.WriteFile(ready, nil, 0600); err != nil {
 			t.Fatal(err)
@@ -66,6 +67,7 @@ func TestRestartSelectsOnlyThisInstallation(t *testing.T) {
 }
 
 func TestRecoveryRetriesRetainedContainer(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	docker := filepath.Join(dir, "docker")
 	id := string(bytes.Repeat([]byte("a"), 64))

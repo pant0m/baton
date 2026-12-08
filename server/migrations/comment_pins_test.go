@@ -13,6 +13,7 @@ import (
 )
 
 func TestCommentPinsMigrationRoundTrip(t *testing.T) {
+	t.Parallel()
 	files, err := fs.Glob(schema.FS, "*_comment_pins.up.sql")
 	if err != nil || len(files) != 1 {
 		t.Fatalf("find comment pins migration: %v, %v", files, err)

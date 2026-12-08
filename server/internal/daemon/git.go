@@ -164,6 +164,19 @@ func (g gitRunner) Combined(ctx context.Context, dir string, args ...string) (st
 	return g.redact(string(out)), err
 }
 
+// CombinedInput runs git with stdin supplied from input and returns combined output.
+func (g gitRunner) CombinedInput(ctx context.Context, dir, input string, args ...string) (string, error) {
+	ctx, cancel := g.context(ctx)
+	defer cancel()
+	cmd := g.command(ctx, dir, args)
+	cmd.Stdin = strings.NewReader(input)
+	out, err := cmd.CombinedOutput()
+	if err != nil && g.authHint != "" {
+		err = fmt.Errorf("%w (%s)", err, g.authHint)
+	}
+	return g.redact(string(out)), err
+}
+
 var (
 	urlCredentials = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]+@`)
 	terminalEscape = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]`)

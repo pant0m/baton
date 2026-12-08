@@ -95,6 +95,7 @@ func (h *Handler) deleteAccount(w http.ResponseWriter, r *http.Request) {
 		Deleted bool `json:"deleted"`
 	}{Deleted: true})
 	h.deps.Realtime.DisconnectUser(user.ID)
+	h.closeLiveSocketsForUser(user.ID, uuid.Nil)
 }
 
 func (h *Handler) writeAccountDeletionError(w http.ResponseWriter, action string, err error) {

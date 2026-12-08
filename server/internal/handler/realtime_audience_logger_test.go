@@ -10,6 +10,7 @@ import (
 )
 
 func TestHandlerSuppressesOwnerlessChatRunEventWithWarning(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	run := f.bundle.Run
 	// Model a run whose owner lookup returns no chat row.

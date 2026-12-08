@@ -398,6 +398,21 @@ func (q *Queries) DeleteAgentIssueSessionForRuntime(ctx context.Context, arg Del
 	return err
 }
 
+const deleteAgentIssueSessionsByRuntime = `-- name: DeleteAgentIssueSessionsByRuntime :exec
+DELETE FROM agent_issue_sessions
+WHERE workspace_id = $1 AND runtime_id = $2
+`
+
+type DeleteAgentIssueSessionsByRuntimeParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	RuntimeID   uuid.UUID `json:"runtime_id"`
+}
+
+func (q *Queries) DeleteAgentIssueSessionsByRuntime(ctx context.Context, arg DeleteAgentIssueSessionsByRuntimeParams) error {
+	_, err := q.db.Exec(ctx, deleteAgentIssueSessionsByRuntime, arg.WorkspaceID, arg.RuntimeID)
+	return err
+}
+
 const deleteChatRunTokens = `-- name: DeleteChatRunTokens :exec
 DELETE FROM run_tokens WHERE workspace_id = $1 AND chat_id = $2
 `
@@ -1024,13 +1039,31 @@ func (q *Queries) GetIssueDoneCheckBaselineRun(ctx context.Context, arg GetIssue
 }
 
 const getLatestFinishedIssueRunEvidence = `-- name: GetLatestFinishedIssueRunEvidence :one
-SELECT id, status, evidence
-FROM runs
-WHERE workspace_id = $1
-    AND issue_id = $2::uuid
-    AND chat_id IS NULL
-    AND status IN ('completed', 'failed', 'cancelled')
-ORDER BY finished_at DESC NULLS LAST, created_at DESC, id DESC
+SELECT r.id, r.status, r.evidence
+FROM runs r
+WHERE r.workspace_id = $1
+    AND r.issue_id = $2::uuid
+    AND r.chat_id IS NULL
+    AND r.status IN ('completed', 'failed', 'cancelled')
+    AND NOT EXISTS (
+        SELECT 1 FROM issue_reviews rv
+        WHERE rv.workspace_id = r.workspace_id
+          AND rv.issue_id = r.issue_id
+          AND rv.state = 'returned'
+          AND COALESCE(rv.decided_at, rv.submitted_at) >= COALESCE(r.finished_at, r.updated_at, r.created_at)
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM issue_activities act
+        JOIN issue_statuses st_from ON st_from.workspace_id = act.workspace_id AND st_from.key = act.details->>'from'
+        JOIN issue_statuses st_to ON st_to.workspace_id = act.workspace_id AND st_to.key = act.details->>'to'
+        WHERE act.workspace_id = r.workspace_id
+          AND act.issue_id = r.issue_id
+          AND act.action = 'status_changed'
+          AND st_from.category = 'done'
+          AND st_to.category <> 'done'
+          AND act.created_at >= COALESCE(r.finished_at, r.updated_at, r.created_at)
+    )
+ORDER BY r.finished_at DESC NULLS LAST, r.created_at DESC, r.id DESC
 LIMIT 1
 `
 

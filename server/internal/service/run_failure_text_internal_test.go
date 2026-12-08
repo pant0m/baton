@@ -8,6 +8,7 @@ import (
 
 // Messages that leave Baton through chat channels use the reader's language.
 func TestNamedRunFailuresInBothLanguages(t *testing.T) {
+	t.Parallel()
 	for public, chinese := range map[string]string{
 		runModelUnavailable:         "运行时的 CLI 无法使用所配置的模型。",
 		runThinkingLevelUnsupported: "所选模型不支持所配置的思考级别。",

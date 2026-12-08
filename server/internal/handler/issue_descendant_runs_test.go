@@ -16,6 +16,7 @@ import (
 )
 
 func TestIssueDescendantRunsAndUsage(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	peerFixture, _ := f.member(t, f.ws, "desc-runs-peer@example.com", "member")
 	peer := issueFixture{peerFixture}

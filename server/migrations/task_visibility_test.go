@@ -9,6 +9,7 @@ import (
 
 // Keep task disclosure checks inside the SQL statement, before ordering and limiting.
 func TestTaskDisclosureUsesMemberVisibleIssues(t *testing.T) {
+	t.Parallel()
 	for file, names := range map[string][]string{
 		"inbox.sql":            {"CreateInboxItem", "ListInboxRows", "GetInboxCount", "GetInboxItemEnriched"},
 		"issue_reviews.sql":    {"ListMyPendingReviews"},
@@ -29,6 +30,7 @@ func TestTaskDisclosureUsesMemberVisibleIssues(t *testing.T) {
 }
 
 func TestDeliveryNoticeLookupIndex(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewDB(t)
 	var found bool
 	err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname=current_schema() AND tablename='inbox_items' AND indexdef LIKE '%(workspace_id, user_id, issue_id, kind)%')`).Scan(&found)

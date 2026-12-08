@@ -93,6 +93,7 @@ func assertDefaultSteps(t *testing.T, workflow service.Workflow, statuses []serv
 }
 
 func TestNewWorkspaceHasDefaultWithAllStatuses(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	workflows, err := f.List(t.Context(), f.ws)
 	if err != nil || len(workflows) != 1 {
@@ -106,6 +107,7 @@ func TestNewWorkspaceHasDefaultWithAllStatuses(t *testing.T) {
 }
 
 func TestStatusLibraryChangesLeaveDefaultWorkflowIntact(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	workflow := f.defaultWorkflow(t)
@@ -141,6 +143,7 @@ func TestStatusLibraryChangesLeaveDefaultWorkflowIntact(t *testing.T) {
 }
 
 func TestUpdateDefaultWorkflowWithHandoffAndRemap(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	workflow := f.defaultWorkflow(t)
@@ -182,6 +185,7 @@ func TestUpdateDefaultWorkflowWithHandoffAndRemap(t *testing.T) {
 }
 
 func TestDefaultWorkflowStatusCannotBeArchived(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	workflow := f.defaultWorkflow(t)
@@ -236,6 +240,7 @@ func TestWorkflowDeletionFollowsDefaultFlag(t *testing.T) {
 }
 
 func TestWorkflowNameDefaultIsNotReserved(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	original := f.defaultWorkflow(t)
@@ -253,6 +258,7 @@ func TestWorkflowNameDefaultIsNotReserved(t *testing.T) {
 }
 
 func TestCreateWorkflowWithMemberHandoff(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	member := createWorkspaceUser(t, q, "workflow-member@example.com")
@@ -283,6 +289,7 @@ func TestCreateWorkflowWithMemberHandoff(t *testing.T) {
 }
 
 func TestHandoffToNonMemberIsRejected(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	outsider := createWorkspaceUser(t, db.New(f.pool), "workflow-outsider@example.com")
 	in := workflowInput("QA")
@@ -294,6 +301,7 @@ func TestHandoffToNonMemberIsRejected(t *testing.T) {
 }
 
 func TestAgentHandlerValidationPreservesUnchangedArchivedHandler(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := t.Context()
 	agents := service.NewAgentService(f.pool, db.New(f.pool), statusClock)
@@ -318,6 +326,7 @@ func TestAgentHandlerValidationPreservesUnchangedArchivedHandler(t *testing.T) {
 }
 
 func TestWorkflowSquadHandlers(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	agents := service.NewAgentService(f.pool, q, statusClock)
@@ -368,6 +377,7 @@ func TestWorkflowSquadHandlers(t *testing.T) {
 }
 
 func TestUnknownOrArchivedStatusKeyIsRejected(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	archived := createStatus(t, f.statuses, f.ws, "Old")
 	if err := f.statuses.Archive(t.Context(), f.ws, archived.Key); err != nil {
@@ -384,6 +394,7 @@ func TestUnknownOrArchivedStatusKeyIsRejected(t *testing.T) {
 }
 
 func TestDuplicateWorkflowNameIsRejected(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	start := make(chan struct{})
 	results := make(chan error, 2)
@@ -410,6 +421,7 @@ func TestDuplicateWorkflowNameIsRejected(t *testing.T) {
 }
 
 func TestStatusUsedByAWorkflowCannotBeArchived(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	status := createStatus(t, f.statuses, f.ws, "QA")
 	workflow := f.create(t, workflowInput("Delivery", status.Key))
@@ -425,6 +437,7 @@ func TestStatusUsedByAWorkflowCannotBeArchived(t *testing.T) {
 }
 
 func TestWorkflowsAreWorkspaceScoped(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	other := statusWorkspace(t, service.NewWorkspaceService(f.pool, q, statusClock), q, "other-workflow")
@@ -448,6 +461,7 @@ func TestWorkflowsAreWorkspaceScoped(t *testing.T) {
 }
 
 func TestWorkflowTextLimits(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	for _, field := range []string{"name", "description", "instructions"} {
 		t.Run(field, func(t *testing.T) {
@@ -468,6 +482,7 @@ func TestWorkflowTextLimits(t *testing.T) {
 }
 
 func TestMigrationBackfillsDefaultWorkflows(t *testing.T) {
+	t.Parallel()
 	pool := testutil.NewEmptyDB(t)
 	ctx := t.Context()
 	legacy := fstest.MapFS{}
@@ -520,6 +535,7 @@ func TestMigrationBackfillsDefaultWorkflows(t *testing.T) {
 }
 
 func TestWorkflowSaveLocksStatusesInAscendingKeyOrder(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	in := workflowInput("Ordered", "in_review", "in_progress")
 	workflow := f.create(t, in)
@@ -561,6 +577,7 @@ func TestWorkflowSaveLocksStatusesInAscendingKeyOrder(t *testing.T) {
 }
 
 func TestWorkflowStepWritesWaitForWorkspaceLock(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	workflow := f.create(t, workflowInput("Existing"))
 	holder, err := f.pool.Begin(t.Context())

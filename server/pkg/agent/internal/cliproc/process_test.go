@@ -80,6 +80,7 @@ func start(t *testing.T, spec Spec) (agent.Session, *lines) {
 }
 
 func TestLineWriterDiscardsOversizedRecordsAndRecovers(t *testing.T) {
+	t.Parallel()
 	var got []string
 	w := &lineWriter{emit: func(line []byte) { got = append(got, string(line)) }}
 	oversized := bytes.Repeat([]byte("x"), MaxLineBytes+1)
@@ -107,6 +108,7 @@ func TestLineWriterDiscardsOversizedRecordsAndRecovers(t *testing.T) {
 }
 
 func TestStartDeliversFinalRecordWithoutNewline(t *testing.T) {
+	t.Parallel()
 	s, parser := start(t, Spec{Binary: script(t, `printf 'one\ntwo'`), Timeout: 5 * time.Second})
 	result, err := Drain(s)
 	if err != nil || result.Outcome != "completed" || result.FinalText != "one|two" {
@@ -118,6 +120,7 @@ func TestStartDeliversFinalRecordWithoutNewline(t *testing.T) {
 }
 
 func TestStartRedactsEventsAndFailures(t *testing.T) {
+	t.Parallel()
 	s, _ := start(t, Spec{Binary: script(t, `printf 'saw run-secret-value\n'; printf 'leaked run-secret-value' >&2; exit 3`), Timeout: 5 * time.Second})
 	var events []agent.Event
 	done := make(chan struct{})
@@ -145,6 +148,7 @@ func TestStartRedactsEventsAndFailures(t *testing.T) {
 }
 
 func TestStartRejectsCredentialsInArguments(t *testing.T) {
+	t.Parallel()
 	cleaned := false
 	for _, args := range [][]string{
 		{"--key", "run-secret-value"},
@@ -209,6 +213,7 @@ func assertStopped(t *testing.T, heartbeat string) {
 }
 
 func TestStartKillsTheProcessGroup(t *testing.T) {
+	t.Parallel()
 	t.Run("cancel", func(t *testing.T) {
 		dir := t.TempDir()
 		s, _ := start(t, Spec{Binary: script(t, groupScript(dir)), Dir: dir, Timeout: 20 * time.Second})
@@ -232,6 +237,7 @@ func TestStartKillsTheProcessGroup(t *testing.T) {
 }
 
 func TestStartHooks(t *testing.T) {
+	t.Parallel()
 	var order []string
 	var mu sync.Mutex
 	record := func(step string) {
@@ -258,6 +264,7 @@ func TestStartHooks(t *testing.T) {
 }
 
 func TestStdinPipeWrites(t *testing.T) {
+	t.Parallel()
 	stopped := make(chan struct{})
 	broken := 0
 	pipe, err := NewStdinPipe(stopped, func() { broken++ })
@@ -323,6 +330,7 @@ func TestStdinPipeWrites(t *testing.T) {
 }
 
 func TestRun(t *testing.T) {
+	t.Parallel()
 	stdout, stderr, err := Run(t.Context(), Command{
 		Binary: script(t, `/bin/cat; printf 'err' >&2; exit 2`), Stdin: "input", StdoutLimit: 3, StderrLimit: 64, Timeout: 5 * time.Second,
 	})

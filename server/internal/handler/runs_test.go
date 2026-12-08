@@ -15,6 +15,7 @@ import (
 )
 
 func TestRunRoutesAndDeletedIssueHistory(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	member := func(method, path, input string) (*http.Response, string) {
 		t.Helper()

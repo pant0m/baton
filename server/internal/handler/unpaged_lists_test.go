@@ -7,6 +7,7 @@ import (
 )
 
 func TestUnpagedListsAtAndAboveCaps(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, original := f.projectFixture.create(t, `{"name":"Documented","description":"A full description"}`)
 	issue, _ := f.create(t, `{"title":"Files"}`)

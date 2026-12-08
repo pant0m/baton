@@ -135,6 +135,7 @@ func (f runFixture) claimAsync(ctx context.Context) <-chan claimResult {
 }
 
 func TestCompetingRunClaimsAndTokenLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	now := statusClock()
 	f.runs = service.NewRunService(f.pool, f.q, func() time.Time { return now })
@@ -221,6 +222,7 @@ func TestCompetingRunClaimsAndTokenLifecycle(t *testing.T) {
 }
 
 func TestArchiveWinsAgainstClaim(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	f.seedRun(t, f.createRunIssue(t, "todo").ID)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -262,6 +264,7 @@ func TestArchiveWinsAgainstClaim(t *testing.T) {
 }
 
 func TestClaimReadsCoherentExecutionSnapshot(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -324,6 +327,7 @@ func TestClaimReadsCoherentExecutionSnapshot(t *testing.T) {
 }
 
 func TestClaimSkipsLockedHigherPriorityRun(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	f.runs.TokenTTL = 25 * time.Hour
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -346,6 +350,7 @@ func TestClaimSkipsLockedHigherPriorityRun(t *testing.T) {
 }
 
 func TestClaimBundleBudgetRequeuesAndRevokes(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	issue, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{
@@ -400,6 +405,7 @@ func TestClaimBundleBudgetRequeuesAndRevokes(t *testing.T) {
 }
 
 func TestClaimBundleCancellationRequeuesAndRevokes(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stop()
@@ -480,6 +486,7 @@ type runClaimObserver func(service.Event)
 func (observe runClaimObserver) Publish(event service.Event) { observe(event) }
 
 func TestClaimCompensationLeavesReplacedGenerationForRecovery(t *testing.T) {
+	t.Parallel()
 	for _, ordering := range []string{"compensation first", "recovery first"} {
 		t.Run(ordering, func(t *testing.T) {
 			f := newRunFixture(t)
@@ -555,6 +562,7 @@ func TestClaimCompensationLeavesReplacedGenerationForRecovery(t *testing.T) {
 }
 
 func TestClaimedIssueRunDeclaresTaskBranchModel(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	run := f.seedRun(t, f.createRunIssue(t, "todo").ID)
 	if got := f.mustClaim(t, run).BranchModel; got != "task" {
@@ -563,6 +571,7 @@ func TestClaimedIssueRunDeclaresTaskBranchModel(t *testing.T) {
 }
 
 func TestClaimedChatRunDeclaresNoBranchModel(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	chats, chat := newRunChat(t, f)
 	sent, err := chats.SendMessage(t.Context(), f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Question", ClientOpID: "first"})
@@ -574,6 +583,7 @@ func TestClaimedChatRunDeclaresNoBranchModel(t *testing.T) {
 	}
 }
 func TestClaimFinishedIssueRelationships(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	issue := f.createRunIssue(t, "todo")
 	child := f.createRunIssue(t, "done")
@@ -595,6 +605,7 @@ func TestClaimFinishedIssueRelationships(t *testing.T) {
 	}
 }
 func TestClaimFiltersParentAndUsesAssignedSquadLeader(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	projects := service.NewProjectService(f.pool, f.q, statusClock, nil)
@@ -649,6 +660,7 @@ func TestClaimFiltersParentAndUsesAssignedSquadLeader(t *testing.T) {
 }
 
 func TestRemoveMemberEndsDelegatedRun(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	member := createWorkspaceUser(t, f.q, "trigger@example.test")

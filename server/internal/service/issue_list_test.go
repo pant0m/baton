@@ -16,6 +16,7 @@ import (
 )
 
 func TestIssueListFullIdentifierRespectsBoardFilters(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	row, err := f.issues.Create(ctx, f.ws, f.actor, service.IssueInput{Title: new("Delivery note"), Priority: new("high")})
@@ -35,6 +36,7 @@ func TestIssueListFullIdentifierRespectsBoardFilters(t *testing.T) {
 }
 
 func TestIssueListAssigneeTypeAndHistoryAcrossPages(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	ctx := t.Context()
 	archived, err := f.agents.Create(ctx, f.ws, f.owner, service.AgentInput{Name: new("Historical")})
@@ -100,6 +102,7 @@ func TestIssueListAssigneeTypeAndHistoryAcrossPages(t *testing.T) {
 }
 
 func TestIssueListRollingTimeWindowsAndAfterCutoffs(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	ctx := service.WithMemberActor(t.Context(), f.owner)
 	actor := service.Actor{Type: service.ActorMember, ID: f.owner}

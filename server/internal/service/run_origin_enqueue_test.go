@@ -15,6 +15,7 @@ import (
 )
 
 func TestRunOriginUserPropagationAcrossEnqueuePaths(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	f.issues.Runs = f.runs
 	ctx := t.Context()

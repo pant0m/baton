@@ -10,8 +10,10 @@ WHERE m.workspace_id = @workspace_id AND m.user_id = ANY(@user_ids::uuid[])
         AND pm.project_id = i.project_id AND pm.user_id = m.user_id)));
 
 -- name: NextIssueNumber :one
-UPDATE workspaces SET issue_counter = issue_counter + 1
-WHERE id = @workspace_id AND deleted_at IS NULL
+INSERT INTO workspace_issue_counters (workspace_id, issue_counter)
+VALUES (@workspace_id, 1)
+ON CONFLICT (workspace_id) DO UPDATE
+SET issue_counter = workspace_issue_counters.issue_counter + 1
 RETURNING issue_counter;
 
 -- name: GetIssue :one
@@ -29,7 +31,7 @@ SELECT * FROM issues WHERE workspace_id = @workspace_id AND id = @id
 FOR SHARE;
 
 -- name: LockIssueAndChildren :many
-SELECT id FROM issues WHERE workspace_id = @workspace_id AND (id = @id OR parent_id = @id)
+SELECT id FROM issues WHERE workspace_id = @workspace_id AND (id = @id OR parent_id = @id OR duplicate_of_id = @id)
 ORDER BY id FOR UPDATE;
 
 -- name: LockProjectIssues :many
@@ -138,12 +140,12 @@ WITH entries AS (
             NOT @filter_viewer::boolean
             OR i.id = sqlc.narg(always_visible_issue_id)::uuid
             OR (@always_visible_children::boolean AND i.parent_id = sqlc.narg(always_visible_issue_id)::uuid)
-            OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
+            OR (i.project_id IS NULL AND NOT @viewer_is_guest::boolean)
             OR EXISTS (
                 SELECT 1 FROM projects p
                 WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
                     AND (
-                        (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
+                        (NOT @viewer_is_guest::boolean AND (p.visibility = 'workspace'
                         OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
                         OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
                         OR EXISTS (
@@ -357,20 +359,207 @@ SELECT sqlc.embed(i), page.sort_primary, page.sort_value, page.sort_position,
 FROM page JOIN issues i ON i.workspace_id = page.workspace_id AND i.id = page.id
 ORDER BY page.sort_primary, page.sort_value, page.sort_position, page.id;
 
+-- name: ListIssuesByStatusPosition :many
+SELECT sqlc.embed(i),
+    i.position::double precision AS sort_primary,
+    (-extract(epoch FROM i.created_at) * 1000000)::bigint AS sort_value,
+    0::double precision AS sort_position,
+    (SELECT count(*) FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id) AS sub_issue_count,
+    (SELECT count(*) FROM issues c JOIN issue_statuses s ON s.workspace_id = c.workspace_id AND s.key = c.status_key
+        WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id AND s.category IN ('done', 'closed')) AS sub_issue_done_count
+FROM issues i
+WHERE i.workspace_id = @workspace_id
+    AND i.status_key = @status_key::text
+    AND (
+        NOT @filter_viewer::boolean
+        OR i.id = sqlc.narg(always_visible_issue_id)::uuid
+        OR (@always_visible_children::boolean AND i.parent_id = sqlc.narg(always_visible_issue_id)::uuid)
+        OR (i.project_id IS NULL AND NOT @viewer_is_guest::boolean)
+        OR EXISTS (
+            SELECT 1 FROM projects p
+            WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
+                AND (
+                    (NOT @viewer_is_guest::boolean AND (p.visibility = 'workspace'
+                    OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
+                    OR EXISTS (
+                        SELECT 1 FROM project_members pm
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                    )
+                )
+        )
+    )
+    AND (
+        (COALESCE(cardinality(@project_ids::uuid[]), 0) = 0 AND NOT @without_project::boolean)
+        OR (COALESCE(cardinality(@project_ids::uuid[]), 0) > 0 AND i.project_id = ANY(@project_ids::uuid[]))
+        OR (@without_project::boolean AND i.project_id IS NULL)
+    )
+    AND (@property_values::jsonb = '{}'::jsonb OR i.property_values @> @property_values::jsonb)
+    AND (
+        (COALESCE(cardinality(@assignee_refs::text[]), 0) = 0 AND NOT @without_assignee::boolean)
+        OR (COALESCE(cardinality(@assignee_refs::text[]), 0) > 0 AND i.assignee_type IS NOT NULL AND i.assignee_id IS NOT NULL
+            AND (i.assignee_type || ':' || i.assignee_id::text) = ANY(@assignee_refs::text[]))
+        OR (@without_assignee::boolean AND i.assignee_type IS NULL AND i.assignee_id IS NULL)
+    )
+    AND (
+        @assignee_type_filter::text = ''
+        OR (@assignee_type_filter::text = 'unassigned' AND i.assignee_type IS NULL AND i.assignee_id IS NULL)
+        OR (@assignee_type_filter::text <> 'unassigned' AND i.assignee_type = @assignee_type_filter::text)
+    )
+    AND (COALESCE(cardinality(@priorities::text[]), 0) = 0 OR i.priority = ANY(@priorities::text[]))
+    AND (@type_key::text = '' OR i.issue_type_key = @type_key::text)
+    AND (sqlc.narg(parent_id)::uuid IS NULL OR i.parent_id = sqlc.narg(parent_id))
+    AND (NOT @exclude_subtasks::boolean OR i.parent_id IS NULL)
+    AND (
+        NOT @has_cursor::boolean
+        OR (
+            i.position >= @after_primary::double precision
+            AND (
+                i.position > @after_primary::double precision
+                OR i.created_at < @after_time::timestamptz
+                OR (i.created_at = @after_time::timestamptz AND i.id > @after_id::uuid)
+            )
+        )
+    )
+ORDER BY i.position ASC, i.created_at DESC, i.id ASC
+LIMIT @page_size;
+
+-- name: ListIssuesByUpdatedDesc :many
+SELECT sqlc.embed(i),
+    0::double precision AS sort_primary,
+    (-extract(epoch FROM i.updated_at) * 1000000)::bigint AS sort_value,
+    0::double precision AS sort_position,
+    (SELECT count(*) FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id) AS sub_issue_count,
+    (SELECT count(*) FROM issues c JOIN issue_statuses s ON s.workspace_id = c.workspace_id AND s.key = c.status_key
+        WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id AND s.category IN ('done', 'closed')) AS sub_issue_done_count
+FROM issues i
+WHERE i.workspace_id = @workspace_id
+    AND (
+        NOT @filter_viewer::boolean
+        OR i.id = sqlc.narg(always_visible_issue_id)::uuid
+        OR (@always_visible_children::boolean AND i.parent_id = sqlc.narg(always_visible_issue_id)::uuid)
+        OR (i.project_id IS NULL AND NOT @viewer_is_guest::boolean)
+        OR EXISTS (
+            SELECT 1 FROM projects p
+            WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
+                AND (
+                    (NOT @viewer_is_guest::boolean AND (p.visibility = 'workspace'
+                    OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
+                    OR EXISTS (
+                        SELECT 1 FROM project_members pm
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                    )
+                )
+        )
+    )
+    AND (
+        (COALESCE(cardinality(@project_ids::uuid[]), 0) = 0 AND NOT @without_project::boolean)
+        OR (COALESCE(cardinality(@project_ids::uuid[]), 0) > 0 AND i.project_id = ANY(@project_ids::uuid[]))
+        OR (@without_project::boolean AND i.project_id IS NULL)
+    )
+    AND (@property_values::jsonb = '{}'::jsonb OR i.property_values @> @property_values::jsonb)
+    AND (COALESCE(cardinality(@status_keys::text[]), 0) = 0 OR i.status_key = ANY(@status_keys::text[]))
+    AND (
+        (COALESCE(cardinality(@assignee_refs::text[]), 0) = 0 AND NOT @without_assignee::boolean)
+        OR (COALESCE(cardinality(@assignee_refs::text[]), 0) > 0 AND i.assignee_type IS NOT NULL AND i.assignee_id IS NOT NULL
+            AND (i.assignee_type || ':' || i.assignee_id::text) = ANY(@assignee_refs::text[]))
+        OR (@without_assignee::boolean AND i.assignee_type IS NULL AND i.assignee_id IS NULL)
+    )
+    AND (
+        @assignee_type_filter::text = ''
+        OR (@assignee_type_filter::text = 'unassigned' AND i.assignee_type IS NULL AND i.assignee_id IS NULL)
+        OR (@assignee_type_filter::text <> 'unassigned' AND i.assignee_type = @assignee_type_filter::text)
+    )
+    AND (COALESCE(cardinality(@priorities::text[]), 0) = 0 OR i.priority = ANY(@priorities::text[]))
+    AND (@type_key::text = '' OR i.issue_type_key = @type_key::text)
+    AND (sqlc.narg(parent_id)::uuid IS NULL OR i.parent_id = sqlc.narg(parent_id))
+    AND (NOT @exclude_subtasks::boolean OR i.parent_id IS NULL)
+    AND (
+        NOT @has_cursor::boolean
+        OR (
+            i.updated_at <= @after_time::timestamptz
+            AND (i.updated_at < @after_time::timestamptz OR i.id > @after_id::uuid)
+        )
+    )
+ORDER BY i.updated_at DESC, i.id ASC
+LIMIT @page_size;
+
+-- name: ListIssuesByCreatedDesc :many
+SELECT sqlc.embed(i),
+    0::double precision AS sort_primary,
+    (-extract(epoch FROM i.created_at) * 1000000)::bigint AS sort_value,
+    0::double precision AS sort_position,
+    (SELECT count(*) FROM issues c WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id) AS sub_issue_count,
+    (SELECT count(*) FROM issues c JOIN issue_statuses s ON s.workspace_id = c.workspace_id AND s.key = c.status_key
+        WHERE c.workspace_id = i.workspace_id AND c.parent_id = i.id AND s.category IN ('done', 'closed')) AS sub_issue_done_count
+FROM issues i
+WHERE i.workspace_id = @workspace_id
+    AND (
+        NOT @filter_viewer::boolean
+        OR i.id = sqlc.narg(always_visible_issue_id)::uuid
+        OR (@always_visible_children::boolean AND i.parent_id = sqlc.narg(always_visible_issue_id)::uuid)
+        OR (i.project_id IS NULL AND NOT @viewer_is_guest::boolean)
+        OR EXISTS (
+            SELECT 1 FROM projects p
+            WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
+                AND (
+                    (NOT @viewer_is_guest::boolean AND (p.visibility = 'workspace'
+                    OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
+                    OR EXISTS (
+                        SELECT 1 FROM project_members pm
+                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                    )
+                )
+        )
+    )
+    AND (
+        (COALESCE(cardinality(@project_ids::uuid[]), 0) = 0 AND NOT @without_project::boolean)
+        OR (COALESCE(cardinality(@project_ids::uuid[]), 0) > 0 AND i.project_id = ANY(@project_ids::uuid[]))
+        OR (@without_project::boolean AND i.project_id IS NULL)
+    )
+    AND (@property_values::jsonb = '{}'::jsonb OR i.property_values @> @property_values::jsonb)
+    AND (COALESCE(cardinality(@status_keys::text[]), 0) = 0 OR i.status_key = ANY(@status_keys::text[]))
+    AND (
+        (COALESCE(cardinality(@assignee_refs::text[]), 0) = 0 AND NOT @without_assignee::boolean)
+        OR (COALESCE(cardinality(@assignee_refs::text[]), 0) > 0 AND i.assignee_type IS NOT NULL AND i.assignee_id IS NOT NULL
+            AND (i.assignee_type || ':' || i.assignee_id::text) = ANY(@assignee_refs::text[]))
+        OR (@without_assignee::boolean AND i.assignee_type IS NULL AND i.assignee_id IS NULL)
+    )
+    AND (
+        @assignee_type_filter::text = ''
+        OR (@assignee_type_filter::text = 'unassigned' AND i.assignee_type IS NULL AND i.assignee_id IS NULL)
+        OR (@assignee_type_filter::text <> 'unassigned' AND i.assignee_type = @assignee_type_filter::text)
+    )
+    AND (COALESCE(cardinality(@priorities::text[]), 0) = 0 OR i.priority = ANY(@priorities::text[]))
+    AND (@type_key::text = '' OR i.issue_type_key = @type_key::text)
+    AND (sqlc.narg(parent_id)::uuid IS NULL OR i.parent_id = sqlc.narg(parent_id))
+    AND (NOT @exclude_subtasks::boolean OR i.parent_id IS NULL)
+    AND (
+        NOT @has_cursor::boolean
+        OR (
+            i.created_at <= @after_time::timestamptz
+            AND (i.created_at < @after_time::timestamptz OR i.id > @after_id::uuid)
+        )
+    )
+ORDER BY i.created_at DESC, i.id ASC
+LIMIT @page_size;
+
 -- name: AggregateIssues :many
-WITH matched AS NOT MATERIALIZED (
+WITH matched AS MATERIALIZED (
 SELECT i.id, i.workspace_id, i.status_key, i.issue_type_key, i.assignee_type, i.assignee_id, i.property_values FROM issues i
 WHERE i.workspace_id = @workspace_id
     AND (
         NOT @filter_viewer::boolean
         OR i.id = sqlc.narg(always_visible_issue_id)::uuid
         OR (@always_visible_children::boolean AND i.parent_id = sqlc.narg(always_visible_issue_id)::uuid)
-        OR (i.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest'))
+        OR (i.project_id IS NULL AND NOT @viewer_is_guest::boolean)
         OR EXISTS (
             SELECT 1 FROM projects p
             WHERE p.workspace_id = i.workspace_id AND p.id = i.project_id
                 AND (
-                    (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = @workspace_id AND gm.user_id = @viewer_user_id::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
+                    (NOT @viewer_is_guest::boolean AND (p.visibility = 'workspace'
                     OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
                     OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
                     OR EXISTS (

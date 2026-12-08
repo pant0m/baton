@@ -11,6 +11,7 @@ import (
 )
 
 func TestPluginDataKeyOrderMigration(t *testing.T) {
+	t.Parallel()
 	files, err := fs.Glob(schema.FS, "???_plugin_data_key_order.up.sql")
 	if err != nil || len(files) != 1 {
 		t.Fatalf("locate plugin data key order migration: %v (%v)", files, err)

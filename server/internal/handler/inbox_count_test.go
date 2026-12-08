@@ -10,6 +10,7 @@ import (
 )
 
 func TestInboxCountReportsNextVisibleSnooze(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	owner := f.userID(t)
 	_, member := f.member(t, f.ws, "inbox-member@example.test", "member")

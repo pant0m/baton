@@ -26,6 +26,7 @@ func writeMockACPPython(t *testing.T, name, scriptBody string) string {
 }
 
 func TestACPFullLifecyclePermissionsAndUnknownRequest(t *testing.T) {
+	t.Parallel()
 	logFile := filepath.Join(t.TempDir(), "requests.jsonl")
 	bin := writeMockACPPython(t, "kimi", `
 log_path = `+jsonQuote(logFile)+`
@@ -233,6 +234,7 @@ for raw in sys.stdin:
 }
 
 func TestRefusedColdResumeUsesFullContext(t *testing.T) {
+	t.Parallel()
 	bin := writeMockACPPython(t, "qodercli", `
 def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
@@ -309,6 +311,7 @@ for raw in sys.stdin:
 }
 
 func TestACPSteerAndCancel(t *testing.T) {
+	t.Parallel()
 	cancelLog := filepath.Join(t.TempDir(), "cancel.log")
 	bin := writeMockACPPython(t, "hermes", `
 def send(obj):
@@ -402,6 +405,7 @@ for raw in sys.stdin:
 }
 
 func TestACPListModelsAndGenerateDraft(t *testing.T) {
+	t.Parallel()
 	bin := writeMockACPPython(t, "kimi", `
 if sys.argv[1:] == ["models", "--json"]:
     sys.stdout.write(json.dumps({

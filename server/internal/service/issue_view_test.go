@@ -19,6 +19,7 @@ const (
 )
 
 func TestParseIssueViewFiltersNormalizes(t *testing.T) {
+	t.Parallel()
 	raw := fmt.Sprintf(`{
 		"q": "  release notes  ",
 		"project_id": %q,
@@ -63,6 +64,7 @@ func TestParseIssueViewFiltersNormalizes(t *testing.T) {
 }
 
 func TestUnknownIssueViewFilterNamesTheRejectedNameAndTheValidOnes(t *testing.T) {
+	t.Parallel()
 	_, err := service.ParseIssueViewFilters(json.RawMessage(`{"bogus":true}`), false)
 	var validation service.ErrValidation
 	if !errors.As(err, &validation) || validation.Field != "filters.bogus" {
@@ -86,6 +88,7 @@ func TestUnknownIssueViewFilterNamesTheRejectedNameAndTheValidOnes(t *testing.T)
 }
 
 func TestParseIssueViewFiltersRejects(t *testing.T) {
+	t.Parallel()
 	keys := func(n int) string {
 		out := make([]string, n)
 		for i := range out {
@@ -147,6 +150,7 @@ func TestParseIssueViewFiltersRejects(t *testing.T) {
 }
 
 func TestIssueViewRollingTimeWindows(t *testing.T) {
+	t.Parallel()
 	for _, window := range []string{"24h", "7d", "30d", "90d"} {
 		raw := fmt.Sprintf(`{"created_window":%q,"updated_window":%q}`, window, window)
 		got, err := service.ParseIssueViewFilters(json.RawMessage(raw), false)

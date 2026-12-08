@@ -18,6 +18,7 @@ import (
 )
 
 func TestAgentWorkloadHTTPIncludesRunCountAndLastActiveAt(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	member, memberID := f.member(t, f.ws, "workload-member@x.com", "member")
 	q := db.New(f.server.Pool)
@@ -113,6 +114,7 @@ func TestAgentWorkloadHTTPIncludesRunCountAndLastActiveAt(t *testing.T) {
 }
 
 func TestProjectCreateOptionalWorkflowID(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	// Create a custom workflow in the workspace.
 	wfResp, wfBody := workspaceResourceRequest(t, f.client, f.server, f.ws, f.csrf, http.MethodPost, "/api/workflows", `{
@@ -164,6 +166,7 @@ func TestProjectCreateOptionalWorkflowID(t *testing.T) {
 }
 
 func TestWorkspaceCodeSettings(t *testing.T) {
+	t.Parallel()
 	s := testutil.NewServer(t, testutil.WithConfig(func(c *config.Config) {
 		c.GitHubClientID = "gh-client-id-123"
 	}))
@@ -244,6 +247,7 @@ func TestWorkspaceCodeSettings(t *testing.T) {
 }
 
 func TestWorkspaceRepositoriesAggregate(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	member, _ := f.member(t, f.ws, "repo-viewer@x.com", "member")
 
@@ -295,6 +299,7 @@ func TestWorkspaceRepositoriesAggregate(t *testing.T) {
 }
 
 func TestUserNotificationPreferences(t *testing.T) {
+	t.Parallel()
 	s := testutil.NewServer(t)
 	client, csrf := loginClient(t, s)
 
@@ -362,6 +367,7 @@ func TestUserNotificationPreferences(t *testing.T) {
 }
 
 func TestWeixinMessagingChannelHTTPFlow(t *testing.T) {
+	t.Parallel()
 	var (
 		mu       sync.Mutex
 		pollStep int

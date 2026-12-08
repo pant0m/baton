@@ -111,6 +111,7 @@ func modelIDs(out protocol.ListModelsResponse) []string {
 }
 
 func TestModelCatalogServesAFreshAnswerWithoutStartingTheCLI(t *testing.T) {
+	t.Parallel()
 	a := &listingAdapter{answers: []listAnswer{{out: models("a")}, {out: models("b")}}}
 	c, clock := newTestCatalog(a)
 	for range 3 {
@@ -126,6 +127,7 @@ func TestModelCatalogServesAFreshAnswerWithoutStartingTheCLI(t *testing.T) {
 }
 
 func TestModelCatalogServesAStaleAnswerWhileItRefreshes(t *testing.T) {
+	t.Parallel()
 	a := &listingAdapter{answers: []listAnswer{{out: models("a")}, {out: models("b")}}}
 	c, clock := newTestCatalog(a)
 	if _, err := c.Get(t.Context(), false); err != nil {
@@ -152,6 +154,7 @@ func TestModelCatalogServesAStaleAnswerWhileItRefreshes(t *testing.T) {
 }
 
 func TestModelCatalogDropsAnAnswerPastItsMaximumAge(t *testing.T) {
+	t.Parallel()
 	a := &listingAdapter{answers: []listAnswer{{out: models("a")}, {err: errors.New("CLI gone")}}}
 	c, clock := newTestCatalog(a)
 	if _, err := c.Get(t.Context(), false); err != nil {
@@ -165,6 +168,7 @@ func TestModelCatalogDropsAnAnswerPastItsMaximumAge(t *testing.T) {
 }
 
 func TestModelCatalogNeverCachesAFailedOrEmptyDiscovery(t *testing.T) {
+	t.Parallel()
 	a := &listingAdapter{answers: []listAnswer{{err: errors.New("not signed in")}, {out: models()}, {out: models("a")}}}
 	c, _ := newTestCatalog(a)
 	if _, err := c.Get(t.Context(), false); err == nil {
@@ -182,6 +186,7 @@ func TestModelCatalogNeverCachesAFailedOrEmptyDiscovery(t *testing.T) {
 }
 
 func TestModelCatalogRefreshBypassesAFreshAnswer(t *testing.T) {
+	t.Parallel()
 	a := &listingAdapter{answers: []listAnswer{{out: models("a")}, {out: models("b")}}}
 	c, _ := newTestCatalog(a)
 	if _, err := c.Get(t.Context(), false); err != nil {
@@ -194,6 +199,7 @@ func TestModelCatalogRefreshBypassesAFreshAnswer(t *testing.T) {
 }
 
 func TestModelCatalogRefreshFailureKeepsTheLastAnswer(t *testing.T) {
+	t.Parallel()
 	a := &listingAdapter{answers: []listAnswer{{out: models("a")}, {err: errors.New("timeout")}}}
 	c, _ := newTestCatalog(a)
 	if _, err := c.Get(t.Context(), false); err != nil {
@@ -208,6 +214,7 @@ func TestModelCatalogRefreshFailureKeepsTheLastAnswer(t *testing.T) {
 }
 
 func TestListModelsRPCRefreshReachesTheCache(t *testing.T) {
+	t.Parallel()
 	a := &listingAdapter{answers: []listAnswer{{out: models("a")}, {out: models("b")}}}
 	rpc := rpcHandler{adapter: a}
 	rpc.models, _ = newTestCatalog(a)
@@ -221,6 +228,7 @@ func TestListModelsRPCRefreshReachesTheCache(t *testing.T) {
 }
 
 func TestCheckRunRefusesAModelOutsideAVerifiedCatalog(t *testing.T) {
+	t.Parallel()
 	a := checkingAdapter{&listingAdapter{answers: []listAnswer{{out: models("grok-4.7")}}}}
 	c, _ := newTestCatalog(a)
 	err := c.checkRun(t.Context(), "grok-9", "", nil)
@@ -234,6 +242,7 @@ func TestCheckRunRefusesAModelOutsideAVerifiedCatalog(t *testing.T) {
 }
 
 func TestCheckRunStartsWhenTheCatalogIsUnknown(t *testing.T) {
+	t.Parallel()
 	for name, answer := range map[string]listAnswer{
 		"discovery failed": {err: errors.New("not signed in")},
 		"empty catalog":    {out: models()},
@@ -263,6 +272,7 @@ func TestCheckRunStartsWhenTheCatalogIsUnknown(t *testing.T) {
 
 // A stale list may predate a CLI upgrade, so it alone never refuses a run.
 func TestCheckRunConfirmsARefusalWithAFreshList(t *testing.T) {
+	t.Parallel()
 	a := &listingAdapter{answers: []listAnswer{{out: models("grok-4.7")}, {out: models("grok-4.7", "grok-5")}}}
 	c, clock := newTestCatalog(checkingAdapter{a})
 	if _, err := c.Get(t.Context(), false); err != nil {
@@ -277,6 +287,7 @@ func TestCheckRunConfirmsARefusalWithAFreshList(t *testing.T) {
 
 // After a failed discovery, runs in the next minute start without waiting for another one.
 func TestCheckRunDoesNotRepeatAFailedDiscoveryForEveryRun(t *testing.T) {
+	t.Parallel()
 	a := &listingAdapter{answers: []listAnswer{{err: errors.New("not signed in")}, {out: models("grok-4.7")}}}
 	c, clock := newTestCatalog(checkingAdapter{a})
 	for range 3 {
@@ -296,6 +307,7 @@ func TestCheckRunDoesNotRepeatAFailedDiscoveryForEveryRun(t *testing.T) {
 // A run whose model the CLI's own list does not name fails before the CLI starts, permanently and
 // with a code; the same run starts when discovery fails.
 func TestDaemonExecuteChecksTheModelBeforeStartingTheCLI(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		answer    listAnswer

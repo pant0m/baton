@@ -136,7 +136,7 @@ func saveMessageDraft(
 	contextEnc := ""
 	if ev.SessionWebhook != "" {
 		var err error
-		contextEnc, err = EncryptWeixinToken(secret, ev.SessionWebhook)
+		contextEnc, err = encryptWorkspaceSecretString(ctx, q, row.WorkspaceID, secret, now, ev.SessionWebhook)
 		if err != nil {
 			return "", false, err
 		}
@@ -296,7 +296,7 @@ func (s *IMChannelService) deliverIssueReceipt(ctx context.Context, source db.Me
 	}
 	token := ""
 	if source.ReplyContextEnc != "" {
-		token, err = DecryptWeixinToken(s.jwtSecret, source.ReplyContextEnc)
+		token, err = decryptWorkspaceSecretString(ctx, s.queries, source.WorkspaceID, s.jwtSecret, source.ReplyContextEnc)
 		if err != nil {
 			return err
 		}
@@ -306,7 +306,7 @@ func (s *IMChannelService) deliverIssueReceipt(ctx context.Context, source db.Me
 		if ch.ExternalUserID != source.ExternalThreadKey || ch.OwnerUserID != source.UserID {
 			return ErrMessagingChannelForbidden
 		}
-		bot, err := DecryptWeixinToken(s.jwtSecret, ch.BotTokenEnc)
+		bot, err := decryptWorkspaceSecretString(ctx, s.queries, ch.WorkspaceID, s.jwtSecret, ch.BotTokenEnc)
 		if err != nil {
 			return err
 		}
@@ -323,7 +323,7 @@ func (s *WeixinService) processIssueCommand(ctx context.Context, row db.AgentMes
 		if err := lockActiveMember(ctx, q, row.WorkspaceID, row.OwnerUserID); err != nil {
 			return err
 		}
-		if err := lockIssueWorkspace(ctx, q, row.WorkspaceID); err != nil {
+		if err := lockIssueWorkspaceShare(ctx, q, row.WorkspaceID); err != nil {
 			return err
 		}
 		current, err := q.GetAgentMessagingChannel(ctx, db.GetAgentMessagingChannelParams{WorkspaceID: row.WorkspaceID, ID: row.ID})

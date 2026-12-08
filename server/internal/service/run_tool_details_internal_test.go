@@ -21,6 +21,7 @@ func samePayload(t *testing.T, got json.RawMessage, want string) {
 }
 
 func TestWithoutToolDetails(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, kind, payload, want string }{
 		{"start keeps the call and drops its input", protocol.EventKindToolStart,
 			`{"callId":"c1","name":"shell","args":{"command":"cat .env"},"partial":true}`,
@@ -48,6 +49,7 @@ func TestWithoutToolDetails(t *testing.T) {
 }
 
 func TestCanReadToolDetails(t *testing.T) {
+	t.Parallel()
 	creator, other, runID := uuid.New(), uuid.New(), uuid.New()
 	restricted := db.Agent{ToolDetailsVisibility: ToolDetailsRestricted, CreatedBy: creator}
 	open := db.Agent{ToolDetailsVisibility: ToolDetailsEveryone, CreatedBy: creator}
@@ -82,6 +84,7 @@ func TestCanReadToolDetails(t *testing.T) {
 }
 
 func TestRunEventViewMasksAfterHidingDetails(t *testing.T) {
+	t.Parallel()
 	view := runEventView{hideToolDetails: true, maskSecrets: true, secrets: []string{"shell-secret-name"}}
 	items := view.items([]protocol.RunEventItem{
 		{Seq: 1, Kind: protocol.EventKindToolStart, Payload: json.RawMessage(`{"callId":"c1","name":"shell-secret-name","args":{"command":"cat .env"}}`)},

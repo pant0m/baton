@@ -14,17 +14,20 @@ import (
 )
 
 func TestHealthOK(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	checkHealth(t, server.URL, http.StatusOK, `{"status":"ok"}`)
 }
 
 func TestHealthUnavailableWhenDatabaseIsDown(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	server.Pool.Close()
 	checkHealth(t, server.URL, http.StatusServiceUnavailable, `{"status":"unavailable"}`)
 }
 
 func TestPanicBecomesInternalError(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	h := handler.New(handler.Deps{
 		Pool:   testutil.NewDB(t),
@@ -46,12 +49,14 @@ func TestPanicBecomesInternalError(t *testing.T) {
 }
 
 func TestNotFoundUsesUnifiedError(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	checkRequest(t, server.URL+"/nope", http.MethodGet, http.StatusNotFound,
 		`{"error":{"code":"not_found","message":"not found"}}`)
 }
 
 func TestMethodNotAllowedUsesUnifiedError(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	checkRequest(t, server.URL+"/health", http.MethodPost, http.StatusMethodNotAllowed,
 		`{"error":{"code":"method_not_allowed","message":"method not allowed"}}`)

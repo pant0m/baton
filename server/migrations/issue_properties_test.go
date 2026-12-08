@@ -13,6 +13,7 @@ import (
 )
 
 func TestIssuePropertiesMigrationRoundTrip(t *testing.T) {
+	t.Parallel()
 	files, err := fs.Glob(schema.FS, "*_issue_properties.up.sql")
 	if err != nil || len(files) != 1 {
 		t.Fatalf("find issue properties migration: %v, %v", files, err)

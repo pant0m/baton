@@ -14,6 +14,7 @@ import (
 )
 
 func TestMCPAppReconnectMigration(t *testing.T) {
+	t.Parallel()
 	files, err := fs.Glob(schema.FS, "???_mcp_app_reconnect.up.sql")
 	if err != nil || len(files) != 1 {
 		t.Fatalf("locate app reconnect migration: %v %v", files, err)

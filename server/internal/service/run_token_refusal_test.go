@@ -12,6 +12,7 @@ import (
 )
 
 func TestRunForbiddenErrorMatchesSentinel(t *testing.T) {
+	t.Parallel()
 	err := service.RunForbidden("run token is bound to issue BAT-1, not BAT-2; target BAT-1 instead")
 	if !errors.Is(err, service.ErrRunForbidden) {
 		t.Fatalf("errors.Is(err, ErrRunForbidden) = false, want true")
@@ -26,6 +27,7 @@ func TestRunForbiddenErrorMatchesSentinel(t *testing.T) {
 }
 
 func TestRunScopeRefusalMessages(t *testing.T) {
+	t.Parallel()
 	f := newSquadChildrenFixture(t)
 	other, err := f.issues.Create(service.WithMemberActor(t.Context(), f.owner), f.ws, f.actor, service.IssueInput{
 		Title: new("Unrelated issue"),

@@ -89,6 +89,7 @@ func assertTokenError(t *testing.T, resp *http.Response, body string, status int
 }
 
 func TestBearerTokenAuthenticates(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	token := createAccessToken(t, server, client, csrf, tokenPayload)
@@ -106,6 +107,7 @@ func TestBearerTokenAuthenticates(t *testing.T) {
 }
 
 func TestBearerWritesNeedNoCSRF(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	token := createAccessToken(t, server, client, csrf, tokenPayload)
@@ -116,6 +118,7 @@ func TestBearerWritesNeedNoCSRF(t *testing.T) {
 }
 
 func TestDefaultExpiryIs90Days(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	token := createAccessToken(t, server, client, csrf, tokenPayload)
@@ -133,6 +136,7 @@ func assertTokenExpiry(t *testing.T, got *time.Time, want time.Time) {
 }
 
 func TestExpiryOptions(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	for _, test := range []struct {
@@ -162,6 +166,7 @@ func TestExpiryOptions(t *testing.T) {
 }
 
 func TestExpiredTokenIs401(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	token := createAccessToken(t, server, client, csrf, `{"name":"Laptop","expires_in_days":30}`)
@@ -171,6 +176,7 @@ func TestExpiredTokenIs401(t *testing.T) {
 }
 
 func TestRevokedTokenIs401(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	token := createAccessToken(t, server, client, csrf, tokenPayload)
@@ -180,6 +186,7 @@ func TestRevokedTokenIs401(t *testing.T) {
 }
 
 func TestUnknownOrMalformedBearerIs401(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	for _, header := range []string{"Bearer bat_deadbeef", "Bearer ", "Basic x", "Bearer bat_" + strings.Repeat("a", 40)} {
 		t.Run(header, func(t *testing.T) {
@@ -190,6 +197,7 @@ func TestUnknownOrMalformedBearerIs401(t *testing.T) {
 }
 
 func TestNonBearerAuthorizationUsesCookie(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, _ := loginClient(t, server)
 	for _, header := range []string{"Basic x", "@@@"} {
@@ -206,6 +214,7 @@ func TestNonBearerAuthorizationUsesCookie(t *testing.T) {
 }
 
 func TestInvalidBearerDoesNotFallBackToCookie(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, _ := loginClient(t, server)
 	for _, header := range []string{"Bearer", "Bearer\tbat_deadbeef", "Bearer bat_" + strings.Repeat("a", 40)} {
@@ -217,6 +226,7 @@ func TestInvalidBearerDoesNotFallBackToCookie(t *testing.T) {
 }
 
 func TestMultipleAuthorizationHeadersAreUnauthorized(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, _ := loginClient(t, server)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/me", nil)
@@ -230,6 +240,7 @@ func TestMultipleAuthorizationHeadersAreUnauthorized(t *testing.T) {
 }
 
 func TestBearerSchemeCaseAndSpacing(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	token := createAccessToken(t, server, client, csrf, tokenPayload)
@@ -257,6 +268,7 @@ func assertTokenCount(t *testing.T, server *testutil.Server, email string, want 
 }
 
 func TestCreateTokenRequiresSession(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	token := createAccessToken(t, server, client, csrf, tokenPayload)
@@ -272,6 +284,7 @@ func TestCreateTokenRequiresSession(t *testing.T) {
 }
 
 func TestCookieTokenWritesRequireCSRF(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	t.Run("create", func(t *testing.T) {
@@ -305,6 +318,7 @@ func revokeAccessToken(t *testing.T, server *testutil.Server, client *http.Clien
 }
 
 func TestListNeverReturnsPlaintext(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	resp, body := authRequest(t, client, server, http.MethodGet, "/api/tokens", "", "")
@@ -350,6 +364,7 @@ func TestListNeverReturnsPlaintext(t *testing.T) {
 }
 
 func TestDeleteWithNonUUIDIs400(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	resp, body := authRequest(t, client, server, http.MethodDelete, "/api/tokens/not-a-uuid", "", csrf)
@@ -381,6 +396,7 @@ func loginOtherTokenUser(t *testing.T, server *testutil.Server) (*http.Client, s
 }
 
 func TestDeleteSomeoneElsesTokenIs404(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	owner, ownerCSRF := loginClient(t, server)
 	token := createAccessToken(t, server, owner, ownerCSRF, tokenPayload)
@@ -414,6 +430,7 @@ func renewAccessToken(t *testing.T, server *testutil.Server, token string) *time
 }
 
 func TestRenewExtendsOnlyNearExpiry(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	token := createAccessToken(t, server, client, csrf, tokenPayload)
@@ -432,6 +449,7 @@ func TestRenewExtendsOnlyNearExpiry(t *testing.T) {
 }
 
 func TestRenewLeavesNeverExpiringTokenAlone(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	token := createAccessToken(t, server, client, csrf, `{"name":"Laptop","expires_in_days":null}`)
@@ -441,6 +459,7 @@ func TestRenewLeavesNeverExpiringTokenAlone(t *testing.T) {
 }
 
 func TestRenewWithCookieIs400(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	resp, body := authRequest(t, client, server, http.MethodPost, "/api/tokens/renew", "", csrf)
@@ -448,6 +467,7 @@ func TestRenewWithCookieIs400(t *testing.T) {
 }
 
 func TestPlaintextIsNotStored(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	token := createAccessToken(t, server, client, csrf, tokenPayload)
@@ -473,6 +493,7 @@ func TestPlaintextIsNotStored(t *testing.T) {
 }
 
 func TestBearerTakesPrecedenceOverRenewableCookie(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t, testutil.WithConfig(func(cfg *config.Config) {
 		cfg.AuthTokenTTL = 2 * time.Hour
 	}))
@@ -501,6 +522,7 @@ func TestBearerTakesPrecedenceOverRenewableCookie(t *testing.T) {
 }
 
 func TestCreateTokenValidatesName(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	for _, name := range []string{"", "  ", strings.Repeat("界", 81)} {
@@ -514,6 +536,7 @@ func TestCreateTokenValidatesName(t *testing.T) {
 }
 
 func TestCreateTokenRejectsControlCharactersInName(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	for _, name := range []string{`"Lap\u0000top"`, `"Lap\u0085top"`, `"Laptop\t"`} {
@@ -526,6 +549,7 @@ func TestCreateTokenRejectsControlCharactersInName(t *testing.T) {
 }
 
 func TestCreateTokenAccepts80NonASCIIRunes(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	name := strings.Repeat("界", 80)
@@ -536,6 +560,7 @@ func TestCreateTokenAccepts80NonASCIIRunes(t *testing.T) {
 }
 
 func TestBearerTouchTimeoutDoesNotFailRequest(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	token := createAccessToken(t, server, client, csrf, tokenPayload)

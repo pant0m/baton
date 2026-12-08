@@ -12,6 +12,7 @@ import (
 )
 
 func TestRetryIssueRun(t *testing.T) {
+	t.Parallel()
 	for _, outcome := range []string{"failed", "cancelled", "running", "completed"} {
 		t.Run(outcome, func(t *testing.T) {
 			f := newRunFixture(t)
@@ -48,6 +49,7 @@ func TestRetryIssueRun(t *testing.T) {
 }
 
 func TestRetryIssueRunConflicts(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		want  error
@@ -88,6 +90,7 @@ func TestRetryIssueRunConflicts(t *testing.T) {
 }
 
 func TestRetryRejectsChatRun(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	chats, chat := newRunChat(t, f)
 	sent, err := chats.SendMessage(t.Context(), f.ws, f.owner, chat.ID, service.SendChatMessageInput{Body: "Initial"})
@@ -100,6 +103,7 @@ func TestRetryRejectsChatRun(t *testing.T) {
 }
 
 func TestConcurrentRetriesForOneIssue(t *testing.T) {
+	t.Parallel()
 	f := newRunFixture(t)
 	issue := f.createRunIssue(t, "todo")
 	originals := []uuid.UUID{f.seedRun(t, issue.ID), f.seedRun(t, issue.ID)}

@@ -220,6 +220,9 @@ func SweepIdleWorktreeArtifacts(ctx context.Context, cfg ArtifactGCConfig) (Arti
 		}
 
 		wtDirs, wtBytes := sweepSingleWorktreeLocked(ctx, wtRoot, wtDir, threshold, nowFn(), cfg.servesFromAny)
+		if wtDirs == 0 && wtBytes == 0 && reapIdleReusableSlotLocked(ctx, wtRoot, wtDir) {
+			wtDirs = 1
+		}
 		if unlock != nil {
 			unlock()
 		}
@@ -417,4 +420,30 @@ func dirRegularBytesNoFollow(root string) int64 {
 	}
 	sum(root)
 	return total
+}
+
+// reapIdleReusableSlotLocked removes an idle detached-HEAD reusable local worktree
+// slot after its idle threshold expires so disk usage stays bounded.
+func reapIdleReusableSlotLocked(ctx context.Context, wtRoot, wtDir string) bool {
+	if filepath.Base(wtDir) != localWorktreeDirName {
+		return false
+	}
+	slotDir := filepath.Dir(wtDir)
+	if !strings.HasPrefix(filepath.Base(slotDir), "slot-") {
+		return false
+	}
+	if _, inside := within(wtRoot, slotDir); !inside || slotDir == wtRoot {
+		return false
+	}
+	markerPath := filepath.Join(slotDir, localWorktreeReusableMarker)
+	raw, err := os.ReadFile(markerPath)
+	if err != nil {
+		return false
+	}
+	gitRoot := strings.TrimSpace(string(raw))
+	if gitRoot != "" {
+		_, _ = localGit(WorkspaceConfig{}).Combined(ctx, gitRoot, "worktree", "remove", "--force", "--", wtDir)
+	}
+	_ = os.RemoveAll(slotDir)
+	return true
 }

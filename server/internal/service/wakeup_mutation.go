@@ -26,6 +26,21 @@ func getWakeup(ctx context.Context, q *db.Queries, wsID, id uuid.UUID) (db.Wakeu
 }
 
 func checkWakeupEditor(ctx context.Context, q *db.Queries, row db.Wakeup, dest wakeupDestination, actor Actor) error {
+	if row.ChatID.Valid {
+		if _, err := loadAccessibleWakeupChat(ctx, q, row.WorkspaceID, row.ChatID.Bytes, false); err != nil {
+			return err
+		}
+	} else {
+		if dest.issue.ID == uuid.Nil {
+			return ErrWakeupNotFound
+		}
+		if err := checkIssueVisible(ctx, q, row.WorkspaceID, dest.issue); err != nil {
+			if errors.Is(err, ErrIssueNotFound) {
+				return ErrWakeupNotFound
+			}
+			return err
+		}
+	}
 	if principal, ok := RunPrincipalFrom(ctx); ok {
 		if principal.WorkspaceID != row.WorkspaceID {
 			return runWorkspaceForbidden(principal.WorkspaceID)
@@ -37,16 +52,9 @@ func checkWakeupEditor(ctx context.Context, q *db.Queries, row db.Wakeup, dest w
 		return errMissingActor
 	}
 	if row.ChatID.Valid {
-		_, err := loadAccessibleWakeupChat(ctx, q, row.WorkspaceID, row.ChatID.Bytes, false)
-		return err
+		return nil
 	}
-	if dest.issue.ID == uuid.Nil {
-		return ErrWakeupNotFound
-	}
-	if err := checkIssueWakeupAccess(ctx, row.WorkspaceID, dest.issue.ID); err != nil {
-		return err
-	}
-	return checkIssueVisible(ctx, q, row.WorkspaceID, dest.issue)
+	return checkIssueWakeupAccess(ctx, row.WorkspaceID, dest.issue.ID)
 }
 
 func (s *WakeupService) lockWakeupRuns(ctx context.Context, q *db.Queries, wsID uuid.UUID, ids []uuid.UUID) ([]db.Run, error) {

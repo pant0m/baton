@@ -13,6 +13,7 @@ import (
 )
 
 func TestRuntimeSharingMigrationRoundTrip(t *testing.T) {
+	t.Parallel()
 	files, err := fs.Glob(schema.FS, "*_runtime_sharing.up.sql")
 	if err != nil || len(files) != 1 {
 		t.Fatalf("find runtime sharing migration: %v, %v", files, err)

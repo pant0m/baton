@@ -66,6 +66,7 @@ func assertActivity(t *testing.T, row map[string]json.RawMessage, actor, timesta
 }
 
 func TestCreateWritesCreatedActivity(t *testing.T) {
+	t.Parallel()
 	f, project, source, _ := handoffFixture(t)
 	_, issue := f.create(t, fmt.Sprintf(`{"title":"Issue","project_id":"%s"}`, project))
 	issueField(t, issue, "assignee", fmt.Sprintf(`{"type":"member","id":"%s"}`, source))
@@ -74,6 +75,7 @@ func TestCreateWritesCreatedActivity(t *testing.T) {
 }
 
 func TestEachChangedFieldWritesOneEntry(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, issue := f.create(t, `{"title":"Before"}`)
 	member, actorID := f.member(t, f.ws, "activity-editor@x.com", "member")
@@ -90,6 +92,7 @@ func TestEachChangedFieldWritesOneEntry(t *testing.T) {
 }
 
 func TestUnchangedFieldsWriteNothing(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, issue := f.create(t, `{"title":"Issue","priority":"high","due_date":"2026-12-01"}`)
 	f.server.Clock.Advance(time.Second)
@@ -100,6 +103,7 @@ func TestUnchangedFieldsWriteNothing(t *testing.T) {
 }
 
 func TestStatusChangeWithHandoffIsOneEntry(t *testing.T) {
+	t.Parallel()
 	f, project, source, target := handoffFixture(t)
 	member, actorID := f.member(t, f.ws, "handoff-activity-editor@x.com", "member")
 	editor := issueFixture{member}
@@ -122,6 +126,7 @@ func TestStatusChangeWithHandoffIsOneEntry(t *testing.T) {
 }
 
 func TestExplicitAssigneeChangeProducesItsOwnActivity(t *testing.T) {
+	t.Parallel()
 	f, project, source, target := handoffFixture(t)
 	path, issue := f.create(t, fmt.Sprintf(`{"title":"Issue","project_id":"%s"}`, project))
 	row := f.write(t, "PATCH", path, fmt.Sprintf(`{"status_key":"in_review","assignee":{"type":"member","id":"%s"}}`, target), 200)
@@ -131,6 +136,7 @@ func TestExplicitAssigneeChangeProducesItsOwnActivity(t *testing.T) {
 }
 
 func TestPrivateAssigneeNamesFollowViewerAccess(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	member, _ := f.member(t, f.ws, "activity-reader@example.test", "member")
 	project, fields := f.projectFixture.create(t, `{"name":"Dispatch"}`)
@@ -182,6 +188,7 @@ func TestPrivateAssigneeNamesFollowViewerAccess(t *testing.T) {
 }
 
 func TestNamedAssigneeActivityUsesCurrentGrants(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	listed, listedID := f.member(t, f.ws, "activity-recipient@example.test", "member")
 	other, _ := f.member(t, f.ws, "activity-colleague@example.test", "member")
@@ -203,6 +210,7 @@ func TestNamedAssigneeActivityUsesCurrentGrants(t *testing.T) {
 }
 
 func TestHandoffToCurrentAssigneeWritesOnlyStatusChange(t *testing.T) {
+	t.Parallel()
 	f, project, _, target := handoffFixture(t)
 	path, issue := f.create(t, fmt.Sprintf(`{"title":"Issue","project_id":"%s","assignee":{"type":"member","id":"%s"}}`, project, target))
 	f.server.Clock.Advance(time.Second)
@@ -212,6 +220,7 @@ func TestHandoffToCurrentAssigneeWritesOnlyStatusChange(t *testing.T) {
 }
 
 func TestMoveWithinColumnWritesNothing(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	bottom, bottomIssue := f.create(t, `{"title":"Bottom"}`)
 	f.server.Clock.Advance(time.Second)
@@ -229,6 +238,7 @@ func TestMoveWithinColumnWritesNothing(t *testing.T) {
 }
 
 func TestParentAndProjectChangesAreRecorded(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	parent, _ := f.create(t, `{"title":"Parent"}`)
 	project, _ := f.projectFixture.create(t, `{"name":"Project"}`)
@@ -242,6 +252,7 @@ func TestParentAndProjectChangesAreRecorded(t *testing.T) {
 }
 
 func TestProjectMoveStatusReason(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, _ := f.projectWithWorkflow(t, replacementWorkflowBody)
 	for _, tc := range []struct{ name, extra, statusDetails string }{
@@ -260,6 +271,7 @@ func TestProjectMoveStatusReason(t *testing.T) {
 }
 
 func TestDescriptionChangeStoresNoText(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, issue := f.create(t, `{"title":"Issue","description":"Before"}`)
 	f.server.Clock.Advance(time.Second)
@@ -270,6 +282,7 @@ func TestDescriptionChangeStoresNoText(t *testing.T) {
 }
 
 func TestActivitiesRollBackWithTheUpdate(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, issue := f.create(t, `{"title":"Before"}`)
 	f.server.Clock.Advance(time.Second)
@@ -280,6 +293,7 @@ func TestActivitiesRollBackWithTheUpdate(t *testing.T) {
 }
 
 func TestActivityInsertFailureRollsBackEveryIssueWrite(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, projectRow := f.projectFixture.create(t, `{"name":"Project"}`)
 	parent, _ := f.create(t, `{"title":"Parent"}`)
@@ -322,6 +336,7 @@ func TestActivityInsertFailureRollsBackEveryIssueWrite(t *testing.T) {
 }
 
 func TestActivitiesOrderedAndCappedWithHeader(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, _ := f.create(t, `{"title":"Issue"}`)
 	f.activities(t, path)
@@ -361,6 +376,7 @@ func TestActivitiesOrderedAndCappedWithHeader(t *testing.T) {
 }
 
 func TestDeletingIssueRemovesActivities(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, issue := f.create(t, `{"title":"Issue"}`)
 	f.assertActivities(t, path, issue, "", "")
@@ -378,6 +394,7 @@ func TestDeletingIssueRemovesActivities(t *testing.T) {
 }
 
 func TestActivitiesAreWorkspaceScoped(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	path, issue := f.create(t, `{"title":"Issue"}`)
 	other := f
@@ -400,6 +417,7 @@ func TestActivitiesAreWorkspaceScoped(t *testing.T) {
 }
 
 func TestDeletingProjectRecordsDetachActivities(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	project, _ := f.projectFixture.create(t, `{"name":"Project"}`)
 	admin, actorID := f.member(t, f.ws, "delete-project-activity@x.com", "admin")
@@ -417,6 +435,7 @@ func TestDeletingProjectRecordsDetachActivities(t *testing.T) {
 }
 
 func TestDeletingParentRecordsDetachActivities(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	parent, _ := f.create(t, `{"title":"Parent"}`)
 	admin, actorID := f.member(t, f.ws, "delete-parent-activity@x.com", "admin")

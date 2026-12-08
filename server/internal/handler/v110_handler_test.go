@@ -12,6 +12,7 @@ import (
 )
 
 func TestV110MultiAgentChatPeerAsksAndCheckpointsHTTP(t *testing.T) {
+	t.Parallel()
 	f := runAuthFixture{issueFixture: newIssueFixture(t)}
 	peerMember, _ := f.member(t, f.ws, "v110-peer@example.com", "member")
 	f.pat = createAccessToken(t, f.server, f.client, f.csrf, tokenPayload).Token

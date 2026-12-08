@@ -14,6 +14,7 @@ import (
 )
 
 func TestMeInterfaceLanguage(t *testing.T) {
+	t.Parallel()
 	server := testutil.NewServer(t)
 	client, csrf := loginClient(t, server)
 	check := func(method, payload, expected string) {
@@ -47,6 +48,7 @@ func TestMeInterfaceLanguage(t *testing.T) {
 }
 
 func TestVerificationEmailLanguage(t *testing.T) {
+	t.Parallel()
 	type email struct {
 		Subject string
 		Text    string
@@ -93,6 +95,7 @@ func TestVerificationEmailLanguage(t *testing.T) {
 }
 
 func TestInboxUsesRecipientLanguage(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	const recipient = "recipient@example.test"
 	user, err := db.New(f.server.Pool).CreateUser(t.Context(), db.CreateUserParams{Email: recipient, Name: "Recipient"})

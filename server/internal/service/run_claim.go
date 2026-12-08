@@ -38,15 +38,27 @@ var (
 )
 
 func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req protocol.ClaimRequest) (*protocol.RunExecutionBundle, error) {
+	bundle, _, err := s.claim(ctx, wsID, ownerUserID, req)
+	return bundle, err
+}
+
+// ClaimJSON claims the next eligible run and returns the size-checked JSON
+// payload directly so the HTTP handler avoids marshaling up to 64 MiB twice.
+func (s *RunService) ClaimJSON(ctx context.Context, wsID, ownerUserID uuid.UUID, req protocol.ClaimRequest) ([]byte, error) {
+	_, rawJSON, err := s.claim(ctx, wsID, ownerUserID, req)
+	return rawJSON, err
+}
+
+func (s *RunService) claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req protocol.ClaimRequest) (*protocol.RunExecutionBundle, []byte, error) {
 	runtime, err := s.queries.GetRuntime(ctx, db.GetRuntimeParams{WorkspaceID: wsID, ID: req.RuntimeID})
 	if err := verifyRunRuntime(runtime, err, ownerUserID, req.Generation); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	actor := Actor{Type: ActorMember, ID: ownerUserID}
 	for offset := int32(0); ; offset += 20 {
 		candidates, err := s.queries.ListClaimCandidates(ctx, db.ListClaimCandidatesParams{WorkspaceID: wsID, RuntimeID: pgconv.UUID(req.RuntimeID), RetryCutoff: s.now().Add(-30 * time.Second), RateLimitMessage: runRateLimited, PageOffset: offset})
 		if err != nil {
-			return nil, fmt.Errorf("list run claim candidates: %w", err)
+			return nil, nil, fmt.Errorf("list run claim candidates: %w", err)
 		}
 		for _, candidate := range candidates {
 			var claim db.Run
@@ -84,9 +96,9 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 			case errors.Is(err, errSkipRunCandidate), errors.Is(err, errSynthesisHeld):
 				continue
 			case errors.Is(err, errRuntimeFull):
-				return nil, nil
+				return nil, nil, nil
 			case err != nil:
-				return nil, err
+				return nil, nil, err
 			}
 
 			s.publishRun(actor, claim, audience)
@@ -97,16 +109,17 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 			}
 			bundle, err := s.loadExecutionBundle(ctx, claim, ownerUserID, req.Capabilities)
 			if errors.Is(err, errClaimEnded) {
-				return nil, nil
+				return nil, nil, nil
 			}
+			var encoded []byte
 			if err == nil {
 				bundle.RunToken, bundle.RunTokenExpiresAt = raw, expires
-				err = s.checkClaimBundleSize(bundle)
+				encoded, err = s.encodeClaimBundle(bundle)
 			}
 			if err == nil && claim.IssueID.Valid {
 				err = s.recordRunContextReceipt(ctx, claim, bundle)
 				if errors.Is(err, errClaimReceiptLost) {
-					return nil, nil
+					return nil, nil, nil
 				}
 			}
 			if err == nil && claim.ChatID.Valid {
@@ -115,7 +128,7 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 				})
 				switch {
 				case errors.Is(checkErr, pgx.ErrNoRows), checkErr == nil && !state.SameAttempt:
-					return nil, nil
+					return nil, nil, nil
 				case checkErr != nil:
 					err = checkErr
 				case !state.MemberPresent:
@@ -128,7 +141,7 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 				defer cancel()
 				if errors.Is(err, errTriggerMemberRemoved) || errors.Is(err, errClaimAgentAccessRevoked) {
 					if failErr := s.failUndeliveredClaim(recovery, actor, claim, err.Error(), err.Error()); failErr != nil {
-						return nil, failErr
+						return nil, nil, failErr
 					}
 					continue
 				}
@@ -137,19 +150,19 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 						RuntimeID: req.RuntimeID, Generation: req.Generation, Outcome: "failed", FailureKind: "permanent",
 					})
 					if finishErr != nil {
-						return nil, finishErr
+						return nil, nil, finishErr
 					}
 					continue
 				}
 				if errors.Is(err, errClaimWorktreeUnsupported) {
 					if failErr := s.failUndeliveredClaim(recovery, actor, claim, runWorktreeUnsupported, "runtime_worktree_unsupported"); failErr != nil {
-						return nil, failErr
+						return nil, nil, failErr
 					}
 					continue
 				}
 				if errors.Is(err, errClaimDockerSandboxUnsupported) {
 					if failErr := s.failUndeliveredClaim(recovery, actor, claim, runDockerSandboxUnsupported, "runtime_docker_sandbox_unsupported"); failErr != nil {
-						return nil, failErr
+						return nil, nil, failErr
 					}
 					continue
 				}
@@ -164,31 +177,31 @@ func (s *RunService) Claim(ctx context.Context, wsID, ownerUserID uuid.UUID, req
 					continue
 				}
 				if (invalidSquad || errors.Is(err, errClaimBindingChanged)) && requeueErr == nil {
-					return nil, nil
+					return nil, nil, nil
 				}
-				return nil, errors.Join(err, requeueErr)
+				return nil, nil, errors.Join(err, requeueErr)
 			}
-			return bundle, nil
+			return bundle, encoded, nil
 		}
 		if len(candidates) < 20 {
-			return nil, nil
+			return nil, nil, nil
 		}
 	}
 }
 
-func (s *RunService) checkClaimBundleSize(bundle *protocol.RunExecutionBundle) error {
+func (s *RunService) encodeClaimBundle(bundle *protocol.RunExecutionBundle) ([]byte, error) {
 	limit := protocol.MaxClaimBundleBytes
 	if s.MaxClaimBundleBytes > 0 {
 		limit = min(limit, s.MaxClaimBundleBytes)
 	}
 	encoded, err := json.Marshal(bundle)
 	if err != nil {
-		return fmt.Errorf("encode claim bundle: %w", err)
+		return nil, fmt.Errorf("encode claim bundle: %w", err)
 	}
 	if len(encoded) > limit {
-		return fmt.Errorf("claim bundle exceeds %d-byte limit (%d bytes)", limit, len(encoded))
+		return nil, fmt.Errorf("claim bundle exceeds %d-byte limit (%d bytes)", limit, len(encoded))
 	}
-	return nil
+	return encoded, nil
 }
 
 func claimRunCandidate(ctx context.Context, q *db.Queries, wsID, owner uuid.UUID, req protocol.ClaimRequest, candidate db.ListClaimCandidatesRow, now func() time.Time) (db.Run, error) {
@@ -306,7 +319,7 @@ func (s *RunService) failUndeliveredClaim(ctx context.Context, actor Actor, clai
 		q := s.queries.WithTx(tx)
 		var issue db.Issue
 		if claim.IssueID.Valid {
-			if err := lockIssueWorkspace(ctx, q, claim.WorkspaceID); err != nil {
+			if err := lockIssueWorkspaceShare(ctx, q, claim.WorkspaceID); err != nil {
 				return err
 			}
 			var err error
@@ -518,6 +531,7 @@ func (s *RunService) requeueUndeliveredRun(ctx context.Context, actor Actor, cla
 }
 
 func (s *RunService) loadExecutionBundle(ctx context.Context, claim db.Run, owner uuid.UUID, capabilities []string) (*protocol.RunExecutionBundle, error) {
+	ctx = withAuthorNameCache(ctx)
 	wsID, runtimeID := claim.WorkspaceID, uuid.UUID(claim.RuntimeID.Bytes)
 	var agentName string
 	var notices []appNotice
@@ -1492,6 +1506,19 @@ func loadChatContextItems(ctx context.Context, q *db.Queries, ws uuid.UUID, body
 			if err != nil {
 				return nil, fmt.Errorf("load chat context agent: %w", err)
 			}
+			viewerID := uuid.Nil
+			if run, ok := RunPrincipalFrom(ctx); ok {
+				viewerID = run.ActiveOriginUserID()
+			} else if v, ok := ViewerFromContext(ctx); ok {
+				viewerID = v.UserID
+			}
+			accessible, err := canAccessAgent(ctx, q, agent, viewerID)
+			if err != nil {
+				return nil, fmt.Errorf("check chat context agent access: %w", err)
+			}
+			if !accessible {
+				continue
+			}
 			items = append(items, protocol.ChatContextItem{
 				Kind:    "agent",
 				ID:      agent.ID.String(),
@@ -1693,33 +1720,65 @@ func runTextTail(body string, budget int) string {
 	return body[at:]
 }
 
+type authorNameCacheKey struct {
+	ws   uuid.UUID
+	kind string
+	id   uuid.UUID
+}
+
+type authorNameCacheContextKey struct{}
+
+func withAuthorNameCache(ctx context.Context) context.Context {
+	return context.WithValue(ctx, authorNameCacheContextKey{}, make(map[authorNameCacheKey]string))
+}
+
 func runAuthorName(ctx context.Context, q *db.Queries, ws uuid.UUID, kind string, id uuid.UUID) (string, error) {
+	cache, _ := ctx.Value(authorNameCacheContextKey{}).(map[authorNameCacheKey]string)
+	key := authorNameCacheKey{ws: ws, kind: kind, id: id}
+	if cache != nil {
+		if name, ok := cache[key]; ok {
+			return name, nil
+		}
+	}
+	var name string
+	var err error
 	if kind == ActorAgent {
-		row, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: ws, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return "", nil
+		row, rErr := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: ws, ID: id})
+		if errors.Is(rErr, pgx.ErrNoRows) {
+			name = ""
+		} else {
+			name, err = row.Name, rErr
 		}
-		return row.Name, err
+	} else if kind == ActorAutopilot {
+		row, rErr := q.GetAutopilot(ctx, db.GetAutopilotParams{WorkspaceID: ws, ID: id})
+		if errors.Is(rErr, pgx.ErrNoRows) {
+			name = "Autopilot"
+		} else if rErr != nil {
+			return "", rErr
+		} else {
+			name = "Autopilot: " + row.Name
+		}
+	} else {
+		member, mErr := isIssueMember(ctx, q, ws, id)
+		if mErr != nil {
+			return "", mErr
+		}
+		if member {
+			row, uErr := q.GetUserByID(ctx, id)
+			if errors.Is(uErr, pgx.ErrNoRows) {
+				name = ""
+			} else {
+				name, err = row.Name, uErr
+			}
+		}
 	}
-	if kind == ActorAutopilot {
-		row, err := q.GetAutopilot(ctx, db.GetAutopilotParams{WorkspaceID: ws, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return "Autopilot", nil
-		}
-		if err != nil {
-			return "", err
-		}
-		return "Autopilot: " + row.Name, nil
-	}
-	member, err := isIssueMember(ctx, q, ws, id)
-	if err != nil || !member {
+	if err != nil {
 		return "", err
 	}
-	row, err := q.GetUserByID(ctx, id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+	if cache != nil {
+		cache[key] = name
 	}
-	return row.Name, err
+	return name, nil
 }
 func loadTaskRelationships(ctx context.Context, q *db.Queries, issue db.Issue, prefix string, agentID uuid.UUID) (*protocol.TaskRelationships, error) {
 	r := &protocol.TaskRelationships{SquadAssigned: issue.AssigneeType.String == ActorSquad, Responsible: issue.AssigneeType.String == ActorAgent && issue.AssigneeID == pgconv.UUID(agentID)}

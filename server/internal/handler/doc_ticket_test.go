@@ -17,6 +17,7 @@ import (
 )
 
 func TestDocTicketDisabledAfterAccessCheck(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	owner, _ := f.member(t, f.ws, "ticket-owner@example.test", "member")
 	outsider, _ := f.member(t, f.ws, "ticket-outsider@example.test", "member")
@@ -31,6 +32,7 @@ func TestDocTicketDisabledAfterAccessCheck(t *testing.T) {
 }
 
 func TestWeakCollabSecretLeavesSoloEditingAvailable(t *testing.T) {
+	t.Parallel()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("solo editing contacted the sidecar")
 		http.NotFound(w, r)
@@ -52,6 +54,7 @@ func TestWeakCollabSecretLeavesSoloEditingAvailable(t *testing.T) {
 }
 
 func TestRecoveredDraftRedactsMentionsAndAuthenticatesBeforeSidecar(t *testing.T) {
+	t.Parallel()
 	draftEpoch := uuid.NewString()
 	missingEpoch := uuid.NewString()
 	var privDocID atomic.Value

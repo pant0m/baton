@@ -9,6 +9,7 @@ import (
 )
 
 func TestMessageDraftRoutesRejectUnknownFieldsAndHideOtherDrafts(t *testing.T) {
+	t.Parallel()
 	f := newProjectFixture(t)
 	base := "/api/message-drafts/" + uuid.NewString()
 	for _, tc := range []struct {
@@ -29,6 +30,7 @@ func TestMessageDraftRoutesRejectUnknownFieldsAndHideOtherDrafts(t *testing.T) {
 }
 
 func TestMessageDraftsRequireMemberSessions(t *testing.T) {
+	t.Parallel()
 	f := newRunAuthFixture(t)
 	draft := "/api/message-drafts/" + uuid.NewString()
 	for _, tc := range []struct{ method, path, body string }{

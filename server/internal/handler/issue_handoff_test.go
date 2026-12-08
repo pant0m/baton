@@ -20,6 +20,7 @@ func handoffFixture(t *testing.T) (issueFixture, string, uuid.UUID, uuid.UUID) {
 }
 
 func TestHandoffOnStatusChangeAssignsTheMember(t *testing.T) {
+	t.Parallel()
 	f, p, source, target := handoffFixture(t)
 	path, before := f.create(t, fmt.Sprintf(`{"title":"Issue","project_id":"%s"}`, p))
 	issueField(t, before, "assignee", fmt.Sprintf(`{"type":"member","id":"%s"}`, source))
@@ -28,6 +29,7 @@ func TestHandoffOnStatusChangeAssignsTheMember(t *testing.T) {
 }
 
 func TestHandoffOnCreateWithoutAssignee(t *testing.T) {
+	t.Parallel()
 	f, p, source, _ := handoffFixture(t)
 	_, omitted := f.create(t, fmt.Sprintf(`{"title":"Issue","project_id":"%s"}`, p))
 	issueField(t, omitted, "assignee", fmt.Sprintf(`{"type":"member","id":"%s"}`, source))
@@ -36,6 +38,7 @@ func TestHandoffOnCreateWithoutAssignee(t *testing.T) {
 }
 
 func TestNoHandoffWhenRequestSetsAssignee(t *testing.T) {
+	t.Parallel()
 	f, p, _, _ := handoffFixture(t)
 	_, explicit := f.member(t, f.ws, "issue-explicit@x.com", "member")
 	path, row := f.create(t, fmt.Sprintf(`{"title":"Issue","project_id":"%s","assignee":null}`, p))
@@ -47,6 +50,7 @@ func TestNoHandoffWhenRequestSetsAssignee(t *testing.T) {
 }
 
 func TestNoHandoffWhenStatusUnchanged(t *testing.T) {
+	t.Parallel()
 	f, p, _, _ := handoffFixture(t)
 	path, _ := f.create(t, fmt.Sprintf(`{"title":"Issue","project_id":"%s","assignee":null}`, p))
 	row := f.write(t, "PATCH", path, `{"title":"Edit","status_key":"todo"}`, 200)
@@ -54,6 +58,7 @@ func TestNoHandoffWhenStatusUnchanged(t *testing.T) {
 }
 
 func TestNoHandoffWithoutProject(t *testing.T) {
+	t.Parallel()
 	f := newIssueFixture(t)
 	_, member := f.member(t, f.ws, "issue-default-handler@x.com", "member")
 	// Only the issue's project guard can suppress these handlers.
@@ -77,6 +82,7 @@ func TestNoHandoffWithoutProject(t *testing.T) {
 }
 
 func TestNoHandoffWhenMovingBetweenProjects(t *testing.T) {
+	t.Parallel()
 	f, p, _, _ := handoffFixture(t)
 	old, _ := f.projectFixture.create(t, `{"name":"Old"}`)
 	for _, status := range []string{"in_progress", "todo"} {
@@ -92,6 +98,7 @@ func TestNoHandoffWhenMovingBetweenProjects(t *testing.T) {
 }
 
 func TestNoHandoffWhenHandlerLeftTheWorkspace(t *testing.T) {
+	t.Parallel()
 	f, p, _, member := handoffFixture(t)
 	_, explicit := f.member(t, f.ws, "issue-stays@x.com", "member")
 	path, _ := f.create(t, fmt.Sprintf(`{"title":"Issue","project_id":"%s","assignee":{"type":"member","id":"%s"}}`, p, explicit))

@@ -13,6 +13,7 @@ import (
 )
 
 func TestChatPinnedAgentsMigrationRoundTrip(t *testing.T) {
+	t.Parallel()
 	files, err := fs.Glob(schema.FS, "*_chat_pinned_agents.up.sql")
 	if err != nil || len(files) != 1 {
 		t.Fatalf("locate chat pinned agents migration: %v (%v)", files, err)

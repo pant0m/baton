@@ -26,6 +26,7 @@ import (
 )
 
 func TestSkillConflictsBindingsAndAtomicLimits(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	s := service.NewSkillService(f.pool, q, statusClock)
@@ -156,6 +157,7 @@ func (q skillConflictLookup) QueryRow(ctx context.Context, query string, args ..
 }
 
 func TestSkillUpdateRetriesDisappearingNameConflict(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	s := service.NewSkillService(f.pool, db.New(f.pool), statusClock)
 	create := func(name string) *service.SkillDetail {
@@ -183,6 +185,7 @@ func TestSkillUpdateRetriesDisappearingNameConflict(t *testing.T) {
 }
 
 func TestSkillUploadRejectsUnicodePathAliases(t *testing.T) {
+	t.Parallel()
 	for _, paths := range [][2]string{{"Σ.md", "ς.md"}, {"Σ/a.md", "ς"}, {"café.md", "cafe\u0301.md"}, {"ᾳ\u0315.md", "α\u0315ι.md"}} {
 		t.Run(paths[0], func(t *testing.T) {
 			_, err := service.ParseSkillUpload([]service.SkillFileInput{
@@ -225,6 +228,7 @@ func skillZIP(t *testing.T, entries ...skillZIPEntry) []byte {
 }
 
 func TestSkillZIPValidation(t *testing.T) {
+	t.Parallel()
 	const manifest = "---\nname: release-checks\ndescription: >-\n  Review the\n  release checklist.\nmetadata:\n  version: '1'\n---\n# Checklist\n"
 	for _, entry := range []skillZIPEntry{
 		{name: "../out"}, {name: "/absolute"}, {name: "C:/drive"}, {name: "back\\slash"},
@@ -252,6 +256,7 @@ func TestSkillZIPValidation(t *testing.T) {
 }
 
 func TestSkillZIPCentralDirectoryEntryLimit(t *testing.T) {
+	t.Parallel()
 	entries := []skillZIPEntry{{name: "SKILL.md", body: "---\nname: review\ndescription: Review changes\n---\n"}}
 	for i := range 2047 {
 		entries = append(entries, skillZIPEntry{name: fmt.Sprintf("dir-%d/", i)})
@@ -312,6 +317,7 @@ func skillZIP64End(archive []byte, reported uint16) []byte {
 }
 
 func TestSkillGitHubPinnedRefreshAndRejectedTrees(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	s := service.NewSkillService(f.pool, q, statusClock)
@@ -510,6 +516,7 @@ func TestSkillGitHubPinnedRefreshAndRejectedTrees(t *testing.T) {
 }
 
 func TestSkillCreateOnlySerializesEquivalentPaths(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	s := service.NewSkillService(f.pool, db.New(f.pool), statusClock)
 	out, err := s.ImportBundle(t.Context(), f.ws, f.owner, service.SkillImportBundle{
@@ -548,6 +555,7 @@ func TestSkillCreateOnlySerializesEquivalentPaths(t *testing.T) {
 }
 
 func TestSkillAutoBindPreservedOnOverwriteAndAgentCreate(t *testing.T) {
+	t.Parallel()
 	f := newWorkflowFixture(t)
 	q := db.New(f.pool)
 	s := service.NewSkillService(f.pool, q, statusClock)

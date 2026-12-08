@@ -1416,11 +1416,20 @@ func (s *ChatService) Delete(ctx context.Context, ws, userID, id uuid.UUID) erro
 		if err := q.DeleteChatSummons(ctx, db.DeleteChatSummonsParams{WorkspaceID: ws, ChatID: id}); err != nil {
 			return err
 		}
+		if err := q.ClearDocCommentsChat(ctx, db.ClearDocCommentsChatParams{WorkspaceID: ws, ChatID: id}); err != nil {
+			return fmt.Errorf("clear doc comments chat reference: %w", err)
+		}
 		if err := q.DeleteWakeupsByChat(ctx, db.DeleteWakeupsByChatParams{WorkspaceID: ws, ChatID: id}); err != nil {
 			return err
 		}
 		if err := q.DeleteChatUserStates(ctx, db.DeleteChatUserStatesParams{WorkspaceID: ws, ChatID: id}); err != nil {
 			return fmt.Errorf("delete chat user states: %w", err)
+		}
+		if err := q.DeleteIMThreadSessionsByChat(ctx, db.DeleteIMThreadSessionsByChatParams{WorkspaceID: ws, ChatID: id}); err != nil {
+			return fmt.Errorf("delete chat im thread sessions: %w", err)
+		}
+		if err := q.ClearMessagingChannelActiveChat(ctx, db.ClearMessagingChannelActiveChatParams{WorkspaceID: ws, ChatID: id, UpdatedAt: s.now()}); err != nil {
+			return fmt.Errorf("clear messaging channel active chat: %w", err)
 		}
 		return q.DeleteChat(ctx, db.DeleteChatParams{WorkspaceID: ws, OwnerUserID: userID, CanManageShared: CanAdministerWorkspace(member.Role), ID: id})
 	})
