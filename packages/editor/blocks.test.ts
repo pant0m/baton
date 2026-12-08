@@ -48,4 +48,4 @@ it("agrees on byte boundaries and preserves every byte", () => {
       parts.map((p) => Buffer.from(p, "latin1").toString("base64")),
     ).toEqual(go[i]);
   }
-});
+}, 30000);

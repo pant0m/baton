@@ -77,6 +77,12 @@ jobs:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
 
+      - name: Warm Go build cache for editor fixtures
+        run: |
+          cd server
+          go build -o /dev/null ./internal/docmerge/testdata/split.go
+          go build -o /dev/null ./internal/docmerge/testdata/merge.go
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
