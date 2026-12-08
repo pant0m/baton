@@ -212,7 +212,7 @@ func TestDaemonRPCBrowseScanAndErrors(t *testing.T) {
 }
 
 func TestDaemonRPCImportReusesSkillPoliciesAndValidation(t *testing.T) {
-	t.Parallel()
+	// Writes a >16 MiB WebSocket frame under -race with a 15s write deadline; keep serial on small CI runners.
 	f := newProjectFixture(t)
 	token := createAccessToken(t, f.server, f.client, f.csrf, tokenPayload)
 	rt := registerTestDaemon(t, f, token.Token, testDaemonRegistration())
