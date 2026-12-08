@@ -372,7 +372,7 @@ test("move dialog can immediately return a document to the root", async ({ page 
   const { doc, ws } = await openDoc(page, "moving");
   await write(page, "POST", "/api/docs", ws.id, { title: "Project notes" });
   for (const targetLabel of ["Project notes", t("docsFolderRootOption")]) {
-    await page.getByRole("button", { name: t("docMore") }).click();
+    await page.getByRole("button", { name: t("moreActions") }).click();
     await page.getByRole("button", { name: t("docMoveAction") }).click();
     const dialog = page.getByRole("dialog");
     const listbox = dialog.getByRole("listbox", { name: t("docsDocMoveDestinationLabel") });

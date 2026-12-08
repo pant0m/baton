@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -63,8 +63,43 @@ function withLog<T>(name: string, action: (fd: number) => T, append = false): T 
   }
 }
 
-function run(name: string, command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) {
-  withLog(name, (fd) => execFileSync(command, args, { cwd, env, stdio: ["ignore", fd, fd] }));
+function runAsync(name: string, command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, append = false): Promise<void> {
+  const path = join(logs, `${name}.log`);
+  const fd = openSync(path, append ? "a" : "w", 0o600);
+  return new Promise<void>((resolvePromise, reject) => {
+    const child = spawn(command, args, { cwd, env, stdio: ["ignore", fd, fd] });
+    const done = (error?: Error) => {
+      closeSync(fd);
+      if (error) reject(new Error(`${name} failed. See ${path}`, { cause: error }));
+      else resolvePromise();
+    };
+    child.on("error", done);
+    child.on("close", (code, signal) => {
+      if (code === 0) done();
+      else done(new Error(`${command} exited with ${signal ? `signal ${signal}` : `code ${String(code)}`}`));
+    });
+  });
+}
+
+function canSkipWebBuild(webDir: string, expectedApiUrl: string): boolean {
+  if (process.env.BATON_E2E_SKIP_BUILD !== "1") return false;
+  try {
+    const manifest = JSON.parse(readFileSync(join(webDir, ".next/routes-manifest.json"), "utf8")) as {
+      rewrites?:
+        | { beforeFiles?: { destination?: string }[]; afterFiles?: { destination?: string }[]; fallback?: { destination?: string }[] }
+        | { destination?: string }[];
+    };
+    const rules = Array.isArray(manifest.rewrites)
+      ? manifest.rewrites
+      : [
+        ...(manifest.rewrites?.beforeFiles ?? []),
+        ...(manifest.rewrites?.afterFiles ?? []),
+        ...(manifest.rewrites?.fallback ?? []),
+      ];
+    return rules.some(rule => rule.destination?.startsWith(`${expectedApiUrl}/api/`));
+  } catch {
+    return false;
+  }
 }
 
 function start(name: string, command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, append = false) {
@@ -137,6 +172,7 @@ export default async function setup() {
   const go = process.env.GO || "go";
   const serverDir = join(root, "server");
   const serverBinary = join(logs, "server");
+  const resetBinary = join(logs, "reset-db");
   const cleanEnv = { ...childEnv(), GOPROXY: "off", GOSUMDB: "off", GOTOOLCHAIN: "local" };
   const next = createRequire(join(web, "package.json")).resolve("next/dist/bin/next");
   const runtime = mkdtempSync(join(tmpdir(), "baton-e2e-"));
@@ -232,9 +268,9 @@ export default async function setup() {
         } else if (command.startsWith("member ") || command.startsWith("expire-runtime ") || command.startsWith("reset-epoch ") || command.startsWith("oversize ") || command.startsWith("oversize-word ")) {
           const args = command.split(" ");
           if (args.length !== 3) throw new Error("Expected a workspace ID and a row ID");
-          run("fixture", go, ["run", "../e2e/support/reset-db.go", ...args], serverDir, {
+          await runAsync("fixture", resetBinary, args, serverDir, {
             ...cleanEnv, BATON_DATABASE_URL: database.test,
-          });
+          }, true);
         } else throw new Error("Invalid server lifecycle command");
         socket.end("ok");
       } catch (err) {
@@ -254,17 +290,25 @@ export default async function setup() {
     }
   };
   try {
-    run("database", go, ["run", "../e2e/support/reset-db.go"], serverDir, {
-      ...cleanEnv, BATON_DATABASE_URL: database.admin,
-    });
-    run("migrate", go, ["run", "./cmd/migrate", "up"], serverDir, serverEnv);
-    run("build-server", go, ["build", "-o", serverBinary, "./cmd/server"], serverDir, cleanEnv);
-    run("build-cli", go, ["build", "-o", "bin/baton", "./cmd/baton"], serverDir, cleanEnv);
-    if (mode === "production") run("build-web", process.execPath, [next, "build"], web, webEnv);
+    const prepareDatabase = async () => {
+      await runAsync("build-reset-db", go, ["build", "-o", resetBinary, "../e2e/support/reset-db.go"], serverDir, cleanEnv);
+      await runAsync("database", resetBinary, [], serverDir, {
+        ...cleanEnv, BATON_DATABASE_URL: database.admin,
+      });
+      await runAsync("migrate", go, ["run", "./cmd/migrate", "up"], serverDir, serverEnv);
+    };
+    const buildSteps: Promise<void>[] = [
+      prepareDatabase(),
+      runAsync("build-server", go, ["build", "-o", serverBinary, "./cmd/server"], serverDir, cleanEnv),
+      runAsync("build-cli", go, ["build", "-o", "bin/baton", "./cmd/baton"], serverDir, cleanEnv),
+    ];
+    if (mode === "production" && !canSkipWebBuild(web, serverUrl)) {
+      buildSteps.push(runAsync("build-web", process.execPath, [next, "build"], web, webEnv));
+    }
+    await Promise.all(buildSteps);
 
-    await startServer();
     site = start("web", process.execPath, [next, mode === "production" ? "start" : "dev", "--hostname", host, "--port", String(webPort)], web, webEnv);
-    await ready(site, webUrl);
+    await Promise.all([startServer(), ready(site, webUrl)]);
 
     const socketPath = join(runtime, "ctl");
     await new Promise<void>((resolve, reject) => {

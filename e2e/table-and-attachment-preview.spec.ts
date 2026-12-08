@@ -58,7 +58,7 @@ test("a Markdown table expands into a dialog that sorts, filters and copies TSV"
   await expect.poll(services).toEqual(["worker"]);
   await expect(dialog.getByText(t("richMediaTableRowCount", { shown: 1, total: 3 }), { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: t("richMediaTableCopyTsv"), exact: true }).click();
-  await expect(dialog.getByRole("button", { name: t("richMediaCopied"), exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: t("copied"), exact: true })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Service\tScore\tNotes\nworker\t100\tqueue");
 
   await page.keyboard.press("Escape");

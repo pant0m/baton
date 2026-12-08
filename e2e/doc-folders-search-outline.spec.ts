@@ -78,7 +78,7 @@ test("knowledge base folders, sidebar row menus, full-text search, and toggleabl
 
   // 7. Delete folder -> doc inside is promoted up safely, not deleted!
   await sidebar.getByRole("button", { name: t("docsFolderActions", { name: "Database" }) }).click();
-  await page.getByRole("menuitem", { name: t("docDeleteAction"), exact: true }).click();
+  await page.getByRole("menuitem", { name: t("delete"), exact: true }).click();
   const confirmDialog = page.getByRole("dialog", { name: t("docsFolderDeleteConfirmTitle") });
   await confirmDialog.getByRole("button", { name: t("docsFolderDeleteConfirmTitle"), exact: true }).click();
   await expect(confirmDialog).toBeHidden();

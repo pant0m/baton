@@ -310,7 +310,7 @@ test("tool call privacy and transcript purge surfaces pass light and dark access
     const agent = await response.json() as { id: string };
 
     await page.goto(`/${owner.slug}/agents/${agent.id}`);
-    await page.getByRole("button", { name: t("agentMoreActions"), exact: true }).click();
+    await page.getByRole("button", { name: t("moreActions"), exact: true }).click();
     await page.getByRole("menuitem", { name: t("agentRuntimeSettings"), exact: true }).click();
     const settings = page.getByRole("dialog", { name: t("agentSettingsDialogLabel"), exact: true });
     await expect(settings.getByLabel(t("agentToolDetailsVisibility"), { exact: true })).toHaveValue("restricted");

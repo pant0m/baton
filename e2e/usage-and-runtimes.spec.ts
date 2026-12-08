@@ -296,7 +296,7 @@ test("live provider readiness comes from the runtime without uploading credentia
       const inspector = page.getByRole("region", { name: t("runtimeProvidersTitle"), exact: true });
       await expect(button(page, t("runtimeProvidersHide"))).toHaveAttribute("aria-expanded", "true");
       await expectProviders(inspector);
-      await expect(online.getByRole("button", { name: t("runtimeDelete"), exact: true })).toHaveCount(0);
+      await expect(online.getByRole("button", { name: t("delete"), exact: true })).toHaveCount(0);
       await button(page, t("runtimeProvidersHide")).click();
       await expect(inspector).toHaveCount(0);
     });
@@ -330,7 +330,7 @@ test("an offline runtime is deleted after confirming and its agents are unbound"
   const offline = page.getByRole("row").filter({ hasText: retiredName });
   await expect(offline.getByText(t("runtimeOffline"), { exact: true })).toBeVisible();
   await expect(deleteNamed(daemon.machineName)).toHaveCount(0);
-  await expect(online.getByRole("button", { name: t("runtimeDelete"), exact: true })).toHaveCount(0);
+  await expect(online.getByRole("button", { name: t("delete"), exact: true })).toHaveCount(0);
 
   await deleteNamed(retiredName).click();
   const confirm = page.getByRole("dialog", { name: t("runtimeConfirmDelete"), exact: true });

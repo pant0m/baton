@@ -77,8 +77,8 @@ test("a member triages the inbox: archive with undo, picked snooze, unsubscribe,
     await confirm.getByRole("button", { name: t("inboxArchive"), exact: true }).click();
     await expect(confirm).toBeHidden();
     await expect(memberPage.getByText(t("inboxEmptyInboxTitle"))).toBeVisible();
-    await memberPage.getByRole("button", { name: t("inboxTabArchived"), exact: true }).first().click();
-    const archived = memberPage.getByRole("list", { name: t("inboxTabArchived") });
+    await memberPage.getByRole("button", { name: t("archived"), exact: true }).first().click();
+    const archived = memberPage.getByRole("list", { name: t("archived") });
     for (const title of ["Triage beta", "Triage gamma", "Triage delta", "Triage epsilon"]) {
       await expect(archived.getByRole("listitem").filter({ hasText: title })).toBeVisible();
     }

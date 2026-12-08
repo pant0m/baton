@@ -136,7 +136,7 @@ test("quick status dialog lists every status, slash menu supports pinyin, doc di
   await page.getByRole("button", { name: t("docListItemHandle") }).click();
   await page
     .getByRole("menu", { name: t("docListItemMenuLabel") })
-    .getByRole("menuitem", { name: t("docBlockDelete"), exact: true })
+    .getByRole("menuitem", { name: t("delete"), exact: true })
     .click();
   await expect(bulletList.locator("> li")).toHaveCount(3);
 
