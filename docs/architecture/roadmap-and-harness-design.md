@@ -1,7 +1,7 @@
 # Baton（接力）产品北极星、演进路线图与 Harness / 插件架构设计
 
 > 编写日期：2026-11-30｜基准版本：`v0.6.0` → 目标演进：`v0.7.0` ~ `v1.0.0`
-> 调研基准：`multica-ai/multica@main`（`v0.13.0`）、DeepSeek Harness (`dsh`) / Stripe Minions / LangChain Harness Engineering、Anthropic Claude Code（Skills / MCP / Hooks / `.claude-plugin`）。
+> 调研基准：一款同类开源产品（调研时的主分支）、DeepSeek Harness (`dsh`) / Stripe Minions / LangChain Harness Engineering、Anthropic Claude Code（Skills / MCP / Hooks / `.claude-plugin`）。
 
 ---
 
@@ -10,7 +10,7 @@
 > **一句话定位**：
 > **Baton（接力）是面向工程团队的「可审计多引擎人机接力交付操作系统」（The Auditable Multi-Engine Engineering Relay OS）。**
 
-我们明确**不做“中文版 Multica”或“黑盒云端 Devin”**，而是围绕 Baton 已形成的差异化资产构建三条不可替代的护城河：
+我们明确**不做“同类产品的中文版”或“黑盒云端 Devin”**，而是围绕 Baton 已形成的差异化资产构建三条不可替代的护城河：
 
 1. **BYO 异构引擎与零密钥托管**：原生支持 14+ 编码 CLI（Claude Code、Codex、Antigravity、Cursor CLI、Grok、OpenCode、Pi、Gemini、Qwen、Copilot、Cline、Amp、Kiro、PraisonAI/本地 Ollama），服务端不托管大模型密钥，直接复用团队现有订阅与内网算力。
 2. **接力优先（Relay-First）与确定性工程门禁**：多态负责人（成员 / 智能体 / 4 模式小队）+ DAG 依赖自动唤醒 + 容器/Worktree 真实隔离 + **本地 `PreComplete` 确定性验证门禁与有界修复循环** + 冻结快照式人工验收 + 全链路脱敏回执与离线回放。
@@ -31,8 +31,8 @@
 
 ## 3. 深度技术调研结论与收敛选型
 
-### 3.1 Multica 插件系统（V2）对标与取舍
-- **Multica 演进教训**：Multica 推翻了 V1（14 张表 + 远程脚本），V2 放弃服务端 JS VM/WASM 沙箱，采用**不可变 ZIP 包 + 声明式配置 Schema + 只写密文表 + 外部 HTTP/MCP Hook + 独立无 Cookie 域双层 iframe 面板**。
+### 3.1 参考产品插件系统（V2）对标与取舍
+- **参考产品的演进教训**：它推翻了 V1（14 张表 + 远程脚本），V2 放弃服务端 JS VM/WASM 沙箱，采用**不可变 ZIP 包 + 声明式配置 Schema + 只写密文表 + 外部 HTTP/MCP Hook + 独立无 Cookie 域双层 iframe 面板**。
 - **Baton 选型**：
   - **吸收**：零服务端不可信代码执行、不可变/自包含插件包、人类独占安装权限（阻止 prompt-injected 智能体越权装插件）、统一声明式配置与失败降级（插件异常绝不拖垮主运行）。
   - **简化与超越**：对齐 **Anthropic `.claude-plugin/plugin.json` 开放标准**（同时兼容 Claude Code 生态），避免引入沉重的独立无 Cookie 域名双层 iframe 基础设施；v1 聚焦高价值的 **Skills + MCP + Harness Hooks + Agents 组合包**，单表族（`plugins` / `plugin_files` / `agent_plugins`）落在锁序第 12 级，与现有 `skills`/`mcp_servers` 零命名冲突、零外键、单事务原子清理。
@@ -45,9 +45,9 @@
   3. **同文件高频改写盲区**：`DoomLoopDetector` v2 在精确重复之外新增同文件连续修改次数与连续工具失败计数熔断。
   4. **MCP 能力断层与上下文膨胀**：自动注入内置 `baton mcp serve`（让非 Pi 引擎同样具备 `baton_*` 工具）、默认对 Claude 开启 `ENABLE_TOOL_SEARCH=auto:10%` 延迟加载 MCP Schema、补齐 `sse` 传输、修复 `grok` 适配器漏接 MCP 密钥脱敏，并在 `baton mcp serve` 实现 `resources` 与 `prompts`。
 
-### 3.3 Multica P0 模块的“去债”重构选型
-- **Inbox**：吸收 Multica 极简无 Cron 的 `returned_at = snoozed_until` + `GREATEST(created_at, returned_at)` 排序机制；改进为 `read_at`/`archived_at` 时间戳列，便于审计和清理。
-- **VCS PR**：避免 Multica 的 `github_pull_request` + `vcs_pull_request` 双套表历史包袱，从第一天采用**单一统一表 `issue_pull_requests`** 按 `provider`（`github`/`gitlab`/`gitea`）兼容全平台，并彻底接通 `code_settings` 的 4 项开关。
+### 3.3 参考产品 P0 模块的“去债”重构选型
+- **Inbox**：吸收参考产品极简无 Cron 的 `returned_at = snoozed_until` + `GREATEST(created_at, returned_at)` 排序机制；改进为 `read_at`/`archived_at` 时间戳列，便于审计和清理。
+- **VCS PR**：避免参考产品的 `github_pull_request` + `vcs_pull_request` 双套表历史包袱，从第一天采用**单一统一表 `issue_pull_requests`** 按 `provider`（`github`/`gitlab`/`gitea`）兼容全平台，并彻底接通 `code_settings` 的 4 项开关。
 - **Quick Actions**：在保留“安全评论派发”的同时支持可选原子状态流转（`target_status_key`），满足研发团队高频一键宏诉求。
 - **Autopilots**：采用 `CatchUpLatestOnly` 防雪崩策略、服务端 `/cron-preview` 统一解析器、Webhook 入站条件过滤与历史可回溯记录。
 

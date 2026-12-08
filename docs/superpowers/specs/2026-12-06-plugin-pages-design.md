@@ -16,7 +16,7 @@ Baton 的插件现在只作用在智能体一侧：一个插件是一组技能�
 - 可以复用的组件已经有：表格、柱状图、趋势图、属性行（`packages/ui`、`packages/views/shared`、`packages/views/projects/project-progress-trend.tsx`）。
 - 侧栏菜单和项目页的标签是写死的（`packages/views/layout/app-shell.tsx`、`packages/views/projects/project-page.tsx`）。
 
-对照 Multica：插件可以带界面，做法是把插件的脚本放进隔离的内嵌框架里运行，从单独的域名提供，通过消息通道调用有限的接口；目前只开放了任务详情里的面板和弹窗两个位置。
+对照参考产品：插件可以带界面，做法是把插件的脚本放进隔离的内嵌框架里运行，从单独的域名提供，通过消息通道调用有限的接口；目前只开放了任务详情里的面板和弹窗两个位置。
 
 ## 2. 目标、非目标、反目标
 
