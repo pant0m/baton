@@ -1,6 +1,6 @@
 import { ProjectActivityListSchema } from "../../activities/schema";
 import { CollabTicketSchema } from "../collab-ticket";
-import { IssueDependenciesSchema } from "../../issues/dependencies-schema";
+import { IssueDependenciesSchema, IssueDependencyEdgesSchema } from "../../issues/dependencies-schema";
 import { SubtaskGraphSchema } from "../../issues/dag-schema";
 import { PendingReviewsSchema, ReviewListSchema } from "../../issues/reviews-schema";
 import {
@@ -258,6 +258,11 @@ export function workItemEndpoints({ request }: RequestContext) {
     },
     listIssueDependencies(id, scope = {}) {
       return request(() => `${issuePath(id)}/dependencies`, scope, data => IssueDependenciesSchema.parse(data));
+    },
+    listIssueDependenciesAmong(issueIds, scope = {}) {
+      if (issueIds.length === 0) return Promise.resolve({ edges: [] });
+      const params = new URLSearchParams({ issue_ids: issueIds.join(",") });
+      return request(() => `/api/issues/dependencies?${params.toString()}`, scope, data => IssueDependencyEdgesSchema.parse(data));
     },
     addIssueDependency(id, blocker) {
       return request(() => `${issuePath(id)}/dependencies`, { method: "POST", body: { blocker } });

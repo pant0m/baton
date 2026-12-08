@@ -112,7 +112,7 @@ test("owners reorder, archive after confirming and restore properties", async ()
   fireEvent.click(within(confirm).getByRole("button", { name: t("issuePropertyArchiveAction") }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(writes.at(-1)).toEqual({ path: "/api/issue-properties/estimate/archive", method: "POST", body: undefined });
-  const archived = await screen.findByRole("list", { name: t("issuePropertiesArchived") });
+  const archived = await screen.findByRole("list", { name: t("archived") });
   await waitFor(() => expect(within(archived).getAllByRole("listitem")).toHaveLength(2));
 
   fireEvent.click(within(archived).getByRole("button", { name: t("issuePropertyRestoreNamed", { name: "Legacy" }) }));

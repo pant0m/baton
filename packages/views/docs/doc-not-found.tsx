@@ -66,8 +66,8 @@ export function DocNotFound({
                       variant="secondary"
                       value={snapshot}
                       copyLabel={t("docCopyLocalDraft")}
-                      copiedLabel={t("docCopied")}
-                      failedLabel={t("docCopyFailed")}
+                      copiedLabel={t("copied")}
+                      failedLabel={t("copyError")}
                     />
                   </div>
                 </div>

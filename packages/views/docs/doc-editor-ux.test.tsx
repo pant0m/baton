@@ -253,7 +253,7 @@ test("block handle adds paragraph below, converts/duplicates/deletes blocks, and
   fireEvent.mouseMove(wrapper, { clientY: 60 });
   fireEvent.click(handleBtn);
   const blockMenu = await screen.findByRole("menu", { name: t("docBlockMenuLabel") });
-  fireEvent.click(within(blockMenu).getByRole("menuitem", { name: t("docBlockDelete") }));
+  fireEvent.click(within(blockMenu).getByRole("menuitem", { name: t("delete") }));
   expect(ed.state.doc.childCount).toBe(3);
 
   // Convert block 0 to Heading 2 via "转换为"
@@ -655,7 +655,7 @@ test("block handle hides turn-into on dividers, marks current block, reuses empt
   const hrMenu = await screen.findByRole("menu", { name: t("docBlockMenuLabel") });
   expect(within(hrMenu).queryByText(t("docBlockTurnInto"))).toBeNull();
   expect(within(hrMenu).getByRole("menuitem", { name: t("docBlockDuplicate") })).toBeTruthy();
-  expect(within(hrMenu).getByRole("menuitem", { name: t("docBlockDelete") })).toBeTruthy();
+  expect(within(hrMenu).getByRole("menuitem", { name: t("delete") })).toBeTruthy();
   fireEvent.pointerDown(document.body);
 
   // 3. Clicking + on the already-empty paragraph (block 2) opens slash menu in place without inserting another paragraph.
@@ -1014,7 +1014,7 @@ test("list-item drag handles appear alongside top-level handles, reorder sibling
   fireEvent.mouseMove(afterDupBullets[1]!, { clientY: 80 });
   fireEvent.click(await screen.findByRole("button", { name: t("docListItemHandle") }));
   const delMenu = await screen.findByRole("menu", { name: t("docListItemMenuLabel") });
-  fireEvent.click(within(delMenu).getByRole("menuitem", { name: t("docBlockDelete") }));
+  fireEvent.click(within(delMenu).getByRole("menuitem", { name: t("delete") }));
   expect(ed.state.doc.child(1).childCount).toBe(3);
 
   // Hovering a task item shows its own list-item handle and lets turning it into a numbered list.

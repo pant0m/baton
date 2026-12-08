@@ -161,7 +161,7 @@ export function RuntimeProfilesPanel({
                         aria-label={t("runtimeProfileEditNamed", { name: profile.name })}
                         onClick={() => setEditing(profile)}
                       >
-                        {t("runtimeProfileEdit")}
+                        {t("edit")}
                       </Button>
                       <Button
                         variant="ghost"
@@ -173,7 +173,7 @@ export function RuntimeProfilesPanel({
                           setDeleting(profile);
                         }}
                       >
-                        {t("runtimeProfileDelete")}
+                        {t("delete")}
                       </Button>
                     </div>
                   )}

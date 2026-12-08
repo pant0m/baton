@@ -139,7 +139,7 @@ export function ModelPricingDialog({ onClose }: { onClose: () => void }) {
                             disabled={busy}
                             onClick={() => deleteMutation.mutate(item.id)}
                           >
-                            {t("modelPricingDelete")}
+                            {t("delete")}
                           </Button>
                         </div>
                       </TableCell>

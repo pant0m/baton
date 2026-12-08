@@ -174,11 +174,11 @@ test("renders running, starting, exited, and unstarted spec environments with co
   expect(await dialog.findByText("Vite ready v1 at http://localhost:3100")).toBeTruthy();
   expect(dialog.getByText(t("issueEnvLogTruncated"))).toBeTruthy();
 
-  fireEvent.click(dialog.getByRole("button", { name: t("issueEnvLogRefresh") }));
+  fireEvent.click(dialog.getByRole("button", { name: t("refresh") }));
   expect(await dialog.findByText("Vite ready v2 at http://localhost:3100")).toBeTruthy();
 
   fireEvent.click(dialog.getByRole("button", { name: t("issueEnvLogCopy") }));
-  expect(await dialog.findByRole("button", { name: t("issueEnvLogCopied") })).toBeTruthy();
+  expect(await dialog.findByRole("button", { name: t("copied") })).toBeTruthy();
   expect(writeText).toHaveBeenCalledWith("Vite ready v2 at http://localhost:3100");
 });
 

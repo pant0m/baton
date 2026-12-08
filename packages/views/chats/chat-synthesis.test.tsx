@@ -171,7 +171,7 @@ test("ChatSynthesisDialog auto-synthesizes latest 12 turns, re-synthesizes on se
   });
 
   // Open dialog from ChatDetailPage header button.
-  fireEvent.click(await screen.findByRole("button", { name: t("chatMoreActions") }));
+  fireEvent.click(await screen.findByRole("button", { name: t("moreActions") }));
   fireEvent.click(screen.getByRole("menuitem", { name: t("chatSynthesisOpen") }));
   const dialog = within(await screen.findByRole("dialog", { name: t("chatSynthesisDialogTitle") }));
 
@@ -312,7 +312,7 @@ test("QuickChatDrawer exposes synthesis action when active chat has messages and
   fireEvent.click(await drawer.findByRole("combobox", { name: t("quickChatSwitchLabel") }));
   fireEvent.click(await drawer.findByRole("option", { name: /^快速讨论/u }));
 
-  fireEvent.click(await drawer.findByRole("button", { name: t("chatMoreActions") }));
+  fireEvent.click(await drawer.findByRole("button", { name: t("moreActions") }));
   const openBtn = drawer.getByRole("menuitem", { name: t("chatSynthesisOpen") });
   fireEvent.click(openBtn);
 
@@ -372,7 +372,7 @@ test("ChatSynthesisDialog preserves multi-predecessor diamond DAG dependencies a
     return failure("not_found", 404);
   });
 
-  fireEvent.click(await screen.findByRole("button", { name: t("chatMoreActions") }));
+  fireEvent.click(await screen.findByRole("button", { name: t("moreActions") }));
   fireEvent.click(screen.getByRole("menuitem", { name: t("chatSynthesisOpen") }));
   const dialog = within(await screen.findByRole("dialog", { name: t("chatSynthesisDialogTitle") }));
 
@@ -493,7 +493,7 @@ test("ChatSynthesisDialog renders and validates required task custom fields befo
     return failure("not_found", 404);
   });
 
-  fireEvent.click(await screen.findByRole("button", { name: t("chatMoreActions") }));
+  fireEvent.click(await screen.findByRole("button", { name: t("moreActions") }));
   fireEvent.click(screen.getByRole("menuitem", { name: t("chatSynthesisOpen") }));
   const dialog = within(await screen.findByRole("dialog", { name: t("chatSynthesisDialogTitle") }));
   await waitFor(() => {

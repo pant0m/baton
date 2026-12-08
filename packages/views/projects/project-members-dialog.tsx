@@ -203,7 +203,7 @@ export function ProjectMembersDialog({
                           className="text-danger-ink! hover:bg-danger-surface!"
                           onClick={() => removeMember.mutate(member.userId)}
                         >
-                          {t("memberRemove")}
+                          {t("remove")}
                         </Button>
                       )}
                     </div>

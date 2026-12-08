@@ -221,7 +221,7 @@ test("sidebar top + menu, folder & doc row menus, full-text search, and toggleab
 
   // 4. Folder row "..." menu: rename folder.
   fireEvent.click(within(sidebar).getByRole("button", { name: t("docsFolderActions", { name: "Product" }) }));
-  for (const label of [t("docsNewDoc"), t("docsNewFolder"), t("docsRenameAction"), t("docsMoveEllipsis"), t("docDeleteAction")]) {
+  for (const label of [t("docsNewDoc"), t("docsNewFolder"), t("docsRenameAction"), t("docsMoveEllipsis"), t("delete")]) {
     expect(screen.getByRole("menuitem", { name: label })).toBeTruthy();
   }
   fireEvent.click(screen.getByRole("menuitem", { name: t("docsRenameAction") }));
@@ -234,7 +234,7 @@ test("sidebar top + menu, folder & doc row menus, full-text search, and toggleab
 
   // 5. Doc row "..." menu: copy link + move doc into folder.
   fireEvent.click(within(sidebar).getByRole("button", { name: t("docsDocActions", { title: "Team Handbook" }) }));
-  for (const label of [t("docsNewSubdoc"), t("docsRenameAction"), t("docsMoveEllipsis"), t("docCopyLink"), t("docDeleteAction")]) {
+  for (const label of [t("docsNewSubdoc"), t("docsRenameAction"), t("docsMoveEllipsis"), t("docCopyLink"), t("delete")]) {
     expect(screen.getByRole("menuitem", { name: label })).toBeTruthy();
   }
   fireEvent.click(screen.getByRole("menuitem", { name: t("docCopyLink") }));
@@ -258,7 +258,7 @@ test("sidebar top + menu, folder & doc row menus, full-text search, and toggleab
   );
 
   // Document page ⋯ menu Move dialog also exposes folders in hierarchical order.
-  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+  fireEvent.click(screen.getByRole("button", { name: t("moreActions") }));
   fireEvent.click(screen.getByRole("button", { name: t("docMoveAction") }));
   const pageMoveDialog = await screen.findByRole("dialog", { name: t("docMoveDialogTitle") });
   const pageMoveList = within(pageMoveDialog).getByRole("listbox", { name: t("docsDocMoveDestinationLabel") });
@@ -669,9 +669,9 @@ test("regular members only see delete on items they or their agents created, and
   await screen.findByDisplayValue("Alice Doc");
 
   // Header ⋯ menu hides Delete on Alice's doc.
-  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
-  expect(screen.queryByRole("button", { name: t("docDeleteAction") })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+  fireEvent.click(screen.getByRole("button", { name: t("moreActions") }));
+  expect(screen.queryByRole("button", { name: t("delete") })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: t("moreActions") }));
 
   // Sidebar menu hides Delete on Alice's doc, Alice's agent's doc, and Alice's folder.
   for (const label of [
@@ -680,7 +680,7 @@ test("regular members only see delete on items they or their agents created, and
     t("docsFolderActions", { name: "Alice Folder" }),
   ]) {
     fireEvent.click(within(sidebar).getByRole("button", { name: label }));
-    expect(screen.queryByRole("menuitem", { name: t("docDeleteAction") })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: t("delete") })).toBeNull();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   }
 
@@ -692,7 +692,7 @@ test("regular members only see delete on items they or their agents created, and
     t("docsFolderActions", { name: "Bob Agent Folder" }),
   ]) {
     fireEvent.click(within(sidebar).getByRole("button", { name: label }));
-    expect(screen.getByRole("menuitem", { name: t("docDeleteAction") })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: t("delete") })).toBeTruthy();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   }
 
@@ -702,8 +702,8 @@ test("regular members only see delete on items they or their agents created, and
   fireEvent.change(titleInput, { target: { value: "Bob Doc Unsaved" } });
   expect(readDocDrafts(localStorage, draftKey).length).toBeGreaterThan(0);
 
-  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
-  fireEvent.click(screen.getByRole("button", { name: t("docDeleteAction") }));
+  fireEvent.click(screen.getByRole("button", { name: t("moreActions") }));
+  fireEvent.click(screen.getByRole("button", { name: t("delete") }));
   const confirm = await screen.findByRole("dialog", { name: t("docDeleteConfirmTitle") });
   fireEvent.click(within(confirm).getByRole("button", { name: t("docDeleteConfirmTitle") }));
 

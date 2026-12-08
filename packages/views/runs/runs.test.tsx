@@ -503,11 +503,11 @@ test("run detail copy reports success only after the clipboard write resolves", 
   click(t("runCopyBranch"));
   expect(writeText).toHaveBeenCalledWith("baton/pi/BAT-42");
   // The write is still pending, so the button must not claim success yet.
-  expect(screen.queryByRole("button", { name: t("runCopied") })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("copied") })).toBeNull();
   expect(screen.getByRole("button", { name: t("runCopyBranch") })).toBeTruthy();
 
   await act(async () => resolve());
-  expect(screen.getByRole("button", { name: t("runCopied") })).toBeTruthy();
+  expect(screen.getByRole("button", { name: t("copied") })).toBeTruthy();
   expect(screen.getByRole("button", { name: t("runCopyLeftoverRef") })).toBeTruthy();
 });
 
@@ -518,9 +518,9 @@ test("run detail copy reports a rejected clipboard write instead of success", as
   await screen.findByText("baton/pi/BAT-42");
 
   click(t("runCopyLeftoverRef"));
-  expect(await screen.findByRole("button", { name: t("runCopyFailed") })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: t("copyError") })).toBeTruthy();
   expect(writeText).toHaveBeenCalledWith("refs/baton/leftovers/baton/pi/BAT-42/run");
-  expect(screen.queryByRole("button", { name: t("runCopied") })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("copied") })).toBeNull();
   expect(screen.getByRole("button", { name: t("runCopyBranch") })).toBeTruthy();
 });
 

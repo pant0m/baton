@@ -36,6 +36,50 @@ export function writeIssue(client: QueryClient, wsId: string, issue: IssueDetail
   for (const alias of new Set([ref, ...issueRefs(issue)])) client.setQueryData(workKeys.issue(wsId, alias), issue);
 }
 
+function patchQueryPreservingInvalidation<T>(client: QueryClient, key: QueryKey, next: T): void {
+  const prev = client.getQueryState(key);
+  client.setQueryData<T>(key, next, prev?.dataUpdatedAt ? { updatedAt: prev.dataUpdatedAt } : undefined);
+  if (prev?.isInvalidated) {
+    void client.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
+  }
+}
+
+/** Patches `unread: false` in-place across cached issue details, lists, and children so marking an issue read does not refetch the board. */
+export function patchIssueReadInCache(client: QueryClient, wsId: string, issueId: string): void {
+  const alias = cachedIssue(client, wsId, issueId)?.identifier;
+  for (const [key, issue] of client.getQueriesData<Issue>({ queryKey: workPrefixes.issue(wsId) })) {
+    const ref = workKeyEntityId(key);
+    if (issue && (issue.id === issueId || ref === issueId || (alias !== undefined && ref === alias)) && issue.unread) {
+      patchQueryPreservingInvalidation<Issue>(client, key, { ...issue, unread: false });
+    }
+  }
+  for (const { key, data } of issueLists(client, wsId)) {
+    let changed = false;
+    const pages = data.pages.map(page => {
+      let pageChanged = false;
+      const issues = page.issues.map(issue => {
+        if (issue.id !== issueId || !issue.unread) return issue;
+        pageChanged = true;
+        return { ...issue, unread: false };
+      });
+      if (!pageChanged) return page;
+      changed = true;
+      return { ...page, issues };
+    });
+    if (changed) patchQueryPreservingInvalidation<CachedIssues>(client, key, { ...data, pages });
+  }
+  for (const [key, children] of client.getQueriesData<IssueChildren>({ queryKey: workPrefixes.issueChildren(wsId) })) {
+    if (!children) continue;
+    let changed = false;
+    const issues = children.issues.map(issue => {
+      if (issue.id !== issueId || !issue.unread) return issue;
+      changed = true;
+      return { ...issue, unread: false };
+    });
+    if (changed) patchQueryPreservingInvalidation<IssueChildren>(client, key, { ...children, issues });
+  }
+}
+
 export function listFilters(key: QueryKey) {
   return issueListKeyFilters(key);
 }

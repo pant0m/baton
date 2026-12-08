@@ -420,7 +420,7 @@ function AgentLeaderboard({ rows, modelCount }: { rows: readonly UsageByAgent[];
                         {agent
                           ? <NavigationLink variant="title" href={paths.agent(slug, agent.id)} className="min-w-0 wrap-anywhere">{name}</NavigationLink>
                           : <span className="min-w-0 text-muted wrap-anywhere">{name}</span>}
-                        {agent?.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
+                        {agent?.archivedAt && <Badge tone="neutral">{t("archived")}</Badge>}
                       </span>
                       {row.costMissingRuns > 0 && (
                         <span className="text-dense font-normal text-muted tabular-nums">

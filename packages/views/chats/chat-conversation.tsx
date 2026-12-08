@@ -297,7 +297,7 @@ export function ChatMessageCard({
           <time className="tabular-nums" dateTime={replyTime} title={formatDateTimeShort(replyTime)}>{formatTimeShort(replyTime)}</time>
         </>}
         {hasBody && <CopyButton iconOnly className={isUser ? actionClass : undefined} value={message.body}
-          copyLabel={t("chatCopyMessage")} copiedLabel={t("chatCopied")} failedLabel={t("chatCopyFailed")} />}
+          copyLabel={t("copy")} copiedLabel={t("copied")} failedLabel={t("copyError")} />}
         {onOpenRunLog && <Button variant="ghost" size="sm" className={actionClass} onClick={onOpenRunLog}>{t("runFullLog")}</Button>}
         {(hasBody || hasAttachments || message.publishedIssueId) && <div className={message.publishedIssueId ? undefined : actionClass}>
           <ChatIssueAction message={message} previous={previous} />

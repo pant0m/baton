@@ -28,7 +28,7 @@ export function Providers({ children }: { children: ReactNode }) {
   const publicPage = pathname === "/login" || pathname.startsWith("/invite/");
   const [client] = useState(() => new QueryClient({
     defaultOptions: {
-      queries: { retry: shouldRetryRequest },
+      queries: { retry: shouldRetryRequest, staleTime: 30_000, refetchOnWindowFocus: false },
       mutations: { retry: false },
     },
   }));

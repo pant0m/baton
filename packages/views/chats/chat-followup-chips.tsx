@@ -249,7 +249,7 @@ export function ChatFollowUpChips({
                     <div className="flex justify-end gap-1.5">
                       {onInsertPrompt && (
                         <Button type="button" size="sm" variant="ghost" onClick={() => editPrompt(item.prompt)}>
-                          {t("chatFollowUpEdit")}
+                          {t("edit")}
                         </Button>
                       )}
                       <Button type="button" size="sm" variant="secondary" onClick={() => void handleOneClickSend(item.prompt)}>

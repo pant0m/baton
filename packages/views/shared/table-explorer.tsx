@@ -46,7 +46,7 @@ export function TableExplorer({ label, columns, rows }: {
         <span role="status" className="text-caption text-muted tabular-nums">
           {t("richMediaTableRowCount", { shown: visible.length, total: rows.length })}
         </span>
-        <CopyButton variant="secondary" size="sm" className="ms-auto" copyLabel={t("richMediaTableCopyTsv")} copiedLabel={t("richMediaCopied")}
+        <CopyButton variant="secondary" size="sm" className="ms-auto" copyLabel={t("richMediaTableCopyTsv")} copiedLabel={t("copied")}
           value={() => toTsv([columns.map(columnLabel), ...visible.map(row => row.texts)])} />
       </div>
       <DataTable variant="flush" density="compact" aria-label={label} className="min-h-0 flex-1 overflow-y-auto">

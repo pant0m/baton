@@ -33,7 +33,7 @@ test("a member edits, adds and removes done checks", async () => {
   fireEvent.click(screen.getByRole("button", { name: t("issueDoneChecksEdit") }));
   const form = within(screen.getByRole("group", { name: t("issueDoneChecks") }));
   expect(form.queryByRole("button", { name: t("issueDoneCheckAdd") })).toBeNull();
-  fireEvent.click(form.getAllByRole("button", { name: t("issueDoneCheckRemove") })[2]!);
+  fireEvent.click(form.getAllByRole("button", { name: t("remove") })[2]!);
   fireEvent.change(form.getAllByLabelText(t("issueDoneCheckCommand"))[0]!, { target: { value: "make test-all" } });
   fireEvent.change(form.getAllByLabelText(t("issueDoneCheckTimeout"))[1]!, { target: { value: "" } });
   fireEvent.click(form.getByRole("button", { name: t("issueDoneCheckAdd") }));

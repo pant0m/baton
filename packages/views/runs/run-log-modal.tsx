@@ -30,7 +30,7 @@ import {
   StatusDot,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatCount, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
@@ -122,10 +122,14 @@ function matchesFilter(category: StepCategory, filter: ModalFilter): boolean {
   return category === filter;
 }
 
-function computeStepTiming(step: LogStep, fallbackNowMs: number, isLive: boolean) {
+const VIRTUAL_STEP_THRESHOLD = 80;
+const DEFAULT_STEP_ROW_HEIGHT = 44;
+const VIRTUAL_OVERSCAN = 12;
+
+function computeStaticStepTiming(step: LogStep) {
   if (step.kind === "other") {
     const startMs = parseTimeMs(step.event.createdAt);
-    return { startMs, endMs: startMs, durationMs: 0 };
+    return { startMs, endMs: startMs, durationMs: 0 as number | undefined, isRunningTool: false };
   }
   if (step.kind === "tool") {
     const explicitStart = parseTimeMs(step.start);
@@ -133,19 +137,43 @@ function computeStepTiming(step: LogStep, fallbackNowMs: number, isLive: boolean
     const observed = parseTimeMs(step.observedAt);
     const startMs = explicitStart
       ?? (explicitEnd !== undefined && step.durationMs !== undefined ? explicitEnd - step.durationMs : observed);
+    const isRunningTool = explicitEnd === undefined && step.durationMs === undefined && !step.isError;
     const endMs = explicitEnd
-      ?? (startMs !== undefined && step.durationMs !== undefined
-        ? startMs + step.durationMs
-        : (isLive && !step.isError ? fallbackNowMs : startMs));
+      ?? (startMs !== undefined && step.durationMs !== undefined ? startMs + step.durationMs : undefined);
     const durationMs = step.durationMs
       ?? (startMs !== undefined && endMs !== undefined ? Math.max(0, endMs - startMs) : undefined);
-    return { startMs, endMs, durationMs };
+    return { startMs, endMs, durationMs, isRunningTool };
   }
   const startMs = parseTimeMs(step.start);
   const endMs = parseTimeMs(step.end) ?? startMs;
   const durationMs = startMs !== undefined && endMs !== undefined ? Math.max(0, endMs - startMs) : 0;
-  return { startMs, endMs, durationMs };
+  return { startMs, endMs, durationMs: durationMs as number | undefined, isRunningTool: false };
 }
+
+const LiveStepDuration = memo(function LiveStepDuration({
+  startMs,
+  durationMs,
+  running,
+}: {
+  startMs: number | undefined;
+  durationMs: number | undefined;
+  running: boolean;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running || startMs === undefined) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [running, startMs]);
+
+  const effectiveDuration = durationMs ?? (running && startMs !== undefined ? Math.max(0, now - startMs) : (startMs !== undefined ? 0 : undefined));
+  return (
+    <span className="w-16 text-right font-mono text-dense text-muted tabular-nums">
+      {effectiveDuration !== undefined ? formatStepDuration(effectiveDuration) : "—"}
+    </span>
+  );
+});
 
 function extractToolArgPreview(args: RunEventPayload | undefined): string {
   if (args === undefined || args === null) return "";
@@ -241,6 +269,7 @@ interface SwimlaneSpan {
 
 export function RunExecutionSwimlane({
   events,
+  steps: providedSteps,
   startedAt,
   finishedAt,
   createdAt,
@@ -249,6 +278,7 @@ export function RunExecutionSwimlane({
   onSelectStep,
 }: {
   events: readonly RunEvent[];
+  steps?: readonly LogStep[];
   startedAt?: string | null;
   finishedAt?: string | null;
   createdAt?: string | null;
@@ -265,23 +295,60 @@ export function RunExecutionSwimlane({
     return () => clearInterval(timer);
   }, [isLive]);
 
-  const steps = useMemo(() => assembleRunLog(events), [events]);
+  const assembledSteps = useMemo(() => (providedSteps ? null : assembleRunLog(events)), [providedSteps, events]);
+  const steps = providedSteps ?? assembledSteps ?? [];
+
+  // Precompute static step labels & timings once per step list so the 1s live tick never re-stringifies payloads.
+  const staticEntries = useMemo(() => {
+    const out: {
+      key: string;
+      track: "tool" | "model";
+      tone: SwimlaneSpan["tone"];
+      isError: boolean;
+      label: string;
+      startMs: number | undefined;
+      endMs: number | undefined;
+      durationMs: number | undefined;
+      isRunningTool: boolean;
+    }[] = [];
+    for (const step of steps) {
+      if (step.kind === "other") continue;
+      const key = stepKey(step);
+      const timing = computeStaticStepTiming(step);
+      const summary = stepSummary(step);
+      if (step.kind === "tool") {
+        out.push({
+          key,
+          track: "tool",
+          tone: step.isError ? "error" : (!step.end ? "running" : "tool"),
+          isError: Boolean(step.isError),
+          label: summary.subtitle ? `${summary.title} ${summary.subtitle}` : summary.title,
+          ...timing,
+        });
+      } else {
+        out.push({
+          key,
+          track: "model",
+          tone: step.kind,
+          isError: false,
+          label: `${step.kind === "thinking" ? t("runThinking") : t("runLogReply")}: ${summary.title}`,
+          ...timing,
+        });
+      }
+    }
+    return out;
+  }, [steps]);
 
   const timeline = useMemo(() => {
-    const timed = steps.map(step => ({
-      step,
-      key: stepKey(step),
-      ...computeStepTiming(step, now, isLive),
-    }));
-
-    const firstStepStart = timed.find(item => item.startMs !== undefined)?.startMs;
+    const firstStepStart = staticEntries.find(item => item.startMs !== undefined)?.startMs;
     const runStartMs = parseTimeMs(startedAt) ?? parseTimeMs(createdAt) ?? firstStepStart;
     if (runStartMs === undefined) return null;
 
     let maxEndMs = runStartMs;
-    for (const item of timed) {
+    for (const item of staticEntries) {
+      const effectiveEnd = item.endMs ?? (item.isRunningTool && isLive ? now : item.startMs);
       if (item.startMs !== undefined && item.startMs > maxEndMs) maxEndMs = item.startMs;
-      if (item.endMs !== undefined && item.endMs > maxEndMs) maxEndMs = item.endMs;
+      if (effectiveEnd !== undefined && effectiveEnd > maxEndMs) maxEndMs = effectiveEnd;
     }
     const explicitFinishMs = parseTimeMs(finishedAt);
     const runEndMs = explicitFinishMs !== undefined
@@ -299,40 +366,38 @@ export function RunExecutionSwimlane({
     let toolDurationMs = 0;
     let hasErrorSpan = false;
 
-    for (const item of timed) {
-      const { step, key, startMs, endMs, durationMs } = item;
-      if (step.kind === "other") continue;
+    for (const item of staticEntries) {
+      const { key, track, tone, isError, label, startMs, endMs, durationMs, isRunningTool } = item;
+      const resolvedEnd = endMs ?? (isRunningTool && isLive ? now : startMs);
+      const resolvedDuration = durationMs ?? (startMs !== undefined && resolvedEnd !== undefined ? Math.max(0, resolvedEnd - startMs) : 0);
       const clampedStart = Math.min(Math.max(startMs ?? runStartMs, runStartMs), runEndMs);
-      const effectiveDuration = Math.max(0, durationMs ?? 0);
-      const rawEnd = endMs !== undefined ? Math.max(endMs, clampedStart) : clampedStart + effectiveDuration;
+      const effectiveDuration = Math.max(0, resolvedDuration);
+      const rawEnd = resolvedEnd !== undefined ? Math.max(resolvedEnd, clampedStart) : clampedStart + effectiveDuration;
       const clampedEnd = Math.min(Math.max(rawEnd, clampedStart), runEndMs);
       const rawLeftPct = ((clampedStart - runStartMs) / divisor) * 100;
       const rawWidthPct = (Math.max(clampedEnd - clampedStart, effectiveDuration) / divisor) * 100;
       const widthPct = Math.min(100, Math.max(rawWidthPct, 1));
       const leftPct = Math.min(Math.max(0, rawLeftPct), Math.max(0, 100 - widthPct));
 
-      if (step.kind === "tool") {
+      if (track === "tool") {
         toolDurationMs += effectiveDuration;
-        const summary = stepSummary(step);
-        const tone = step.isError ? "error" : (!step.end ? "running" : "tool");
-        if (step.isError) hasErrorSpan = true;
+        if (isError) hasErrorSpan = true;
         toolSpans.push({
           stepKey: key,
           track: "tool",
           tone,
-          label: summary.subtitle ? `${summary.title} ${summary.subtitle}` : summary.title,
+          label,
           durationMs: effectiveDuration,
           leftPct,
           widthPct,
         });
       } else {
         modelDurationMs += effectiveDuration;
-        const summary = stepSummary(step);
         modelSpans.push({
           stepKey: key,
           track: "model",
-          tone: step.kind,
-          label: `${step.kind === "thinking" ? t("runThinking") : t("runLogReply")}: ${summary.title}`,
+          tone,
+          label,
           durationMs: effectiveDuration,
           leftPct,
           widthPct,
@@ -349,7 +414,7 @@ export function RunExecutionSwimlane({
       toolDurationMs,
       hasErrorSpan,
     };
-  }, [steps, startedAt, finishedAt, createdAt, isLive, now]);
+  }, [staticEntries, startedAt, finishedAt, createdAt, isLive, now]);
 
   if (!timeline) return null;
 
@@ -522,9 +587,9 @@ function StepDetailPanel({ step }: { step: LogStep }) {
                 size="sm"
                 className="min-h-6 px-2 py-0.5 text-dense"
                 value={argsText}
-                copyLabel={t("runLogCopy")}
-                copiedLabel={t("runCopied")}
-                failedLabel={t("runCopyFailed")}
+                copyLabel={t("copy")}
+                copiedLabel={t("copied")}
+                failedLabel={t("copyError")}
               />
             </div>
             <pre className="max-h-72 min-w-0 overflow-auto rounded-control border border-divider bg-surface p-2.5 font-mono text-caption whitespace-pre-wrap wrap-anywhere text-ink">
@@ -541,9 +606,9 @@ function StepDetailPanel({ step }: { step: LogStep }) {
                 size="sm"
                 className="min-h-6 px-2 py-0.5 text-dense"
                 value={resultText}
-                copyLabel={t("runLogCopy")}
-                copiedLabel={t("runCopied")}
-                failedLabel={t("runCopyFailed")}
+                copyLabel={t("copy")}
+                copiedLabel={t("copied")}
+                failedLabel={t("copyError")}
               />
             </div>
             <pre className="max-h-80 min-w-0 overflow-auto rounded-control border border-divider bg-surface p-2.5 font-mono text-caption whitespace-pre-wrap wrap-anywhere text-ink">
@@ -569,9 +634,9 @@ function StepDetailPanel({ step }: { step: LogStep }) {
             size="sm"
             className="min-h-6 px-2 py-0.5 text-dense"
             value={detail}
-            copyLabel={t("runLogCopy")}
-            copiedLabel={t("runCopied")}
-            failedLabel={t("runCopyFailed")}
+            copyLabel={t("copy")}
+            copiedLabel={t("copied")}
+            failedLabel={t("copyError")}
           />
         </div>
         <pre className="max-h-72 min-w-0 overflow-auto rounded-control border border-divider bg-surface p-2.5 font-mono text-caption whitespace-pre-wrap wrap-anywhere text-ink">
@@ -592,9 +657,9 @@ function StepDetailPanel({ step }: { step: LogStep }) {
           size="sm"
           className="min-h-6 px-2 py-0.5 text-dense"
           value={step.text}
-          copyLabel={t("runLogCopy")}
-          copiedLabel={t("runCopied")}
-          failedLabel={t("runCopyFailed")}
+          copyLabel={t("copy")}
+          copiedLabel={t("copied")}
+          failedLabel={t("copyError")}
         />
       </div>
       <pre className="max-h-80 min-w-0 overflow-auto rounded-control border border-divider bg-surface p-2.5 font-mono text-caption whitespace-pre-wrap wrap-anywhere text-ink">
@@ -699,14 +764,6 @@ export function RunLogModal({
     [steps],
   );
 
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!isLive) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1_000);
-    return () => clearInterval(timer);
-  }, [isLive]);
-
   const runStartMs = useMemo(
     () => parseTimeMs(effectiveStartedAt) ?? parseTimeMs(effectiveCreatedAt) ?? parseTimeMs(events[0]?.createdAt) ?? 0,
     [effectiveStartedAt, effectiveCreatedAt, events],
@@ -717,14 +774,19 @@ export function RunLogModal({
   const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedStepKey, setSelectedStepKey] = useState<string>();
   const [scrollRequest, setScrollRequest] = useState<{ key: string; seq: number } | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef(new Map<string, HTMLLIElement>());
+  const measuredHeightsRef = useRef(new Map<string, number>());
+  const [heightVersion, setHeightVersion] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [scrollTop, setScrollTop] = useState(0);
 
   const indexedSteps = useMemo(() => steps.flatMap(step => {
     const category = stepCategory(step);
     if (category === "other") return [];
 
     const key = stepKey(step);
-    const timing = computeStepTiming(step, now, isLive);
+    const timing = computeStaticStepTiming(step);
     const offsetMs = timing.startMs !== undefined ? Math.max(0, timing.startMs - runStartMs) : 0;
     return [{
       step,
@@ -735,7 +797,7 @@ export function RunLogModal({
       summary: stepSummary(step),
       searchable: stepSearchText(step),
     }];
-  }), [steps, now, isLive, runStartMs]);
+  }), [steps, runStartMs]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredSteps = useMemo(() => indexedSteps.filter(item => {
@@ -745,10 +807,69 @@ export function RunLogModal({
   }), [indexedSteps, filter, normalizedQuery]);
 
   useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const syncHeight = () => setViewportHeight(el.clientHeight);
+    syncHeight();
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const handleListScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (el) setScrollTop(el.scrollTop);
+  }, []);
+
+  const shouldVirtualize = filteredSteps.length > VIRTUAL_STEP_THRESHOLD && viewportHeight > 0;
+  const virtualMetrics = useMemo(() => {
+    void heightVersion;
+    if (!shouldVirtualize) return null;
+    const heights = measuredHeightsRef.current;
+    const count = filteredSteps.length;
+    const offsets = new Array<number>(count + 1);
+    offsets[0] = 0;
+    for (let i = 0; i < count; i += 1) {
+      const h = heights.get(filteredSteps[i]!.key) ?? DEFAULT_STEP_ROW_HEIGHT;
+      offsets[i + 1] = offsets[i]! + h;
+    }
+    const totalHeight = offsets[count]!;
+    const findStart = (y: number) => {
+      let lo = 0;
+      let hi = count;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (offsets[mid + 1]! <= y) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    };
+    const startIdx = Math.max(0, findStart(scrollTop) - VIRTUAL_OVERSCAN);
+    const endIdx = Math.min(count, findStart(scrollTop + viewportHeight) + 1 + VIRTUAL_OVERSCAN);
+    return {
+      offsets,
+      startIdx,
+      endIdx,
+      topSpacer: offsets[startIdx]!,
+      bottomSpacer: Math.max(0, totalHeight - offsets[endIdx]!),
+    };
+  }, [filteredSteps, heightVersion, scrollTop, shouldVirtualize, viewportHeight]);
+
+  const visibleSteps = virtualMetrics
+    ? filteredSteps.slice(virtualMetrics.startIdx, virtualMetrics.endIdx)
+    : filteredSteps;
+
+  useEffect(() => {
     if (!scrollRequest) return;
+    if (virtualMetrics && scrollContainerRef.current) {
+      const idx = filteredSteps.findIndex(item => item.key === scrollRequest.key);
+      if (idx >= 0) {
+        scrollContainerRef.current.scrollTop = Math.max(0, virtualMetrics.offsets[idx]! - 48);
+      }
+    }
     const node = rowRefs.current.get(scrollRequest.key);
     node?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
-  }, [scrollRequest]);
+  }, [filteredSteps, scrollRequest, virtualMetrics]);
 
   function toggleStep(key: string) {
     setSelectedStepKey(key);
@@ -882,6 +1003,7 @@ export function RunLogModal({
 
           <RunExecutionSwimlane
             events={events}
+            steps={steps}
             startedAt={effectiveStartedAt}
             finishedAt={effectiveFinishedAt}
             createdAt={effectiveCreatedAt}
@@ -935,19 +1057,35 @@ export function RunLogModal({
             </div>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto rounded-panel border border-divider bg-surface">
+          <div
+            ref={scrollContainerRef}
+            onScroll={shouldVirtualize ? handleListScroll : undefined}
+            className="min-h-0 flex-1 overflow-y-auto rounded-panel border border-divider bg-surface"
+          >
             {filteredSteps.length > 0 ? (
               <ol role="list" aria-label={t("runSteps")} className="divide-y divide-divider">
-                {filteredSteps.map(({ step, key, category, timing, offsetMs, summary }) => {
+                {virtualMetrics && virtualMetrics.topSpacer > 0 && (
+                  <li aria-hidden="true" style={{ height: virtualMetrics.topSpacer }} className="border-none!" />
+                )}
+                {visibleSteps.map(({ step, key, category, timing, offsetMs, summary }) => {
                   const expanded = expandedKeys.has(key);
                   const selected = selectedStepKey === key;
-                  const durationLabel = timing.durationMs !== undefined ? formatStepDuration(timing.durationMs) : "—";
                   return (
                     <li
                       key={key}
                       ref={node => {
-                        if (node) rowRefs.current.set(key, node);
-                        else rowRefs.current.delete(key);
+                        if (node) {
+                          rowRefs.current.set(key, node);
+                          if (shouldVirtualize) {
+                            const measured = node.offsetHeight;
+                            if (measured > 0 && measuredHeightsRef.current.get(key) !== measured) {
+                              measuredHeightsRef.current.set(key, measured);
+                              setHeightVersion(v => v + 1);
+                            }
+                          }
+                        } else {
+                          rowRefs.current.delete(key);
+                        }
                       }}
                       data-step-key={key}
                       className={selected ? "bg-info-surface/30" : undefined}
@@ -982,15 +1120,20 @@ export function RunLogModal({
                               {t("runToolRunning")}
                             </Badge>
                           )}
-                          <span className="w-16 text-right font-mono text-dense text-muted tabular-nums">
-                            {durationLabel}
-                          </span>
+                          <LiveStepDuration
+                            startMs={timing.startMs}
+                            durationMs={timing.durationMs}
+                            running={timing.isRunningTool && isLive}
+                          />
                         </span>
                       </button>
                       {expanded && <StepDetailPanel step={step} />}
                     </li>
                   );
                 })}
+                {virtualMetrics && virtualMetrics.bottomSpacer > 0 && (
+                  <li aria-hidden="true" style={{ height: virtualMetrics.bottomSpacer }} className="border-none!" />
+                )}
               </ol>
             ) : !eventsQuery.isPending ? (
               <p className="px-4 py-8 text-center text-caption text-muted">

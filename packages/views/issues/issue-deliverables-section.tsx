@@ -499,7 +499,7 @@ export function DeliverableVersionsDialog({
                     value={permalink}
                     copyLabel={t("deliverableCopyPermalink")}
                     copiedLabel={t("deliverablePermalinkCopied")}
-                    failedLabel={t("deliverablePermalinkCopyFailed")}
+                    failedLabel={t("copyError")}
                   />
                 </div>
               </li>
@@ -680,7 +680,7 @@ export function IssueDeliverablesSection({
                       setDeleteTarget(item);
                     }}
                   >
-                    {t("deliverableDeleteAction")}
+                    {t("delete")}
                   </Button>}
                 </div>
               </li>

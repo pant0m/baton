@@ -111,12 +111,12 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                   <div className="flex flex-wrap gap-1">
                     <Button variant="secondary" size="sm" aria-label={t("projectEditResource", { name: resource.label || resource.ref.url })}
                       onClick={() => setDialog({ type: "edit", resource })}>
-                      {t("projectEditShort")}
+                      {t("edit")}
                     </Button>
                     <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!"
                       aria-label={t("projectRemoveResource", { name: resource.label || resource.ref.url })}
                       onClick={() => setDialog({ type: "remove", resource })}>
-                      {t("projectRemoveShort")}
+                      {t("remove")}
                     </Button>
                   </div>
                 </div>
@@ -186,12 +186,12 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                         <Button variant="secondary" size="sm"
                           aria-label={t("projectEditResource", { name: resource.label || resource.ref.path })}
                           onClick={() => setDialog({ type: "edit-directory", resource })}>
-                          {t("projectEditShort")}
+                          {t("edit")}
                         </Button>
                         <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!"
                           aria-label={t("projectRemoveResource", { name: resource.label || resource.ref.path })}
                           onClick={() => setDialog({ type: "remove", resource })}>
-                          {t("projectRemoveShort")}
+                          {t("remove")}
                         </Button>
                       </div>
                     )}

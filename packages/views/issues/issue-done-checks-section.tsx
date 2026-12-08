@@ -67,7 +67,7 @@ function DoneChecksEditor({ checks, save, onDone }: {
         </Field>
         <div className="flex justify-end">
           <Button variant="ghost" size="sm" onClick={() => setDrafts(current => current.filter(item => item.key !== draft.key))}>
-            {t("issueDoneCheckRemove")}
+            {t("remove")}
           </Button>
         </div>
       </div>)}

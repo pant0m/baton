@@ -158,7 +158,7 @@ function buildDocRowMenuItems(doc: DocSummary, actions: SidebarActionCallbacks):
       ? [
           {
             id: "delete",
-            label: t("docDeleteAction"),
+            label: t("delete"),
             danger: true,
             separatorBefore: true,
             onSelect: () => actions.onDeleteDoc(doc),
@@ -193,7 +193,7 @@ function buildFolderRowMenuItems(folder: DocFolder, actions: SidebarActionCallba
       ? [
           {
             id: "delete",
-            label: t("docDeleteAction"),
+            label: t("delete"),
             danger: true,
             separatorBefore: true,
             onSelect: () => actions.onDeleteFolder(folder),
@@ -331,7 +331,7 @@ function DocBranch({
                 )}
                 <span className="min-w-0 flex-1 truncate">{node.doc.title}</span>
                 {node.doc.archivedAt && (
-                  <Badge tone="neutral">{t("docArchivedBadge")}</Badge>
+                  <Badge tone="neutral">{t("archived")}</Badge>
                 )}
               </NavigationLink>
 
@@ -893,7 +893,7 @@ export function DocTreeSidebar({
                           </span>
                           <span className="min-w-0 flex-1 truncate">{hit.title}</span>
                           {hit.archivedAt && (
-                            <Badge tone="neutral">{t("docArchivedBadge")}</Badge>
+                            <Badge tone="neutral">{t("archived")}</Badge>
                           )}
                         </span>
                         {hit.snippet && (

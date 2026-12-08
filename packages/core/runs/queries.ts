@@ -132,13 +132,22 @@ export function runEventsQueryOptions(api: ApiClient, wsId: string, id: string) 
   return queryOptions<RunEventPage>({
     queryKey,
     async queryFn({ client, signal }) {
-      let merged = client.getQueryData<RunEventPage>(queryKey) ?? { events: [], hasMore: false, nextAfterSeq: 0 };
-      for await (const page of readRunEventPages(api, id, merged.nextAfterSeq, signal, wsId)) {
+      const existing = client.getQueryData<RunEventPage>(queryKey) ?? { events: [], hasMore: false, nextAfterSeq: 0 };
+      const accumulated = existing.events.slice();
+      let lastPage: RunEventPage = existing;
+      let appended = false;
+      for await (const page of readRunEventPages(api, id, existing.nextAfterSeq, signal, wsId)) {
         signal.throwIfAborted();
-        merged = { ...page, events: page.events.length ? [...merged.events, ...page.events] : merged.events };
-        if (page.hasMore) client.setQueryData(queryKey, merged);
+        if (page.events.length > 0) {
+          accumulated.push(...page.events);
+          appended = true;
+        }
+        lastPage = page;
+        if (page.hasMore) {
+          client.setQueryData(queryKey, { ...page, events: accumulated.slice() });
+        }
       }
-      return merged;
+      return appended ? { ...lastPage, events: accumulated } : { ...lastPage, events: existing.events };
     },
   });
 }

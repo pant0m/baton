@@ -11,7 +11,6 @@ export const richMediaMessagesEn = {
   richMediaFullscreenPreview: "Fullscreen preview",
   richMediaCloseFullscreen: "Exit fullscreen",
   richMediaCopySource: "Copy source",
-  richMediaCopied: "Copied",
   richMediaMermaidTitle: "Mermaid diagram",
   richMediaMermaidFallbackUnsupported: "Unsupported diagram syntax; showing source code",
   richMediaMermaidFallbackOversized: "Diagram exceeds safe rendering limits; showing source code",

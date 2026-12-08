@@ -52,8 +52,8 @@ test("a guest writes documents in their projects without organizing folders, mov
   expect(menuItems()).toEqual([t("docsNewSubdoc"), t("docsRenameAction"), t("docCopyLink")]);
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
-  fireEvent.click(await screen.findByRole("button", { name: t("docMore") }));
+  fireEvent.click(await screen.findByRole("button", { name: t("moreActions") }));
   expect(screen.queryByRole("button", { name: t("docMoveAction") })).toBeNull();
-  expect(screen.queryByRole("button", { name: t("docDeleteAction") })).toBeNull();
+  expect(screen.queryByRole("button", { name: t("delete") })).toBeNull();
   expect(screen.getByRole("button", { name: t("docArchiveAction") })).toBeTruthy();
 });

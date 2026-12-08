@@ -389,9 +389,9 @@ test("admins delete an offline runtime after reviewing the agents bound to it", 
   const [first, second, ...rest] = list.getAllByRole("listitem").map(item => within(item));
   expect(rest).toEqual([]);
   expect(first?.getByText(activeAgent.name)).toBeTruthy();
-  expect(first?.queryByText(t("agentArchived"))).toBeNull();
+  expect(first?.queryByText(t("archived"))).toBeNull();
   expect(second?.getByText(archivedAgent.name)).toBeTruthy();
-  expect(second?.getByText(t("agentArchived"))).toBeTruthy();
+  expect(second?.getByText(t("archived"))).toBeTruthy();
   expect(dialog.queryByText("Other Bot")).toBeNull();
   expect(dialog.getByText(t("runtimeDeleteRestartNote"))).toBeTruthy();
   expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/api/agents?include_archived=true"))).toBe(true);
@@ -456,7 +456,7 @@ test("the providers toggle inspects any online runtime without adding buttons to
   const toggle = await screen.findByRole("button", { name: t("runtimeProvidersShow") });
   const buildRow = within(screen.getByRole("row", { name: /Build station/u }));
   expect(buildRow.getByRole("button", { name: t("runtimeExpandMachine", { name: "Build station" }) }).getAttribute("aria-expanded")).toBe("false");
-  expect(buildRow.queryByRole("button", { name: t("runtimeDelete") })).toBeNull();
+  expect(buildRow.queryByRole("button", { name: t("delete") })).toBeNull();
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
   expect(probes).toEqual([]);
 
@@ -521,7 +521,7 @@ test("each runtime shows a tinted engine badge with its version while keeping th
     expect(within(cell).getByText(label).className).toContain(tint);
     expect(within(cell).getByText(version)).toBeTruthy();
     expect(row.getByRole("button", { name: t("runtimeExpandMachine", { name: machine }) })).toBeTruthy();
-    expect(row.queryByRole("button", { name: t("runtimeDelete") })).toBeNull();
+    expect(row.queryByRole("button", { name: t("delete") })).toBeNull();
   }
 });
 

@@ -309,7 +309,7 @@ export function AgentExecutionFields({ values, change, nextId, workspaceId, runt
               onChange={event => change({ args: args.map(item => item.id === arg.id ? { ...item, value: event.target.value } : item) })} />}
           </Field>
           <Button variant="ghost" aria-label={t("agentArgRemoveNumber", { number: index + 1 })}
-            onClick={() => change({ args: args.filter(item => item.id !== arg.id) })}>{t("agentArgRemove")}</Button>
+            onClick={() => change({ args: args.filter(item => item.id !== arg.id) })}>{t("remove")}</Button>
         </div>
       ))}
       <Button variant="ghost" className="justify-self-start" disabled={args.length >= maxArgs}

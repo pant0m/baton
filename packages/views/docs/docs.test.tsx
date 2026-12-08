@@ -329,7 +329,7 @@ test("Rich DocsPage supports tree move cycle guard, outline jump, inline @Agent 
   expect(writes.filter(w => w.method === "PATCH")).toHaveLength(0);
   expect(screen.queryByRole("tablist")).toBeNull();
   expect(screen.getByLabelText(t("docContentLabel")).getAttribute("contenteditable")).toBe("true");
-  fireEvent.click(screen.getByRole("button", {name:t("docMore")}));
+  fireEvent.click(screen.getByRole("button", {name:t("moreActions")}));
   // Move dialog prevents selecting self (doc-root) or descendant (doc-child), allowing peer (doc-peer)
   fireEvent.click(screen.getByRole("button", { name: t("docMoveAction") }));
   const moveDialog = await screen.findByRole("dialog", { name: t("docMoveDialogTitle") });
@@ -475,14 +475,14 @@ test("author avatars follow block runs and preserve the member preference",async
   const ed=(el as HTMLElement & {editor:Editor}).editor;
   act(() => {ed.commands.setContent(decode("agent\n\nnew\n\nfirst",ed.schema));});
   expect(Array.from(el.querySelectorAll("[data-author-id]"),n=>n.getAttribute("data-author-id"))).toEqual([activeAgent.id,"alice","alice"]);
-  fireEvent.click(screen.getByRole("button",{name:t("docMore")}));
+  fireEvent.click(screen.getByRole("button",{name:t("moreActions")}));
   fireEvent.click(screen.getByLabelText(t("docShowAuthors")));
   expect(el.querySelector("[data-author-avatar]")).toBeNull();
   mount.unmount();
   mountRich("margin-2",source,["alice","alice",activeAgent.id,"alice"]);
   const next=await screen.findByLabelText(t("docContentLabel"));
   expect(next.querySelector("[data-author-avatar]")).toBeNull();
-  fireEvent.click(screen.getByRole("button",{name:t("docMore")}));
+  fireEvent.click(screen.getByRole("button",{name:t("moreActions")}));
   fireEvent.click(screen.getByLabelText(t("docShowAuthors")));
   await waitFor(() => expect(next.querySelectorAll("[data-author-avatar]")).toHaveLength(3));
 });
@@ -518,7 +518,7 @@ test("the document menu copies its canonical link, archives and confirms deletio
   await screen.findByLabelText(t("docContentLabel"));
   expect(screen.queryByRole("complementary",{name:t("docInspectorLabel")})).toBeNull();
   expect(screen.queryByText(t("docRevisionBadge",{revision:1}))).toBeNull();
-  const more=screen.getByRole("button",{name:t("docMore")});
+  const more=screen.getByRole("button",{name:t("moreActions")});
   const controls = within(more.parentElement!);
   expect(controls.getByRole("status").textContent).toBe(t("docSaved"));
   expect(controls.getAllByRole("button")).toEqual([
@@ -532,7 +532,7 @@ test("the document menu copies its canonical link, archives and confirms deletio
     within(tree).getByRole("button", { name: t("docsCreateMenu") }),
   ]);
   fireEvent.click(more);
-  for (const key of ["docCopyLink", "docTabHistory", "docMoveAction", "docArchiveAction", "docDeleteAction"] as const) {
+  for (const key of ["docCopyLink", "docTabHistory", "docMoveAction", "docArchiveAction", "delete"] as const) {
     expect(controls.getByRole("button", { name: t(key) })).toBeTruthy();
   }
   fireEvent.click(screen.getByRole("button",{name:t("docCopyLink")}));
@@ -540,7 +540,7 @@ test("the document menu copies its canonical link, archives and confirms deletio
   fireEvent.click(screen.getByRole("button",{name:t("docArchiveAction")}));
   await waitFor(()=>expect(writes.at(-1)?.body).toEqual({expected_revision:1,archived:true}));
   fireEvent.click(more);
-  fireEvent.click(screen.getByRole("button",{name:t("docDeleteAction")}));
+  fireEvent.click(screen.getByRole("button",{name:t("delete")}));
   const dialog=await screen.findByRole("dialog",{name:t("docDeleteConfirmTitle")});
   fireEvent.click(within(dialog).getByRole("button",{name:t("docDeleteConfirmTitle")}));
   await waitFor(()=>expect(writes.at(-1)?.method).toBe("DELETE"));
@@ -794,10 +794,10 @@ test("archived document page is read-only, shows archived badge and restore acti
   const titleInput = screen.getByLabelText(t("docTitleLabel")) as HTMLInputElement;
   expect(contentEl.getAttribute("contenteditable")).toBe("true");
   expect(titleInput.readOnly).toBe(false);
-  expect(screen.queryByText(t("docArchivedBadge"))).toBeNull();
+  expect(screen.queryByText(t("archived"))).toBeNull();
 
   // Archive from the document menu.
-  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+  fireEvent.click(screen.getByRole("button", { name: t("moreActions") }));
   fireEvent.click(screen.getByRole("button", { name: t("docArchiveAction") }));
   await waitFor(() =>
     expect(writes.at(-1)).toEqual({
@@ -809,13 +809,13 @@ test("archived document page is read-only, shows archived badge and restore acti
 
   // Page becomes read-only, shows archived badge next to title, and offers Restore.
   const article = contentEl.closest("article")!;
-  expect(await within(article).findByText(t("docArchivedBadge"))).toBeTruthy();
+  expect(await within(article).findByText(t("archived"))).toBeTruthy();
   const restoreButton = within(article).getByRole("button", { name: t("docRestoreAction") });
   expect(titleInput.readOnly).toBe(true);
   expect(contentEl.getAttribute("contenteditable")).toBe("false");
 
   // History preview remains available while rollback action is hidden when archived.
-  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+  fireEvent.click(screen.getByRole("button", { name: t("moreActions") }));
   expect(screen.queryByRole("button", { name: t("docMoveAction") })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /编辑$/u }));
   const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
@@ -831,7 +831,7 @@ test("archived document page is read-only, shows archived badge and restore acti
       body: { expected_revision: 3, archived: false },
     }),
   );
-  await waitFor(() => expect(within(article).queryByText(t("docArchivedBadge"))).toBeNull());
+  await waitFor(() => expect(within(article).queryByText(t("archived"))).toBeNull());
   expect(within(article).queryByRole("button", { name: t("docRestoreAction") })).toBeNull();
   expect(titleInput.readOnly).toBe(false);
   expect(contentEl.getAttribute("contenteditable")).toBe("true");

@@ -5,7 +5,7 @@ import type {
   CreateWorkspaceInviteInput, CreateWorkspaceInviteResponse, DepartureImpact, GuestProjects, Member, MemberList, MemberOverview, PersonalInvite, PublicInvite,
   WorkspaceInviteList,
 } from "../members/schema";
-import type { IssueDependencies } from "../issues/dependencies-schema";
+import type { IssueDependencies, IssueDependencyEdges } from "../issues/dependencies-schema";
 import type { CollabTicket } from "./collab-ticket";
 import type { SquadActiveGraph, SubtaskGraph } from "../issues/dag-schema";
 import type { IssueReviews, PendingReviews, ReviewDecisionInput } from "../issues/reviews-schema";
@@ -388,6 +388,7 @@ export interface ApiClient {
   listIssues(input?: ListIssuesInput, scope?: RequestScope): Promise<IssueList>;
   getIssue(idOrIdentifier: string, scope?: RequestScope): Promise<IssueDetail>;
   listIssueDependencies(idOrIdentifier: string, scope?: RequestScope): Promise<IssueDependencies>;
+  listIssueDependenciesAmong(issueIds: readonly string[], scope?: RequestScope): Promise<IssueDependencyEdges>;
   addIssueDependency(idOrIdentifier: string, blocker: string): Promise<void>;
   removeIssueDependency(idOrIdentifier: string, blockerId: string): Promise<void>;
   createIssue(input: CreateIssueInput, scope?: WriteScope): Promise<IssueDetail>;

@@ -369,7 +369,7 @@ function QuickChatConversation({
             <div className="flex min-w-0 items-center gap-1.5">
               <h3 className="min-w-0 truncate text-control font-medium text-ink">{displayTitle}</h3>
               {chat.visibility === "workspace" && <Badge tone="info">{t("chatVisibilityWorkspaceBadge")}</Badge>}
-              {chat.archivedAt && <Badge tone="neutral">{t("chatArchivedBadge")}</Badge>}
+              {chat.archivedAt && <Badge tone="neutral">{t("archived")}</Badge>}
             </div>
             {(showAgentSubline || runtime || executor.status === "ready") && (
               <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-caption text-muted">
@@ -380,7 +380,7 @@ function QuickChatConversation({
               </div>
             )}
           </div>
-          <Menu label={t("chatMoreActions")} icon="⋯" align="end" triggerClassName="size-7 min-h-0! p-0!" items={[
+          <Menu label={t("moreActions")} icon="⋯" align="end" triggerClassName="size-7 min-h-0! p-0!" items={[
             ...(detail.messages.length ? [{ id: "synthesis", label: t("chatSynthesisOpen"), onSelect: () => setSynthesisOpen(true) }] : []),
             ...(!chat.archivedAt ? [{ id: "schedule", label: t("wakeupScheduleButton"), onSelect: conversation.openWakeupSchedule }] : []),
           ]} />

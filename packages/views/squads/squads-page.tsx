@@ -70,7 +70,7 @@ export function SquadsPage() {
           onChange={value => setArchived(value === "archived")}
           options={[
             { value: "active", label: t("squadActive"), count: activeCount },
-            { value: "archived", label: t("squadArchived"), count: archivedCount },
+            { value: "archived", label: t("archived"), count: archivedCount },
           ]}
         />
         <SegmentedControl
@@ -199,7 +199,7 @@ function SquadRow({ squad, slug, agents, members, membersTruncated, runtimes }: 
             <Badge tone={squadModeTone(squad.mode)}>
               {squadModeLabel(squad.mode)}
             </Badge>
-            {squad.archivedAt && <Badge tone="neutral">{t("squadArchived")}</Badge>}
+            {squad.archivedAt && <Badge tone="neutral">{t("archived")}</Badge>}
             {!squad.archivedAt && leaderArchived && <Badge tone="warning">{t("squadLeaderArchivedTag")}</Badge>}
           </div>
           {squad.description && (

@@ -13,16 +13,12 @@ import {
   type NotificationPreferences,
   type RealtimeWebSocket,
 } from "@baton/core";
-import {
-  PersonalRealtimeProvider, RealtimeProvider,
-  useApi,
-  useAuth,
-  useDesktopBridge,
-  useDesktopState,
-  useNavigation,
-  useWorkspace,
-  type DesktopBridge,
-} from "@baton/views";
+import { useApi } from "@baton/views/platform/api-context";
+import { useAuth } from "@baton/views/platform/auth-context";
+import { useDesktopBridge, useDesktopState, type DesktopBridge } from "@baton/views/platform/desktop-bridge";
+import { useNavigation } from "@baton/views/platform/navigation";
+import { PersonalRealtimeProvider, RealtimeProvider } from "@baton/views/platform/realtime";
+import { useWorkspace } from "@baton/views/platform/workspace-guard";
 import { t } from "@baton/views/i18n";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, type ReactNode } from "react";

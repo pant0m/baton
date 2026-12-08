@@ -310,7 +310,7 @@ test("non-owner member cannot see rename, archive, visibility, or delete buttons
 
   expect(await screen.findByRole("heading", { name: "Team Chief Room" })).toBeTruthy();
   // Role B P0: non-owner member cannot manage chat lifecycle.
-  fireEvent.click(screen.getByRole("button", { name: t("chatMoreActions") }));
+  fireEvent.click(screen.getByRole("button", { name: t("moreActions") }));
   for (const key of ["chatRename", "chatArchive", "chatMakePrivate", "chatDelete"] as const) {
     expect(screen.queryByRole("menuitem", { name: t(key) })).toBeNull();
   }

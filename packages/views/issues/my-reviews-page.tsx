@@ -65,14 +65,14 @@ export function MyReviewsPage({ embedded = false }: { embedded?: boolean } = {})
   const reviewDetailQueries = useQueries({
     queries: reviews.map((review) => ({
       ...issueReviewsQuery(api, workspace.id, review.issueId),
-      enabled: hasReviews,
+      enabled: hasReviews && review.statusKey === undefined,
     })),
   });
 
   const issueDetailQueries = useQueries({
     queries: reviews.map((review) => ({
       ...issueQueryOptions(api, workspace.id, review.issueId),
-      enabled: hasReviews,
+      enabled: hasReviews && review.statusKey === undefined,
     })),
   });
 
@@ -152,13 +152,15 @@ function ReviewWorkbenchCard({
   membersTruncated: boolean;
   agents?: readonly Agent[];
 }) {
-  const statusKey = round?.statusKey ?? issue?.statusKey;
+  const statusKey = review.statusKey ?? round?.statusKey ?? issue?.statusKey;
   const statusText = statusKey ? resolveStatusName(statuses, statusKey) : t("reviewPending");
   const source = review.submittedBy ? {submittedBy: review.submittedBy} : round;
   const submitter = source ? submitterLabel(source, members, membersTruncated, agents) : undefined;
-  const assignee = issue?.assignee ? actorLabel(issue.assignee, members, membersTruncated, agents) : undefined;
-  const delivery = stripMarkdownPreview(round?.delivery?.trim() ?? "");
-  const waitingAt = round?.submittedAt ?? issue?.updatedAt;
+  const resolvedAssignee = review.assignee !== undefined ? review.assignee : issue?.assignee;
+  const assignee = resolvedAssignee ? actorLabel(resolvedAssignee, members, membersTruncated, agents) : undefined;
+  const rawDelivery = review.delivery ?? round?.delivery ?? "";
+  const delivery = stripMarkdownPreview(rawDelivery.trim());
+  const waitingAt = review.submittedAt ?? round?.submittedAt ?? review.issueUpdatedAt ?? issue?.updatedAt;
 
   return (
     <li className="grid gap-2.5 rounded-panel border border-divider/80 bg-surface p-4 shadow-(--shadow-card) transition-colors hover:border-border-strong">

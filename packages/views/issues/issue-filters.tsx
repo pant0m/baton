@@ -84,8 +84,8 @@ export function useIssueFilters({
   addChoices("issueFilterFacetLabel", choices.label, labelName);
   if (filters.typeKey) addPill("typeKey", t("issueTypeFieldLabel"),
     issueTypes.find(type => type.key === filters.typeKey)?.name ?? t("typeFilterUnavailable"));
-  if (filters.createdWindow) addPill("createdWindow", t("createdWindowFilterLabel"), t(DATE_WINDOW_LABELS[filters.createdWindow]));
-  if (filters.updatedWindow) addPill("updatedWindow", t("updatedWindowFilterLabel"), t(DATE_WINDOW_LABELS[filters.updatedWindow]));
+  if (filters.createdWindow) addPill("createdWindow", t("createdAt"), t(DATE_WINDOW_LABELS[filters.createdWindow]));
+  if (filters.updatedWindow) addPill("updatedWindow", t("updatedAt"), t(DATE_WINDOW_LABELS[filters.updatedWindow]));
   if (filters.assigneeType) addPill("assigneeType", t("issueFilterFacetAssigneeType"), t(ASSIGNEE_TYPE_LABELS[filters.assigneeType]));
   if (filters.agentStatus) addPill("agentStatus", t("issueFilterFacetAgentStatus"), t(AGENT_STATUS_LABELS[filters.agentStatus]));
   if (filters.readState) addPill("readState", t("issueFilterFacetReadState"), t(READ_STATE_LABELS[filters.readState]));

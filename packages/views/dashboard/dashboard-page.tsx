@@ -182,7 +182,7 @@ export function DashboardPage() {
             loading={summaryQuery.isFetching && !summaryQuery.isPending}
             onClick={() => { void summaryQuery.refetch(); }}
           >
-            {t("dashboardRefresh")}
+            {t("refresh")}
           </Button>
         </div>
       </header>

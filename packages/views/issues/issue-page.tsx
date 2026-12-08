@@ -487,7 +487,7 @@ export function IssuePage({ issue, apiBase = "" }: { issue: string; apiBase?: st
   if (recovery) return <div className="grid justify-items-start gap-3">
     <h1 className="text-title font-semibold tracking-tight">{t("issueUnavailable")}</h1>
     <Textarea aria-label={t("issueDescriptionDraft")} readOnly value={recovery.markdown} />
-    <CopyButton value={recovery.markdown} copyLabel={t("copyLocalDraft")} copiedLabel={t("docCopied")} failedLabel={t("docCopyFailed")} />
+    <CopyButton value={recovery.markdown} copyLabel={t("copyLocalDraft")} copiedLabel={t("copied")} failedLabel={t("copyError")} />
     <NavigationLink href={paths.issues(slug)}>{t("issueBackToList")}</NavigationLink>
   </div>;
   if (notFound && !deleting) return <div className="grid justify-items-start gap-3">

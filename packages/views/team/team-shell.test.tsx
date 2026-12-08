@@ -196,7 +196,7 @@ describe("TeamShell", () => {
     expect(screen.getByRole("navigation", { name: t("workforceNav") })).toBeTruthy();
     expect(await screen.findByText(t("agentStatusOnlineIdle"))).toBeTruthy();
     expect(screen.getByText(t("agentRunsLast7dCount", { count: 1 }))).toBeTruthy();
-    expect(screen.getByRole("button", { name: t("agentInstructionsEdit") })).toBeTruthy();
+    expect(screen.getByRole("button", { name: t("edit") })).toBeTruthy();
     expect(screen.getByRole("button", { name: t("agentAllSettings") })).toBeTruthy();
 
     // Bound skills render as compact chips with hidden picker & switches until 管理 / + 添加 are clicked.

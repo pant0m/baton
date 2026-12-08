@@ -318,6 +318,27 @@ test("applyRealtimeEvents invalidates caches for comment_reaction, wakeup, issue
   expect(client.getQueryState(workKeys.issues(wsId, {}))?.isInvalidated).toBe(true);
 });
 
+test("issue_read:changed patches unread in-place without invalidating general board/list caches", () => {
+  const client = new QueryClient();
+  const unreadIssue = IssueSchema.parse({ ...baseIssueWire, unread: true });
+  const detailKey = workKeys.issue(wsId, "issue-1");
+  const generalListKey = workKeys.issues(wsId, {});
+  const unreadListKey = workKeys.issues(wsId, { readState: "unread" });
+  client.setQueryData(detailKey, unreadIssue);
+  client.setQueryData(generalListKey, { pages: [{ issues: [unreadIssue], nextCursor: null }], pageParams: [null] });
+  client.setQueryData(unreadListKey, { pages: [{ issues: [unreadIssue], nextCursor: null }], pageParams: [null] });
+
+  applyRealtimeEvents(client, wsId, [
+    { type: "issue_read:changed", workspace_id: wsId, actor, payload: { issue_id: "issue-1" } },
+  ]);
+
+  expect(client.getQueryData<{ unread: boolean }>(detailKey)?.unread).toBe(false);
+  expect(client.getQueryData<{ pages: { issues: { unread: boolean }[] }[] }>(generalListKey)?.pages[0]?.issues[0]?.unread).toBe(false);
+  expect(client.getQueryState(detailKey)?.isInvalidated).toBe(false);
+  expect(client.getQueryState(generalListKey)?.isInvalidated).toBe(false);
+  expect(client.getQueryState(unreadListKey)?.isInvalidated).toBe(true);
+});
+
 test("batch bodies carry label removal, dates and parent changes", () => {
   expect(batchIssuesBody({
     issueIds: ["issue-1"], action: "update", removeLabelIds: ["lbl-1"], startDate: "2026-12-10", clearDueDate: true, parentId: "issue-9",

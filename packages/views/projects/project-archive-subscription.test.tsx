@@ -30,16 +30,16 @@ test("ProjectsPage archives from row menu with paused autopilot notice, moves to
 
   await screen.findByRole("link", { name: "Atlas" });
   const scopes = screen.getByRole("group", { name: t("projectScopeLabel") });
-  expect(within(scopes).getByRole("button", { name: t("projectScopeArchived") }).textContent).toContain("0");
+  expect(within(scopes).getByRole("button", { name: t("archived") }).textContent).toContain("0");
 
   fireEvent.click(screen.getByRole("button", { name: t("projectRowActionsNamed", { name: "Atlas" }) }));
   fireEvent.click(await screen.findByRole("menuitem", { name: t("projectArchive") }));
 
   await screen.findByText(t("projectArchivedPausedAutopilots", { count: 2 }));
   await waitFor(() => expect(screen.queryByRole("link", { name: "Atlas" })).toBeNull());
-  expect(within(scopes).getByRole("button", { name: t("projectScopeArchived") }).textContent).toContain("1");
+  expect(within(scopes).getByRole("button", { name: t("archived") }).textContent).toContain("1");
 
-  fireEvent.click(within(scopes).getByRole("button", { name: t("projectScopeArchived") }));
+  fireEvent.click(within(scopes).getByRole("button", { name: t("archived") }));
   await screen.findByRole("link", { name: "Atlas" });
 
   fireEvent.click(screen.getByRole("button", { name: t("projectRowActionsNamed", { name: "Atlas" }) }));

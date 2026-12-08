@@ -69,7 +69,7 @@ export function ChatListRow({ chat, agent, agentName, runtimeOnline, canManage }
                 ? <ChatWaitingPreview chatId={chat.id} agentName={agentName} />
                 : <span className="truncate">{agentName}</span>}
             {chat.visibility === "workspace" && <Badge tone="info">{t("chatVisibilityWorkspaceBadge")}</Badge>}
-            {chat.archivedAt && <Badge tone="neutral">{t("chatArchivedBadge")}</Badge>}
+            {chat.archivedAt && <Badge tone="neutral">{t("archived")}</Badge>}
           </div>
         </div>
         <Menu label={t("chatRowActions", { title })} align="end" className="z-10 shrink-0"

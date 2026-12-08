@@ -155,7 +155,7 @@ export function ProjectBoardView({
                           {project.name}
                         </NavigationLink>
                         {project.archivedAt && (
-                          <Badge tone="neutral">{t("projectArchivedBadge")}</Badge>
+                          <Badge tone="neutral">{t("archived")}</Badge>
                         )}
                         {isPrivate && (
                           <Badge tone="warning">

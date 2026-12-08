@@ -77,7 +77,7 @@ export function ChatQueuedMessages({
                       disabled={isStopping || isWakeup || isAutopilot}
                       onClick={() => void edit(run.id)}
                     >
-                      {t("chatQueuedEdit")}
+                      {t("edit")}
                     </Button>
                     <Button
                       size="sm"
@@ -86,7 +86,7 @@ export function ChatQueuedMessages({
                       disabled={isStopping}
                       onClick={() => void onStop(run.id, "delete")}
                     >
-                      {t("chatQueuedDelete")}
+                      {t("delete")}
                     </Button>
                     {run.id === headId && activeRunId && (
                       <Button

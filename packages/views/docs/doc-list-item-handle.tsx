@@ -409,7 +409,7 @@ export function DocListItemHandle({
               onMouseDown={(e) => e.preventDefault()}
               onClick={onDelete}
             >
-              {t("docBlockDelete")}
+              {t("delete")}
             </button>
           </div>
         )}

@@ -156,7 +156,7 @@ function LineCommentCard({
             aria-label={t("reviewDiffCommentDeleteNamed", { line: comment.lineNumber })}
             onClick={onDelete}
           >
-            {t("reviewDiffCommentDelete")}
+            {t("delete")}
           </Button>
         )}
       </div>
@@ -184,7 +184,7 @@ export function LocalMergeCommand({ diff }: { diff: RunDiff | null | undefined }
       </p>
       <div className="flex items-center gap-2">
         <code>{command}</code>
-        <CopyButton value={command} copyLabel={t("deliveryCopyMerge")} copiedLabel={t("runCopied")} failedLabel={t("runCopyFailed")} />
+        <CopyButton value={command} copyLabel={t("deliveryCopyMerge")} copiedLabel={t("copied")} failedLabel={t("copyError")} />
       </div>
     </div>
   );

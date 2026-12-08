@@ -77,8 +77,8 @@ function LiveRecoveredDrafts({
           variant="secondary"
           value={closed.content}
           copyLabel={t("docCopyLocalDraft")}
-          copiedLabel={t("docCopied")}
-          failedLabel={t("docCopyFailed")}
+          copiedLabel={t("copied")}
+          failedLabel={t("copyError")}
         />
       </div>
       <div className="grid gap-1 border-t border-divider pt-2">
@@ -112,8 +112,8 @@ function LiveRecoveredDrafts({
                         variant="secondary"
                         value={draftQuery.data}
                         copyLabel={t("docCopyRecoveredDraft")}
-                        copiedLabel={t("docCopied")}
-                        failedLabel={t("docCopyFailed")}
+                        copiedLabel={t("copied")}
+                        failedLabel={t("copyError")}
                       />
                     </div>
                   </div>
@@ -456,7 +456,7 @@ export default function DocumentWorkspace({
           <Button
             size="sm"
             variant="ghost"
-            aria-label={t("docMore")}
+            aria-label={t("moreActions")}
             aria-expanded={menu}
             onClick={() => setMenu(!menu)}
           >
@@ -476,7 +476,7 @@ export default function DocumentWorkspace({
                   void copy(new URL(paths.doc(slug, doc.id), shareOrigin).href)
                 }
               >
-                {t(copyStatus === "copied" ? "docCopied" : "docCopyLink")}
+                {t(copyStatus === "copied" ? "copied" : "docCopyLink")}
               </Button>
               <Button
                 size="sm"
@@ -519,7 +519,7 @@ export default function DocumentWorkspace({
                   variant="ghost"
                   onClick={() => action(() => setDeleting(true))}
                 >
-                  {t("docDeleteAction")}
+                  {t("delete")}
                 </Button>
               )}
               <label className="flex items-center gap-2 border-t border-divider p-2">
@@ -575,7 +575,7 @@ export default function DocumentWorkspace({
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" disabled={isArchived} onClick={() => bodyHandle.current?.restoreDraft(i)}>{t("restoreLocalDraft")}</Button>
                 <CopyButton value={[draft.title, draft.content].filter(Boolean).join("\n\n")} copyLabel={t("copyLocalDraft")}
-                  copiedLabel={t("docCopied")} failedLabel={t("docCopyFailed")} />
+                  copiedLabel={t("copied")} failedLabel={t("copyError")} />
                 <Button size="sm" variant="ghost" onClick={() => session.discardRetained(i)}>{t("docDiscardDraft")}</Button>
               </div>
             </details>
@@ -612,7 +612,7 @@ export default function DocumentWorkspace({
             />
             {isArchived && (
               <>
-                <Badge tone="neutral">{t("docArchivedBadge")}</Badge>
+                <Badge tone="neutral">{t("archived")}</Badge>
                 <Button
                   size="sm"
                   variant="secondary"

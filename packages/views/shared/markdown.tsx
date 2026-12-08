@@ -7,7 +7,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import remarkGfm from "remark-gfm";
-import { createContext, useContext, useImperativeHandle, useRef, useState, type ReactNode, type RefObject } from "react";
+import { lazy, Suspense, createContext, useContext, useImperativeHandle, useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "../i18n";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -20,7 +20,10 @@ import { ImageThumbnail } from "./image-thumbnail";
 import { IssueHoverCard } from "./issue-hover-card";
 import { MarkdownTable } from "./markdown-table";
 import { plainText, type MarkdownElement } from "./markdown-text";
-import { MermaidDiagram } from "./mermaid-diagram";
+
+const LazyMermaidDiagram = lazy(() =>
+  import("./mermaid-diagram").then(({ MermaidDiagram }) => ({ default: MermaidDiagram })),
+);
 
 // Mention links may carry upper-case ids, so lookups compare ids case-insensitively.
 const lowerCaseId = (item: { id: string }) => item.id.toLowerCase();
@@ -185,10 +188,10 @@ function CodeBlock({ children, raw }: { children?: ReactNode; raw: string }) {
           type="button"
           onClick={() => void copy(raw)}
           className="absolute top-2 right-2 inline-flex cursor-pointer items-center gap-1 rounded-control border border-divider bg-surface/90 px-2 py-1 text-dense font-medium text-muted opacity-0 shadow-(--shadow-card) transition-opacity group-hover:opacity-100 hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
-          aria-label={t(copied ? "chatCodeCopied" : "chatCopyCode")}
+          aria-label={t(copied ? "copied" : "chatCopyCode")}
         >
           {copied ? <CheckIcon /> : <CopyIcon />}
-          <span>{t(copied ? "chatCodeCopied" : "chatCopyCode")}</span>
+          <span>{t(copied ? "copied" : "chatCopyCode")}</span>
         </button>
       )}
     </div>
@@ -408,7 +411,13 @@ export function Markdown({
     pre: ({ children, node }) => {
       const raw = node ? plainText(node) : "";
       const language = codeBlockLanguage(node);
-      if (language === "mermaid") return <MermaidDiagram source={raw} />;
+      if (language === "mermaid") {
+        return (
+          <Suspense fallback={<pre className="my-2 overflow-x-auto rounded-control border border-divider bg-canvas p-3 font-mono text-caption">{raw}</pre>}>
+            <LazyMermaidDiagram source={raw} />
+          </Suspense>
+        );
+      }
       if (language === "html" || language === "htm") return <HtmlSandboxBlock source={raw} />;
       return <CodeBlock raw={raw}>{children}</CodeBlock>;
     },

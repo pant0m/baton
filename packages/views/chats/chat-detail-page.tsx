@@ -176,11 +176,11 @@ export function ChatDetailPage({ id }: { id: string }) {
                   {chat.visibility === "workspace" && (
                     <Badge tone="info">{t("chatVisibilityWorkspaceBadge")}</Badge>
                   )}
-                  {chat.archivedAt && <Badge tone="neutral">{t("chatArchivedBadge")}</Badge>}
+                  {chat.archivedAt && <Badge tone="neutral">{t("archived")}</Badge>}
                 </div>
               )}
         </div>
-        {!chat.docThreadId && <Menu label={t("chatMoreActions")} icon="⋯" align="end" triggerClassName="size-7 min-h-0! p-0!"
+        {!chat.docThreadId && <Menu label={t("moreActions")} icon="⋯" align="end" triggerClassName="size-7 min-h-0! p-0!"
           panelClassName={canManageChat ? "w-48 [&>button:last-child]:border-t [&>button:last-child]:border-divider [&>button:last-child]:text-danger-ink" : "w-48"}
           items={[
             ...(canManageChat ? [{ id: "rename", label: t("chatRename"), onSelect: openTitleEdit }] : []),

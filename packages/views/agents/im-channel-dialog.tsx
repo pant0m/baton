@@ -247,7 +247,7 @@ export function IMChannelConnectDialog({
                     value={channel.webhookUrl}
                     copyLabel={t("imChannelCopyWebhook")}
                     copiedLabel={t("imChannelWebhookCopied")}
-                    failedLabel={t("imChannelWebhookCopyFailed")}
+                    failedLabel={t("copyError")}
                   />
                 </div>
               </div>
@@ -468,7 +468,7 @@ export function AgentIMChannelsSection({
                       value={channel.webhookUrl}
                       copyLabel={t("imChannelCopyWebhook")}
                       copiedLabel={t("imChannelWebhookCopied")}
-                      failedLabel={t("imChannelWebhookCopyFailed")}
+                      failedLabel={t("copyError")}
                     />
                     {canManage && (
                       <Button

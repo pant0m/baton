@@ -204,12 +204,12 @@ test("leaderboard and model breakdown show proportional bars, duration, missing-
   expect(active.getByText("8,000")).toBeTruthy();
   expect(active.getByText("$0.0500")).toBeTruthy();
   expect(active.getByText("15m")).toBeTruthy();
-  expect(active.queryByText(t("agentArchived"))).toBeNull();
+  expect(active.queryByText(t("archived"))).toBeNull();
   expect(activeRow.querySelector("[data-share-percent='100']")).toBeTruthy();
 
   const archivedRow = agents.getByRole("row", { name: new RegExp(archivedAgent.name, "u") });
   const archived = within(archivedRow);
-  expect(archived.getByText(t("agentArchived"))).toBeTruthy();
+  expect(archived.getByText(t("archived"))).toBeTruthy();
   expect(archived.getByText("25m")).toBeTruthy();
   expect(archived.getByText(t("usageMissingCostRuns", { count: "2" }))).toBeTruthy();
   expect(archivedRow.querySelector("[data-share-percent='50']")).toBeTruthy();

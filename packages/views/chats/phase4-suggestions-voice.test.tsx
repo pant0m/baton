@@ -322,7 +322,7 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
     fireEvent.mouseEnter(chip1SendBtn.parentElement!);
     const card = await screen.findByRole("group", { name: t("chatFollowUpPreviewHeading") });
     expect(within(card).getByText(fullPrompt1).closest(".pointer-events-none")).toBeNull();
-    expect(within(card).getByRole("button", { name: t("chatFollowUpEdit") })).toBeTruthy();
+    expect(within(card).getByRole("button", { name: t("edit") })).toBeTruthy();
     expect(within(card).getByRole("button", { name: t("chatSend") })).toBeTruthy();
     expect(chip1SendBtn.getAttribute("aria-describedby")).toBe(within(card).getByText(fullPrompt1).id);
 
@@ -333,7 +333,7 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
     // Keyboard focus opens it too, Tab reaches its actions, Escape closes it and returns focus to the chip.
     fireEvent.focus(chip1SendBtn);
     const focusedCard = screen.getByRole("group", { name: t("chatFollowUpPreviewHeading") });
-    const editInCard = within(focusedCard).getByRole("button", { name: t("chatFollowUpEdit") });
+    const editInCard = within(focusedCard).getByRole("button", { name: t("edit") });
     fireEvent.blur(chip1SendBtn, { relatedTarget: editInCard });
     editInCard.focus();
     expect(screen.getByText(fullPrompt1)).toBeTruthy();
@@ -575,7 +575,7 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
     const chip = await screen.findByRole("button", { name: t("chatFollowUpSendAria", { label: "Draft rollout plan" }) });
     fireEvent.mouseEnter(chip.parentElement!);
     fireEvent.click(within(await screen.findByRole("group", { name: t("chatFollowUpPreviewHeading") }))
-      .getByRole("button", { name: t("chatFollowUpEdit") }));
+      .getByRole("button", { name: t("edit") }));
 
     const composerTextarea = screen.getByLabelText(t("chatComposerLabel")) as HTMLTextAreaElement;
     expect(composerTextarea.value).toBe("Prepare a staged canary rollout plan with rollback metrics.");
@@ -642,7 +642,7 @@ describe("Phase 4: Chat Follow-up Suggestions & Workspace Voice Dictation", () =
     const chip = await screen.findByRole("button", { name: t("chatFollowUpSendAria", { label: "Run checks" }) });
     fireEvent.mouseEnter(chip.parentElement!);
     const card = await screen.findByRole("group", { name: t("chatFollowUpPreviewHeading") });
-    expect(within(card).queryByRole("button", { name: t("chatFollowUpEdit") })).toBeNull();
+    expect(within(card).queryByRole("button", { name: t("edit") })).toBeNull();
     expect(within(card).getByRole("button", { name: t("chatSend") })).toBeTruthy();
     fireEvent.click(chip, { shiftKey: true });
     await waitFor(() => expect(onSendPrompt).toHaveBeenCalledWith("Run the release checks."));

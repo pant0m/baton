@@ -101,7 +101,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
   const activeRun = runningRuns.data?.runs[0] ?? claimedRuns.data?.runs[0];
   const dotTone = agent.archivedAt ? "warning" : agentRuntimeStatus(agent, runtime, workload, !!activeRun);
   const statusLabel = {
-    warning: "agentStatusArchived", offline: "agentStatusOffline",
+    warning: "archived", offline: "agentStatusOffline",
     busy: "agentStatusOnlineRunning", online: "agentStatusOnlineIdle",
   } as const;
   const activeRunHref = activeRun && (activeRun.chatId
@@ -152,7 +152,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
           <Avatar name={agent.name} kind="agent" size="xs" avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff} />
           <span aria-current="page" className="truncate text-control font-medium text-ink" title={agent.name}>{agent.name}</span>
           {agent.visibility === "members" && <Badge tone="accent">{t("agentVisibilityMembers")}</Badge>}
-          {agent.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
+          {agent.archivedAt && <Badge tone="neutral">{t("archived")}</Badge>}
         </nav>
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
           {canUseActions && (
@@ -180,7 +180,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
               <span className="hidden sm:inline">{t("agentAssignIssue")}</span>
             </Button>
           )}
-          <Menu label={t("agentMoreActions")} icon={<MoreHorizontalIcon />} items={moreActions} align="end"
+          <Menu label={t("moreActions")} icon={<MoreHorizontalIcon />} items={moreActions} align="end"
             triggerClassName="size-8 p-0" />
           <IconButton aria-label={t(propertiesOpen ? "agentCollapseProperties" : "agentExpandProperties")}
             title={t(propertiesOpen ? "agentCollapseProperties" : "agentExpandProperties")}
@@ -268,7 +268,7 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
                 </Button>
                 {canManage && (
                   <Button variant="ghost" size="sm" onClick={() => setDialog("edit")}>
-                    {t("agentInstructionsEdit")}
+                    {t("edit")}
                   </Button>
                 )}
               </div>
@@ -350,8 +350,8 @@ function AgentDetail({ agent, runtimes }: { agent: Agent; runtimes?: readonly Ru
                         : t(runsLast7dHasMore ? "agentRunsLast7dMore" : "agentRunsLast7dCount", { count: runsLast7d })}
                     </span>
                   </Detail>
-                  <Detail label={t("agentCreatedAt")}><RuntimeTimestamp value={agent.createdAt} /></Detail>
-                  <Detail label={t("agentUpdatedAt")}><RuntimeTimestamp value={agent.updatedAt} /></Detail>
+                  <Detail label={t("createdAt")}><RuntimeTimestamp value={agent.createdAt} /></Detail>
+                  <Detail label={t("updatedAt")}><RuntimeTimestamp value={agent.updatedAt} /></Detail>
                   {agent.archivedAt && <Detail label={t("agentArchivedAt")}><RuntimeTimestamp value={agent.archivedAt} /></Detail>}
                   <Detail label={t("agentRunCount")}>{formatCount(workload?.runCount ?? 0)}</Detail>
                   <Detail label={t("agentLastActive")}>
@@ -490,7 +490,7 @@ function AgentConversationStartersSection({ agent, canManage }: { agent: Agent; 
                   size="sm"
                   onClick={() => setDraft(prev => prev.filter((_, idx) => idx !== index))}
                 >
-                  {t("agentConversationStarterRemove")}
+                  {t("remove")}
                 </Button>
               </div>
               <Field label={t("agentConversationStarterPrompt")}>

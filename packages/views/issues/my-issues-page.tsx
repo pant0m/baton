@@ -238,7 +238,7 @@ export function MyIssuesPage() {
   const sortLabel = sortMode === "priority"
     ? t("myIssuesSortPriority")
     : sortMode === "created"
-      ? t("myIssuesSortCreated")
+      ? t("createdAt")
       : t("myIssuesSortUpdated");
 
   const showFilterBar = Boolean((rawIssues && rawIssues.length > 0) || hasFilters);
@@ -316,7 +316,7 @@ export function MyIssuesPage() {
                 items={[
                   { id: "updated", label: t("myIssuesSortUpdated"), selected: sortMode === "updated", onSelect: () => setSortMode("updated") },
                   { id: "priority", label: t("myIssuesSortPriority"), selected: sortMode === "priority", onSelect: () => setSortMode("priority") },
-                  { id: "created", label: t("myIssuesSortCreated"), selected: sortMode === "created", onSelect: () => setSortMode("created") },
+                  { id: "created", label: t("createdAt"), selected: sortMode === "created", onSelect: () => setSortMode("created") },
                 ]}
               />
               <Button

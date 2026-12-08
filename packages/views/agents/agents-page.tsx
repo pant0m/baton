@@ -77,7 +77,7 @@ export function AgentsPage() {
           onChange={value => setArchived(value === "archived")}
           options={[
             { value: "active", label: t("agentActive"), count: activeCount },
-            { value: "archived", label: t("agentArchived"), count: archivedCount },
+            { value: "archived", label: t("archived"), count: archivedCount },
           ]}
         />
       </div>
@@ -133,7 +133,7 @@ export function AgentsPage() {
                         <div className="flex flex-wrap items-center gap-2">
                           <NavigationLink variant="title" className="wrap-anywhere" href={paths.agent(workspace.slug, agent.id)}>{agent.name}</NavigationLink>
                           {agent.visibility === "members" && <Badge tone="accent">{t("agentVisibilityMembers")}</Badge>}
-                          {agent.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
+                          {agent.archivedAt && <Badge tone="neutral">{t("archived")}</Badge>}
                           <AgentGuardrailBadges agent={agent} />
                         </div>
                         {agent.description && <p className="mt-0.5 text-caption font-normal text-muted wrap-anywhere">{agent.description}</p>}

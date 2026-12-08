@@ -178,7 +178,7 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
                     {step.command}
                   </code>
                   <Button variant="ghost" aria-label={t("runtimeCopyCommand", { number: index + 1 })}
-                    onClick={() => copyCommand(index, step.command)}>{t("runtimeCopy")}</Button>
+                    onClick={() => copyCommand(index, step.command)}>{t("copy")}</Button>
                 </div>
                 {copiedIndex === index && copy.status !== "idle" && (copy.status === "copied"
                   ? <p role="status" className="text-caption text-muted">{t("runtimeCommandCopied")}</p>

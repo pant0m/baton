@@ -390,7 +390,7 @@ export function RuntimesPage() {
                                 aria-label={t("runtimeDeleteNamed", { name: singleOfflineRuntime.machineName })}
                                 onClick={() => setDeleting(singleOfflineRuntime)}
                               >
-                                {t("runtimeDelete")}
+                                {t("delete")}
                               </Button>
                             )}
                             {managesMachine && (
@@ -445,7 +445,7 @@ export function RuntimesPage() {
                                       })}
                                       onClick={() => setDeleting(item)}
                                     >
-                                      {t("runtimeDelete")}
+                                      {t("delete")}
                                     </Button>
                                   )}
                                 </li>
@@ -531,7 +531,7 @@ function DeleteRuntimeDialog({ runtime, onClose }: { runtime: Runtime; onClose: 
               <li key={agent.id} className="flex min-w-0 items-center gap-2 px-3 py-2">
                 <Avatar kind="agent" size="xs" name={agent.name} avatar={agent.avatar} seed={agent.id} isChiefOfStaff={agent.isChiefOfStaff} />
                 <span className="min-w-0 font-medium wrap-anywhere">{agent.name}</span>
-                {agent.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
+                {agent.archivedAt && <Badge tone="neutral">{t("archived")}</Badge>}
               </li>
             ))}
           </ul>

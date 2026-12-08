@@ -53,7 +53,7 @@ export function ProjectDocsTab({ projectId }: { projectId: string }) {
         <DataTable>
           <TableHead>
             <TableHeaderCell>{t("viewsColName")}</TableHeaderCell>
-            <TableHeaderCell>{t("issueTableColUpdatedAt")}</TableHeaderCell>
+            <TableHeaderCell>{t("updatedAt")}</TableHeaderCell>
           </TableHead>
           <TableBody>
             {docs.map(doc => (
@@ -63,7 +63,7 @@ export function ProjectDocsTab({ projectId }: { projectId: string }) {
                     <NavigationLink variant="title" href={paths.doc(workspace.slug, doc.id)}>
                       {doc.title || t("projectDocsUntitled")}
                     </NavigationLink>
-                    {doc.archivedAt && <Badge tone="neutral">{t("agentArchived")}</Badge>}
+                    {doc.archivedAt && <Badge tone="neutral">{t("archived")}</Badge>}
                   </div>
                 </TableHeaderCell>
                 <TableCell className="whitespace-nowrap text-caption text-muted">

@@ -1053,7 +1053,7 @@ function FailoverSettingsSection({
                         aria-label={t("agentFailoverRemoveHop", { index: hopNumber })}
                         onClick={() => removeHop(row.id)}
                       >
-                        {t("agentFailoverRemoveShort")}
+                        {t("remove")}
                       </Button>
                     </div>
                   )}
@@ -1213,7 +1213,7 @@ function CustomArgsSettingsSection({
             aria-label={t("agentArgRemoveNumber", { number: index + 1 })}
             onClick={() => change({ args: args.filter(item => item.id !== arg.id) })}
           >
-            {t("agentArgRemove")}
+            {t("remove")}
           </Button>
         </div>
       ))}
@@ -1441,7 +1441,7 @@ function SkillsSettingsSection({
                   loading={localSkills.isFetching}
                   onClick={() => { void localSkills.refetch(); }}
                 >
-                  {t("agentSettingsSkillsInheritedRefresh")}
+                  {t("refresh")}
                 </Button>
               </div>
             )}

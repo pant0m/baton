@@ -210,13 +210,13 @@ test("createdWindow and updatedWindow filters narrow board issues, clear cleanly
   expect(screen.getByRole("link", { name: "Twenty days old" })).toBeTruthy();
 
   expect(screen.queryByRole("button", { name: t("issueClearFilters") })).toBeNull();
-  await toggleFilter("createdWindowFilterLabel", t("dateWindow7d"));
+  await toggleFilter("createdAt", t("dateWindow7d"));
   await waitFor(() => expect(reads.some(url => url.searchParams.get("created_window") === "7d")).toBe(true));
   await waitFor(() => expect(screen.queryByRole("link", { name: "Twenty days old" })).toBeNull());
   expect(screen.getByRole("link", { name: "Created days ago" })).toBeTruthy();
   expect(screen.getByRole("button", { name: t("issueClearFilters") })).toBeTruthy();
 
-  await toggleFilter("updatedWindowFilterLabel", t("dateWindow24h"));
+  await toggleFilter("updatedAt", t("dateWindow24h"));
   await waitFor(() => expect(reads.some(url =>
     url.searchParams.get("created_window") === "7d" && url.searchParams.get("updated_window") === "24h",
   )).toBe(true));
@@ -245,14 +245,14 @@ test("createdWindow and updatedWindow filters narrow board issues, clear cleanly
   // Clear filters -> all 3 issues return and controls reset.
   click(t("issueClearFilters"));
   expect(await screen.findByRole("link", { name: "Twenty days old" })).toBeTruthy();
-  expect(filterPill("createdWindowFilterLabel", t("dateWindow7d"))).toBeNull();
-  expect(filterPill("updatedWindowFilterLabel", t("dateWindow24h"))).toBeNull();
+  expect(filterPill("createdAt", t("dateWindow7d"))).toBeNull();
+  expect(filterPill("updatedAt", t("dateWindow24h"))).toBeNull();
 
   // Re-apply the saved view -> both window filters restore!
   fireEvent.click(screen.getByRole("button", { name: t("viewMenuModified", { name: "Recent Triage" }) }));
   fireEvent.click(await screen.findByRole("menuitemradio", { name: "Recent Triage" }));
-  await waitFor(() => expect(filterPill("createdWindowFilterLabel", t("dateWindow7d"))).toBeTruthy());
-  expect(filterPill("updatedWindowFilterLabel", t("dateWindow24h"))).toBeTruthy();
+  await waitFor(() => expect(filterPill("createdAt", t("dateWindow7d"))).toBeTruthy());
+  expect(filterPill("updatedAt", t("dateWindow24h"))).toBeTruthy();
   await waitFor(() => expect(screen.queryByRole("link", { name: "Twenty days old" })).toBeNull());
 });
 

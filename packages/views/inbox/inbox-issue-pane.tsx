@@ -97,7 +97,7 @@ function InboxActionBar({ fields, issueId, controls, departure, snoozeRequest, r
         aria-label={t(tab === "archived" ? "inboxUnarchive" : "inboxArchive")} onClick={controls.onArchive}>
         <Label icon={<ArchiveIcon />} text={t(tab === "archived" ? "inboxUnarchive" : "inboxArchive")} shortcut="E" />
       </Button>
-      {tab === "inbox" && <Menu label={t("inboxMore")} align="end" icon={<MoreHorizontalIcon />} triggerClassName="min-h-7 px-2 py-1"
+      {tab === "inbox" && <Menu label={t("moreActions")} align="end" icon={<MoreHorizontalIcon />} triggerClassName="min-h-7 px-2 py-1"
         items={[
           { id: "toggle-read", label: t(controls.unread ? "inboxMarkRead" : "inboxMarkUnread"), disabled: busy, onSelect: controls.onToggleRead },
           ...(controls.onUnsubscribeArchive
@@ -115,7 +115,7 @@ function DepartureText({ issueId, departure }: { issueId: string; departure: Inb
   const statuses = useQuery(statusesQueryOptions(api, id));
   const state = departure.snoozedUntil
     ? t("inboxLeftSnoozed", { time: formatDateTimeShort(departure.snoozedUntil) })
-    : t("inboxLeftArchived");
+    : t("archived");
   const status = statuses.data?.statuses.find(item => item.key === issue.data?.statusKey);
   const finished = status && (status.category === "done" || status.category === "closed");
   return <span role="status" className="px-2 text-caption text-ink">

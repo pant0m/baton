@@ -36,7 +36,7 @@ afterEach(() => client.clear());
 
 test.each<[typeof changed | typeof created, QueryKey[]]>([
   [changed, [detail, usage, issueRuns, alias, activities, general, filtered, commentPreview]],
-  [created, [usage, events]],
+  [created, [events]],
 ])("$type invalidates the relevant run and issue caches in the matching workspace", (event, expected) => {
   for (const key of keys) client.setQueryData(key, "initial");
   applyRealtimeEvents(client, ws, [{ ...event, workspace_id: "other" }]);
@@ -47,7 +47,6 @@ test.each<[typeof changed | typeof created, QueryKey[]]>([
 
 test.each([
   [changed, detail], [changed, issueRuns], [changed, activities], [changed, usage],
-  [created, usage],
 ] as const)("$type restarts a targeted imperative read once per batch", async (event, queryKey) => {
   let finishInitial!: (value: string) => void;
   const queryFn = vi.fn<() => Promise<string>>()

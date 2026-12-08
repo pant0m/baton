@@ -160,7 +160,7 @@ function MemberCard({ item, isLeader, slug, agents, members, runtimes, membersTr
           {work && (item.memberType === "agent"
             ? <AgentWorkloadBadge online={work.online} activeRunCount={work.activeRunCount} />
             : <Badge tone="neutral" className="tabular-nums">{t("workloadIssueCount", { count: work.issueCount })}</Badge>)}
-          {info.archived && <Badge tone="warning">{t("agentArchived")}</Badge>}
+          {info.archived && <Badge tone="warning">{t("archived")}</Badge>}
         </div>
         <p className="text-caption text-muted wrap-anywhere">
           {item.role || t("squadRoleUnset")}

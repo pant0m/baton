@@ -343,7 +343,7 @@ export function ProjectsPage() {
         checked: showColumn("targetDate"), onSelect: () => toggleColumn("targetDate"),
       },
       {
-        id: "col-updated", group: t("projectColumnsLabel"), label: t("projectUpdatedAt"),
+        id: "col-updated", group: t("projectColumnsLabel"), label: t("updatedAt"),
         checked: showColumn("updatedAt"), onSelect: () => toggleColumn("updatedAt"),
       },
     ] satisfies MenuItem[]) : []),
@@ -479,7 +479,7 @@ export function ProjectsPage() {
           {showColumn("progress") && renderSortableHeader("progress", t("projectProgress"))}
           {showColumn("startDate") && renderSortableHeader("startDate", t("projectStartDate"))}
           {showColumn("targetDate") && renderSortableHeader("targetDate", t("projectTargetDate"))}
-          {showColumn("updatedAt") && renderSortableHeader("updatedAt", t("projectUpdatedAt"))}
+          {showColumn("updatedAt") && renderSortableHeader("updatedAt", t("updatedAt"))}
           <TableHeaderCell><span className="sr-only">{t("projectRowActions")}</span></TableHeaderCell>
         </TableHead>
         <TableBody>
@@ -510,7 +510,7 @@ export function ProjectsPage() {
                     <ProjectIcon icon={project.icon} />
                     <NavigationLink variant="title" href={paths.project(workspace.slug, project.id)}>{project.name}</NavigationLink>
                     {project.archivedAt && (
-                      <Badge tone="neutral">{t("projectArchivedBadge")}</Badge>
+                      <Badge tone="neutral">{t("archived")}</Badge>
                     )}
                     {getProjectVisibility(project as Project & { visibility?: string }) === "private" && (
                       <Badge tone="warning">
@@ -627,7 +627,7 @@ export function ProjectsPage() {
                 { value: "all", label: t("projectScopeAll"), count: scopeCounts.all },
                 { value: "active", label: t("projectScopeActive"), count: scopeCounts.active },
                 { value: "closed", label: t("projectScopeClosed"), count: scopeCounts.closed },
-                { value: "archived", label: t("projectScopeArchived"), count: scopeCounts.archived },
+                { value: "archived", label: t("archived"), count: scopeCounts.archived },
               ]}
             />
           )}

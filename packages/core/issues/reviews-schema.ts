@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { actorSchema, timestamp } from "../api/work-fields";
 import {
   FrozenDeliverableSnapshotSchema,
   IssueReviewSchema,
@@ -31,6 +32,11 @@ export const PendingReviewsSchema = z.object({
         deletions: z.number().int().optional(),
         identifier: z.string(),
         title: z.string(),
+        status_key: z.string().optional(),
+        delivery: z.string().optional(),
+        submitted_at: timestamp.nullish(),
+        issue_updated_at: timestamp.nullish(),
+        assignee: actorSchema.nullish(),
       })
       .transform((r) => ({
         id: r.id,
@@ -40,6 +46,11 @@ export const PendingReviewsSchema = z.object({
         ...(r.file_count !== undefined ? {fileCount:r.file_count, additions:r.additions ?? 0, deletions:r.deletions ?? 0} : {}),
         identifier: r.identifier,
         title: r.title,
+        ...(r.status_key !== undefined ? { statusKey: r.status_key } : {}),
+        ...(r.delivery !== undefined ? { delivery: r.delivery } : {}),
+        ...(r.submitted_at ? { submittedAt: r.submitted_at } : {}),
+        ...(r.issue_updated_at ? { issueUpdatedAt: r.issue_updated_at } : {}),
+        ...(r.assignee !== undefined ? { assignee: r.assignee } : {}),
       })),
   ),
 });

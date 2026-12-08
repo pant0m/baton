@@ -38,8 +38,8 @@ const SWIMLANE_OPTIONS: readonly { value: IssueSwimlaneBy; label: MessageKey }[]
 
 const SORT_OPTIONS: readonly { value: IssueSortBy; label: MessageKey }[] = [
   { value: "position", label: "issueSortPosition" },
-  { value: "updated", label: "issueSortUpdated" },
-  { value: "created", label: "issueSortCreated" },
+  { value: "updated", label: "updatedAt" },
+  { value: "created", label: "createdAt" },
   { value: "priority", label: "issueSortPriority" },
   { value: "number", label: "issueSortNumber" },
 ];
@@ -48,7 +48,7 @@ const CARD_PROP_LABELS: Record<CardPropertyKey, MessageKey> = {
   priority: "cardPropPriority",
   description: "cardPropDescription",
   assignee: "cardPropAssignee",
-  updatedAt: "issueTableColUpdatedAt",
+  updatedAt: "updatedAt",
   startDate: "cardPropStartDate",
   dueDate: "cardPropDueDate",
   project: "cardPropProject",

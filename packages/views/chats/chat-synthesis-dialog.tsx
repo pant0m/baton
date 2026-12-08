@@ -556,7 +556,7 @@ export function ChatSynthesisDialog({
                             disabled={busy}
                             onClick={() => removeSubtask(index)}
                           >
-                            {t("memberRemove")}
+                            {t("remove")}
                           </Button>
                         </div>
                         <Input

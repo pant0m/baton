@@ -2,6 +2,7 @@
 
 import {
   boardColumnQueryOptions,
+  issueDependenciesAmongQueryOptions,
   issueDependenciesQueryOptions,
   paths,
   useUpdateIssueMutation,
@@ -12,7 +13,7 @@ import {
   type Status,
 } from "@baton/core";
 import { Avatar, Badge, Button, SegmentedControl } from "@baton/ui";
-import { useInfiniteQuery, useQueries, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueries, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { formatUtcShortDate, t } from "../i18n";
 import { useApi } from "../platform/api-context";
@@ -275,10 +276,21 @@ export function GanttView({
     () => scheduled.filter(item => item.waitingCount > 0).slice(0, 40),
     [scheduled],
   );
+  const scheduledIds = useMemo(
+    () => (depTargets.length > 0 ? scheduled.slice(0, 200).map(item => item.id) : []),
+    [depTargets.length, scheduled],
+  );
+  const hasBatchDepsApi = typeof (api as { listIssueDependenciesAmong?: unknown }).listIssueDependenciesAmong === "function";
+  const batchDepsQuery = useQuery({
+    ...issueDependenciesAmongQueryOptions(api, wsId, scheduledIds),
+    enabled: hasBatchDepsApi && scheduledIds.length > 0,
+    retry: false,
+  });
+  const useFallbackPerIssueDeps = !hasBatchDepsApi || batchDepsQuery.isError;
   const depQueries = useQueries({
     queries: depTargets.map(item => ({
       ...issueDependenciesQueryOptions(api, wsId, item.id),
-      enabled: typeof (api as { listIssueDependencies?: unknown }).listIssueDependencies === "function",
+      enabled: useFallbackPerIssueDeps && typeof (api as { listIssueDependencies?: unknown }).listIssueDependencies === "function",
     })),
   });
 
@@ -346,6 +358,21 @@ export function GanttView({
 
   const dependencyEdges = useMemo(() => {
     const edges: { key: string; fromX: number; fromY: number; toX: number; toY: number }[] = [];
+    if (!useFallbackPerIssueDeps && batchDepsQuery.data) {
+      for (const edge of batchDepsQuery.data.edges) {
+        const sourceBar = barGeometryById.get(edge.blockerId);
+        const targetBar = barGeometryById.get(edge.issueId);
+        if (!sourceBar || !targetBar) continue;
+        edges.push({
+          key: `${edge.blockerId}->${edge.issueId}`,
+          fromX: sourceBar.right,
+          fromY: sourceBar.centerY,
+          toX: targetBar.left,
+          toY: targetBar.centerY,
+        });
+      }
+      return edges;
+    }
     depTargets.forEach((dependent, idx) => {
       const targetBar = barGeometryById.get(dependent.id);
       const blockers = depQueries[idx]?.data?.waitingOn ?? [];
@@ -363,7 +390,7 @@ export function GanttView({
       }
     });
     return edges;
-  }, [barGeometryById, depQueries, depTargets]);
+  }, [barGeometryById, batchDepsQuery.data, depQueries, depTargets, useFallbackPerIssueDeps]);
 
   function scheduleIssueToday(issueId: string) {
     const today = getTodayIsoDate();

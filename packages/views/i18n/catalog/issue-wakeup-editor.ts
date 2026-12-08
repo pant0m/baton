@@ -49,7 +49,6 @@ export const wakeupEditorCopy = {
   issueWakeupEditInstruction: "编辑指令",
   issueWakeupScope: "观察范围",
   issueWakeupCreator: "创建者",
-  issueWakeupCreatedAt: "创建时间",
   issueWakeupSourceRun: "来源运行",
   issueWakeupValidity: "有效期",
   issueWakeupNext: "下次检查",

@@ -23,7 +23,7 @@ export function GeneralSettingsPage() {
         <h1 className="text-title font-semibold tracking-tight">{t("settingsGeneral")}</h1>
         <p className="text-muted">{t("settingsGeneralIntro")}</p>
       </header>
-      <WorkspaceNameForm key={workspace.id} name={workspace.name} canEdit={canEdit} />
+      <WorkspaceNameForm key={`name-${workspace.id}`} name={workspace.name} canEdit={canEdit} />
       <AgentIssueCompletionCard key={`completion-${workspace.id}`} value={workspace.agentIssueCompletion} canEdit={canEdit} />
       <SettingsCard title={t("generalIdentityTitle")} description={t("generalIdentityHint")}>
         <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[8rem_minmax(0,1fr)]">
@@ -36,7 +36,7 @@ export function GeneralSettingsPage() {
           <IdentityRow term={t("generalRole")}><RoleBadge role={workspace.role} /></IdentityRow>
         </dl>
       </SettingsCard>
-      {workspace.role === "owner" && <DeleteWorkspaceCard key={workspace.id} workspace={workspace} />}
+      {workspace.role === "owner" && <DeleteWorkspaceCard key={`delete-${workspace.id}`} workspace={workspace} />}
     </section>
   );
 }
