@@ -126,16 +126,16 @@ func StartPersistent(spec PersistentSpec) (*PersistentProcess, error) {
 	}
 
 	stdout := &lineWriter{emit: p.deliverLine}
-	cmd := exec.Command(execBin, execArgs...)
-	cmd.Env = execEnv
-	cmd.Dir = spec.Dir
-	cmd.Stdin = stdin.Reader()
-	cmd.Stdout = stdout
-	cmd.Stderr = p.stderr
-	cmd.WaitDelay = 4 * time.Second
-	p.owner = configureLaunch(spec.Context, cmd)
-
-	err = cmd.Start()
+	owner, err := startWithRetry(spec.Context, func() *processOwner {
+		cmd := exec.Command(execBin, execArgs...)
+		cmd.Env = execEnv
+		cmd.Dir = spec.Dir
+		cmd.Stdin = stdin.Reader()
+		cmd.Stdout = stdout
+		cmd.Stderr = p.stderr
+		cmd.WaitDelay = 4 * time.Second
+		return configureLaunch(spec.Context, cmd)
+	})
 	_ = stdin.Reader().Close()
 	if err != nil {
 		stdin.Close()
@@ -143,7 +143,8 @@ func StartPersistent(spec PersistentSpec) (*PersistentProcess, error) {
 		p.cleanup()
 		return nil, errors.New(redactor.RedactString(err.Error()))
 	}
-	p.pid = cmd.Process.Pid
+	p.owner = owner
+	p.pid = owner.cmd.Process.Pid
 
 	go func() {
 		defer close(p.done)
