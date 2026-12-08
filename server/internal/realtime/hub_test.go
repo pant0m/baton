@@ -271,3 +271,40 @@ func TestRestrictedUserIDsListsUsersWithRestrictedConnections(t *testing.T) {
 		t.Fatalf("restricted users after lift = %v", got)
 	}
 }
+
+func TestServeOnClosedHubSendsGoingAwayCloseFrame(t *testing.T) {
+	t.Parallel()
+	h := NewHub()
+	c := reserve(t, h, uuid.New(), uuid.New())
+	upgraded := make(chan struct{})
+	proceed := make(chan struct{})
+	stopped := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(stopped)
+		upgrader := websocket.Upgrader{}
+		socket, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		close(upgraded)
+		<-proceed
+		c.Serve(r.Context(), socket, time.Time{}, time.Now)
+	}))
+	defer srv.Close()
+
+	client, _, err := websocket.DefaultDialer.DialContext(t.Context(), "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	<-upgraded
+	h.Close()
+	close(proceed)
+
+	_ = client.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, _, err = client.ReadMessage()
+	if !websocket.IsCloseError(err, websocket.CloseGoingAway) {
+		t.Fatalf("close err = %v, want close code %d", err, websocket.CloseGoingAway)
+	}
+	<-stopped
+}
