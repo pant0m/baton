@@ -264,7 +264,6 @@ func TestStartHooks(t *testing.T) {
 }
 
 func TestStdinPipeWrites(t *testing.T) {
-	t.Parallel()
 	stopped := make(chan struct{})
 	broken := 0
 	pipe, err := NewStdinPipe(stopped, func() { broken++ })
@@ -287,9 +286,7 @@ func TestStdinPipeWrites(t *testing.T) {
 
 	// Nobody reads the pipe, so a frame larger than its buffer blocks until
 	// the context interrupts it.
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-	if err := pipe.Lock(ctx); err != nil {
+	if err := pipe.Lock(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if !pipe.Busy() {
@@ -304,7 +301,11 @@ func TestStdinPipeWrites(t *testing.T) {
 	if err := <-blocked; !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("second writer = %v, want it to wait for the slot", err)
 	}
-	n, interrupted, err := pipe.WriteFrame(ctx, bytes.Repeat([]byte("x"), 4<<20))
+	// Start the write deadline after the lock-contention check finishes so CI
+	// scheduling delay cannot expire the context before WriteFrame begins.
+	writeCtx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancel()
+	n, interrupted, err := pipe.WriteFrame(writeCtx, bytes.Repeat([]byte("x"), 4<<20))
 	pipe.Unlock()
 	if !interrupted || !errors.Is(err, context.DeadlineExceeded) || n == 0 || n >= 4<<20 || broken != 1 {
 		t.Fatalf("blocked write = %d, %t, %v, broken %d", n, interrupted, err, broken)

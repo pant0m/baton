@@ -229,7 +229,7 @@ drain
 }
 
 func TestSteerWithdrawalOutcomes(t *testing.T) {
-	t.Parallel()
+	// Mutates package-level withdrawWait; must not run in parallel with other tests in this package.
 	previous := withdrawWait
 	withdrawWait = 300 * time.Millisecond
 	t.Cleanup(func() { withdrawWait = previous })

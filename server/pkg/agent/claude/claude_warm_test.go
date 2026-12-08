@@ -383,7 +383,7 @@ func TestWarmPoolErrorAndCancelCleanUpWithoutParkingAndEphemeralSkipsPool(t *tes
 }
 
 func TestWarmCancelAndTimeoutReapChildren(t *testing.T) {
-	t.Parallel()
+	// Uses a 2s timeout expecting a double-forked orphan to arm its TERM trap first; keep serial under -race.
 	const children = `
 worker() {
   trap 'echo terminated > "$RECORD_DIR/$1.terminated"; exit 0' TERM
