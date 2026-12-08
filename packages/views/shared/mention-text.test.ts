@@ -50,15 +50,15 @@ test("links that cannot be shown by name without changing their meaning stay as 
 });
 
 test("a name only links where it stands as its own word", () => {
-  const mentions = new Map<string, MentionRef>([["Mika", { type: "agent", id: agent }]]);
-  const mika = link("Mika", "agent", agent);
-  expect(expandMentions("mail me@Mika.dev or @Mikado, but 请@Mika看 and (@Mika)", mentions))
-    .toBe(`mail me@Mika.dev or @Mikado, but 请${mika}看 and (${mika})`);
+  const mentions = new Map<string, MentionRef>([["Baton", { type: "agent", id: agent }]]);
+  const baton = link("Baton", "agent", agent);
+  expect(expandMentions("mail me@Baton.dev or @Batons, but 请@Baton看 and (@Baton)", mentions))
+    .toBe(`mail me@Baton.dev or @Batons, but 请${baton}看 and (${baton})`);
 });
 
 test("typing keeps a stable round trip so the caret never jumps", () => {
-  const mentions = new Map<string, MentionRef>([["Mika", { type: "agent", id: agent }]]);
-  for (const typed of ["@", "@Mi", "@Mika", "@Mika ", "a@Mika你好", "(@Mika)", "@Mika @Mika", "mail me@Mikado"]) {
+  const mentions = new Map<string, MentionRef>([["Baton", { type: "agent", id: agent }]]);
+  for (const typed of ["@", "@Ba", "@Baton", "@Baton ", "a@Baton你好", "(@Baton)", "@Baton @Baton", "mail me@Batons"]) {
     const markdown = expandMentions(typed, mentions);
     expect(collapseMentions(markdown).text).toBe(typed);
   }
@@ -66,29 +66,29 @@ test("typing keeps a stable round trip so the caret never jumps", () => {
 
 test("choosing a suggestion inserts its name, or the full link when the name is already taken", () => {
   const mentions = new Map<string, MentionRef>();
-  expect(mentionInsertion({ type: "agent", id: agent, name: "Mika" }, mentions)).toBe("@Mika ");
-  expect(mentions.get("Mika")).toEqual({ type: "agent", id: agent });
-  expect(mentionInsertion({ type: "agent", id: agent, name: "Mika" }, mentions)).toBe("@Mika ");
-  expect(mentionInsertion({ type: "member", id: member, name: "Mika" }, mentions)).toBe(`${link("Mika", "member", member)} `);
+  expect(mentionInsertion({ type: "agent", id: agent, name: "Baton" }, mentions)).toBe("@Baton ");
+  expect(mentions.get("Baton")).toEqual({ type: "agent", id: agent });
+  expect(mentionInsertion({ type: "agent", id: agent, name: "Baton" }, mentions)).toBe("@Baton ");
+  expect(mentionInsertion({ type: "member", id: member, name: "Baton" }, mentions)).toBe(`${link("Baton", "member", member)} `);
   expect(mentionInsertion({ type: "issue", id: project, name: "Fix login", insertLabel: "ACM-1 Fix login" }, mentions))
     .toBe("@ACM-1 Fix login ");
   expect(mentions.get("ACM-1 Fix login")).toEqual({ type: "issue", id: project });
 });
 
 test("ranges exclude unknown names, addresses and longer words", () => {
-  const mentions = new Map<string, MentionRef>([["Mika", { type: "agent", id: agent }]]);
-  expect(mentionRanges("@x @Mika a@Mika @Mikado (@Mika)", mentions))
-    .toEqual([{ start: 3, end: 8 }, { start: 25, end: 30 }]);
+  const mentions = new Map<string, MentionRef>([["Baton", { type: "agent", id: agent }]]);
+  expect(mentionRanges("@x @Baton a@Baton @Batons (@Baton)", mentions))
+    .toEqual([{ start: 3, end: 9 }, { start: 27, end: 33 }]);
 });
 
 test("a hand-typed copy of a selected name remains plain across draft restoration", () => {
-  const selected = link("Mika", "agent", agent);
+  const selected = link("Baton", "agent", agent);
   const original = parseMentionText(selected + " ");
-  const edited = editMentionText(original, "@Mika @Mika", 11);
-  expect(edited.ranges.map(({ start, end }) => [start, end])).toEqual([[0, 5]]);
-  expect(serializeMentionText(edited)).toBe(selected + " @Mika");
+  const edited = editMentionText(original, "@Baton @Baton", 13);
+  expect(edited.ranges.map(({ start, end }) => [start, end])).toEqual([[0, 6]]);
+  expect(serializeMentionText(edited)).toBe(selected + " @Baton");
   expect(parseMentionText(serializeMentionText(edited))).toEqual(edited);
-  expect(editMentionText(edited, "@Mika", 0).ranges).toEqual([]);
+  expect(editMentionText(edited, "@Baton", 0).ranges).toEqual([]);
 });
 
 test("a document link is shown by the title it is given and is written back unchanged", () => {

@@ -30,7 +30,7 @@ async function shot(page: Page, name: string) {
 
 test.use({ viewport: { width: 1440, height: 940 }, deviceScaleFactor: 2 });
 
-test("v1.1 User-Perspective Walkthrough: Per-Harness Session Delta Handoff, Minimalist Chat & Mika Agent UI, Peer Mailbox, and Checkpoints", async ({
+test("v1.1 User-Perspective Walkthrough: Per-Harness Session Delta Handoff, Minimalist Chat & Baton Agent UI, Peer Mailbox, and Checkpoints", async ({
   page,
 }) => {
   test.setTimeout(150_000);
@@ -103,7 +103,7 @@ test("v1.1 User-Perspective Walkthrough: Per-Harness Session Delta Handoff, Mini
     const firstCodexSession = /session=(codex-thread-[^\],]+)/u.exec(turn1Content)?.[1];
     expect(firstCodexSession).toBeTruthy();
 
-    // Click the Agent breadcrumb link in the 48px Chat header -> opens Mika-style Agent Detail Page!
+    // Click the Agent breadcrumb link in the 48px Chat header -> opens the Baton Agent Detail Page!
     await page.locator("header").getByRole("link", { name: new RegExp(leadAgent.name) }).click();
     await expect(page).toHaveURL(`/${owner.slug}/agents/${leadAgent.id}`);
 
@@ -113,7 +113,7 @@ test("v1.1 User-Perspective Walkthrough: Per-Harness Session Delta Handoff, Mini
     await harnessSwitcher.click();
     const harnessDialog = page.getByRole("dialog", { name: t("agentChooseRuntime") });
     await expect(harnessDialog).toBeVisible();
-    await shot(page, "01_v111_mika_agent_inline_harness_popover.png");
+    await shot(page, "01_v111_baton_agent_inline_harness_popover.png");
     await harnessDialog.getByRole("button", { name: /Claude/i }).click();
     await expect(harnessSwitcher).toContainText(/Claude/i);
 

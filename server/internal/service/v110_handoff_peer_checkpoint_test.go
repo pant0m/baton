@@ -73,11 +73,11 @@ func TestPerHarnessChatSwitchingSerializationAndDeltaSync(t *testing.T) {
 
 	agentSvc := service.NewAgentService(f.pool, q, clk.Now)
 	agent, err := agentSvc.Create(ctx, f.ws, f.owner, service.AgentInput{
-		Name:      new("Mika"),
+		Name:      new("Baton"),
 		RuntimeID: new(pgconv.UUID(rt1.ID)),
 	})
 	if err != nil {
-		t.Fatalf("create Mika: %v", err)
+		t.Fatalf("create Baton: %v", err)
 	}
 	switchRuntime := func(runtimeID uuid.UUID) {
 		t.Helper()
@@ -186,7 +186,7 @@ func TestPerHarnessChatSwitchingSerializationAndDeltaSync(t *testing.T) {
 		BusyAction: "queue",
 	})
 	if err != nil || turn3.Run == nil || turn3.Run.AgentID != agent.ID {
-		t.Fatalf("queue turn 3 for Mika = %+v, %v", turn3, err)
+		t.Fatalf("queue turn 3 for Baton = %+v, %v", turn3, err)
 	}
 
 	blockedClaim, err := runs.Claim(ctx, f.ws, f.owner, protocol.ClaimRequest{RuntimeID: rt1.ID, Generation: rt1.Generation})
@@ -219,7 +219,7 @@ func TestPerHarnessChatSwitchingSerializationAndDeltaSync(t *testing.T) {
 	if bundle3.Chat.Delta[0].Body != "Implement the SQL migration based on Architect's plan" || bundle3.Chat.Delta[0].Steered {
 		t.Fatalf("delta[0] = %+v", bundle3.Chat.Delta[0])
 	}
-	if bundle3.Chat.Delta[1].Role != "assistant" || bundle3.Chat.Delta[1].AuthorName != "Mika" || bundle3.Chat.Delta[1].Body != "Migration implemented with expires_at index." {
+	if bundle3.Chat.Delta[1].Role != "assistant" || bundle3.Chat.Delta[1].AuthorName != "Baton" || bundle3.Chat.Delta[1].Body != "Migration implemented with expires_at index." {
 		t.Fatalf("delta[1] (second harness reply) = %+v", bundle3.Chat.Delta[1])
 	}
 	if bundle3.Chat.Delta[2].Body != "Also add an index on expires_at" || !bundle3.Chat.Delta[2].Steered {
@@ -276,7 +276,7 @@ func TestPerHarnessChatSwitchingSerializationAndDeltaSync(t *testing.T) {
 		RuntimeID:   rt1.ID,
 	})
 	if err != nil || s1.SessionID != "codex-s1" {
-		t.Fatalf("Mika session after second harness failure = %+v, %v; want codex-s1", s1, err)
+		t.Fatalf("Baton session after second harness failure = %+v, %v; want codex-s1", s1, err)
 	}
 	if _, err := q.GetAgentChatSession(ctx, db.GetAgentChatSessionParams{
 		WorkspaceID: f.ws,
@@ -299,13 +299,13 @@ func TestPerHarnessChatSwitchingSerializationAndDeltaSync(t *testing.T) {
 		Prompt:       "Check deployment metrics",
 	})
 	if err != nil || wakeup.AgentID != agent.ID {
-		t.Fatalf("create chat wakeup for Mika = %+v, %v", wakeup, err)
+		t.Fatalf("create chat wakeup for Baton = %+v, %v", wakeup, err)
 	}
 	clk.Advance(6 * time.Minute)
 	wakeups.RunDueOnce(ctx)
 	bundleWake, err := runs.Claim(ctx, f.ws, f.owner, protocol.ClaimRequest{RuntimeID: rt1.ID, Generation: rt1.Generation})
 	if err != nil || bundleWake == nil || bundleWake.Run.AgentID != agent.ID {
-		t.Fatalf("claim chat wakeup run for Mika = %v, %v", bundleWake, err)
+		t.Fatalf("claim chat wakeup run for Baton = %v, %v", bundleWake, err)
 	}
 }
 
