@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
@@ -6,19 +7,57 @@ function issuePath(issue: string) {
   return "/api/issues/" + issue;
 }
 
-async function request(path: string, signal?: AbortSignal, body?: object) {
+function readRunEnvFile(path: string): Record<string, string> {
+  let raw: string;
+  try {
+    raw = readFileSync(path, "utf8");
+  } catch {
+    throw new Error("Baton run credentials in BATON_RUN_ENV_FILE are unavailable");
+  }
+  const vars: Record<string, string> = {};
+  for (const line of raw.split("\n")) {
+    const trimmed = line.endsWith("\r") ? line.slice(0, -1) : line;
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) {
+      throw new Error("Baton run credentials in BATON_RUN_ENV_FILE are malformed");
+    }
+    vars[trimmed.slice(0, eq)] = trimmed.slice(eq + 1);
+  }
+  return vars;
+}
+
+function resolveRunCredentials(): { apiUrl: string; runToken: string; workspaceId: string } {
+  const envFile = process.env.BATON_RUN_ENV_FILE?.trim();
+  if (envFile) {
+    // Warm-pool runs rotate credentials through BATON_RUN_ENV_FILE and scrub
+    // BATON_RUN_TOKEN while parked idle, so always fail closed when it is set.
+    const overlay = readRunEnvFile(envFile);
+    const apiUrl = overlay.BATON_API_URL || overlay.BATON_SERVER_URL || "";
+    const runToken = overlay.BATON_RUN_TOKEN || "";
+    const workspaceId = overlay.BATON_WORKSPACE_ID || "";
+    if (!apiUrl || !runToken || !workspaceId) {
+      throw new Error("Baton run credentials are missing");
+    }
+    return { apiUrl, runToken, workspaceId };
+  }
   const { BATON_API_URL, BATON_RUN_TOKEN, BATON_WORKSPACE_ID } = process.env;
   if (!BATON_API_URL || !BATON_RUN_TOKEN || !BATON_WORKSPACE_ID) {
     throw new Error("Baton run credentials are missing");
   }
+  return { apiUrl: BATON_API_URL, runToken: BATON_RUN_TOKEN, workspaceId: BATON_WORKSPACE_ID };
+}
+
+async function request(path: string, signal?: AbortSignal, body?: object) {
+  const { apiUrl, runToken, workspaceId } = resolveRunCredentials();
 
   let response: Response;
   try {
-    response = await fetch(BATON_API_URL.replace(/\/+$/, "") + path, {
+    response = await fetch(apiUrl.replace(/\/+$/, "") + path, {
       method: body === undefined ? "GET" : "POST",
       headers: {
-        Authorization: "Bearer " + BATON_RUN_TOKEN,
-        "X-Workspace-ID": BATON_WORKSPACE_ID,
+        Authorization: "Bearer " + runToken,
+        "X-Workspace-ID": workspaceId,
         "Content-Type": "application/json",
       },
       body: body === undefined ? undefined : JSON.stringify(body),

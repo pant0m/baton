@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"baton/server/pkg/agent/pi"
+	"baton/server/pkg/agent/runenv"
 	"baton/server/pkg/protocol"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
@@ -74,6 +75,11 @@ func fakeDaemonRPCPi(t *testing.T, scenario string, extraEnv ...string) string {
 func runFakeDaemonRPCPi(scenario string, passedArgs []string) error {
 	recordDir := os.Getenv("FAKE_DAEMON_RPC_RECORD_DIR")
 	runID := os.Getenv("BATON_RUN_ID")
+	if envFile := os.Getenv("BATON_RUN_ENV_FILE"); envFile != "" {
+		if vars, err := runenv.ReadFile(envFile); err == nil && vars["BATON_RUN_ID"] != "" {
+			runID = vars["BATON_RUN_ID"]
+		}
+	}
 	if recordDir != "" {
 		_ = os.WriteFile(filepath.Join(recordDir, "argv-"+runID), []byte(strings.Join(passedArgs, "\n")+"\n"), 0600)
 		_ = os.WriteFile(filepath.Join(recordDir, "env-"+runID), []byte(strings.Join(os.Environ(), "\n")+"\n"), 0600)

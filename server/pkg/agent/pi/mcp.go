@@ -35,39 +35,83 @@ func normalizeName(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "-", "_")
 }
 
-// PrepareRunEnv materializes the effective MCP config and bundled tool extension.
-// The returned literal credentials are only for the run redactor.
-func (a Adapter) PrepareRunEnv(opts agent.RunOptions) (string, func(), []string, error) {
+type resolvedRunEnv struct {
+	local              string
+	entries            map[string]mcpEntry
+	autoEnableCodemode *bool
+	mcpJSON            []byte
+	secrets            []string
+}
+
+func (a Adapter) resolveEffectiveMCP(opts agent.RunOptions) (resolvedRunEnv, error) {
 	local, err := a.configDir(opts.LocalUserConfigDir)
 	if err != nil {
-		return "", nil, nil, err
+		return resolvedRunEnv{}, err
 	}
 	entries := make(map[string]mcpEntry)
 	var autoEnableCodemode *bool
 	if err := overlayLocal(entries, filepath.Join(local, "mcp.json"), false, &autoEnableCodemode); err != nil {
-		return "", nil, nil, err
+		return resolvedRunEnv{}, err
 	}
 	if err := overlayLocal(entries, filepath.Join(opts.WorkDir, a.spec().dotDir, "mcp.json"), true, &autoEnableCodemode); err != nil {
-		return "", nil, nil, err
+		return resolvedRunEnv{}, err
 	}
 	for _, layer := range [][]protocol.MCPServerConfig{opts.WorkspaceMCP, opts.AgentPrivateMCP} {
 		for _, server := range layer {
 			if err := overlayManaged(entries, server); err != nil {
-				return "", nil, nil, err
+				return resolvedRunEnv{}, err
 			}
 		}
 	}
-
 	secrets := literalMCPSecrets(entries)
-	dir, cleanup, err := prepareProviderDir(local)
+	config := mcpConfig{
+		Servers:            make(map[string]mcpFields, len(entries)),
+		AutoEnableCodemode: autoEnableCodemode,
+	}
+	for _, entry := range entries {
+		config.Servers[entry.name] = entry.fields
+	}
+	mcpJSON, err := json.Marshal(config)
 	if err != nil {
-		return "", nil, secrets, err
+		return resolvedRunEnv{secrets: secrets}, err
 	}
-	if err := writeRunConfig(dir, local, entries, autoEnableCodemode); err != nil {
+	return resolvedRunEnv{
+		local:              local,
+		entries:            entries,
+		autoEnableCodemode: autoEnableCodemode,
+		mcpJSON:            mcpJSON,
+		secrets:            secrets,
+	}, nil
+}
+
+func materializeRunEnv(resolved resolvedRunEnv) (string, func(), error) {
+	dir, cleanup, err := prepareProviderDir(resolved.local)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
 		cleanup()
-		return "", nil, secrets, err
+		return "", nil, err
 	}
-	return dir, cleanup, secrets, nil
+	if err := writeRunConfig(dir, resolved.local, resolved.entries, resolved.autoEnableCodemode, resolved.mcpJSON); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return dir, cleanup, nil
+}
+
+// PrepareRunEnv materializes the effective MCP config and bundled tool extension.
+// The returned literal credentials are only for the run redactor.
+func (a Adapter) PrepareRunEnv(opts agent.RunOptions) (string, func(), []string, error) {
+	resolved, err := a.resolveEffectiveMCP(opts)
+	if err != nil {
+		return "", nil, resolved.secrets, err
+	}
+	dir, cleanup, err := materializeRunEnv(resolved)
+	if err != nil {
+		return "", nil, resolved.secrets, err
+	}
+	return dir, cleanup, resolved.secrets, nil
 }
 
 func overlayLocal(entries map[string]mcpEntry, path string, project bool, autoEnableCodemode **bool) error {
@@ -205,14 +249,18 @@ func prepareProviderDir(local string) (string, func(), error) {
 	return dir, cleanup, nil
 }
 
-func writeRunConfig(dir, local string, entries map[string]mcpEntry, autoEnableCodemode *bool) error {
-	config := mcpConfig{
-		Servers: make(map[string]mcpFields, len(entries)), AutoEnableCodemode: autoEnableCodemode,
-	}
-	for _, entry := range entries {
-		config.Servers[entry.name] = entry.fields
-	}
-	if err := writeJSON(filepath.Join(dir, "mcp.json"), config); err != nil {
+func writeRunConfig(dir, local string, entries map[string]mcpEntry, autoEnableCodemode *bool, mcpJSON []byte) error {
+	if len(mcpJSON) == 0 {
+		config := mcpConfig{
+			Servers: make(map[string]mcpFields, len(entries)), AutoEnableCodemode: autoEnableCodemode,
+		}
+		for _, entry := range entries {
+			config.Servers[entry.name] = entry.fields
+		}
+		if err := writeJSON(filepath.Join(dir, "mcp.json"), config); err != nil {
+			return err
+		}
+	} else if err := os.WriteFile(filepath.Join(dir, "mcp.json"), mcpJSON, 0600); err != nil {
 		return err
 	}
 	if err := copyMCPAuth(dir, local, entries); err != nil {

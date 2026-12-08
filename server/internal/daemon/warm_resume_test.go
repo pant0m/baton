@@ -574,3 +574,218 @@ done
 	}
 	t.Fatalf("custom runtime profile warm PID %d was never evicted by TypeCloseSession", pid)
 }
+
+func TestDaemonRunnerReusesWarmPiProcessAcrossTurnsAndClosesOnShutdown(t *testing.T) {
+	t.Parallel()
+	recordDir := t.TempDir()
+	script := `
+if [ "${1-}" = --version ]; then printf '1.6.1\n'; exit; fi
+session_dir=""
+no_session=""
+prev=""
+for arg in "$@"; do
+  if [ "$arg" = "--no-session" ]; then no_session=1; fi
+  if [ "$prev" = "--session-dir" ]; then session_dir="$arg"; prev=""; continue; fi
+  prev="$arg"
+done
+field() { printf '%s' "$1" | sed -n 's/.*"'"$2"'":"\([^"]*\)".*/\1/p'; }
+if [ -n "$no_session" ]; then
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    cmd_id=$(field "$line" id)
+    cmd_type=$(field "$line" type)
+    case "$cmd_type" in
+      get_state) printf '{"id":"%s","type":"response","command":"get_state","success":true,"data":{}}\n' "$cmd_id" ;;
+      get_available_models) printf '{"id":"%s","type":"response","command":"get_available_models","success":true,"data":{"models":[]}}\n' "$cmd_id" ;;
+    esac
+  done
+  exit 0
+fi
+printf '%s\n' "$$" >> "` + recordDir + `/pids.txt"
+cwd=$(pwd -P)
+if [ -n "$session_dir" ]; then
+  printf '{"type":"session","id":"daemon-pi-warm-sess","cwd":"%s"}\n' "$cwd" > "$session_dir/2026-12-08_daemon-pi-warm-sess.jsonl"
+fi
+read_env_var() { sed -n 's/^'"$1"'=//p' "$BATON_RUN_ENV_FILE" | tail -n 1; }
+turn=0
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  cmd_id=$(field "$line" id)
+  cmd_type=$(field "$line" type)
+  case "$cmd_type" in
+    get_state)
+      printf '{"id":"%s","type":"response","command":"get_state","success":true,"data":{"sessionId":"daemon-pi-warm-sess"}}\n' "$cmd_id"
+      ;;
+    prompt)
+      turn=$((turn + 1))
+      tok=$(read_env_var BATON_RUN_TOKEN)
+      printf '%s\n' "$tok" >> "` + recordDir + `/tokens.txt"
+      printf '{"id":"%s","type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}\n' "$cmd_id"
+      printf '{"type":"agent_start"}\n'
+      printf '{"type":"message_end","message":{"role":"assistant","provider":"test","model":"test","stopReason":"stop","content":[{"type":"text","text":"pi-turn-%d pid-%s"}],"usage":{"input":5,"output":3,"totalTokens":8}}}\n' "$turn" "$$"
+      printf '{"type":"agent_end","willRetry":false}\n'
+      printf '{"type":"agent_settled","aborted":false}\n'
+      ;;
+  esac
+done
+`
+
+	runtimeID := uuid.New()
+	workspaceID := uuid.New()
+	agentID := uuid.New()
+	issueID := uuid.New()
+	run1ID := uuid.New()
+	run2ID := uuid.New()
+	tok1 := "bat_run_pi11111111111111111111111111111111111111"
+	tok2 := "bat_run_pi22222222222222222222222222222222222222"
+
+	var claims atomic.Int32
+	var socketUp atomic.Bool
+	finished := make(chan protocol.FinishRunRequest, 2)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/daemon/register":
+			respond(t, w, protocol.RegisterResponse{
+				Runtimes: []protocol.RegisteredRuntime{{ID: runtimeID, CLIKind: agent.KindPi, Generation: 1}},
+			})
+		case "/api/daemon/ws":
+			conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			for {
+				var msg protocol.Envelope
+				if conn.ReadJSON(&msg) != nil {
+					return
+				}
+				socketUp.Store(true)
+				if msg.Type == protocol.TypeHeartbeat {
+					_ = conn.WriteJSON(frame(protocol.TypeHeartbeatAck, "", protocol.HeartbeatAckPayload{Online: true}))
+				}
+			}
+		case "/api/daemon/runs/claim":
+			if !socketUp.Load() {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			switch claims.Add(1) {
+			case 1:
+				respond(t, w, protocol.RunExecutionBundle{
+					Run:      protocol.RunDescriptor{ID: run1ID, AgentID: agentID, WorkspaceID: workspaceID, IssueID: issueID, RunMode: "rpc"},
+					RunToken: tok1,
+					Issue:    protocol.IssueSnapshot{ID: issueID, Identifier: "PI-WARM-1", Title: "Turn 1", StatusKey: "in_progress", Priority: "high"},
+				})
+			case 2:
+				respond(t, w, protocol.RunExecutionBundle{
+					Run:      protocol.RunDescriptor{ID: run2ID, AgentID: agentID, WorkspaceID: workspaceID, IssueID: issueID, SessionID: "daemon-pi-warm-sess", RunMode: "rpc"},
+					RunToken: tok2,
+					Issue:    protocol.IssueSnapshot{ID: issueID, Identifier: "PI-WARM-1", Title: "Turn 2", StatusKey: "in_progress", Priority: "high"},
+				})
+			default:
+				w.WriteHeader(http.StatusNoContent)
+			}
+		case runRoute(run1ID, "start"), runRoute(run2ID, "start"):
+			in := readRequest[protocol.StartRunRequest](t, r)
+			runID := run1ID
+			if strings.Contains(r.URL.Path, run2ID.String()) {
+				runID = run2ID
+			}
+			respond(t, w, protocol.StartRunResponse{RunID: runID, Status: "running", Steerable: in.Steerable})
+		case runRoute(run1ID, "heartbeat"), runRoute(run2ID, "heartbeat"):
+			runID := run1ID
+			if strings.Contains(r.URL.Path, run2ID.String()) {
+				runID = run2ID
+			}
+			respond(t, w, protocol.RunHeartbeatResponse{RunID: runID, Status: "running", LeaseUntil: time.Now().Add(runLease)})
+		case runRoute(run1ID, "events"), runRoute(run2ID, "events"):
+			in := readRequest[protocol.EventsBatchRequest](t, r)
+			respond(t, w, protocol.EventsBatchResponse{AckedSeq: in.Events[len(in.Events)-1].Seq})
+		case runRoute(run1ID, "usage"), runRoute(run2ID, "usage"), runRoute(run1ID, "session"), runRoute(run2ID, "session"):
+			w.WriteHeader(http.StatusNoContent)
+		case runRoute(run1ID, "finish"), runRoute(run2ID, "finish"):
+			in := readRequest[protocol.FinishRunRequest](t, r)
+			respond(t, w, protocol.FinishRunResponse{Status: in.Outcome, KeepSession: true})
+			finished <- in
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	dataDir, err := canonicalPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{
+		APIURL:               server.URL,
+		PAT:                  testPAT,
+		WorkspaceID:          workspaceID.String(),
+		DataDir:              dataDir,
+		BrowseRoot:           t.TempDir(),
+		MachineName:          "warm-pi-daemon-test",
+		MaxConcurrency:       1,
+		SkillScanDirs:        []string{},
+		LocalUserConfigDir:   t.TempDir(),
+		CLIs:                 []string{agent.KindPi},
+		Binaries:             map[string]string{agent.KindPi: fakeCLI(t, agent.KindPi, script)},
+		PollInterval:         40 * time.Millisecond,
+		WSHeartbeatInterval:  80 * time.Millisecond,
+		RunHeartbeatInterval: 40 * time.Millisecond,
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, cfg) }()
+
+	fin1 := receive(t, finished)
+	fin2 := receive(t, finished)
+	if fin1.Outcome != "completed" || fin1.SessionID != "daemon-pi-warm-sess" {
+		t.Fatalf("fin1 = %+v", fin1)
+	}
+	if fin2.Outcome != "completed" || fin2.SessionID != "daemon-pi-warm-sess" {
+		t.Fatalf("fin2 = %+v", fin2)
+	}
+
+	pidsRaw, err := os.ReadFile(filepath.Join(recordDir, "pids.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids := strings.Split(strings.TrimSpace(string(pidsRaw)), "\n")
+	if len(pids) != 1 {
+		t.Fatalf("expected daemon warm pool to spawn 1 Pi OS PID across 2 runs, got %v", pids)
+	}
+	pid, err := strconv.Atoi(pids[0])
+	if err != nil || pid <= 0 {
+		t.Fatalf("invalid pid %q: %v", pids[0], err)
+	}
+	if want := "pi-turn-1 pid-" + pids[0]; fin1.FinalText != want {
+		t.Fatalf("fin1.FinalText = %q, want %q", fin1.FinalText, want)
+	}
+	if want := "pi-turn-2 pid-" + pids[0]; fin2.FinalText != want {
+		t.Fatalf("fin2.FinalText = %q, want %q", fin2.FinalText, want)
+	}
+
+	tokensRaw, err := os.ReadFile(filepath.Join(recordDir, "tokens.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens := strings.Split(strings.TrimSpace(string(tokensRaw)), "\n")
+	if len(tokens) != 2 || tokens[0] != tok1 || tokens[1] != tok2 {
+		t.Fatalf("tokens across warm Pi daemon runs = %v, want [%s, %s]", tokens, tok1, tok2)
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("daemon Run returned error: %v", err)
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if syscall.Kill(pid, 0) == syscall.ESRCH {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("parked warm Pi PID %d survived daemon shutdown", pid)
+}

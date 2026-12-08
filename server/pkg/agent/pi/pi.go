@@ -146,6 +146,9 @@ func (a Adapter) startOnce(ctx context.Context, opts agent.RunOptions) (agent.Se
 	if err != nil {
 		return nil, err
 	}
+	if opts.WarmPool != nil && mode == "rpc" && opts.Container == nil && !opts.EphemeralWorkDir && opts.SessionDir != "" {
+		return a.startWarm(ctx, opts, env, secrets)
+	}
 	dir, cleanup, mcpSecrets, err := a.PrepareRunEnv(opts)
 	secrets = append(secrets, opts.BatonEnv.RunToken)
 	redactor := agent.NewRedactor(append(secrets, mcpSecrets...)...)
