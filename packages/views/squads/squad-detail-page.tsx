@@ -102,7 +102,7 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-title font-semibold tracking-tight wrap-anywhere">{squad.name}</h1>
                 <Badge tone={squadModeTone(squad.mode)}>{squadModeLabel(squad.mode)}</Badge>
-                {squad.archivedAt && <Badge tone="neutral">{t("squadArchived")}</Badge>}
+                {squad.archivedAt && <Badge tone="neutral">{t("archived")}</Badge>}
               </div>
               {squad.description && <p className="max-w-prose whitespace-pre-wrap text-muted wrap-anywhere">{squad.description}</p>}
             </div>
@@ -130,8 +130,8 @@ function SquadDetail({ squad, agents, members, membersTruncated, runtimes }: {
             </span>
           </Detail>
           <Detail label={t("squadMembers")}>{t("squadMemberCount", { count: squad.members.length })}</Detail>
-          <Detail label={t("squadCreatedAt")}><RuntimeTimestamp value={squad.createdAt} /></Detail>
-          <Detail label={t("squadUpdatedAt")}><RuntimeTimestamp value={squad.updatedAt} /></Detail>
+          <Detail label={t("createdAt")}><RuntimeTimestamp value={squad.createdAt} /></Detail>
+          <Detail label={t("updatedAt")}><RuntimeTimestamp value={squad.updatedAt} /></Detail>
           {squad.archivedAt && <Detail label={t("squadArchivedAt")}><RuntimeTimestamp value={squad.archivedAt} /></Detail>}
         </dl>
       </header>
@@ -328,8 +328,8 @@ function SquadBriefPreviewSection({ squad }: { squad: Squad }) {
             size="sm"
             value={selected.briefMarkdown}
             copyLabel={t("squadBriefPreviewCopy")}
-            copiedLabel={t("squadBriefPreviewCopied")}
-            failedLabel={t("squadBriefPreviewCopyFailed")}
+            copiedLabel={t("copied")}
+            failedLabel={t("copyError")}
           />
         )}
       </div>

@@ -211,7 +211,7 @@ export function MCPForm({ server: initialServer, isPrivate = false, remoteOnly =
                         onChange={event => setArgs(args.map(item => item.id === arg.id ? { ...item, value: event.target.value } : item))} />}
                     </Field>
                     <Button variant="ghost" aria-label={t("agentArgRemoveNumber", { number: index + 1 })}
-                      onClick={() => setArgs(args.filter(item => item.id !== arg.id))}>{t("agentArgRemove")}</Button>
+                      onClick={() => setArgs(args.filter(item => item.id !== arg.id))}>{t("remove")}</Button>
                   </div>
                 ))}
                 <Button variant="ghost" className="justify-self-start" disabled={args.length >= 64}

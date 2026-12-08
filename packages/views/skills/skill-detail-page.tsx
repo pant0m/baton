@@ -83,7 +83,7 @@ function SkillDetailView({ skill }: { skill: SkillDetail }) {
             <div className="min-w-0"><dt className="text-caption text-muted">{t("skillSourceRef")}</dt>
               <dd className="wrap-anywhere">{skill.sourceRef}</dd></div>
           </>}
-          <div><dt className="text-caption text-muted">{t("agentUpdatedAt")}</dt>
+          <div><dt className="text-caption text-muted">{t("updatedAt")}</dt>
             <dd><RuntimeTimestamp value={skill.updatedAt} /></dd></div>
         </dl>
         {canManage && (

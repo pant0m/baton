@@ -125,7 +125,7 @@ function RunExportActions({ runId, workspaceId }: { runId: string; workspaceId: 
   const mermaidLabel = copyStatus === "copied"
     ? t("runMermaidCopied")
     : copyStatus === "failed"
-      ? t("runCopyFailed")
+      ? t("copyError")
       : t("runCopyMermaid");
 
   return (
@@ -168,7 +168,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
   const runtime = findById(runtimes.data?.runtimes, run?.runtimeId);
   const agent = findById(agents.data?.agents, run?.agentId);
   const timestamps = run ? [
-    ["runCreatedAt", run.createdAt], ["runClaimedAt", run.claimedAt], ["runStartedAt", run.startedAt],
+    ["createdAt", run.createdAt], ["runClaimedAt", run.claimedAt], ["runStartedAt", run.startedAt],
     ["runFinishedAt", run.finishedAt], ["runHeartbeatAt", run.lastHeartbeatAt],
   ] as const : [];
   return <div className="mx-auto grid max-w-7xl min-w-0 gap-5">
@@ -272,7 +272,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
                 <dd className="flex flex-wrap items-center gap-2">
                   <code className="rounded-control border border-divider bg-canvas px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.branchName}</code>
                   <CopyButton variant="secondary" size="sm" className="gap-1" value={run.branchName} resetMs={1500}
-                    copyLabel={t("runCopyBranch")} copiedLabel={t("runCopied")} failedLabel={t("runCopyFailed")} />
+                    copyLabel={t("runCopyBranch")} copiedLabel={t("copied")} failedLabel={t("copyError")} />
                   <RunPrLink url={run.prUrl} />
                 </dd>
               </div>
@@ -292,7 +292,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
                   <div className="flex flex-wrap items-center gap-2">
                     <code className="rounded-control border border-divider bg-canvas px-1.5 py-0.5 font-mono text-caption wrap-anywhere">{run.leftoverRef}</code>
                     <CopyButton variant="secondary" size="sm" className="gap-1" value={run.leftoverRef} resetMs={1500}
-                      copyLabel={t("runCopyLeftoverRef")} copiedLabel={t("runCopied")} failedLabel={t("runCopyFailed")} />
+                      copyLabel={t("runCopyLeftoverRef")} copiedLabel={t("copied")} failedLabel={t("copyError")} />
                   </div>
                   <p className="text-caption text-muted">{t("runLeftoverRefHint")}</p>
                 </dd>

@@ -185,11 +185,11 @@ test("supports List multi-select checkboxes, Shift-click range selection, BatchA
   expect((cb1 as HTMLInputElement).checked).toBe(false);
 
   // Changing filter automatically clears selection.
-  await toggleFilter("createdWindowFilterLabel", t("dateWindow7d"));
+  await toggleFilter("createdAt", t("dateWindow7d"));
   await waitFor(() => expect(screen.queryByRole("toolbar", { name: t("batchToolbarLabel") })).toBeNull());
 
   // Select All + Batch Delete with ConfirmDialog.
-  await toggleFilter("createdWindowFilterLabel", t("dateWindow7d"));
+  await toggleFilter("createdAt", t("dateWindow7d"));
   const selectAll = await screen.findByRole("checkbox", { name: t("batchSelectAll") });
   fireEvent.click(selectAll);
   const deleteToolbar = await screen.findByRole("toolbar", { name: t("batchToolbarLabel") });
@@ -715,7 +715,7 @@ test("supports IssuePage auto-read, Subscribers toggle, Mark as Duplicate banner
     { api, cachedMe: me, navigation: { pathname: `/${workspace.slug}/chats/chat-1` } },
   );
 
-  fireEvent.click(await screen.findByRole("button", { name: t("chatMoreActions") }));
+  fireEvent.click(await screen.findByRole("button", { name: t("moreActions") }));
   fireEvent.click(screen.getByRole("menuitem", { name: t("wakeupScheduleButton") }));
   const banner = await screen.findByRole("region", { name: t("chatWakeupsBannerLabel") });
   fill(t("wakeupPromptLabel"), "Ping on build completion");
@@ -806,4 +806,39 @@ test("peek status editing confirms starting an assigned issue from backlog", asy
   expect(writes).toEqual([]);
   fireEvent.click(within(start).getByRole("button", { name: t("issueBacklogStart") }));
   await waitFor(() => expect(writes).toEqual([{ path: "/api/issues/id-1", method: "PATCH", body: { status_key: "todo" } }]));
+});
+
+test("GanttView loads dependency edges with one batch /api/issues/dependencies request", async () => {
+  const rows = [
+    issue(1, "todo", { title: "Alpha", start_date: "2026-12-01", due_date: "2026-12-03" }),
+    issue(2, "review", { title: "Beta", waiting_count: 1, start_date: "2026-12-04", due_date: "2026-12-06" }),
+    issue(3, "review", { title: "Gamma", waiting_count: 1, start_date: "2026-12-07", due_date: "2026-12-09" }),
+  ];
+  const depPaths: string[] = [];
+
+  mountIssues(<IssuesPage />, {
+    issues: rows,
+    respond: (url) => {
+      if (url.pathname.endsWith("/dependencies")) {
+        depPaths.push(url.pathname);
+      }
+      if (url.pathname === "/api/issues/dependencies") {
+        return Response.json({
+          edges: [
+            { issue_id: "id-2", blocker_id: "id-1", state: "waiting" },
+            { issue_id: "id-3", blocker_id: "id-2", state: "waiting" },
+          ],
+        });
+      }
+    },
+  });
+
+  await screen.findByRole("link", { name: "Alpha" });
+  await switchLayout("issueGanttView");
+  const ganttRegion = await screen.findByRole("region", { name: t("ganttViewLabel") });
+  await waitFor(() => {
+    expect(ganttRegion.querySelector('[data-gantt-edge="id-1->id-2"]')).toBeTruthy();
+    expect(ganttRegion.querySelector('[data-gantt-edge="id-2->id-3"]')).toBeTruthy();
+  });
+  expect(depPaths).toEqual(["/api/issues/dependencies"]);
 });

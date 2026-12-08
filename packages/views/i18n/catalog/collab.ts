@@ -103,8 +103,6 @@ export const collabMessages = {
   runPullRequest: "Pull Request",
   runViewDraftPr: "查看 Draft PR",
   runCopyBranch: "复制分支名",
-  runCopied: "已复制",
-  runCopyFailed: "复制失败",
   runLeftoverRef: "未提交残留引用",
   runCopyLeftoverRef: "复制引用",
   runLeftoverRefHint: "智能体已自行提交成果，其余未提交文件已另存至隐藏引用，可用 git show / git restore 查看或恢复。",

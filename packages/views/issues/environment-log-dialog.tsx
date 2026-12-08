@@ -91,15 +91,15 @@ export function EnvironmentLogDialog({
                 loading={logsQuery.isFetching}
                 onClick={() => { void logsQuery.refetch(); }}
               >
-                {t("issueEnvLogRefresh")}
+                {t("refresh")}
               </Button>
               <CopyButton
                 variant="secondary"
                 size="sm"
                 value={logsContent}
                 copyLabel={t("issueEnvLogCopy")}
-                copiedLabel={t("issueEnvLogCopied")}
-                failedLabel={t("issueEnvLogCopyFailed")}
+                copiedLabel={t("copied")}
+                failedLabel={t("copyError")}
               />
             </div>
           </div>

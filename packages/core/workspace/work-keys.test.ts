@@ -83,6 +83,7 @@ const keyArgs: { [K in keyof typeof workKeys]: Parameters<(typeof workKeys)[K]> 
   issueViews: ["project-1"],
   issueView: ["view-1"],
   issueDependencies: ["issue-1"],
+  issueDependenciesAmong: [["issue-1", "issue-2"]],
   issueSubtaskGraph: ["issue-1"],
   issueChildren: ["issue-1"],
   issueReviews: ["issue-1"],

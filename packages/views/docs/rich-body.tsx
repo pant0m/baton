@@ -12,15 +12,18 @@ import { Editor } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, type DecorationSet } from "@tiptap/pm/view";
 import { createPortal } from "react-dom";
-import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { Suspense, lazy, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { HtmlSandboxBlock } from "../shared/html-sandbox-block";
 import { Markdown } from "../shared/markdown";
-import { MermaidDiagram } from "../shared/mermaid-diagram";
 import { escapeMentionLabel } from "../shared/unified-composer-popover";
+
+const LazyMermaidDiagram = lazy(() =>
+  import("../shared/mermaid-diagram").then(({ MermaidDiagram }) => ({ default: MermaidDiagram })),
+);
 import {
   anchoredThreads,
   blockAuthors,
@@ -622,7 +625,12 @@ export function RichBody(props: Props) {
           preview.contentEditable = "false";
           const paint = (n: typeof node) => {
             if (n.attrs.language === "mermaid")
-              portal(preview, <MermaidDiagram source={n.textContent} />);
+              portal(
+                preview,
+                <Suspense fallback={<pre className="overflow-x-auto bg-canvas p-3 font-mono text-caption text-ink"><code>{n.textContent}</code></pre>}>
+                  <LazyMermaidDiagram source={n.textContent} />
+                </Suspense>,
+              );
             else if (["html", "htm"].includes(n.attrs.language))
               portal(preview, <HtmlSandboxBlock source={n.textContent} />);
             else if (preview.childNodes.length) portal(preview);

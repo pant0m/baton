@@ -4,7 +4,6 @@ export const voiceAndSuggestionMessagesEn = {
   chatFollowUpGroupLabel: "Follow-ups",
   chatFollowUpPreviewHeading: "Full prompt",
   chatFollowUpSendAria: "Send follow-up immediately: {label}",
-  chatFollowUpEdit: "Edit",
   voiceDictationStart: "Start voice dictation",
   voiceDictationStop: "Stop voice dictation",
   voiceDictationListening: "Listening...",

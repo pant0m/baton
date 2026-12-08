@@ -127,8 +127,8 @@ test("Shift+E unsubscribes and archives an issue the member follows but does not
   const { posts } = mountInboxIssues({ inbox: [row(42, { subscribed: true, assigned_to_me: true }), row(43, { subscribed: true })] });
   fireEvent.click(await screen.findByRole("button", { name: /Task 42/u }));
   await pane();
-  fireEvent.click((await bar()).getByRole("button", { name: t("inboxMore") }));
-  const menu = within(await screen.findByRole("menu", { name: t("inboxMore") }));
+  fireEvent.click((await bar()).getByRole("button", { name: t("moreActions") }));
+  const menu = within(await screen.findByRole("menu", { name: t("moreActions") }));
   expect(menu.queryByRole("menuitem", { name: t("inboxUnsubscribeArchive") })).toBeNull();
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   fireEvent.keyDown(window, { key: "E", shiftKey: true });
@@ -152,7 +152,7 @@ test("an issue that leaves the inbox while open says why and offers undo and the
   tabs.inbox = tabs.inbox.slice(1);
   await act(() => client.invalidateQueries());
   const toolbar = await bar();
-  expect(await toolbar.findByText(t("inboxLeftReason", { state: t("inboxLeftArchived"), status: t("statusDone") }))).toBeTruthy();
+  expect(await toolbar.findByText(t("inboxLeftReason", { state: t("archived"), status: t("statusDone") }))).toBeTruthy();
   expect(within(await pane()).getByRole("heading", { level: 1, name: "Task 42" })).toBeTruthy();
   // Bringing the row back leaves the issue's status alone, so the action is not called undo.
   expect(toolbar.getByRole("button", { name: new RegExp(t("inboxUnarchive"), "u") }).getAttribute("aria-keyshortcuts")).toBe("Z");

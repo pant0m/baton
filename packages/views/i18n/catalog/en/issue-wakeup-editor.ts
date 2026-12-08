@@ -51,7 +51,6 @@ export const wakeupEditorCopyEn = {
   issueWakeupEditInstruction: "Edit instructions",
   issueWakeupScope: "Watch scope",
   issueWakeupCreator: "Creator",
-  issueWakeupCreatedAt: "Created",
   issueWakeupSourceRun: "Source run",
   issueWakeupValidity: "Lifetime",
   issueWakeupNext: "Next check",

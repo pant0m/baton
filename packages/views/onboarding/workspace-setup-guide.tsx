@@ -316,7 +316,7 @@ export function WorkspaceSetupGuide({
                         aria-label={t("runtimeCopyCommand", { number: index + 1 })}
                         onClick={() => copyCommand(index, step.command)}
                       >
-                        {copiedIndex === index && copy.status === "copied" ? t("runtimeCommandCopied") : t("runtimeCopy")}
+                        {copiedIndex === index && copy.status === "copied" ? t("runtimeCommandCopied") : t("copy")}
                       </Button>
                     </div>
                     {copiedIndex === index && copy.status === "failed" && (

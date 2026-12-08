@@ -191,7 +191,7 @@ export function QuickActionsSettingsPage() {
                       aria-label={t("quickActionEditNamed", { name: action.name })}
                       onClick={() => setDialog({ type: "edit", action })}
                     >
-                      {t("quickActionEdit")}
+                      {t("edit")}
                     </Button>
                     <Button
                       variant="ghost"
@@ -203,7 +203,7 @@ export function QuickActionsSettingsPage() {
                         setDialog({ type: "delete", action });
                       }}
                     >
-                      {t("quickActionDelete")}
+                      {t("delete")}
                     </Button>
                   </div>
                 )}

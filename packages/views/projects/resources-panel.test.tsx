@@ -48,7 +48,7 @@ test.each(["online", "offline", "empty"])("local directories resolve machine nam
   const modeSelect = screen.getByLabelText(`${t("projectDirectoryMode")} Checkout`) as HTMLSelectElement;
   expect(modeSelect.value).toBe("worktree");
   const removeButton = screen.getByRole("button", { name: t("projectRemoveResource", { name: "Checkout" }) });
-  expect(removeButton.textContent).toBe(t("projectRemoveShort"));
+  expect(removeButton.textContent).toBe(t("remove"));
   expect(screen.getByText("/src/atlas").className).toContain("wrap-anywhere");
 });
 
@@ -67,9 +67,9 @@ test("unlabeled resources keep accessible full names on edit and remove buttons 
   const editRepo = await screen.findByRole("button", { name: t("projectEditResource", { name: longUrl }) });
   const removeRepo = screen.getByRole("button", { name: t("projectRemoveResource", { name: longUrl }) });
   const removeDir = screen.getByRole("button", { name: t("projectRemoveResource", { name: longPath }) });
-  expect(editRepo.textContent).toBe(t("projectEditShort"));
-  expect(removeRepo.textContent).toBe(t("projectRemoveShort"));
-  expect(removeDir.textContent).toBe(t("projectRemoveShort"));
+  expect(editRepo.textContent).toBe(t("edit"));
+  expect(removeRepo.textContent).toBe(t("remove"));
+  expect(removeDir.textContent).toBe(t("remove"));
   expect(screen.getByText(longPath).className).toContain("wrap-anywhere");
   expect(screen.getByText("host-1").className).toContain("wrap-anywhere");
 });

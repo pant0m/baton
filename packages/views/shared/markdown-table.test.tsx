@@ -88,7 +88,7 @@ test("the filter narrows rows across cells and Copy as TSV copies the visible ro
   expect(dialog.getByRole("status").textContent).toBe(t("richMediaTableRowCount", { shown: 1, total: 4 }));
   fireEvent.click(dialog.getByRole("button", { name: t("richMediaTableCopyTsv") }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith("Name\tCount\tNotes\nalpha\t9\tdocs and @Ada"));
-  expect(await dialog.findByRole("button", { name: t("richMediaCopied") })).toBeTruthy();
+  expect(await dialog.findByRole("button", { name: t("copied") })).toBeTruthy();
 
   fireEvent.change(filter, { target: { value: "nothing like this" } });
   expect(dialog.getByText(t("richMediaTableNoMatches"))).toBeTruthy();

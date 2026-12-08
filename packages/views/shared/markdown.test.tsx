@@ -218,7 +218,7 @@ lines](mention://issue/${id})`,
   }
 });
 
-test("renders fenced mermaid and html blocks via rich-media renderers while keeping other code blocks plain", () => {
+test("renders fenced mermaid and html blocks via rich-media renderers while keeping other code blocks plain", async () => {
   const source = [
     "```mermaid",
     "flowchart TD",
@@ -236,8 +236,8 @@ test("renders fenced mermaid and html blocks via rich-media renderers while keep
 
   const { container } = render(<Markdown slug="acme" members={[]} source={source} />);
 
+  expect(await screen.findByText("Planner Agent")).toBeTruthy();
   expect(container.querySelector("[data-rich-media='mermaid'] svg[role='img']")).not.toBeNull();
-  expect(screen.getByText("Planner Agent")).toBeTruthy();
 
   const iframe = screen.getByTitle(t("richMediaSandboxTitle"));
   expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");

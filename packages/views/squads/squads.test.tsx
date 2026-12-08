@@ -119,9 +119,9 @@ test("SquadsPage lists active squads, toggles archived squads, and creates a squ
   fireEvent.click(within(modeGroup).getByRole("button", { name: t("squadModeAll") }));
   expect(screen.getByRole("link", { name: "Platform" })).toBeTruthy();
 
-  click(t("squadArchived"));
+  click(t("archived"));
   const archivedCard = screen.getByRole("link", { name: "Legacy Ops" }).closest("article")!;
-  expect(within(archivedCard).getByText(t("squadArchived"))).toBeTruthy();
+  expect(within(archivedCard).getByText(t("archived"))).toBeTruthy();
   expect(screen.queryByText(activeSquad.name)).toBeNull();
   click(t("squadActive"));
   expect(screen.getByText(activeSquad.name)).toBeTruthy();
@@ -276,7 +276,7 @@ test("SquadDetailPage archives irreversibly with leader transfer confirmation an
   click(t("squadArchive"));
   click(t("squadConfirmArchive"));
   await screen.findByText(t("squadArchiveSuccess", { issues: 4, steps: 2 }));
-  expect(screen.getByText(t("squadArchived"))).toBeTruthy();
+  expect(screen.getByText(t("archived"))).toBeTruthy();
   expect(screen.queryByRole("button", { name: t("squadArchive") })).toBeNull();
   expect(writes).toEqual([{ path: `/api/squads/${activeSquad.id}/archive`, method: "POST", body: undefined }]);
 });

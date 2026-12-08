@@ -127,7 +127,7 @@ export function DescriptionEditor({ issue, members, membersReady, membersTruncat
         <p>{t("issueDescriptionDraft")}</p>
         <div className="mt-2 flex flex-wrap gap-2">
           <Button size="sm" onClick={() => beginEditing(undefined, recovery.markdown, recovery.baseRevision)}>{t("restoreLocalDraft")}</Button>
-          <CopyButton value={recovery.markdown} copyLabel={t("copyLocalDraft")} copiedLabel={t("docCopied")} failedLabel={t("docCopyFailed")} />
+          <CopyButton value={recovery.markdown} copyLabel={t("copyLocalDraft")} copiedLabel={t("copied")} failedLabel={t("copyError")} />
           <Button size="sm" variant="ghost" onClick={clearDraft}>{t("docDiscardDraft")}</Button>
         </div>
       </Callout>}

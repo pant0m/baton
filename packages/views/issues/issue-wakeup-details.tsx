@@ -54,7 +54,7 @@ export function IssueWakeupDetails({ wakeup, issueId, creator, agent, onDelete }
         <dt className="text-muted">{t("issueWakeupSourceRun")}</dt>
         <dd><NavigationLink href={paths.run(slug, wakeup.createdRunId)}>{t("wakeupOpenFiredRun")}</NavigationLink></dd>
       </>}
-      <dt className="text-muted">{t("issueWakeupCreatedAt")}</dt>
+      <dt className="text-muted">{t("createdAt")}</dt>
       <dd><time dateTime={wakeup.createdAt}>{formatDateTimeShort(wakeup.createdAt)}</time></dd>
       <dt className="text-muted">{wakeup.kind === "time" ? t("wakeupCustomTimeLabel") : t("issueWakeupValidity")}</dt>
       <dd><time dateTime={wakeup.fireAt}>{formatDateTimeShort(wakeup.fireAt)}</time></dd>

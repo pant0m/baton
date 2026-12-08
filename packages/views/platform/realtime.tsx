@@ -21,6 +21,7 @@ const firstConnectionTimeout = 10_000;
 const disconnectionNoticeDelay = 2_000;
 const sessionReconnectDelay = 5_000;
 const maxSessionReconnectDelay = 30_000;
+const realtimeConnectedStaleTime = 30_000;
 
 export function useRealtimeDisconnected() {
   return useContext(DisconnectedContext);
@@ -86,6 +87,20 @@ function RealtimeConnection({ workspaceId, getUrl, WebSocketImpl, timers = globa
       else replaceSocket();
     }
 
+    const initialDefaults = client.getDefaultOptions();
+    const setRealtimeCachePolicy = (connected: boolean) => {
+      if (workspaceId === null) return;
+      const current = client.getDefaultOptions();
+      client.setDefaultOptions({
+        ...current,
+        queries: {
+          ...current.queries,
+          staleTime: connected ? realtimeConnectedStaleTime : 0,
+          refetchOnWindowFocus: !connected,
+        },
+      });
+    };
+
     function connect(sessionChecked = false) {
       let batcher = newBatcher();
       disposeBatcher = () => batcher.dispose();
@@ -105,6 +120,7 @@ function RealtimeConnection({ workspaceId, getUrl, WebSocketImpl, timers = globa
             if (notice !== undefined) timers.clearTimeout(notice);
             notice = undefined;
             setDisconnected(false);
+            setRealtimeCachePolicy(true);
             if (needsResync || status === "reconnected") {
               batcher.dispose();
               batcher = newBatcher();
@@ -117,6 +133,7 @@ function RealtimeConnection({ workspaceId, getUrl, WebSocketImpl, timers = globa
             needsResync = false;
           } else if (status === "closed" || status === "unauthorized") {
             needsResync = true;
+            setRealtimeCachePolicy(false);
             if (hasOpened && notice === undefined) {
               notice = timers.setTimeout(() => setDisconnected(true), disconnectionNoticeDelay);
             }
@@ -137,6 +154,7 @@ function RealtimeConnection({ workspaceId, getUrl, WebSocketImpl, timers = globa
       if (notice !== undefined) timers.clearTimeout(notice);
       disposeBatcher?.();
       socket.close();
+      if (workspaceId !== null) client.setDefaultOptions(initialDefaults);
     };
   }, [api, client, timers, workspaceId]);
 

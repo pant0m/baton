@@ -10,21 +10,18 @@ import {
   shouldRetryRequest,
   THEME_STORAGE_KEY,
 } from "@baton/core";
-import {
-  ApiProvider,
-  ChatDraftProvider,
-  IssueViewProvider,
-  LanguageProvider,
-  LastWorkspaceProvider,
-  OnboardingGuideProvider,
-  SidebarProvider,
-  ThemeProvider,
-  WorkspaceSetupGuide,
-  useNavigation,
-} from "@baton/views";
+import { ApiProvider } from "@baton/views/platform/api-context";
+import { ChatDraftProvider } from "@baton/views/chats/chat-draft-store";
+import { IssueViewProvider } from "@baton/views/shared/issue-view-provider";
+import { LanguageProvider } from "@baton/views/platform/language-provider";
+import { LastWorkspaceProvider } from "@baton/views/platform/last-workspace";
+import { OnboardingGuideProvider } from "@baton/views/platform/onboarding-guide";
+import { SidebarProvider } from "@baton/views/layout/sidebar-provider";
+import { ThemeProvider } from "@baton/views/platform/theme-provider";
+import { useNavigation } from "@baton/views/platform/navigation";
 import { t, useLanguage } from "@baton/views/i18n";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { getCsrfToken } from "./cookies";
 import { getWindowDesktopBridge } from "./desktop";
 import { DesktopNavigation } from "./navigation";
@@ -50,10 +47,14 @@ export function syncInitialThemeFromStorage(): void {
 
 export const desktopThemeInitScript = buildThemeInitScript();
 
+const WorkspaceSetupGuide = lazy(() =>
+  import("@baton/views/onboarding/workspace-setup-guide").then(({ WorkspaceSetupGuide }) => ({ default: WorkspaceSetupGuide })),
+);
+
 export function Providers({ children }: { children: ReactNode }) {
   const [client] = useState(() => new QueryClient({
     defaultOptions: {
-      queries: { retry: shouldRetryRequest },
+      queries: { retry: shouldRetryRequest, staleTime: 30_000, refetchOnWindowFocus: false },
       mutations: { retry: false },
     },
   }));

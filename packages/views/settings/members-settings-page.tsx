@@ -236,7 +236,7 @@ export function MembersSettingsPage() {
                             className="text-danger-ink! hover:bg-danger-surface!"
                             onClick={() => setRemoving(member)}
                           >
-                            {t(isSelf ? "memberLeaveWorkspace" : "memberRemove")}
+                            {t(isSelf ? "memberLeaveWorkspace" : "remove")}
                           </Button>
                         )}
                       </TableCell>

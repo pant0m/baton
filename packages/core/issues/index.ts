@@ -39,5 +39,5 @@ export * from "./environments";
 export * from "./deliverables";
 export * from "./peer-asks";
 export * from "./wakeups";
-export type { IssueDependencies } from "./dependencies-schema";
+export type { IssueDependencies, IssueDependencyEdges } from "./dependencies-schema";
 export * from "./description-drafts";

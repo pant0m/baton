@@ -100,7 +100,7 @@ function ActiveProperties({ properties, canWrite, onOpen }: {
             <PropertySummary property={property} />
             {canWrite && <div className="flex shrink-0 gap-1">
               <Button variant="ghost" size="sm" aria-label={t("issuePropertyEditNamed", { name: property.name })}
-                onClick={() => onOpen({ type: "edit", property })}>{t("issuePropertyEditAction")}</Button>
+                onClick={() => onOpen({ type: "edit", property })}>{t("edit")}</Button>
               <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!"
                 aria-label={t("issuePropertyArchiveNamed", { name: property.name })}
                 onClick={() => onOpen({ type: "archive", property })}>{t("issuePropertyArchiveAction")}</Button>
@@ -120,7 +120,7 @@ function ArchivedProperties({ properties, canWrite }: { properties: readonly Iss
   const [error, setError] = useState<string>();
   return (
     <section aria-labelledby={heading} className="grid gap-2">
-      <h2 id={heading} className="text-heading font-semibold tracking-tight">{t("issuePropertiesArchived")}</h2>
+      <h2 id={heading} className="text-heading font-semibold tracking-tight">{t("archived")}</h2>
       <ul aria-labelledby={heading} className="divide-y divide-divider rounded-panel border border-divider bg-surface px-4 md:px-5">
         {properties.map(property => (
           <li key={property.id} className="flex flex-wrap items-start justify-between gap-2 py-3">

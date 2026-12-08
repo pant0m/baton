@@ -227,7 +227,7 @@ export function WebhooksPage() {
                           aria-label={t("webhookEditNamed", { name: webhook.name })}
                           onClick={() => setDialog({ type: "edit", webhook })}
                         >
-                          {t("projectEditShort")}
+                          {t("edit")}
                         </Button>
                         <Button
                           variant="ghost"
@@ -236,7 +236,7 @@ export function WebhooksPage() {
                           aria-label={t("webhookDeleteNamed", { name: webhook.name })}
                           onClick={() => setDialog({ type: "delete", webhook })}
                         >
-                          {t("webhookDelete")}
+                          {t("delete")}
                         </Button>
                       </div>
                     )}
@@ -542,8 +542,8 @@ function WebhookFormDialog({ webhook, workspaceId, onClose }: {
                   size="sm"
                   value={created.secret}
                   copyLabel={t("webhookCopySecret")}
-                  copiedLabel={t("tokenCopied")}
-                  failedLabel={t("runCopyFailed")}
+                  copiedLabel={t("copied")}
+                  failedLabel={t("copyError")}
                 />
               </div>
             </div>
@@ -558,8 +558,8 @@ function WebhookFormDialog({ webhook, workspaceId, onClose }: {
                   size="sm"
                   value={created.inboundUrl}
                   copyLabel={t("webhookCopyInboundUrl")}
-                  copiedLabel={t("tokenCopied")}
-                  failedLabel={t("runCopyFailed")}
+                  copiedLabel={t("copied")}
+                  failedLabel={t("copyError")}
                 />
               </div>
             </div>

@@ -4,12 +4,15 @@ import { decode, extensions } from "@baton/editor";
 import type { Agent, Member } from "@baton/core";
 import { Editor } from "@tiptap/core";
 import { createPortal } from "react-dom";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { useApi } from "../platform/api-context";
 import { HtmlSandboxBlock } from "../shared/html-sandbox-block";
 import { Markdown } from "../shared/markdown";
-import { MermaidDiagram } from "../shared/mermaid-diagram";
 import { escapeMentionLabel } from "../shared/unified-composer-popover";
+
+const LazyMermaidDiagram = lazy(() =>
+  import("../shared/mermaid-diagram").then(({ MermaidDiagram }) => ({ default: MermaidDiagram })),
+);
 
 export function DocReadonlyContent({
   content,
@@ -114,7 +117,12 @@ export function DocReadonlyContent({
           const paint = (n: typeof node) => {
             if (n.attrs.language === "mermaid") {
               pre.hidden = true;
-              portal(preview, <MermaidDiagram source={n.textContent} />);
+              portal(
+                preview,
+                <Suspense fallback={<pre className="overflow-x-auto bg-canvas p-3 font-mono text-caption text-ink"><code>{n.textContent}</code></pre>}>
+                  <LazyMermaidDiagram source={n.textContent} />
+                </Suspense>,
+              );
             } else if (["html", "htm"].includes(n.attrs.language)) {
               pre.hidden = true;
               portal(preview, <HtmlSandboxBlock source={n.textContent} />);

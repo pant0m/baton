@@ -5,7 +5,7 @@ import { authKeys } from "../auth/queries";
 import { CommentSchema } from "../comments/schema";
 import { inviteKeys } from "../members/queries";
 import { patchInboxIssueTitle } from "../inbox/cache";
-import { cachedIssue, invalidateWithFreshRead, issueDetailFilter, removeUnobservedQueries } from "../issues/cache";
+import { cachedIssue, invalidateWithFreshRead, issueDetailFilter, patchIssueReadInCache, removeUnobservedQueries } from "../issues/cache";
 import { deferIssueListInvalidation } from "../issues/move";
 import { ProjectSchema } from "../projects/schema";
 import { resetRunEventCaches } from "../runs/cache";
@@ -107,6 +107,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string | null, ev
   const deletedFilters: QueryFilters[] = [];
   const positionStatuses = new Set<string>();
   let allLists = false;
+  let readFilteredLists = false;
   let workspaceChanged = false;
   let waitReasonsChanged = false;
 
@@ -552,7 +553,6 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string | null, ev
           } else {
             const key = workKeys.runEvents(wsId, event.run_id);
             logKeys.set(hashKey(key), key);
-            include(workKeys.runUsage(wsId, event.run_id));
             for (const query of client.getQueryCache().findAll({ queryKey: workPrefixes.chatRunEvents(wsId) })) {
               if (chatRunEventsKeyIds(query.queryKey)?.runId === event.run_id) {
                 logKeys.set(hashKey(query.queryKey), query.queryKey);
@@ -700,9 +700,8 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string | null, ev
         }
         break;
       }
-      case "issue_subscriber:changed":
-      case "issue_read:changed": {
-        if (type === "issue_subscriber:changed") include(workPrefixes.inbox(wsId), false);
+      case "issue_subscriber:changed": {
+        include(workPrefixes.inbox(wsId), false);
         const parsed = issueRefSchema.safeParse(payload);
         if (parsed.success) {
           const issueId = parsed.data.issue_id;
@@ -712,6 +711,17 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string | null, ev
           include(workPrefixes.issue(wsId), false);
         }
         allLists = true;
+        break;
+      }
+      case "issue_read:changed": {
+        const parsed = issueRefSchema.safeParse(payload);
+        if (parsed.success) {
+          patchIssueReadInCache(client, wsId, parsed.data.issue_id);
+          readFilteredLists = true;
+        } else {
+          include(workPrefixes.issue(wsId), false);
+          allLists = true;
+        }
         break;
       }
       case "messaging_channel:changed": {
@@ -741,11 +751,14 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string | null, ev
   const targeted = [...byKey.values(), ...Array.from(detailRefs, ([id, identifier]) =>
     issueDetailFilter(client, wsId, id, identifier))];
   const broad = [...broadPrefixes.values()];
-  if (allLists || positionStatuses.size > 0) {
+  if (allLists || positionStatuses.size > 0 || readFilteredLists) {
     const lists: QueryFilters = {
       queryKey: workPrefixes.issues(wsId),
       predicate: allLists ? undefined : ({ queryKey }) => {
-        const statuses = issueListKeyFilters(queryKey)?.statusKey;
+        const filters = issueListKeyFilters(queryKey);
+        if (readFilteredLists && filters?.readState !== undefined) return true;
+        if (positionStatuses.size === 0) return false;
+        const statuses = filters?.statusKey;
         return !statuses?.length || statuses.some(status => positionStatuses.has(status));
       },
     };

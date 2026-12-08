@@ -87,7 +87,7 @@ export function AttachmentPreviewDialog({ file, apiBase, onClose }: { file: Prev
           {!file.image && <CopyButton variant="secondary" size="sm" disabled={!preview || (preview.truncated && fullText.isPending)}
             value={() => fullText.data ?? preview?.content ?? ""}
             copyLabel={partialCopy ? t("attachmentPreviewCopyPartial", { shown }) : t("attachmentPreviewCopy")}
-            copiedLabel={t("richMediaCopied")} />}
+            copiedLabel={t("copied")} />}
           <a href={downloadUrl} target="_blank" rel="noopener noreferrer" className={buttonClassName({ variant: "primary", size: "sm" })}>
             <DownloadIcon />
             {t("attachmentPreviewDownload")}

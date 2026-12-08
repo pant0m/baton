@@ -61,7 +61,7 @@ const tabMeta: Record<InboxTab, { label: MessageKey; emptyTitle: MessageKey; emp
     emptyDesc: "inboxEmptySnoozedDesc",
   },
   archived: {
-    label: "inboxTabArchived",
+    label: "archived",
     emptyTitle: "inboxEmptyArchivedTitle",
     emptyDesc: "inboxEmptyArchivedDesc",
   },

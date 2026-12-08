@@ -328,7 +328,7 @@ test("supports snoozed and archived tabs with unsnooze/unarchive and renders emp
   fireEvent.click(screen.getByRole("button", { name: t("inboxUnsnooze") }));
   await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/s1/unsnooze", method: "POST", body: undefined }));
 
-  fireEvent.click(within(tabs).getByRole("button", { name: t("inboxTabArchived") }));
+  fireEvent.click(within(tabs).getByRole("button", { name: t("archived") }));
   expect(await screen.findByText("Archived item")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: t("inboxUnarchive") }));
   await waitFor(() => expect(requests).toContainEqual({ path: "/api/inbox/a1/unarchive", method: "POST", body: undefined }));
@@ -342,7 +342,7 @@ test("shows empty states on empty snoozed and archived tabs", async () => {
   fireEvent.click(within(tabs).getByRole("button", { name: t("inboxTabSnoozed") }));
   expect(await screen.findByText(t("inboxEmptySnoozedTitle"))).toBeTruthy();
 
-  fireEvent.click(within(tabs).getByRole("button", { name: t("inboxTabArchived") }));
+  fireEvent.click(within(tabs).getByRole("button", { name: t("archived") }));
   expect(await screen.findByText(t("inboxEmptyArchivedTitle"))).toBeTruthy();
 });
 
@@ -448,7 +448,7 @@ test("archive all confirms the count of the current tab and archives exactly tho
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
   const tabs = screen.getByRole("group", { name: t("inboxTabsLabel") });
-  fireEvent.click(within(tabs).getByRole("button", { name: t("inboxTabArchived") }));
+  fireEvent.click(within(tabs).getByRole("button", { name: t("archived") }));
   await screen.findByText(t("inboxEmptyArchivedTitle"));
   expect(screen.queryByRole("button", { name: t("inboxArchiveAll") })).toBeNull();
   fireEvent.click(within(tabs).getByRole("button", { name: t("inboxTabSnoozed") }));

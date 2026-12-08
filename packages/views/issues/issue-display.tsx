@@ -57,7 +57,7 @@ export function SquadAssigneeBadge({ squadId, squads, agents }: {
     <div className="flex flex-wrap items-center gap-1.5 text-caption">
       <Badge>{t("squadBadge")}</Badge>
       <span className="wrap-anywhere text-ink">{squad ? squad.name : t("squadUnavailable")}</span>
-      {squad?.archivedAt && <Badge>{t("squadArchived")}</Badge>}
+      {squad?.archivedAt && <Badge>{t("archived")}</Badge>}
       {leaderArchived && <span className="text-muted">{t("issueSquadLeaderInactiveHint")}</span>}
     </div>
   );

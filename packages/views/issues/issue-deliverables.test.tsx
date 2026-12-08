@@ -568,5 +568,5 @@ test("a guest downloads deliverables but does not add, replace or delete them", 
   expect(await section.findByRole("link", { name: t("deliverableDownloadLatest") })).toBeTruthy();
   expect(section.queryByRole("button", { name: t("deliverableAddAction") })).toBeNull();
   expect(section.queryByRole("button", { name: t("deliverableUploadNewVersion") })).toBeNull();
-  expect(section.queryByRole("button", { name: t("deliverableDeleteAction") })).toBeNull();
+  expect(section.queryByRole("button", { name: t("delete") })).toBeNull();
 });

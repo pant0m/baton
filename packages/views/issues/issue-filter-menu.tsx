@@ -163,7 +163,7 @@ export function IssueFilterMenu({
       },
       ...(["createdWindow", "updatedWindow"] as const).map(field => ({
         id: field,
-        label: t(field === "createdWindow" ? "createdWindowFilterLabel" : "updatedWindowFilterLabel"),
+        label: t(field === "createdWindow" ? "createdAt" : "updatedAt"),
         options: ISSUE_DATE_WINDOWS.map(win => ({
           value: win,
           label: t(DATE_WINDOW_LABELS[win]),

@@ -121,3 +121,36 @@ test("embedded reviews render the same empty state without standalone page chrom
   expect(await screen.findByText(t("myReviewsEmptyTitle"))).toBeTruthy();
   expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
 });
+
+test("MyReviewsPage avoids per-issue detail fetches when /api/reviews/mine includes card fields", async () => {
+  const seenPaths: string[] = [];
+  mountMyReviews((path) => {
+    seenPaths.push(path);
+    if (path === "/api/reviews/mine") {
+      return Response.json({
+        reviews: [{
+          id: "rev-2",
+          issue_id: "iss-99",
+          identifier: "ACM-99",
+          title: "Single-request review card",
+          round_no: 1,
+          status_key: "qa_gate",
+          delivery: "Bundled review summary straight from /api/reviews/mine.",
+          submitted_by_type: "member",
+          submitted_by_id: "bob",
+          submitted_at: time,
+          issue_updated_at: time,
+          assignee: { type: "member", id: "bob" },
+          file_count: 3,
+          additions: 12,
+          deletions: 4,
+        }],
+      });
+    }
+  });
+
+  expect(await screen.findByText("QA 验收")).toBeTruthy();
+  expect(screen.getByText("Bundled review summary straight from /api/reviews/mine.")).toBeTruthy();
+  expect(screen.getByText(t("myReviewsAssignee", { name: "Bob" }))).toBeTruthy();
+  expect(seenPaths.filter(p => p.startsWith("/api/issues/"))).toEqual([]);
+});

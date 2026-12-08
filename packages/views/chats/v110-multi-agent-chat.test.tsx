@@ -193,7 +193,7 @@ test("keeps historical replies borderless and sends to the fixed chat agent thro
   expect(within(reply).queryByText("Claude Architect")).toBeNull();
   expect(screen.queryByTestId("chat-agent-handoff-divider")).toBeNull();
   expect(screen.queryByTestId("chat-agent-switcher")).toBeNull();
-  const more = screen.getByRole("button", { name: t("chatMoreActions") });
+  const more = screen.getByRole("button", { name: t("moreActions") });
   expect(more.closest("header")?.classList.contains("h-12")).toBe(true);
   fireEvent.click(more);
   expect(screen.getByRole("menuitem", { name: t("chatAgentSettings") })).toBeTruthy();

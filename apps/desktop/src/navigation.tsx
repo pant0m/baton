@@ -1,5 +1,6 @@
 import { paths } from "@baton/core";
-import { NavigationProvider, useLastWorkspace, type NavigationAdapter } from "@baton/views";
+import { useLastWorkspace } from "@baton/views/platform/last-workspace";
+import { NavigationProvider, type NavigationAdapter } from "@baton/views/platform/navigation";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 const TOP_LEVEL_ROUTES = new Set(["login", "cli-auth", "onboarding"]);

@@ -1,7 +1,7 @@
 import { authKeys, paths, workspaceKey } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
 import { click, fill, me, workspace } from "../test-support";
 import { GeneralSettingsPage } from "./general-settings-page";
@@ -35,6 +35,18 @@ function mountWith(page: ReactNode, role: Role = "owner") {
     return failure("not_found", 404);
   }, role);
 }
+
+test("owners render general settings without duplicate React keys", async () => {
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    mountWith(<GeneralSettingsPage />, "owner");
+    expect(await screen.findByRole("heading", { level: 1, name: t("settingsGeneral") })).toBeTruthy();
+    expect(screen.getByRole("button", { name: t("generalDeleteTitle") })).toBeTruthy();
+    expect(errorSpy).not.toHaveBeenCalled();
+  } finally {
+    errorSpy.mockRestore();
+  }
+});
 
 test("owners rename the workspace and see a saved confirmation and the fixed identity", async () => {
   const { writes, client } = mountWith(<GeneralSettingsPage />);

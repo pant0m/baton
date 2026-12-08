@@ -7,7 +7,6 @@ import type { CommentList } from "../comments/schema";
 import type { DocDetail } from "../docs/schema";
 import type { SavedIssueView, SavedIssueViewList } from "../issue-views/schema";
 import type { IssueDetail } from "../issues/schema";
-import { notificationKeys } from "../notifications/queries";
 import { tokenKeys } from "./tokens";
 import { workKeys, workPrefixes, workspaceKey } from "./work-keys";
 
@@ -24,7 +23,7 @@ async function refreshQueries(client: QueryClient, filters: readonly QueryFilter
 }
 
 /** Cancels an in-flight read of one exact key, then marks it stale so its observers refetch. */
-export function refreshExactQuery(client: QueryClient, queryKey: QueryKey): Promise<void> {
+function refreshExactQuery(client: QueryClient, queryKey: QueryKey): Promise<void> {
   return refreshQueries(client, [{ queryKey, exact: true }]);
 }
 
@@ -76,16 +75,8 @@ export function refreshWebhooks(client: QueryClient, wsId: string): Promise<void
   return refreshExactQuery(client, workKeys.webhooks(wsId));
 }
 
-export function refreshWorkspaceCodeSettings(client: QueryClient, wsId: string): Promise<void> {
-  return refreshExactQuery(client, workKeys.codeSettings(wsId));
-}
-
 export function refreshWorkspaceRepositories(client: QueryClient, wsId: string): Promise<void> {
   return refreshExactQuery(client, workKeys.workspaceRepositories(wsId));
-}
-
-export function refreshNotificationPreferences(client: QueryClient): Promise<void> {
-  return refreshExactQuery(client, notificationKeys.preferences);
 }
 
 export function refreshMessagingBindings(client: QueryClient, wsId: string, userId: string): Promise<void> {
@@ -107,51 +98,12 @@ export function refreshPlugins(client: QueryClient, wsId: string): Promise<void>
   ]);
 }
 
-export function refreshIssuePullRequests(client: QueryClient, wsId: string, issueId: string): Promise<void> {
-  return refreshExactQuery(client, workKeys.issuePullRequests(wsId, issueId));
-}
-
-export function refreshRuntimeProfiles(client: QueryClient, wsId: string): Promise<void> {
-  return refreshQueries(client, [
-    { queryKey: workKeys.runtimeProfiles(wsId), exact: true },
-    { queryKey: workPrefixes.runtimes(wsId) },
-  ]);
-}
-
-export function refreshIssueEnvironments(client: QueryClient, wsId: string, issueId: string): Promise<void> {
-  return refreshQueries(client, [{ queryKey: workKeys.issueEnvironments(wsId, issueId) }]);
-}
-
-export function refreshIssueDeliverables(client: QueryClient, wsId: string, issueId: string): Promise<void> {
-  return refreshQueries(client, [{ queryKey: workKeys.issueDeliverables(wsId, issueId) }]);
-}
-
-export function refreshDocs(client: QueryClient, wsId: string, docId?: string): Promise<void> {
-  return refreshQueries(client, [
-    { queryKey: workPrefixes.docs(wsId) },
-    ...(docId
-      ? [
-        { queryKey: workKeys.doc(wsId, docId), exact: true },
-        { queryKey: workKeys.docRevisions(wsId, docId), exact: true },
-      ]
-      : []),
-  ]);
-}
-
 export function adoptDocDetail(client: QueryClient, wsId: string, doc: DocDetail): void {
   const key = workKeys.doc(wsId, doc.id);
   void client.cancelQueries({ queryKey: key, exact: true });
   client.setQueryData<DocDetail>(key, doc);
   void client.invalidateQueries({ queryKey: workPrefixes.docs(wsId) });
   void client.invalidateQueries({ queryKey: workKeys.docRevisions(wsId, doc.id), exact: true });
-}
-
-export function refreshIssueTypes(client: QueryClient, wsId: string): Promise<void> {
-  return refreshExactQuery(client, workKeys.issueTypes(wsId));
-}
-
-export function refreshIssueSummons(client: QueryClient, wsId: string, issueId: string): Promise<void> {
-  return refreshExactQuery(client, workKeys.issueSummons(wsId, issueId));
 }
 
 export function refreshQuickActions(client: QueryClient, wsId: string): Promise<void> {
@@ -169,35 +121,6 @@ export function refreshAutopilots(client: QueryClient, wsId: string): Promise<vo
 
 export function refreshProjectResources(client: QueryClient, wsId: string, projectId: string): Promise<void> {
   return refreshExactQuery(client, workKeys.projectResources(wsId, projectId));
-}
-
-export function refreshProjectMembers(client: QueryClient, wsId: string, projectId: string): Promise<void> {
-  return refreshQueries(client, [
-    { queryKey: workKeys.projectMembers(wsId, projectId), exact: true },
-    { queryKey: workKeys.project(wsId, projectId), exact: true },
-    { queryKey: workKeys.projects(wsId), exact: true },
-  ]);
-}
-
-export function refreshDashboard(client: QueryClient, wsId: string): Promise<void> {
-  return refreshQueries(client, [{ queryKey: workPrefixes.dashboard(wsId) }]);
-}
-
-export function refreshRuntimeMetrics(client: QueryClient, wsId: string): Promise<void> {
-  return refreshQueries(client, [{ queryKey: workPrefixes.runtimeMetrics(wsId) }]);
-}
-
-export function refreshModelPricing(client: QueryClient, wsId: string): Promise<void> {
-  return refreshQueries(client, [
-    { queryKey: workKeys.modelPricing(wsId), exact: true },
-    { queryKey: workPrefixes.usage(wsId) },
-    { queryKey: workPrefixes.dashboard(wsId) },
-    { queryKey: workPrefixes.runtimeMetrics(wsId) },
-  ]);
-}
-
-export function refreshEncryptionStatus(client: QueryClient, wsId: string): Promise<void> {
-  return refreshExactQuery(client, workKeys.securityEncryption(wsId));
 }
 
 // Agents, skills, and MCP servers
@@ -242,21 +165,6 @@ export function invalidateIssueActivities(client: QueryClient, wsId: string, iss
 
 export function refreshReviewDiff(client: QueryClient, wsId: string, issueId: string, reviewId: string): Promise<void> {
   return refreshQueries(client, [{ queryKey: workKeys.reviewDiff(wsId, issueId, reviewId) }]);
-}
-
-export function refreshSubtaskGraph(client: QueryClient, wsId: string, issueId: string): Promise<void> {
-  return refreshExactQuery(client, workKeys.issueSubtaskGraph(wsId, issueId));
-}
-
-export function refreshSquadActiveGraph(client: QueryClient, wsId: string, squadId: string): Promise<void> {
-  return refreshExactQuery(client, workKeys.squadActiveGraph(wsId, squadId));
-}
-
-export function invalidateGraphViews(client: QueryClient, wsId: string): Promise<void> {
-  return refreshQueries(client, [
-    { queryKey: workPrefixes.issueSubtaskGraph(wsId) },
-    { queryKey: workPrefixes.squadActiveGraph(wsId) },
-  ]);
 }
 
 /** A review decision, reassignment, or gate change moves the issue and records activity. */

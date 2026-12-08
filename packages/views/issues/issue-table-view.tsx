@@ -42,7 +42,7 @@ const ALL_COLUMNS: readonly { key: TableColumnKey; label: MessageKey; sortable?:
   { key: "assignee", label: "issueTableColAssignee" },
   { key: "project", label: "issueTableColProject" },
   { key: "dueDate", label: "issueTableColDueDate", sortable: "dueDate" },
-  { key: "updatedAt", label: "issueTableColUpdatedAt", sortable: "updatedAt" },
+  { key: "updatedAt", label: "updatedAt", sortable: "updatedAt" },
 ];
 
 function TableColumnSubscriber({ statusKey, filters }: { statusKey: string; filters: BoardColumnFilters }) {

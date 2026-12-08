@@ -9,7 +9,6 @@ export const richMediaMessages = {
   richMediaFullscreenPreview: "全屏预览",
   richMediaCloseFullscreen: "退出全屏",
   richMediaCopySource: "复制源码",
-  richMediaCopied: "已复制",
   richMediaMermaidTitle: "Mermaid 图表",
   richMediaMermaidFallbackUnsupported: "暂不支持该图表语法，已回退为源码展示",
   richMediaMermaidFallbackOversized: "图表内容或节点数超出安全渲染上限，已回退为源码展示",

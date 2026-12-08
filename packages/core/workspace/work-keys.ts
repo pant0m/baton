@@ -196,6 +196,8 @@ export const workKeys = {
       : [...workPrefixes.issueViews(wsId), "list", projectId ?? null] as const,
   issueView: (wsId: string, id: string) => [...workPrefixes.issueViews(wsId), "detail", id] as const,
   issueDependencies: (wsId: string, issueId: string) => [...workPrefixes.issueDependencies(wsId), issueId] as const,
+  issueDependenciesAmong: (wsId: string, issueIds: readonly string[]) =>
+    [...workPrefixes.issueDependencies(wsId), "among", [...issueIds].sort().join(",")] as const,
   issueSubtaskGraph: (wsId: string, issueId: string) => [...workPrefixes.issueSubtaskGraph(wsId), issueId] as const,
   issueChildren: (wsId: string, issueId: string) => [...workPrefixes.issueChildren(wsId), issueId] as const,
   issueReviews: (wsId: string, issueId: string) => [...workPrefixes.issueReviews(wsId), "issue", issueId] as const,

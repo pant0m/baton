@@ -222,7 +222,7 @@ test("RunLogModal renders header timing, model/tool swimlane, offset steps, dura
   expect(bashRow.getAttribute("aria-expanded")).toBe("true");
   expect(list.getByText(/"command": "pnpm test runs"/u)).toBeTruthy();
   expect(list.getByText(/"stdout": "12 passed"/u)).toBeTruthy();
-  expect(list.getAllByRole("button", { name: t("runLogCopy") }).length).toBeGreaterThanOrEqual(2);
+  expect(list.getAllByRole("button", { name: t("copy") }).length).toBeGreaterThanOrEqual(2);
 
   // Filter by tool calls only.
   const filterGroup = within(dialog.getByRole("group", { name: t("runStepType") }));

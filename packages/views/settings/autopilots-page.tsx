@@ -341,7 +341,7 @@ export function AutopilotsPage() {
                             value={fullWebhookUrl}
                             copyLabel={t("autopilotCopyWebhookUrl")}
                             copiedLabel={t("autopilotWebhookUrlCopied")}
-                            failedLabel={t("autopilotWebhookUrlCopyFailed")}
+                            failedLabel={t("copyError")}
                           />
                           {autopilot.payloadFilterPath && (
                             <Badge tone="neutral">
@@ -401,7 +401,7 @@ export function AutopilotsPage() {
                           aria-label={t("autopilotEditNamed", { name: autopilot.name })}
                           onClick={() => setEditing(autopilot)}
                         >
-                          {t("autopilotEdit")}
+                          {t("edit")}
                         </Button>
                       )}
                       {canManage && (
@@ -415,7 +415,7 @@ export function AutopilotsPage() {
                             setDeleting(autopilot);
                           }}
                         >
-                          {t("autopilotDelete")}
+                          {t("delete")}
                         </Button>
                       )}
                     </div>

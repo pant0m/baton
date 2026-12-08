@@ -110,7 +110,7 @@ function CreateTokenDialog({ onClose }: { onClose: () => void }) {
         <div className="grid gap-4">
           <Callout tone="warning">{t("tokenOnce")}</Callout>
           <code className="rounded-control border border-divider bg-canvas p-3 wrap-anywhere select-all">{secret}</code>
-          {copyStatus === "copied" && <p role="status">{t("tokenCopied")}</p>}
+          {copyStatus === "copied" && <p role="status">{t("copied")}</p>}
           {copyStatus === "failed" && <Callout tone="warning" role="alert">{t("copyFailed")}</Callout>}
           <div className="flex flex-wrap gap-2">
             <Button autoFocus onClick={() => void copy(secret)}>{t("copyToken")}</Button>

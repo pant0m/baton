@@ -73,8 +73,8 @@ function mountAgents(children: ReactNode,
 }
 
 function openAgentMenu() {
-  click(t("agentMoreActions"));
-  return within(screen.getByRole("menu", { name: t("agentMoreActions") }));
+  click(t("moreActions"));
+  return within(screen.getByRole("menu", { name: t("moreActions") }));
 }
 
 test.each([
@@ -170,11 +170,11 @@ test("filters active and archived agents and shows their runtime status", async 
   expect(screen.queryByText(archived.name)).toBeNull();
   expect(fetch.mock.calls.some(([url]) => new URL(String(url)).searchParams.get("include_archived") === "true")).toBe(true);
 
-  click(t("agentArchived"));
+  click(t("archived"));
   const archivedRow = screen.getByRole("row", { name: /Beacon/u });
   expect(within(archivedRow).getByText(offlineRuntime.machine_name)).toBeTruthy();
   expect(within(archivedRow).getByText(t("runtimeOffline"))).toBeTruthy();
-  expect(within(archivedRow).getByText(t("agentArchived"))).toBeTruthy();
+  expect(within(archivedRow).getByText(t("archived"))).toBeTruthy();
   expect(screen.queryByText(agent.name)).toBeNull();
   click(t("agentActive"));
   expect(screen.getByText(agent.name)).toBeTruthy();
@@ -416,7 +416,7 @@ test("archives and restores after confirmation", async () => {
   selectAgentAction(t("agentArchive"));
   click(t("agentConfirmArchive"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(screen.getByRole("navigation", { name: t("agentBreadcrumb") }).textContent).toContain(t("agentArchived"));
+  expect(screen.getByRole("navigation", { name: t("agentBreadcrumb") }).textContent).toContain(t("archived"));
   expect(screen.queryByTestId("agent-harness-switcher")).toBeNull();
   expect(screen.queryByRole("button", { name: t("agentStartChat") })).toBeNull();
   expect(screen.queryByRole("button", { name: t("agentAssignIssue") })).toBeNull();
@@ -522,7 +522,7 @@ test("agent details show a single action bar and keep advanced properties collap
   const summary = properties.getByText(t("agentAdvancedProperties"));
   const disclosure = summary.closest("details");
   expect(disclosure?.open).toBe(false);
-  expect(disclosure?.contains(properties.getByText(t("agentCreatedAt")))).toBe(true);
+  expect(disclosure?.contains(properties.getByText(t("createdAt")))).toBe(true);
   fireEvent.click(summary);
   expect(disclosure?.open).toBe(true);
   click(t("agentCollapseProperties"));
@@ -2020,7 +2020,7 @@ test("a chief has a collapsible read-only built-in role and editable workspace n
   expect(section.querySelector("button, input, textarea, [contenteditable=true]")).toBeNull();
   const notes = screen.getByRole("heading", { name: "工作区备注" }).closest("section")!;
   expect(within(notes).getByText(/Review the change/u)).toBeTruthy();
-  fireEvent.click(within(notes).getByRole("button", { name: t("agentInstructionsEdit") }));
+  fireEvent.click(within(notes).getByRole("button", { name: t("edit") }));
   expect(screen.getByLabelText("工作区备注")).toHaveProperty("value", agent.instructions);
 });
 
@@ -2060,7 +2060,7 @@ test("agent detail page edits conversation starters and allows archiving Chief o
 
   // Chief of Staff now exposes archive in more actions menu.
   await screen.findByRole("heading", { name: t("agentConversationStarters") });
-  fireEvent.click(screen.getByRole("button", { name: t("agentMoreActions") }));
+  fireEvent.click(screen.getByRole("button", { name: t("moreActions") }));
   expect(screen.getByRole("menuitem", { name: t("agentArchive") })).toBeTruthy();
 
   // Edit conversation starters inline.

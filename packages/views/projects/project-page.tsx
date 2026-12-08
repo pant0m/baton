@@ -216,7 +216,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
             <span className="min-w-0">{project.name}</span>
           </h1>
           {project.archivedAt && (
-            <Badge tone="neutral">{t("projectArchivedBadge")}</Badge>
+            <Badge tone="neutral">{t("archived")}</Badge>
           )}
           {isPrivate && (
             <Badge tone="warning">

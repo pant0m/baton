@@ -104,8 +104,6 @@ export const collabMessagesEn = {
   runPullRequest: "Pull Request",
   runViewDraftPr: "View draft PR",
   runCopyBranch: "Copy branch name",
-  runCopied: "Copied",
-  runCopyFailed: "Couldn't copy",
   runLeftoverRef: "Uncommitted changes ref",
   runCopyLeftoverRef: "Copy ref",
   runLeftoverRefHint: "The agent committed its delivery. Any remaining changes were saved to a hidden ref. Use git show or git restore to view or recover them.",

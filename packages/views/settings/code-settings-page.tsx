@@ -222,7 +222,7 @@ export function CodeSettingsPage() {
                   value={vcsWebhookUrl}
                   copyLabel={t("codeVcsWebhookCopyUrl")}
                   copiedLabel={t("codeVcsWebhookUrlCopied")}
-                  failedLabel={t("codeVcsWebhookUrlCopyFailed")}
+                  failedLabel={t("copyError")}
                 />
               </div>
             </div>

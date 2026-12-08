@@ -325,7 +325,7 @@ export function SquadForm({ squad, agents, members, membersTruncated, inline = f
                         aria-label={t("squadMemberRemoveNamed", { name: rowName })}
                         title={isLeader ? t("squadLeaderProtectedHint") : undefined}
                         onClick={() => removeMember(row)}>
-                        {t("squadMemberRemove")}
+                        {t("remove")}
                       </Button>
                     </div>
                     {isLeader && <p className="text-caption text-muted">{t("squadLeaderProtectedHint")}</p>}

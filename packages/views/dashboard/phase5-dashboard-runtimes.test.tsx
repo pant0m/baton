@@ -417,7 +417,7 @@ test("RuntimesPage renders 26-week ActivityHeatmap, RateLimitSection windows & e
   expect(writes.some(w => w.path === "/api/usage/model-pricing" && w.method === "PUT")).toBe(true);
 
   // Delete first override
-  const deleteButtons = pricingDialog.getAllByRole("button", { name: t("modelPricingDelete") });
+  const deleteButtons = pricingDialog.getAllByRole("button", { name: t("delete") });
   fireEvent.click(deleteButtons[0]!);
   await waitFor(() => expect(pricingDialog.queryByText("claude-sonnet-4-5")).toBeNull());
   expect(writes.some(w => w.path === "/api/usage/model-pricing/mp-1" && w.method === "DELETE")).toBe(true);

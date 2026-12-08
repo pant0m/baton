@@ -222,7 +222,7 @@ export function IssueTypesPage() {
                         aria-label={t("issueTypeCfgEditNamed", { name: item.name })}
                         onClick={() => setDialog({ type: "edit", issueType: item })}
                       >
-                        {t("issueTypeCfgEdit")}
+                        {t("edit")}
                       </Button>
                       {!item.isBuiltin && (
                         <Button
@@ -235,7 +235,7 @@ export function IssueTypesPage() {
                             setDialog({ type: "delete", issueType: item });
                           }}
                         >
-                          {t("issueTypeCfgDelete")}
+                          {t("delete")}
                         </Button>
                       )}
                     </div>

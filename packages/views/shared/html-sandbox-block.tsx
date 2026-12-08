@@ -177,11 +177,11 @@ export function HtmlSandboxBlock({ source }: { source: string }) {
             <button
               type="button"
               onClick={() => void copy(source)}
-              aria-label={t(copied ? "richMediaCopied" : "richMediaCopySource")}
+              aria-label={t(copied ? "copied" : "richMediaCopySource")}
               className="inline-flex cursor-pointer items-center gap-1 rounded-control border border-divider bg-surface px-2 py-1 text-dense font-medium whitespace-nowrap text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
             >
               {copied ? <CheckIcon /> : <CopyIcon />}
-              <span>{t(copied ? "richMediaCopied" : "richMediaCopySource")}</span>
+              <span>{t(copied ? "copied" : "richMediaCopySource")}</span>
             </button>
           )}
         </div>

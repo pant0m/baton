@@ -1,51 +1,48 @@
 import { paths } from "@baton/core";
-import {
-  AgentDetailPage,
-  AgentsPage,
-  AppShell,
-  AuthGuard,
-  ChatDetailPage,
-  ChatsPage,
-  ChatsWorkbench,
-  CliAuthPage,
-  DashboardPage,
-  DocHistoryPage,
-  DocsPage,
-  InboxPage,
-  InviteAcceptPage,
-  IssueBoard,
-  IssuePage,
-  IssuesPage,
-  LoginPage,
-  MemberDetailPage,
-  MyIssuesPage,
-  MyReviewsPage,
-  OnboardingPage,
-  ProjectPage,
-  ProjectsPage,
-  RootRedirect,
-  RunComparePage,
-  RunDetailPage,
-  RuntimesPage,
-  SkillDetailPage,
-  AppsPage, SkillsPage,
-  SquadDetailPage,
-  SquadsPage,
-  TeamMembersPage,
-  TeamUsagePage,
-  ViewsDirectoryPage,
-  useNavigation,
-  WorkspaceGuard,
-} from "@baton/views";
+import { AppShell } from "@baton/views/layout/app-shell";
+import { RootRedirect } from "@baton/views/layout/root-redirect";
+import { useNavigation } from "@baton/views/platform/navigation";
+import { WorkspaceGuard } from "@baton/views/platform/workspace-guard";
+import { AuthGuard } from "@baton/views/shared/auth-guard";
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { DesktopPersonalRealtime, DesktopRealtime } from "./realtime";
 import { decodeSegment, workspaceRouteOf } from "./routes";
 
-const MessageDraftPage = lazy(() => import("@baton/views/issues/message-draft-page").then(module => ({ default: module.MessageDraftPage })));
-const MessagingBindPage = lazy(() => import("@baton/views/settings/messaging-bind-page").then(module => ({ default: module.MessagingBindPage })));
-const PluginPageRoute = lazy(() =>
-  import("@baton/views/shared/plugin-page").then(({ PluginPageRoute }) => ({ default: PluginPageRoute })),
-);
+const AgentDetailPage = lazy(() => import("@baton/views/agents/agent-detail-page").then(m => ({ default: m.AgentDetailPage })));
+const AgentsPage = lazy(() => import("@baton/views/agents/agents-page").then(m => ({ default: m.AgentsPage })));
+const AppsPage = lazy(() => import("@baton/views/mcp/apps-page").then(m => ({ default: m.AppsPage })));
+const ChatDetailPage = lazy(() => import("@baton/views/chats/chat-detail-page").then(m => ({ default: m.ChatDetailPage })));
+const ChatsPage = lazy(() => import("@baton/views/chats/chats-page").then(m => ({ default: m.ChatsPage })));
+const ChatsWorkbench = lazy(() => import("@baton/views/chats/chats-page").then(m => ({ default: m.ChatsWorkbench })));
+const CliAuthPage = lazy(() => import("@baton/views/auth/cli-auth-page").then(m => ({ default: m.CliAuthPage })));
+const DashboardPage = lazy(() => import("@baton/views/dashboard/dashboard-page").then(m => ({ default: m.DashboardPage })));
+const DocHistoryPage = lazy(() => import("@baton/views/docs/doc-history-route").then(m => ({ default: m.DocHistoryPage })));
+const DocsPage = lazy(() => import("@baton/views/docs/docs-route").then(m => ({ default: m.DocsPage })));
+const InboxPage = lazy(() => import("@baton/views/inbox/inbox-page").then(m => ({ default: m.InboxPage })));
+const InviteAcceptPage = lazy(() => import("@baton/views/auth/invite-accept-page").then(m => ({ default: m.InviteAcceptPage })));
+const IssueBoard = lazy(() => import("@baton/views/issues/issues-page").then(m => ({ default: m.IssueBoard })));
+const IssuePage = lazy(() => import("@baton/views/issues/issue-page").then(m => ({ default: m.IssuePage })));
+const IssuesPage = lazy(() => import("@baton/views/issues/issues-page").then(m => ({ default: m.IssuesPage })));
+const LoginPage = lazy(() => import("@baton/views/auth/login-page").then(m => ({ default: m.LoginPage })));
+const MemberDetailPage = lazy(() => import("@baton/views/team/member-detail-page").then(m => ({ default: m.MemberDetailPage })));
+const MessageDraftPage = lazy(() => import("@baton/views/issues/message-draft-page").then(m => ({ default: m.MessageDraftPage })));
+const MessagingBindPage = lazy(() => import("@baton/views/settings/messaging-bind-page").then(m => ({ default: m.MessagingBindPage })));
+const MyIssuesPage = lazy(() => import("@baton/views/issues/my-issues-page").then(m => ({ default: m.MyIssuesPage })));
+const MyReviewsPage = lazy(() => import("@baton/views/issues/my-reviews-page").then(m => ({ default: m.MyReviewsPage })));
+const OnboardingPage = lazy(() => import("@baton/views/onboarding/onboarding-page").then(m => ({ default: m.OnboardingPage })));
+const PluginPageRoute = lazy(() => import("@baton/views/shared/plugin-page").then(m => ({ default: m.PluginPageRoute })));
+const ProjectPage = lazy(() => import("@baton/views/projects/project-page").then(m => ({ default: m.ProjectPage })));
+const ProjectsPage = lazy(() => import("@baton/views/projects/projects-page").then(m => ({ default: m.ProjectsPage })));
+const RunComparePage = lazy(() => import("@baton/views/runs/run-compare-page").then(m => ({ default: m.RunComparePage })));
+const RunDetailPage = lazy(() => import("@baton/views/runs/run-detail-page").then(m => ({ default: m.RunDetailPage })));
+const RuntimesPage = lazy(() => import("@baton/views/runtimes/runtimes-page").then(m => ({ default: m.RuntimesPage })));
+const SkillDetailPage = lazy(() => import("@baton/views/skills/skill-detail-page").then(m => ({ default: m.SkillDetailPage })));
+const SkillsPage = lazy(() => import("@baton/views/skills/skills-page").then(m => ({ default: m.SkillsPage })));
+const SquadDetailPage = lazy(() => import("@baton/views/squads/squad-detail-page").then(m => ({ default: m.SquadDetailPage })));
+const SquadsPage = lazy(() => import("@baton/views/squads/squads-page").then(m => ({ default: m.SquadsPage })));
+const TeamMembersPage = lazy(() => import("@baton/views/team/team-members-page").then(m => ({ default: m.TeamMembersPage })));
+const TeamUsagePage = lazy(() => import("@baton/views/team/team-usage-page").then(m => ({ default: m.TeamUsagePage })));
+const ViewsDirectoryPage = lazy(() => import("@baton/views/issues/views-directory-page").then(m => ({ default: m.ViewsDirectoryPage })));
 
 function WorkspaceHomeRedirect({ slug }: { slug: string }) {
   const { replace } = useNavigation();
@@ -68,9 +65,9 @@ function renderWorkspaceRoute(slug: string, rest: readonly string[], search: str
     case "issue":
       return <IssuePage issue={route.issue} />;
     case "messageDraft":
-      return <Suspense><MessageDraftPage id={route.id} /></Suspense>;
+      return <MessageDraftPage id={route.id} />;
     case "messagingBind":
-      return <Suspense><MessagingBindPage key={search} /></Suspense>;
+      return <MessagingBindPage key={search} />;
     case "inbox":
       return <InboxPage />;
     case "myIssues":
@@ -114,7 +111,7 @@ function renderWorkspaceRoute(slug: string, rest: readonly string[], search: str
     case "usage":
       return <TeamUsagePage />;
     case "pluginPage":
-      return <Suspense fallback={null}><PluginPageRoute pluginId={route.pluginId} pageId={route.pageId} /></Suspense>;
+      return <PluginPageRoute pluginId={route.pluginId} pageId={route.pageId} />;
     case "dashboard":
       return <DashboardPage />;
     case "runCompare": {
@@ -146,13 +143,13 @@ export function DesktopRouter() {
   }
 
   if (normalized === "/login") {
-    return <LoginPage />;
+    return <Suspense fallback={null}><LoginPage /></Suspense>;
   }
 
   if (normalized === "/cli-auth") {
     return (
       <AuthGuard>
-        <CliAuthPage />
+        <Suspense fallback={null}><CliAuthPage /></Suspense>
       </AuthGuard>
     );
   }
@@ -160,14 +157,14 @@ export function DesktopRouter() {
   if (normalized === "/onboarding") {
     return (
       <AuthGuard>
-        <DesktopPersonalRealtime><OnboardingPage /></DesktopPersonalRealtime>
+        <DesktopPersonalRealtime><Suspense fallback={null}><OnboardingPage /></Suspense></DesktopPersonalRealtime>
       </AuthGuard>
     );
   }
 
   const segments = normalized.slice(1).split("/");
   if (segments.length === 2 && segments[1] && (segments[0] === "invite" || (segments[0] === "invites" && segments[1].startsWith("bati_")))) {
-    return <InviteAcceptPage token={decodeSegment(segments[1])} />;
+    return <Suspense fallback={null}><InviteAcceptPage token={decodeSegment(segments[1])} /></Suspense>;
   }
   const rawSlug = segments[0];
   if (!rawSlug) {
@@ -185,7 +182,7 @@ export function DesktopRouter() {
     <AuthGuard>
       <WorkspaceGuard slug={slug}>
         <DesktopRealtime>
-          <AppShell>{page}</AppShell>
+          <AppShell><Suspense fallback={null}>{page}</Suspense></AppShell>
         </DesktopRealtime>
       </WorkspaceGuard>
     </AuthGuard>

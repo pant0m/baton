@@ -34,6 +34,14 @@ export function issueDependenciesQueryOptions(api: ApiClient, wsId: string, issu
   return queryOptions({ queryKey: workKeys.issueDependencies(wsId, issueId), queryFn: ({ signal }) => api.listIssueDependencies(issueId, { workspaceId: wsId, signal }) });
 }
 
+export function issueDependenciesAmongQueryOptions(api: ApiClient, wsId: string, issueIds: readonly string[]) {
+  const uniqueIds = Array.from(new Set(issueIds)).sort();
+  return queryOptions({
+    queryKey: workKeys.issueDependenciesAmong(wsId, uniqueIds),
+    queryFn: ({ signal }) => api.listIssueDependenciesAmong(uniqueIds, { workspaceId: wsId, signal }),
+  });
+}
+
 export function subtaskGraphQueryOptions(api: ApiClient, wsId: string, issueId: string) {
   return queryOptions({
     queryKey: workKeys.issueSubtaskGraph(wsId, issueId),

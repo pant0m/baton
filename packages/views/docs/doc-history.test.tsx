@@ -113,7 +113,9 @@ test("full-page split-pane version history renders breadcrumb, provenance list, 
   // Select v1 in left pane -> renders v1 richly including Mermaid diagram & shows 恢复此版本 button
   fireEvent.click(within(listPane).getByRole("button", { name: /v1/u }));
   expect(await within(previewPane).findByRole("heading", { name: "Initial Draft" })).toBeTruthy();
-  expect(previewPane.querySelector('[data-rich-media="mermaid"]')).toBeTruthy();
+  await waitFor(() => {
+    expect(previewPane.querySelector('[data-rich-media="mermaid"]')).toBeTruthy();
+  });
 
   // Toggle to raw Markdown diff view
   fireEvent.click(within(previewPane).getByRole("button", { name: t("docHistoryViewDiff") }));
@@ -170,7 +172,7 @@ test("document ⋯ menu opens the full-page version history route", async () => 
   });
 
   await screen.findByLabelText(t("docContentLabel"));
-  fireEvent.click(screen.getByRole("button", { name: t("docMore") }));
+  fireEvent.click(screen.getByRole("button", { name: t("moreActions") }));
   fireEvent.click(screen.getByRole("button", { name: t("docTabHistory") }));
   expect(navigation.push).toHaveBeenCalledWith(`${paths.doc(workspace.slug, docId)}/history`);
 });

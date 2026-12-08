@@ -22,7 +22,7 @@ function AttachmentCopyButton({ href }: { href: string }) {
         ? href
         : new URL(href, window.location.origin).toString())}
       copyLabel={t("issueAttachmentCopyLink")}
-      copiedLabel={t("issueAttachmentLinkCopied")}
+      copiedLabel={t("copied")}
       className="size-6! min-h-6! p-0! text-muted opacity-0 transition-opacity group-hover/att:opacity-100 focus-visible:opacity-100"
     />
   );

@@ -48,7 +48,7 @@ export function AgentConversationStarterFields({ starters, onChange, max }: {
             </Field>
             <Button variant="ghost" aria-label={t("agentConversationStarterRemoveNumber", { number: index + 1 })}
               onClick={() => onChange(starters.filter((_, position) => position !== index))}>
-              {t("agentConversationStarterRemove")}
+              {t("remove")}
             </Button>
           </div>
           <Field label={t("agentConversationStarterPrompt")}>

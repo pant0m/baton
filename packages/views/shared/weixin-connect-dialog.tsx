@@ -205,7 +205,7 @@ function WeixinConnectDialogBody({
             <div className="grid justify-items-center gap-3 px-3 text-center">
               <p className="text-caption text-muted">{t("weixinQrLoadError")}</p>
               <Button variant="secondary" size="sm" onClick={regenerate}>
-                {t("weixinQrRetry")}
+                {t("retry")}
               </Button>
             </div>
           )}

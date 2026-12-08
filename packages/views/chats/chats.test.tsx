@@ -232,10 +232,10 @@ test("ChatsPage lists private chats, toggles archived filter, and creates a chat
   expect(within(list).getByText("Coder Bot")).toBeTruthy();
   expect(within(list).queryByText("pi")).toBeNull();
   click(t("chatFilters"));
-  expect(screen.queryByText(t("chatArchivedBadge"))).toBeNull();
+  expect(screen.queryByText(t("archived"))).toBeNull();
 
   fireEvent.click(screen.getByLabelText(t("chatShowArchived")));
-  expect(await screen.findByText(t("chatArchivedBadge"))).toBeTruthy();
+  expect(await screen.findByText(t("archived"))).toBeTruthy();
 
   click(t("chatNew"));
   click(t("chatQuickPickerAdvanced"));
@@ -628,7 +628,7 @@ test("ChatDetailPage delete flow navigates back to chats list only after server 
   }, "owner", { chatDraftStorage });
 
   await screen.findByRole("heading", { name: "排查构建失败" });
-  click(t("chatMoreActions"));
+  click(t("moreActions"));
   fireEvent.click(screen.getByRole("menuitem", { name: t("chatDelete") }));
 
   const dialog = await screen.findByRole("dialog");
@@ -1486,12 +1486,12 @@ test("only the in-progress turn shows elapsed time; past turns offer their time 
   expect(within(reply).getByText("用时 1m 41s 回复")).toBeTruthy();
   expect(reply.querySelector("time")?.textContent).toMatch(/^\d{2}:\d{2}$/u);
   expect(within(reply).getByText("2 步").closest("details")?.open).toBe(false);
-  fireEvent.click(within(reply).getByRole("button", { name: t("chatCopyMessage") }));
+  fireEvent.click(within(reply).getByRole("button", { name: t("copy") }));
   await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith("历史回复"));
-  expect(await within(reply).findByText(t("chatCopied"))).toBeTruthy();
+  expect(await within(reply).findByText(t("copied"))).toBeTruthy();
   // The other past turn stays copyable; the live turn has no copy button.
-  expect(screen.getAllByRole("button", { name: t("chatCopyMessage") })).toHaveLength(1);
-  expect(within(elapsed.closest("article")!).queryByRole("button", { name: t("chatCopyMessage") })).toBeNull();
+  expect(screen.getAllByRole("button", { name: t("copy") })).toHaveLength(1);
+  expect(within(elapsed.closest("article")!).queryByRole("button", { name: t("copy") })).toBeNull();
 });
 
 test("a running reply is one quiet line under its streamed text: the CLI mark, the status and the seconds", async () => {
@@ -1637,23 +1637,23 @@ test("ChatMessageCard differentiates empty vs partial cancelled bubbles, hides C
   expect(emptyStopped!.getByText(t("chatMessageStopped"))).toBeTruthy();
   expect(emptyStopped!.queryByText(t("chatMessageCancelled"))).toBeNull();
   expect(emptyStopped!.getByText(t("chatMessageStoppedBeforeReply"))).toBeTruthy();
-  expect(emptyStopped!.queryByRole("button", { name: t("chatCopyMessage") })).toBeNull();
+  expect(emptyStopped!.queryByRole("button", { name: t("copy") })).toBeNull();
 
   expect(partialStopped!.getByText(t("chatMessageCancelled"))).toBeTruthy();
   expect(partialStopped!.queryByText(t("chatMessageStoppedBeforeReply"))).toBeNull();
-  expect(partialStopped!.getByRole("button", { name: t("chatCopyMessage") })).toBeTruthy();
+  expect(partialStopped!.getByRole("button", { name: t("copy") })).toBeTruthy();
 
   expect(emptyFailed!.getByText(t("chatMessageFailed"))).toBeTruthy();
   expect(emptyFailed!.getByText(t("chatMessageFailedHint"))).toBeTruthy();
   expect(emptyFailed!.getByRole("link", { name: t("chatViewRunLog") }).getAttribute("href"))
     .toBe(paths.run(workspace.slug, "run-fail-empty"));
-  expect(emptyFailed!.queryByRole("button", { name: t("chatCopyMessage") })).toBeNull();
+  expect(emptyFailed!.queryByRole("button", { name: t("copy") })).toBeNull();
 
   expect(bodyFailed!.getByText(t("chatMessageFailed"))).toBeTruthy();
   expect(bodyFailed!.queryByText(t("chatMessageFailedHint"))).toBeNull();
   expect(bodyFailed!.getByRole("link", { name: t("chatViewRunLog") }).getAttribute("href"))
     .toBe(paths.run(workspace.slug, "run-fail-body"));
-  expect(bodyFailed!.getByRole("button", { name: t("chatCopyMessage") })).toBeTruthy();
+  expect(bodyFailed!.getByRole("button", { name: t("copy") })).toBeTruthy();
 });
 
 test("ChatDetailPage links the agent even when the chat title falls back to its name", async () => {
