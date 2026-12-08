@@ -3,45 +3,46 @@
 import {
   boardColumnQueryOptions, handoffTarget, issueQueryOptions, membersQueryOptions, paths, projectQueryOptions,
   projectsQueryOptions, resolveIssueWorkflow, statusesQueryOptions, useDeleteIssueMutation, useMoveIssueMutation,
-  useUpdateIssueMutation, workflowsQueryOptions, type ActorInput, type BoardColumnFilters, type CreateIssueInput, type Issue,
-  type IssueGroupBy, type IssueList as IssuePage, type QuickAction, type ReviewDeliveryInput, type UpdateIssueInput, type WorkflowStep,
+  useUpdateIssueMutation, workflowsQueryOptions, type ActorInput, type BoardColumnFilters, type Issue,
+  type IssueList as IssuePage, type QuickAction, type ReviewDeliveryInput, type UpdateIssueInput, type WorkflowStep,
 } from "@baton/core";
-import { Button, Callout, ConfirmDialog, Icon, IconButton, useCopy } from "@baton/ui";
-import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
-import { purgeLive } from "../shared/live-tickets";
-import { errorMessage } from "../shared/error-message";
+import { Button, Callout, useCopy } from "@baton/ui";
+import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t, useLanguage } from "../i18n";
+import { useApi } from "../platform/api-context";
 import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useOnboardingGuide, useWorkspaceSetupGuideRenderer } from "../platform/onboarding-guide";
 import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
-import { useDeliveryMoveConfirmation } from "./use-delivery-move-confirmation";
-import { useApi } from "../platform/api-context";
-import { LoadFeedback, OverlayLoading } from "../shared/load-feedback";
-import { TasksShell } from "../shared/tasks-shell";
+import { useWorkspaceAgents, useWorkspaceSquads } from "../shared/actor-options";
+import { errorMessage } from "../shared/error-message";
+import { useWorkspaceIssueProperties } from "../shared/issue-properties";
+import { useIssueView, useWorkspaceAssigneePicks } from "../shared/issue-view-provider";
+import { purgeLive } from "../shared/live-tickets";
+import { LoadFeedback } from "../shared/load-feedback";
 import { statusLabel } from "../shared/status-label";
-import { useIssueStartConfirmation } from "./issue-start-confirm";
-import { useQuickActionRunner } from "./use-quick-action-runner";
+import { TasksShell } from "../shared/tasks-shell";
 import { Board } from "./board";
 import { BoardColumn } from "./board-column";
+import { BoardScrollContainer } from "./board-scroll-container";
 import { acceptsIssue, planDrop, plannedPosition } from "./drop-plan";
-import { HandoffConfirm } from "./handoff-confirm";
-import { IssueCard, IssueRow, type MoveTarget } from "./issue-card";
+import { computeWorkflowKeys, parsePreset, type CreateDialogPreset } from "./issue-board-columns";
+import type { MoveTarget } from "./issue-card";
 import type { IssueMenuDialog } from "./issue-context-menu";
 import { IssueMenuContext, type IssueMenuRequest } from "./issue-context-menu-trigger";
-import { actorLabel, memberName } from "./issue-display";
 import { IssueFamilyProvider } from "./issue-family-context";
 import { useIssueFilters } from "./issue-filters";
-import { IssuePeekContext } from "./issue-peek-context";
-import { issuePriorityLabel, priorities } from "../shared/issue-priority";
-import { useIssueViewMenu } from "./issue-view-menu";
+import { CustomGroupedView, OtherColumns } from "./issue-grouped-views";
 import { IssueList } from "./issue-list";
-import { useIssueView, useWorkspaceAssigneePicks } from "../shared/issue-view-provider";
-import { useWorkspaceIssueProperties } from "../shared/issue-properties";
+import { IssuePeekContext } from "./issue-peek-context";
+import { useIssueStartConfirmation } from "./issue-start-confirm";
+import { IssueSurfaceOverlays, type PendingMove } from "./issue-surface-overlays";
+import { useIssueViewMenu } from "./issue-view-menu";
+import { useDeliveryMoveConfirmation } from "./use-delivery-move-confirmation";
 import { IssueKeyboardFocusContext, useIssueKeyboardTriage } from "./use-issue-keyboard-triage";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
+import { useQuickActionRunner } from "./use-quick-action-runner";
 
 const BoardSwimlanes = lazy(() =>
   import("./board-swimlanes").then(({ BoardSwimlanes }) => ({ default: BoardSwimlanes })),
@@ -55,18 +56,6 @@ const IssueTableView = lazy(() =>
 const IssueDisplayPopover = lazy(() =>
   import("./issue-display-popover").then(({ IssueDisplayPopover }) => ({ default: IssueDisplayPopover })),
 );
-const CreateIssueDialog = lazy(() =>
-  import("./create-issue-dialog").then(({ CreateIssueDialog }) => ({ default: CreateIssueDialog })),
-);
-const IssuePeekDrawer = lazy(() =>
-  import("./issue-peek-drawer").then(({ IssuePeekDrawer }) => ({ default: IssuePeekDrawer })),
-);
-const IssueQuickTriageDialog = lazy(() =>
-  import("./issue-quick-triage-dialog").then(({ IssueQuickTriageDialog }) => ({ default: IssueQuickTriageDialog })),
-);
-const IssueContextMenuHost = lazy(() =>
-  import("./issue-context-menu").then(({ IssueContextMenuHost }) => ({ default: IssueContextMenuHost })),
-);
 
 type MenuFocus = {
   issueId: string;
@@ -77,25 +66,6 @@ type MenuFocus = {
   focused: Element;
   settled: boolean;
 };
-
-type PendingMove = { issue: Issue; target: MoveTarget; memberId: string; requiresReview: boolean };
-type CreateDialogPreset = {
-  initialStatusKey?: string;
-  initialPriority?: CreateIssueInput["priority"];
-  initialProjectId?: string;
-  initialParent?: string;
-  initialAssignee?: NonNullable<CreateIssueInput["assignee"]>;
-  initialTitle?: string;
-  initialDescription?: string;
-};
-
-type BuiltInPreset = "running" | "subscribed" | "unassigned_project";
-
-function parsePreset(search: string): BuiltInPreset | null {
-  const value = new URLSearchParams(search).get("preset");
-  if (value === "running" || value === "subscribed" || value === "unassigned_project") return value;
-  return null;
-}
 
 // Mirrors the compact secondary button so view, filter, and display controls share one bar height.
 const toolbarTrigger = "min-h-7! border border-divider bg-surface! px-2.5! py-0.5! text-caption text-ink! shadow-xs hover:border-border-strong hover:bg-surface-subtle!";
@@ -112,255 +82,6 @@ function useSearchTerm(value: string) {
     return () => clearTimeout(timer);
   }, [term]);
   return term ? debounced || undefined : undefined;
-}
-
-function BoardScrollContainer({ layoutKey, children }: { layoutKey: string; children: ReactNode }) {
-  const scrollerRef = useRef<HTMLDivElement>(null);
-  const [scrollState, setScrollState] = useState({ left: false, right: false });
-
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    const update = () => {
-      const left = el.scrollLeft > 2;
-      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
-      setScrollState(previous => (previous.left === left && previous.right === right ? previous : { left, right }));
-    };
-    update();
-    el.addEventListener("scroll", update, { passive: true });
-    window.addEventListener("resize", update);
-    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
-    observer?.observe(el);
-    for (const child of Array.from(el.children)) observer?.observe(child);
-    return () => {
-      el.removeEventListener("scroll", update);
-      window.removeEventListener("resize", update);
-      observer?.disconnect();
-    };
-  }, [layoutKey]);
-
-  function scrollByDirection(direction: -1 | 1) {
-    const el = scrollerRef.current;
-    if (!el) return;
-    const step = Math.max(280, Math.round(el.clientWidth * 0.65));
-    if (typeof el.scrollBy === "function") {
-      el.scrollBy({ left: direction * step, behavior: "smooth" });
-    } else {
-      el.scrollLeft += direction * step;
-    }
-  }
-
-  return (
-    <div className="relative min-w-0">
-      {/* The inline scroll padding keeps a card scrolled into view by the keyboard clear of the edge fades and scroll buttons. */}
-      <div ref={scrollerRef} data-board-scroller className="grid min-w-0 scroll-px-12 content-start gap-4 overflow-x-auto pb-2">
-        {children}
-      </div>
-      {scrollState.left && (
-        <>
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 left-0 z-10 w-10 bg-linear-to-r from-canvas via-canvas/75 to-transparent"
-          />
-          <IconButton
-            variant="secondary"
-            size="sm"
-            aria-label={t("issueBoardScrollLeft")}
-            title={t("issueBoardScrollLeft")}
-            onClick={() => scrollByDirection(-1)}
-            className="absolute top-3 left-1.5 z-20 rounded-full! shadow-(--shadow-popover)"
-          >
-            <Icon className="size-3.5 shrink-0"><path d="m15 18-6-6 6-6" /></Icon>
-          </IconButton>
-        </>
-      )}
-      {scrollState.right && (
-        <>
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 z-10 w-10 bg-linear-to-l from-canvas via-canvas/75 to-transparent"
-          />
-          <IconButton
-            variant="secondary"
-            size="sm"
-            aria-label={t("issueBoardScrollRight")}
-            title={t("issueBoardScrollRight")}
-            onClick={() => scrollByDirection(1)}
-            className="absolute top-3 right-1.5 z-20 rounded-full! shadow-(--shadow-popover)"
-          >
-            <Icon className="size-3.5 shrink-0"><path d="m9 18 6-6-6-6" /></Icon>
-          </IconButton>
-        </>
-      )}
-    </div>
-  );
-}
-
-function OtherColumns({ keys, cardsIn, discoveryComplete, noWorkflowColumns, list, children }: {
-  keys: readonly string[];
-  cardsIn: (statusKey: string) => readonly Issue[] | undefined;
-  discoveryComplete: () => boolean;
-  noWorkflowColumns: boolean;
-  list: boolean;
-  children: ReactNode;
-}) {
-  const cache = useQueryClient().getQueryCache();
-  const state = useSyncExternalStore(
-    onChange => cache.subscribe(event => {
-      if (event.type === "updated" || event.type === "removed") onChange();
-    }),
-    () => keys.some(key => !!cardsIn(key)?.length) ? "populated" : discoveryComplete() ? "empty" : "loading",
-    () => "loading");
-  const hasCards = state === "populated";
-  return <div role={hasCards ? "region" : undefined} aria-label={hasCards ? t("issueOtherStatuses") : undefined}>
-    {hasCards && <h3 className="mb-2.5 px-0.5 text-caption font-semibold tracking-wide text-muted">{t("issueOtherStatuses")}</h3>}
-    <div className={list ? "grid gap-2.5" : "flex items-stretch gap-3"}>{children}</div>
-    {noWorkflowColumns && state === "empty" && <p className="text-control text-muted">{t("issueNoColumns")}</p>}
-    {noWorkflowColumns && state === "loading" && <p role="status" className="text-control text-muted">{t("loading")}</p>}
-  </div>;
-}
-
-/** Subscribes to one column query in non-status groupBy modes without rendering a column box. */
-function ColumnQuerySubscriber({ statusKey, filters }: { statusKey: string; filters: BoardColumnFilters }) {
-  const { id: wsId } = useWorkspace();
-  useInfiniteQuery(boardColumnQueryOptions(useApi(), wsId, statusKey, filters));
-  return null;
-}
-
-function CustomGroupedView({
-  groupBy,
-  list,
-  statusKeys,
-  filters,
-  cardsIn,
-  members,
-  membersTruncated,
-  agents,
-  projects,
-  cardProperties,
-}: {
-  groupBy: Exclude<IssueGroupBy, "status">;
-  list: boolean;
-  statusKeys: readonly string[];
-  filters: BoardColumnFilters;
-  cardsIn: (statusKey: string) => readonly Issue[] | undefined;
-  members?: readonly import("@baton/core").Member[];
-  membersTruncated?: boolean;
-  agents?: readonly import("@baton/core").Agent[];
-  projects: readonly import("@baton/core").ProjectListItem[];
-  cardProperties: readonly import("@baton/core").CardPropertyKey[];
-}) {
-  const cache = useQueryClient().getQueryCache();
-  useSyncExternalStore(
-    onChange => cache.subscribe(event => {
-      if (event.type === "updated" || event.type === "removed") onChange();
-    }),
-    () => statusKeys.map(k => (cardsIn(k) ?? []).map(i => `${i.id}:${i.revision}`).join(",")).join("|"),
-    () => "",
-  );
-
-  const allCards: Issue[] = [];
-  const seen = new Set<string>();
-  for (const key of statusKeys) {
-    for (const card of cardsIn(key) ?? []) {
-      if (!seen.has(card.id)) {
-        seen.add(card.id);
-        allCards.push(card);
-      }
-    }
-  }
-
-  const groups: { id: string; label: string; issues: Issue[] }[] = [];
-  if (groupBy === "none") {
-    groups.push({ id: "all", label: t("issuePresetAll"), issues: allCards });
-  } else if (groupBy === "priority") {
-    for (const p of priorities) {
-      const items = allCards.filter(i => i.priority === p);
-      if (items.length > 0) groups.push({ id: `priority:${p}`, label: issuePriorityLabel(p), issues: items });
-    }
-  } else if (groupBy === "project") {
-    const map = new Map<string, { label: string; issues: Issue[] }>();
-    for (const card of allCards) {
-      const key = card.projectId ?? "none";
-      const label = card.projectId ? (projects.find(p => p.id === card.projectId)?.name ?? card.projectId) : t("swimlaneNoProjectGroup");
-      const entry = map.get(key) ?? { label, issues: [] };
-      entry.issues.push(card);
-      map.set(key, entry);
-    }
-    for (const [id, entry] of map) groups.push({ id: `project:${id}`, ...entry });
-  } else {
-    const map = new Map<string, { label: string; issues: Issue[] }>();
-    for (const card of allCards) {
-      const key = card.assignee ? `${card.assignee.type}:${card.assignee.id}` : "none";
-      const label = !card.assignee ? t("swimlaneUnassignedGroup")
-        : card.assignee.type === "squad" ? t("issueSquadAssignee")
-        : card.assignee.type === "unknown" ? t("issueUnknownAssignee")
-        : actorLabel(card.assignee, members, membersTruncated, agents);
-      const entry = map.get(key) ?? { label, issues: [] };
-      entry.issues.push(card);
-      map.set(key, entry);
-    }
-    for (const [id, entry] of map) groups.push({ id: `assignee:${id}`, ...entry });
-  }
-
-  return (
-    <div data-custom-grouped={groupBy} className="grid min-w-0 gap-3">
-      {statusKeys.map(key => <ColumnQuerySubscriber key={key} statusKey={key} filters={filters} />)}
-      {groups.length === 0 ? (
-        <p className="rounded-panel border border-dashed border-divider px-4 py-6 text-center text-control text-muted">
-          {t("issueTableEmpty")}
-        </p>
-      ) : (
-        <div className={list ? "grid gap-3" : "flex items-stretch gap-3 overflow-x-auto pb-2"}>
-          {groups.map(group => (
-            <section
-              key={group.id}
-              aria-label={group.label}
-              className={list
-                ? "min-w-0 rounded-panel border border-divider/80 bg-surface shadow-(--shadow-card)"
-                : "min-h-36 min-w-[16.5rem] max-w-[22rem] flex-1 rounded-panel border border-divider/70 bg-surface-subtle/60 p-2.5"}
-            >
-              <div className={list
-                ? "flex items-center gap-2 rounded-t-[calc(var(--radius-panel)-1px)] border-b border-divider bg-surface-subtle/70 px-3.5 py-2"
-                : "flex items-center gap-2 px-1 pb-2"}
-              >
-                <h3 className="min-w-0 truncate text-control font-semibold text-ink">{group.label}</h3>
-                <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-dense leading-4 font-medium tabular-nums text-muted ring-1 ring-divider">
-                  {group.issues.length}
-                </span>
-              </div>
-              <ul className={list ? "divide-y divide-divider/80" : "grid gap-2"}>
-                {group.issues.map(issue => (
-                  list ? (
-                    <IssueRow
-                      key={issue.id}
-                      issue={issue}
-                      members={members}
-                      membersTruncated={membersTruncated}
-                      agents={agents}
-                      projects={projects}
-                      cardProperties={cardProperties}
-                    />
-                  ) : (
-                    <IssueCard
-                      key={issue.id}
-                      issue={issue}
-                      blocked={false}
-                      members={members}
-                      membersTruncated={membersTruncated}
-                      agents={agents}
-                      projects={projects}
-                      cardProperties={cardProperties}
-                    />
-                  )
-                ))}
-              </ul>
-            </section>
-          ))}
-        </div>
-      )}
-    </div>
-  );
 }
 
 export function IssuesPage() {
@@ -478,43 +199,13 @@ function IssueSurface({ projectId }: { projectId?: string }) {
   const stepsFor = (issue: Issue) => resolveFor(issue).steps;
   const statusName = (key: string) => statusLabel(statuses.find(status => status.key === key) ?? key);
   const statusColor = (key: string) => statuses.find(status => status.key === key)?.color;
-  const workflowKeys = (() => {
-    if (!steps) return [];
-    const baseKeys = steps.map(step => step.statusKey);
-    if (filters.typeKey || !workflows || !issueTypes) return baseKeys;
-    const baseSet = new Set(baseKeys);
-    const extraList: string[] = [];
-    const extraSeen = new Set<string>();
-    for (const issueType of issueTypes) {
-      if (issueType.workflowId === null) continue;
-      const bound = workflows.find(workflow => workflow.id === issueType.workflowId);
-      if (!bound) continue;
-      const sortedSteps = [...bound.steps].sort((a, b) => a.position - b.position);
-      for (const step of sortedSteps) {
-        if (!baseSet.has(step.statusKey) && !extraSeen.has(step.statusKey)) {
-          extraSeen.add(step.statusKey);
-          extraList.push(step.statusKey);
-        }
-      }
-    }
-    if (extraList.length === 0) return baseKeys;
-    const statusOrder = new Map(statuses.map((status, idx) => [status.key, idx]));
-    extraList.sort((left, right) => {
-      const leftIdx = statusOrder.get(left);
-      const rightIdx = statusOrder.get(right);
-      if (leftIdx !== undefined && rightIdx !== undefined) return leftIdx - rightIdx;
-      return 0;
-    });
-    const headExtras = extraList.filter(key => key === "backlog");
-    const middleExtras = extraList.filter(key => key !== "backlog");
-    const tailIndex = baseKeys.findIndex(key => {
-      if (key === "blocked" || key === "done" || key === "cancelled") return true;
-      const category = statuses.find(status => status.key === key)?.category;
-      return category === "done" || category === "closed";
-    });
-    if (tailIndex < 0) return [...headExtras, ...baseKeys, ...middleExtras];
-    return [...headExtras, ...baseKeys.slice(0, tailIndex), ...middleExtras, ...baseKeys.slice(tailIndex)];
-  })();
+  const workflowKeys = computeWorkflowKeys({
+    steps,
+    filterTypeKey: filters.typeKey,
+    workflows,
+    issueTypes,
+    statuses,
+  });
   const otherKeys = steps ? statuses.map(status => status.key)
     .filter(key => !workflowKeys.includes(key)) : [];
   const keys = [...workflowKeys, ...otherKeys];
@@ -1100,110 +791,65 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       </IssuePeekContext.Provider>
       </IssueMenuContext.Provider>
     )}
-    {(menuRequest || menuDialog) && (
-      <Suspense fallback={null}>
-        <IssueContextMenuHost
-          request={menuRequest}
-          issue={menuIssue}
-          dialog={menuDialog}
-          steps={menuIssue ? stepsFor(menuIssue) : null}
-          destinations={menuIssue ? destinations(menuIssue) : []}
-          members={members}
-          membersTruncated={membersTruncated}
-          agents={agents}
-          squads={squads}
-          statusName={statusName}
-          onDismissMenu={() => setMenuRequest(null)}
-          onOpenDialog={next => setMenuDialog(next)}
-          onCloseDialog={() => setMenuDialog(null)}
-          onCreateSubtask={onCreateSubtask}
-          onMove={onMove}
-          onUpdateField={onUpdateField}
-          onAssign={onAssign}
-          onCopyLink={onCopyLink}
-          onDelete={onQuickDelete}
-          onRefusal={setRefusal}
-          onRunQuickAction={onRunQuickAction}
-        />
-      </Suspense>
-    )}
-    {peekIssueId && (
-      <Suspense fallback={<OverlayLoading />}>
-        <IssuePeekDrawer
-          issueRef={peekIssueId}
-          issueIds={visibleIssueIds}
-          onSelectIssue={setPeekIssueId}
-          statuses={statuses}
-          statusName={statusName}
-          workflows={workflows}
-          issueTypes={issueTypes}
-          projects={projects}
-          members={members}
-          membersTruncated={membersTruncated}
-          agents={agents}
-          onClose={() => setPeekIssueId(null)}
-        />
-      </Suspense>
-    )}
-    {issueStart.dialog}
-    {quickActionRunner.dialog}
-    {triageMode && focusedIssue && (
-      <Suspense fallback={<OverlayLoading />}>
-        <IssueQuickTriageDialog
-          key={`${triageMode}:${focusedIssue.id}`}
-          mode={triageMode}
-          issue={focusedIssue}
-          statusOptions={triageStatuses(focusedIssue)}
-          statuses={statuses}
-          statusName={statusName}
-          statusColor={statusColor}
-          members={members}
-          membersTruncated={membersTruncated}
-          agents={agents}
-          onMove={onMove}
-          onClose={closeTriage}
-        />
-      </Suspense>
-    )}
-    {creating && (
-      <Suspense fallback={<OverlayLoading />}>
-        <CreateIssueDialog
-          initialProjectId={creating.initialProjectId ?? projectId}
-          fixedProject={projectId ? getProject(projectId) : undefined}
-          initialStatusKey={creating.initialStatusKey}
-          initialPriority={creating.initialPriority}
-          initialParent={creating.initialParent}
-          initialAssignee={creating.initialAssignee}
-          initialTitle={creating.initialTitle}
-          initialDescription={creating.initialDescription}
-          workflows={workflows} projects={projects} members={members} membersTruncated={membersTruncated}
-          statusName={statusName} onClose={() => setCreating(null)} />
-      </Suspense>
-    )}
-    {deletingTarget && (
-      <ConfirmDialog
-        title={t("issueConfirmDelete")}
-        cancelLabel={t("cancel")}
-        pending={deleteIssue.isPending}
-        error={deleteIssue.isError ? errorMessage(deleteIssue.error) : undefined}
-        onClose={() => { deleteIssue.reset(); setDeletingTarget(null); }}
-        onConfirm={() => {
-          void deleteIssue.mutateAsync(deletingTarget.id).then(() => {
-            purgeLive(scope => scope.kind === "issue" && scope.id === deletingTarget.id);
-            setDeletingTarget(null);
-          }, () => undefined);
-        }}
-      >
-        <p>{t("issueDeleteWarning")}</p>
-      </ConfirmDialog>
-    )}
-    {pendingMove && !pendingMemberDeparted && <HandoffConfirm
-      member={members ? memberName(pendingMove.memberId, members, membersTruncated) : t("issueConfiguredHandler")} status={statusName(pendingMove.target.statusKey)}
-      reviewIssueId={pendingMove.requiresReview ? pendingMove.issue.id : undefined}
-      onClose={() => setPendingMove(undefined)} onConfirm={(delivery) => {
+    <IssueSurfaceOverlays
+      projectId={projectId}
+      fixedProject={projectId ? getProject(projectId) : undefined}
+      statuses={statuses}
+      statusName={statusName}
+      statusColor={statusColor}
+      workflows={workflows}
+      issueTypes={issueTypes}
+      projects={projects}
+      members={members}
+      membersTruncated={membersTruncated}
+      agents={agents}
+      squads={squads}
+      visibleIssueIds={visibleIssueIds}
+      stepsFor={stepsFor}
+      destinations={destinations}
+      triageStatuses={triageStatuses}
+      menuRequest={menuRequest}
+      menuIssue={menuIssue}
+      menuDialog={menuDialog}
+      onDismissMenu={() => setMenuRequest(null)}
+      onOpenDialog={next => setMenuDialog(next)}
+      onCloseDialog={() => setMenuDialog(null)}
+      onCreateSubtask={onCreateSubtask}
+      onMove={onMove}
+      onUpdateField={onUpdateField}
+      onAssign={onAssign}
+      onCopyLink={onCopyLink}
+      onDelete={onQuickDelete}
+      onRefusal={setRefusal}
+      onRunQuickAction={onRunQuickAction}
+      peekIssueId={peekIssueId}
+      onSelectPeekIssue={setPeekIssueId}
+      onClosePeek={() => setPeekIssueId(null)}
+      issueStartDialog={issueStart.dialog}
+      quickActionDialog={quickActionRunner.dialog}
+      triageMode={triageMode}
+      focusedIssue={focusedIssue}
+      onCloseTriage={closeTriage}
+      creating={creating}
+      onCloseCreate={() => setCreating(null)}
+      deletingTarget={deletingTarget}
+      deletePending={deleteIssue.isPending}
+      deleteError={deleteIssue.isError ? errorMessage(deleteIssue.error) : undefined}
+      onCancelDelete={() => { deleteIssue.reset(); setDeletingTarget(null); }}
+      onConfirmDelete={target => {
+        void deleteIssue.mutateAsync(target.id).then(() => {
+          purgeLive(scope => scope.kind === "issue" && scope.id === target.id);
+          setDeletingTarget(null);
+        }, () => undefined);
+      }}
+      pendingMove={pendingMove}
+      pendingMemberDeparted={pendingMemberDeparted}
+      onClosePendingMove={() => setPendingMove(undefined)}
+      onConfirmPendingMove={(moveToConfirm, delivery) => {
         setPendingMove(undefined);
-        void send(pendingMove.issue, pendingMove.target, { memberId: pendingMove.memberId, delivery });
-      }} />}
+        void send(moveToConfirm.issue, moveToConfirm.target, { memberId: moveToConfirm.memberId, delivery });
+      }}
+    />
   </section>;
   return projectId === undefined
     ? <TasksShell activeSection={preset ?? "all"} activeViewId={activeSavedView?.id}>{surface}</TasksShell>
