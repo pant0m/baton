@@ -190,8 +190,65 @@ test("kit helpers parse flags and guard the run environment", () => {
     assert.throws(() => assertRunEnvAndNoTokenLeak({ args: [`--t=${token}`], prompt: "", fail: raise }), /Run token exposed/u);
     delete process.env.BATON_CLI;
     assert.throws(() => assertRunEnvAndNoTokenLeak({ args: [], prompt: "", fail: raise }), /Expected the Baton run environment/u);
+    const envFile = join(scratch, "warm-run.env");
+    writeFileSync(envFile, `BATON_CLI=${runEnv.BATON_CLI}\nBATON_RUN_TOKEN=rotated-secret-456\nBATON_RUN_ID=run-2\n`);
+    delete process.env.BATON_RUN_TOKEN;
+    delete process.env.BATON_RUN_ID;
+    process.env.BATON_RUN_ENV_FILE = envFile;
+    assert.deepEqual(assertRunEnvAndNoTokenLeak({ args: ["--x"], prompt: "safe", fail: raise }), {
+      BATON_CLI: runEnv.BATON_CLI, BATON_RUN_TOKEN: "rotated-secret-456", BATON_RUN_ID: "run-2",
+    });
   } finally {
     for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
     Object.assign(process.env, saved);
   }
+});
+
+test("fake-pi handles multi-turn warm RPC with rotated BATON_RUN_ENV_FILE", async () => {
+  const sessionDir = join(scratch, "pi-warm-sessions");
+  const envFile = join(scratch, "pi-warm-run.env");
+  writeFileSync(envFile, "BATON_RUN_ID=pi-warm-1\nBATON_RUN_TOKEN=tok-1\nBATON_API_URL=http://127.0.0.1:1\nBATON_WORKSPACE_ID=ws-1\nBATON_RUN_SCOPE=chat\n");
+  writeFileSync(join(scratch, "pi-warm-1-finish"), "");
+
+  const child = spawn(process.execPath, [fake("pi"), "--mode", "rpc", "--session-dir", sessionDir], {
+    cwd: scratch,
+    env: { PATH: process.env.PATH, HOME: scratch, TMPDIR: scratch, BATON_RUN_ENV_FILE: envFile, BATON_RUN_SCOPE: "chat" },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+  const lines = [];
+  let buf = "";
+  child.stdout.setEncoding("utf8").on("data", chunk => {
+    buf += chunk;
+    for (let lf = buf.indexOf("\n"); lf !== -1; lf = buf.indexOf("\n")) {
+      lines.push(JSON.parse(buf.slice(0, lf)));
+      buf = buf.slice(lf + 1);
+    }
+  });
+  const waitSettledCount = async count => {
+    for (let i = 0; i < 200; i++) {
+      if (lines.filter(item => item.type === "agent_settled").length >= count) return;
+      await delay(25);
+    }
+    throw new Error(`timed out waiting for ${count} settled turns; stderr=${stderr}`);
+  };
+
+  child.stdin.write(JSON.stringify({ id: "init-state", type: "get_state" }) + "\n");
+  child.stdin.write(JSON.stringify({ id: "prompt-1", type: "prompt", message: "Start the private conversation" }) + "\n");
+  await waitSettledCount(1);
+
+  writeFileSync(envFile, "BATON_RUN_ID=pi-warm-2\nBATON_RUN_TOKEN=tok-2\nBATON_API_URL=http://127.0.0.1:1\nBATON_WORKSPACE_ID=ws-1\nBATON_RUN_SCOPE=chat\n");
+  child.stdin.write(JSON.stringify({ id: "init-state-2", type: "get_state" }) + "\n");
+  child.stdin.write(JSON.stringify({ id: "prompt-2", type: "prompt", message: "Resume the private conversation" }) + "\n");
+  await waitSettledCount(2);
+
+  const exited = new Promise(resolve => child.once("exit", resolve));
+  child.stdin.end();
+  assert.equal(await exited, 0, stderr);
+  const messages = lines.filter(item => item.type === "message_end").map(item => item.message.content.at(-1).text);
+  assert.equal(messages.length, 2);
+  assert.match(messages[0], /Streaming the first reply\./u);
+  assert.equal(messages[1], "Resumed the private conversation.");
+  assert.ok(!readdirSync(scratch).includes(`pi-${child.pid}.pid`));
 });
