@@ -362,9 +362,11 @@ test("agents collaborate and run on a real daemon", async ({ page, context }) =>
         .getByText(archivedName, { exact: true })).toBeVisible();
       await page.goto(boardPath);
       await button(page, "issueNew").click();
-      const picker = field(dialog(page, "issueNew"), "issueAssignee");
-      await expect(picker.locator('option[value^="member:"]').first()).toBeAttached();
-      await expect(picker.locator(`option[value="${assignee}"]`)).toHaveCount(0);
+      const createDialog = dialog(page, "issueNew");
+      await button(createDialog, "issueAssignee").click();
+      const assigneeMenu = createDialog.getByRole("menu", { name: t("issueAssignee"), exact: true });
+      await expect(assigneeMenu.locator('[data-menu-item-id^="member:"]').first()).toBeVisible();
+      await expect(assigneeMenu.locator(`[data-menu-item-id="${assignee}"]`)).toHaveCount(0);
     });
   });
 });
