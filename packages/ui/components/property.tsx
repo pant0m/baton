@@ -14,7 +14,7 @@ export function PropertyRow({ label, children, details }: {
   </div>;
 }
 
-export type PropertyOption = Pick<MenuItem, "id" | "label" | "description" | "group" | "disabled">;
+export type PropertyOption = Pick<MenuItem, "id" | "label" | "description" | "group" | "disabled" | "icon" | "separatorBefore">;
 
 export function PropertyPicker({ label, value, display, decoration, options, onSelect, search, hint, error,
   disabled, loading, initialOpen, onDismiss }: {
@@ -52,7 +52,7 @@ export function PropertyPicker({ label, value, display, decoration, options, onS
 }
 
 /** Compact inline property chip backed by `Menu`, for dense creation and toolbar strips. */
-export function PropertyChip({ label, value, display, decoration, options, onSelect, search, disabled, loading, align = "start" }: {
+export function PropertyChip({ label, value, display, decoration, options, onSelect, search, disabled, loading, align = "start", triggerClassName }: {
   label: string;
   value: string | readonly string[];
   display: string;
@@ -63,6 +63,7 @@ export function PropertyChip({ label, value, display, decoration, options, onSel
   disabled?: boolean;
   loading?: boolean;
   align?: "start" | "end";
+  triggerClassName?: string;
 }) {
   return (
     <Menu
@@ -72,7 +73,7 @@ export function PropertyChip({ label, value, display, decoration, options, onSel
       align={align}
       loading={loading}
       disabled={disabled}
-      triggerClassName="max-w-full min-h-7! border border-divider bg-surface! px-2! py-0.5! text-caption text-ink! shadow-xs enabled:hover:border-border-strong enabled:hover:bg-surface-subtle!"
+      triggerClassName={`max-w-full min-h-7! border border-divider bg-surface! px-2! py-0.5! text-caption text-ink! shadow-xs enabled:hover:border-border-strong enabled:hover:bg-surface-subtle! ${triggerClassName ?? ""}`}
       panelClassName="w-60 max-w-[calc(100vw-1rem)]"
       icon={
         <span className="flex min-w-0 items-center gap-1.5" title={display}>

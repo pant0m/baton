@@ -23,14 +23,28 @@ import {
   type WorkflowStep,
 } from "@baton/core";
 import {
+  ArrowUpIcon,
   Button,
+  CalendarIcon,
+  CircleDashedIcon,
+  CopyIcon,
   Dialog,
   DialogBody,
   DialogFooter,
   DialogForm,
+  EditIcon,
+  ExternalLinkIcon,
   Field,
+  FlowchartIcon,
   Input,
+  LinkIcon,
   Menu,
+  PinIcon,
+  PlusIcon,
+  SignalIcon,
+  SlidersIcon,
+  TrashIcon,
+  UserIcon,
   type MenuItem,
 } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -271,17 +285,20 @@ function IssueContextMenuPanel({
     {
       id: "rename",
       label: t("issueActionRename"),
+      icon: <EditIcon />,
       onSelect: () => onOpenDialog({ kind: "rename", issue }),
     },
     {
       id: "subtask",
       label: t("issueActionCreateSubtask"),
+      icon: <PlusIcon />,
       onSelect: () => onCreateSubtask(issue),
     },
     {
       id: "status",
       label: t("issueStatus"),
       value: statusName(issue.statusKey),
+      icon: <CircleDashedIcon />,
       separatorBefore: true,
       submenu: statusOptions.map(statusKey => ({
         id: `status:${statusKey}`,
@@ -298,6 +315,7 @@ function IssueContextMenuPanel({
       id: "priority",
       label: t("issuePriority"),
       value: issuePriorityLabel(issue.priority),
+      icon: <SignalIcon />,
       submenu: MENU_PRIORITIES.map(priority => ({
         id: `priority:${priority}`,
         label: issuePriorityLabel(priority),
@@ -311,12 +329,14 @@ function IssueContextMenuPanel({
       id: "assignee",
       label: t("issueAssignee"),
       value: assigneeDisplay,
+      icon: <UserIcon />,
       submenu: assigneeItems,
     },
     {
       id: "start-date",
       label: t("cardPropStartDate"),
       value: issue.startDate ? formatCalendarDate(issue.startDate) : undefined,
+      icon: <CalendarIcon />,
       submenu: [
         { id: "start:today", label: t("issueActionDateToday"), onSelect: () => updateStartDate(localDateOnly(0)) },
         { id: "start:tomorrow", label: t("issueActionDateTomorrow"), onSelect: () => updateStartDate(localDateOnly(1)) },
@@ -333,6 +353,7 @@ function IssueContextMenuPanel({
       id: "due-date",
       label: t("cardPropDueDate"),
       value: issue.dueDate ? formatCalendarDate(issue.dueDate) : undefined,
+      icon: <CalendarIcon />,
       submenu: [
         { id: "due:today", label: t("issueActionDateToday"), onSelect: () => updateDueDate(localDateOnly(0)) },
         { id: "due:tomorrow", label: t("issueActionDateTomorrow"), onSelect: () => updateDueDate(localDateOnly(1)) },
@@ -348,44 +369,52 @@ function IssueContextMenuPanel({
     ...(quickActions.length > 0 ? [{
       id: "quick-actions",
       label: t("issueQuickActionsHeading"),
+      icon: <SlidersIcon />,
       submenu: quickActionMenuItems(quickActions, action => onRunQuickAction(issue, action)),
     }] : []),
     {
       id: "open-new-tab",
       label: t("openInNewTab"),
+      icon: <ExternalLinkIcon />,
       separatorBefore: true,
       onSelect: openInNewTab,
     },
     {
       id: "pin",
       label: t(isPinned ? "issueActionUnpinFromSidebar" : "issueActionPinToSidebar"),
+      icon: <PinIcon filled={isPinned} />,
       disabled: !pins.data || pinPending,
       onSelect: togglePin,
     },
     {
       id: "copy-link",
       label: t("issueActionCopyLink"),
+      icon: <LinkIcon />,
       onSelect: () => onCopyLink(issue, false),
     },
     {
       id: "copy-title-link",
       label: t("issueActionCopyTitleLink"),
+      icon: <CopyIcon />,
       onSelect: () => onCopyLink(issue, true),
     },
     {
       id: "relations",
       label: t("issueActionRelations"),
+      icon: <FlowchartIcon />,
       separatorBefore: true,
       submenu: relationItems,
     },
     ...(moveItems.length > 0 ? [{
       id: "move",
       label: t("issueActionMove"),
+      icon: <ArrowUpIcon />,
       submenu: moveItems,
     }] : []),
     ...(canDelete ? [{
       id: "delete",
       label: t("issueDelete"),
+      icon: <TrashIcon />,
       danger: true,
       separatorBefore: true,
       onSelect: () => onDelete(issue),
