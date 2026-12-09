@@ -387,6 +387,15 @@ test("sub-issues use a quiet empty state when empty and expose inline status, as
   fireEvent.change(within(toolbar).getByRole("combobox", { name: t("batchActionStatus") }), { target: { value: "todo" } });
   await waitFor(() => expect(writes.some(w => w.path === "/api/issues/batch")).toBe(true));
 
+  // Right-click on child1 row opens the full issue context menu with icons.
+  const child1Row = within(subSection).getByText("Implement parser").closest("li")!;
+  fireEvent.contextMenu(child1Row, { clientX: 140, clientY: 220 });
+  const subMenu = await screen.findByRole("menu", { name: t("issueContextMenu", { name: "ACM-21" }) });
+  const renameItem = within(subMenu).getByRole("menuitem", { name: t("issueActionRename") });
+  expect(renameItem.querySelector("svg")).toBeTruthy();
+  fireEvent.keyDown(subMenu, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("menu", { name: t("issueContextMenu", { name: "ACM-21" }) })).toBeNull());
+
   // Collapsing hides the list while keeping progress & running summary visible
   fireEvent.click(within(subSection).getByRole("button", { name: t("subIssueToggleList") }));
   expect(within(subSection).queryByText("Implement parser")).toBeNull();

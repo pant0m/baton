@@ -14,13 +14,14 @@ import {
 } from "@baton/core";
 import { Avatar, Badge, Button, SegmentedControl } from "@baton/ui";
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useContext, useMemo, useState, useSyncExternalStore } from "react";
 import { formatUtcShortDate, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { NavigationLink } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { findById, findMember } from "../shared/actor-directory";
 import { actorLabel } from "./issue-display";
+import { IssueMenuContext, useIssueMenuTrigger } from "./issue-context-menu-trigger";
 import { useOptionalIssuePeek } from "./issue-peek-context";
 import { useIsIssueKeyboardFocused } from "./use-issue-keyboard-triage";
 
@@ -107,6 +108,7 @@ function GanttLeftRow({
   const { slug } = useWorkspace();
   const keyboardFocused = useIsIssueKeyboardFocused(issue.id);
   const peek = useOptionalIssuePeek();
+  const menu = useIssueMenuTrigger(issue);
   const status = statuses.find(item => item.key === issue.statusKey);
   const assignee = issue.assignee;
   const assigneeText = assignee ? actorLabel(assignee, members, membersTruncated, agents) : undefined;
@@ -120,6 +122,7 @@ function GanttLeftRow({
       data-issue-id={issue.id}
       data-keyboard-focused={keyboardFocused ? "true" : undefined}
       style={{ height: `${ROW_HEIGHT}px` }}
+      {...menu.events}
       className={`group flex min-w-0 items-center gap-2 border-b border-divider/70 px-3 text-caption transition-colors hover:bg-surface-subtle/50 ${
         keyboardFocused ? "bg-info-surface/30 ring-2 ring-inset ring-action" : ""
       }`}
@@ -184,6 +187,7 @@ function GanttLeftRow({
           isChiefOfStaff={assigneeAgent?.isChiefOfStaff}
         />
       )}
+      {menu.button}
     </div>
   );
 }
@@ -210,6 +214,7 @@ export function GanttView({
   const client = useQueryClient();
   const cache = client.getQueryCache();
   const peek = useOptionalIssuePeek();
+  const issueMenu = useContext(IssueMenuContext);
   const updateIssue = useUpdateIssueMutation(api, wsId);
   const [scale, setScale] = useState<GanttScale>("day");
   const [unscheduledOpen, setUnscheduledOpen] = useState(true);
@@ -541,6 +546,20 @@ export function GanttView({
                         style={{ left: `${geom.left}px`, width: `${geom.width}px` }}
                         title={`${item.identifier} · ${item.title} (${statusName(item.statusKey)})`}
                         onClick={() => peek?.openPeek(item.id)}
+                        onContextMenu={event => {
+                          if (!issueMenu || event.defaultPrevented) return;
+                          event.preventDefault();
+                          const { clientX: x, clientY: y } = event;
+                          issueMenu.open({
+                            issueId: item.id,
+                            anchor: {
+                              trigger: event.currentTarget,
+                              menuId: `gantt-bar-${item.id}`,
+                              point: x || y ? { x, y } : undefined,
+                            },
+                            initialFocus: "first",
+                          });
+                        }}
                         className={`absolute top-1.5 z-20 flex h-7 cursor-pointer items-center gap-1.5 truncate rounded-control border px-2 text-dense font-medium shadow-xs transition-transform hover:brightness-95 ${barToneClasses(item, statuses)}`}
                       >
                         <span className="font-mono text-[10.5px] opacity-80">{item.identifier}</span>

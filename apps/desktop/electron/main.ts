@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   globalShortcut,
   ipcMain,
@@ -14,6 +15,7 @@ import {
   Tray,
 } from "electron";
 import { BridgeServer, normalizeServerUrl } from "./bridge-server.ts";
+import { buildContextMenuTemplate } from "./context-menu.ts";
 import { DaemonSupervisor, type SecretStore } from "./daemon-supervisor.ts";
 import { activeRunsQuitDialog, createQuitGuard, resolveQuitDialogLocale, STOP_RUNS_RESPONSE } from "./quit-guard.ts";
 import type {
@@ -285,6 +287,28 @@ if (!singleInstance) {
         void shell.openExternal(url);
       }
       return { action: "deny" };
+    });
+
+    win.webContents.on("context-menu", (_event, params) => {
+      const template = buildContextMenuTemplate(
+        params,
+        resolveQuitDialogLocale(app.getPreferredSystemLanguages()),
+        {
+          copyText: (text) => clipboard.writeText(text),
+          openExternal: (url) => {
+            void shell.openExternal(url);
+          },
+          resolvePublicUrl: (url) => {
+            if (bridgeOrigin && url.startsWith(bridgeOrigin) && config.serverUrl) {
+              return config.serverUrl.replace(/\/+$/, "") + url.slice(bridgeOrigin.length);
+            }
+            return url;
+          },
+        },
+      );
+      if (template.length > 0) {
+        Menu.buildFromTemplate(template).popup({ window: win });
+      }
     });
 
     win.on("close", (event) => {

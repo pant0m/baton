@@ -15,14 +15,17 @@ import { useAuth } from "../platform/auth-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { findById } from "../shared/actor-directory";
+import { useWorkspaceSquads } from "../shared/actor-options";
 import { LoadFeedback } from "../shared/load-feedback";
 import { statusLabel } from "../shared/status-label";
 import { TasksShell } from "../shared/tasks-shell";
 import { CreateIssueDialog } from "./create-issue-dialog";
 import { priorityTones } from "./issue-card";
+import { IssueMenuContext, useIssueMenuTrigger } from "./issue-context-menu-trigger";
 import { IssueWaitingBadge } from "./issue-dependencies";
 import { IssueTime } from "./issue-display";
 import { issuePriorityLabel, priorities } from "../shared/issue-priority";
+import { useStandaloneIssueContextMenu } from "./use-standalone-issue-context-menu";
 
 type Scope = "assigned" | "inProgress" | "created" | "agents" | "all";
 type SortMode = "updated" | "priority" | "created";
@@ -80,6 +83,7 @@ export function MyIssuesPage() {
 
   const [scope, setScope] = useState<Scope>(() => parseScope(search) ?? "assigned");
   const [creating, setCreating] = useState(false);
+  const [menuActivated, setMenuActivated] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
   const [hideClosed, setHideClosed] = useState(false);
@@ -120,10 +124,12 @@ export function MyIssuesPage() {
     enabled: myAgentKeys.length > 0,
   });
 
+  const lookupEnabled = creating || menuActivated;
   const statusesQuery = useQuery(statusesQueryOptions(api, workspace.id));
   const projectsQuery = useQuery(projectsQueryOptions(api, workspace.id));
-  const workflowsQuery = useQuery({ ...workflowsQueryOptions(api, workspace.id), enabled: creating });
-  const membersQuery = useQuery({ ...membersQueryOptions(api, workspace.id), enabled: creating });
+  const workflowsQuery = useQuery({ ...workflowsQueryOptions(api, workspace.id), enabled: lookupEnabled });
+  const membersQuery = useQuery({ ...membersQueryOptions(api, workspace.id), enabled: lookupEnabled });
+  const squadsQuery = useWorkspaceSquads(lookupEnabled);
 
   const statuses = statusesQuery.data?.statuses ?? [];
   const statusOf = (key: string) => statuses.find(status => status.key === key);
@@ -243,6 +249,18 @@ export function MyIssuesPage() {
 
   const showFilterBar = Boolean((rawIssues && rawIssues.length > 0) || hasFilters);
   const toolbarMenuClass = "min-h-8! border border-divider bg-surface! px-2.5! text-control text-ink! shadow-xs hover:border-border-strong hover:bg-surface-subtle!";
+  const issueMenu = useStandaloneIssueContextMenu({
+    issues: visibleIssues ?? [],
+    statuses,
+    statusName,
+    workflows: workflowsQuery.data?.workflows,
+    projects: projectsQuery.data?.projects ?? [],
+    members: membersQuery.data?.members,
+    membersTruncated: membersQuery.data?.truncated,
+    agents: agentsQuery.data?.agents,
+    squads: squadsQuery.data?.squads,
+    onOpen: () => setMenuActivated(true),
+  });
 
   return (
     <TasksShell activeSection="my-issues">
@@ -251,6 +269,8 @@ export function MyIssuesPage() {
           <h1 className="text-title font-semibold tracking-tight text-ink">{t("myIssues")}</h1>
           <Button onClick={() => setCreating(true)}>{t("issueNew")}</Button>
         </header>
+
+        {issueMenu.notices}
 
         <SegmentedControl
           label={t("myIssuesTabs")}
@@ -381,59 +401,61 @@ export function MyIssuesPage() {
           />
         )}
 
-        {visibleIssues && visibleIssues.length > 0 && !groupedByStatus && (
-          <ul aria-label={t("myIssuesList", { tab: t(copy.label) })}
-            className="divide-y divide-divider/80 overflow-hidden rounded-panel border border-divider/80 bg-surface shadow-(--shadow-card)">
-            {visibleIssues.map(issue => (
-              <MyIssueRow
-                key={issue.id}
-                issue={issue}
-                status={statusOf(issue.statusKey)}
-                statusName={statusName}
-                project={projectsQuery.data?.projects.find(project => project.id === issue.projectId)}
-                agents={agentsQuery.data?.agents}
-                showAgentAssignee={scope === "agents" || scope === "all"}
-                slug={workspace.slug}
-              />
-            ))}
-          </ul>
-        )}
+        <IssueMenuContext.Provider value={issueMenu.contextValue}>
+          {visibleIssues && visibleIssues.length > 0 && !groupedByStatus && (
+            <ul aria-label={t("myIssuesList", { tab: t(copy.label) })}
+              className="divide-y divide-divider/80 overflow-hidden rounded-panel border border-divider/80 bg-surface shadow-(--shadow-card)">
+              {visibleIssues.map(issue => (
+                <MyIssueRow
+                  key={issue.id}
+                  issue={issue}
+                  status={statusOf(issue.statusKey)}
+                  statusName={statusName}
+                  project={projectsQuery.data?.projects.find(project => project.id === issue.projectId)}
+                  agents={agentsQuery.data?.agents}
+                  showAgentAssignee={scope === "agents" || scope === "all"}
+                  slug={workspace.slug}
+                />
+              ))}
+            </ul>
+          )}
 
-        {groupedByStatus && (
-          <div className="grid gap-4">
-            {groupedByStatus.map(group => (
-              <section
-                key={group.key}
-                role="region"
-                aria-label={group.label}
-                className="overflow-hidden rounded-panel border border-divider/80 bg-surface shadow-(--shadow-card)"
-              >
-                <header className="flex items-center gap-2 border-b border-divider bg-surface-subtle/60 px-4 py-2">
-                  <span aria-hidden="true" className="size-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: group.color ?? "var(--color-border-strong)" }} />
-                  <h2 className="text-control font-semibold text-ink">{group.label}</h2>
-                  <span className="rounded-full bg-surface px-2 py-0.5 text-dense font-medium tabular-nums text-muted ring-1 ring-divider">
-                    {group.issues.length}
-                  </span>
-                </header>
-                <ul className="divide-y divide-divider/80">
-                  {group.issues.map(issue => (
-                    <MyIssueRow
-                      key={issue.id}
-                      issue={issue}
-                      status={statusOf(issue.statusKey)}
-                      statusName={statusName}
-                      project={projectsQuery.data?.projects.find(project => project.id === issue.projectId)}
-                      agents={agentsQuery.data?.agents}
-                      showAgentAssignee={scope === "agents" || scope === "all"}
-                      slug={workspace.slug}
-                    />
-                  ))}
-                </ul>
-              </section>
-            ))}
-          </div>
-        )}
+          {groupedByStatus && (
+            <div className="grid gap-4">
+              {groupedByStatus.map(group => (
+                <section
+                  key={group.key}
+                  role="region"
+                  aria-label={group.label}
+                  className="overflow-hidden rounded-panel border border-divider/80 bg-surface shadow-(--shadow-card)"
+                >
+                  <header className="flex items-center gap-2 border-b border-divider bg-surface-subtle/60 px-4 py-2">
+                    <span aria-hidden="true" className="size-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: group.color ?? "var(--color-border-strong)" }} />
+                    <h2 className="text-control font-semibold text-ink">{group.label}</h2>
+                    <span className="rounded-full bg-surface px-2 py-0.5 text-dense font-medium tabular-nums text-muted ring-1 ring-divider">
+                      {group.issues.length}
+                    </span>
+                  </header>
+                  <ul className="divide-y divide-divider/80">
+                    {group.issues.map(issue => (
+                      <MyIssueRow
+                        key={issue.id}
+                        issue={issue}
+                        status={statusOf(issue.statusKey)}
+                        statusName={statusName}
+                        project={projectsQuery.data?.projects.find(project => project.id === issue.projectId)}
+                        agents={agentsQuery.data?.agents}
+                        showAgentAssignee={scope === "agents" || scope === "all"}
+                        slug={workspace.slug}
+                      />
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          )}
+        </IssueMenuContext.Provider>
 
         {hasNextPage && (
           <div className="justify-self-start">
@@ -448,6 +470,7 @@ export function MyIssuesPage() {
           </div>
         )}
 
+        {issueMenu.overlays}
         {creating && <CreateIssueDialog projects={projectsQuery.data?.projects ?? []} workflows={workflowsQuery.data?.workflows}
           members={membersQuery.data?.members} membersTruncated={membersQuery.data?.truncated} statusName={statusName}
           initialAssignee={{ type: "member", id: userId }}
@@ -470,11 +493,12 @@ function MyIssueRow({ issue, status, statusName, project, agents, showAgentAssig
   const assignedAgent = showAgentAssignee && issue.assignee?.type === "agent"
     ? findById(agents, issue.assignee.id)
     : undefined;
+  const menu = useIssueMenuTrigger(issue);
 
   return (
-    <li data-issue-id={issue.id} className="group flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 transition-colors
+    <li data-issue-id={issue.id} {...menu.events} className="group flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 transition-colors
       hover:bg-surface-subtle/50 focus-within:bg-surface-subtle/40 md:flex-nowrap">
-      <span aria-hidden="true" className="size-2 shrink-0 rounded-full ring-1 ring-black/5 dark:ring-white/10"
+      <span aria-hidden="true" className="size-2 shrink-0 rounded-full ring-1 ring-divider"
         style={{ backgroundColor: status?.color ?? "var(--color-border-strong)" }} />
       <span className="min-w-16 shrink-0 font-mono text-caption tabular-nums text-muted">{issue.identifier}</span>
       <NavigationLink variant="title" href={paths.issue(slug, issue.identifier)} title={issue.title}
@@ -490,6 +514,7 @@ function MyIssueRow({ issue, status, statusName, project, agents, showAgentAssig
           {project.name}
         </NavigationLink>}
         <span className="text-caption text-muted" title={t("myIssuesUpdated")}><IssueTime value={issue.updatedAt} /></span>
+        {menu.button}
       </div>
     </li>
   );

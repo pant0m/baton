@@ -6,6 +6,7 @@ type MenuItemBase = {
   id: string;
   label: string;
   description?: string;
+  icon?: ReactNode;
   disabled?: boolean;
   /** Consecutive items with the same group are shown under one heading. */
   group?: string;
@@ -211,6 +212,7 @@ export function Menu({ label, icon, header, items, align, triggerClassName, pane
       {item.group !== undefined && item.group !== entries[index - 1]?.group &&
         <div role="presentation" className="px-2.5 pt-1.5 pb-0.5 text-caption font-medium text-muted">{item.group}</div>}
       <button type="button" tabIndex={-1}
+        data-menu-item-id={item.id}
         role={action?.checked !== undefined ? "menuitemcheckbox" : action?.selected !== undefined ? "menuitemradio" : "menuitem"}
         aria-checked={checked}
         aria-label={branch ? item.label : undefined}
@@ -247,6 +249,14 @@ export function Menu({ label, icon, header, items, align, triggerClassName, pane
         }}>
         {checked !== undefined &&
           <span aria-hidden="true" className="inline-block w-4 shrink-0">{checked ? "✓" : ""}</span>}
+        {item.icon && (
+          <span
+            aria-hidden="true"
+            className={`inline-flex size-4 shrink-0 items-center justify-center [&_svg]:size-3.5 ${action?.danger ? "text-danger-ink" : "text-muted"}`}
+          >
+            {item.icon}
+          </span>
+        )}
         {item.description ? (
           <span className="grid min-w-0 flex-1">
             <span className="truncate">{item.label}</span>{" "}
