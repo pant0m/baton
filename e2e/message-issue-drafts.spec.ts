@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { expect, test } from "@playwright/test";
 import { paths } from "../packages/core/paths";
 import { t } from "../packages/views/i18n";
-import { workspace, write } from "./support/work";
+import { pickComposerChipById, workspace, write } from "./support/work";
 
 test("a signed bot command becomes a personal draft and replies to the original chat after confirmation", async ({ page }) => {
   const replies: { chat_id: string; text: string }[] = [];
@@ -59,7 +59,7 @@ test("a signed bot command becomes a personal draft and replies to the original 
     await expect(dialog.getByLabel(t("issueTitle"), { exact: true })).toHaveValue("Fix mobile sign-in");
     await expect(dialog.getByLabel(t("issueDescription"), { exact: true })).toHaveValue("Keyboard covers the button.");
     await dialog.getByLabel(t("issueTitle"), { exact: true }).fill("Keep sign-in visible");
-    await dialog.getByLabel(t("projects"), { exact: true }).selectOption(projectId);
+    await pickComposerChipById(dialog, "projects", projectId);
     const confirmed = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/confirm"));
     await dialog.getByRole("button", { name: t("issueCreate"), exact: true }).click();
     const response = await confirmed;
