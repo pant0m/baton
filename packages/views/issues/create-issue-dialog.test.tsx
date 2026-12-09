@@ -1,4 +1,4 @@
-import { AgentSchema, paths } from "@baton/core";
+import { AgentSchema, paths, ProjectListItemSchema } from "@baton/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { t } from "../i18n";
@@ -17,11 +17,31 @@ function field(dialog: HTMLElement, label: string, value: string) {
   fireEvent.change(within(dialog).getByLabelText(label), { target: { value } });
 }
 
+async function openChipMenu(dialog: HTMLElement, label: string) {
+  fireEvent.click(within(dialog).getByRole("button", { name: label }));
+  return within(dialog).findByRole("menu", { name: label });
+}
+
+async function chooseChip(dialog: HTMLElement, label: string, optionId: string) {
+  const menu = await openChipMenu(dialog, label);
+  const item = await waitFor(() => {
+    const found = menu.querySelector<HTMLButtonElement>(`[data-menu-item-id="${optionId}"]`);
+    if (!found) throw new Error(`Missing menu option ${optionId} in ${label}`);
+    return found;
+  });
+  fireEvent.click(item);
+}
+
+function openMoreFields(dialog: HTMLElement) {
+  const button = within(dialog).getByRole("button", { name: t("issueCreateMoreFields") });
+  if (button.getAttribute("aria-expanded") !== "true") fireEvent.click(button);
+}
+
 test("create requires a trimmed title and announces the default starting step handoff", async () => {
   const { writes } = mountIssues(<IssueBoard projectId={project.id} />, { handoff: "todo" });
   const dialog = await open();
   expect(await within(dialog).findByText(t("issueHandoffCreate", { member: "Alice" }))).toBeTruthy();
-  expect(within(dialog).getByLabelText(t("projects"))).toHaveProperty("value", project.id);
+  expect(within(dialog).getByRole("button", { name: t("projects") }).textContent).toContain("Atlas");
   fill(t("issueTitle"), "   ");
   click(t("issueCreate"));
   expectFieldError(t("issueTitle"), t("issueTitleRequired"));
@@ -55,15 +75,15 @@ test("create sends explicit choices and resolved parent, retaining the draft aft
     respond: (_, method) => method === "POST" ? failure("status_not_in_workflow") : undefined,
   });
   const dialog = await open();
-  await within(dialog).findByRole("option", { name: "Atlas" });
-  field(dialog, t("projects"), project.id);
-  field(dialog, t("issueStatus"), "done");
+  await chooseChip(dialog, t("projects"), project.id);
+  await chooseChip(dialog, t("issueStatus"), "done");
   expect(within(dialog).getByText(t("issueHandoffCreate", { member: "Alice" }))).toBeTruthy();
-  field(dialog, t("issueAssignee"), "member:alice");
+  await chooseChip(dialog, t("issueAssignee"), "member:alice");
   expect(within(dialog).queryByText(t("issueHandoffCreate", { member: "Alice" }))).toBeNull();
-  field(dialog, t("issuePriority"), "urgent");
+  await chooseChip(dialog, t("issuePriority"), "urgent");
   fill(t("issueTitle"), "Draft");
   fill(t("issueDescription"), "  **text**\n");
+  openMoreFields(dialog);
   fill(t("issueParent"), "ACM-404");
   click(t("issueCreate"));
   await screen.findByText(t("issueParentMissing"));
@@ -86,9 +106,9 @@ test("create distinguishes deliberately unassigned and no project from omitted d
     respond: (_, method) => method === "POST" ? Response.json(issue(9)) : undefined,
   });
   const dialog = await open();
-  await within(dialog).findByRole("option", { name: "Atlas" });
-  field(dialog, t("projects"), "none");
-  field(dialog, t("issueAssignee"), "none");
+  await chooseChip(dialog, t("projects"), "none");
+  await chooseChip(dialog, t("issueAssignee"), "none");
+  openMoreFields(dialog);
   fill(t("issueParent"), "ACM-8");
   fill(t("issueTitle"), "Independent");
   click(t("issueCreate"));
@@ -101,7 +121,9 @@ test("create does not preview a handoff to a departed handler", async () => {
   mountIssues(<IssueBoard projectId={project.id} />, { handoff: "todo", respond: membersWithoutHandler });
   await screen.findByRole("region", { name: t("statusTodo") });
   const dialog = await open();
-  await within(dialog).findByRole("option", { name: "Bob" });
+  const menu = await openChipMenu(dialog, t("issueAssignee"));
+  expect(await within(menu).findByRole("menuitemradio", { name: "Bob" })).toBeTruthy();
+  fireEvent.keyDown(within(menu).getByRole("menuitemradio", { name: "Bob" }), { key: "Escape" });
   expect(dialog.querySelector("[aria-live=polite]")?.textContent).toBe("");
 });
 
@@ -111,7 +133,7 @@ test("create on the fixed project board sends that project and no other unchosen
   });
   await screen.findByRole("region", { name: t("statusTodo") });
   const dialog = await open();
-  expect(within(dialog).getByLabelText(t("projects"))).toHaveProperty("disabled", true);
+  expect(within(dialog).getByRole("button", { name: t("projects") })).toHaveProperty("disabled", true);
   fill(t("issueTitle"), "Fixed project draft");
   click(t("issueCreate"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -134,7 +156,7 @@ test.each([true, false])("delegation picks the online chief only when available 
     },
   });
   const dialog = within(await open());
-  fireEvent.click(dialog.getByRole("radio", { name: "让智能体创建" }));
+  fireEvent.click(dialog.getByRole("button", { name: t("issueCreateSwitchToAgent") }));
   const agent = await dialog.findByLabelText("创建任务的智能体");
   await waitFor(() => expect(agent).toHaveProperty("value", chiefOnline ? chief.id : activeAgent.id));
   expect(dialog.getByLabelText(t("projects"))).toHaveProperty("value", project.id);
@@ -184,14 +206,14 @@ test("create groups assignees and sends an active agent without offering archive
   } });
   await screen.findByRole("region", { name: t("statusTodo") });
   const dialog = await open();
-  const picker = within(within(dialog).getByLabelText(t("issueAssignee")));
-  const agents = within(await picker.findByRole("group", { name: t("agents") }));
-  expect(agents.getByRole("option", { name: activeAgent.name })).toBeTruthy();
-  expect(picker.queryByRole("option", { name: new RegExp(archivedAgent.name, "u") })).toBeNull();
-  const members = within(await picker.findByRole("group", { name: t("actorMembers") }));
-  expect(members.getByRole("option", { name: "Alice" })).toBeTruthy();
+  const menu = await openChipMenu(dialog, t("issueAssignee"));
+  expect(await within(menu).findByRole("menuitemradio", { name: activeAgent.name })).toBeTruthy();
+  expect(within(menu).getByText(t("agents"))).toBeTruthy();
+  expect(within(menu).queryByRole("menuitemradio", { name: new RegExp(archivedAgent.name, "u") })).toBeNull();
+  expect(within(menu).getByText(t("actorMembers"))).toBeTruthy();
+  expect(within(menu).getByRole("menuitemradio", { name: "Alice" })).toBeTruthy();
 
-  field(dialog, t("issueAssignee"), `agent:${activeAgent.id}`);
+  fireEvent.click(within(menu).getByRole("menuitemradio", { name: activeAgent.name }));
   expect(within(dialog).getByText(`创建后 ${activeAgent.name} 立即开始`)).toBeTruthy();
   fill(t("issueTitle"), "Assigned to agent");
   click(t("issueCreate"));
@@ -211,9 +233,14 @@ test.each([false, true])("starts with the supplied assignee and respects a delib
     } },
   );
   const dialog = await screen.findByRole("dialog");
-  const assignees = within(within(dialog).getByLabelText(t("issueAssignee")));
-  expect(await assignees.findByRole("option", { name: activeAgent.name, selected: true })).toBeTruthy();
-  if (clear) field(dialog, t("issueAssignee"), "none");
+  await waitFor(() => expect(within(dialog).getByRole("button", { name: t("issueAssignee") }).textContent).toContain(activeAgent.name));
+  const menu = await openChipMenu(dialog, t("issueAssignee"));
+  expect(within(menu).getByRole("menuitemradio", { name: activeAgent.name, checked: true })).toBeTruthy();
+  if (clear) {
+    fireEvent.click(menu.querySelector<HTMLButtonElement>('[data-menu-item-id="none"]')!);
+  } else {
+    fireEvent.keyDown(within(menu).getByRole("menuitemradio", { name: activeAgent.name }), { key: "Escape" });
+  }
   fill(t("issueTitle"), "From agent detail");
   click(t("issueCreate"));
   await waitFor(() => expect(writes).toEqual([{ path: "/api/issues", method: "POST", body: {
@@ -236,11 +263,12 @@ test("create sends a squad assignee and omits archived squads from the picker", 
   } });
   await screen.findByRole("region", { name: t("statusTodo") });
   const dialog = await open();
-  const picker = within(within(dialog).getByLabelText(t("issueAssignee")));
-  expect(await picker.findByRole("option", { name: t("squadOptionLabel", { name: squad.name }) })).toBeTruthy();
-  expect(picker.queryByRole("option", { name: /Retired Squad/u })).toBeNull();
+  const menu = await openChipMenu(dialog, t("issueAssignee"));
+  const squadItem = await within(menu).findByRole("menuitemradio", { name: t("squadOptionLabel", { name: squad.name }) });
+  expect(squadItem).toBeTruthy();
+  expect(within(menu).queryByRole("menuitemradio", { name: /Retired Squad/u })).toBeNull();
 
-  field(dialog, t("issueAssignee"), `squad:${squad.id}`);
+  fireEvent.click(squadItem);
   fill(t("issueTitle"), "Assigned to squad");
   click(t("issueCreate"));
   await waitFor(() => expect(writes).toEqual([{ path: "/api/issues", method: "POST", body: {
@@ -254,12 +282,15 @@ test("create sends the toggled workspace labels as label_ids", async () => {
   });
   await screen.findByRole("region", { name: t("statusTodo") });
   const dialog = await open();
-  const picker = await within(dialog).findByRole("group", { name: t("labelPicker") });
-  fireEvent.click(within(picker).getByRole("button", { name: "UI" }));
-  fireEvent.click(within(picker).getByRole("button", { name: "Bug" }));
-  fireEvent.click(within(picker).getByRole("button", { name: "UI" }));
-  fireEvent.click(within(picker).getByRole("button", { name: "UI" }));
-  expect(within(picker).getByRole("button", { name: "Bug" }).getAttribute("aria-pressed")).toBe("true");
+  const menu = await openChipMenu(dialog, t("labels"));
+  const uiItem = await within(menu).findByRole("menuitemcheckbox", { name: "UI" });
+  const bugItem = within(menu).getByRole("menuitemcheckbox", { name: "Bug" });
+  fireEvent.click(uiItem);
+  fireEvent.click(bugItem);
+  fireEvent.click(uiItem);
+  fireEvent.click(uiItem);
+  expect(bugItem.getAttribute("aria-checked")).toBe("true");
+  fireEvent.keyDown(bugItem, { key: "Escape" });
   fill(t("issueTitle"), "Labelled");
   click(t("issueCreate"));
   await waitFor(() => expect(writes).toEqual([{
@@ -271,8 +302,9 @@ test("the create dialog sends multiple prerequisite identifiers", async () => {
   const { writes } = mountIssues(<IssuesPage />, {
     respond: (url, method) => url.pathname === "/api/issues" && method === "POST" ? Response.json(issue(9)) : undefined,
   });
-  await open();
+  const dialog = await open();
   fill(t("issueTitle"), "Release");
+  openMoreFields(dialog);
   fill(t("issueDependencyCreate"), " ACM-2，ACM-3  ACM-4 ");
   click(t("issueCreate"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -311,17 +343,20 @@ test("switching issue type renders dynamic custom fields, validates required fie
 
   await screen.findByRole("region", { name: t("statusTodo") });
   const dialog = await open();
-  await within(dialog).findByRole("option", { name: "缺陷" });
-  await within(within(dialog).getByLabelText(t("issueAssignee"))).findByRole("option", { name: activeAgent.name });
 
   // Initially on "task": default workflow offers "Review", no custom fields shown.
-  expect(within(within(dialog).getByLabelText(t("issueStatus"))).getByRole("option", { name: "Review" })).toBeTruthy();
+  const initialStatusMenu = await openChipMenu(dialog, t("issueStatus"));
+  expect(within(initialStatusMenu).getByRole("menuitemradio", { name: "Review" })).toBeTruthy();
+  fireEvent.keyDown(within(initialStatusMenu).getByRole("menuitemradio", { name: "Review" }), { key: "Escape" });
   expect(within(dialog).queryByLabelText("复现环境")).toBeNull();
 
   // Switch to "bug": workflow steps narrow to "custom", assignee & acceptance criteria prefill, custom fields render.
-  field(dialog, t("issueTypeFieldLabel"), "bug");
-  expect(within(within(dialog).getByLabelText(t("issueStatus"))).queryByRole("option", { name: "Review" })).toBeNull();
-  expect((within(dialog).getByLabelText(t("issueAssignee")) as HTMLSelectElement).value).toBe(`agent:${activeAgent.id}`);
+  await chooseChip(dialog, t("issueTypeFieldLabel"), "bug");
+  const bugStatusMenu = await openChipMenu(dialog, t("issueStatus"));
+  expect(within(bugStatusMenu).queryByRole("menuitemradio", { name: "Review" })).toBeNull();
+  fireEvent.keyDown(within(bugStatusMenu).getAllByRole("menuitemradio")[0]!, { key: "Escape" });
+
+  await waitFor(() => expect(within(dialog).getByRole("button", { name: t("issueAssignee") }).textContent).toContain(activeAgent.name));
   expect((within(dialog).getByLabelText(t("issueTypeCfgAcceptanceLabel")) as HTMLTextAreaElement).value)
     .toBe("- 根因定位清晰\n- 附带回归测试");
 
@@ -369,10 +404,9 @@ test("a manually chosen assignee is preserved when switching issue types", async
 
   await screen.findByRole("region", { name: t("statusTodo") });
   const dialog = await open();
-  await within(dialog).findByRole("option", { name: builtinIssueTypes[1]!.name });
-  field(dialog, t("issueAssignee"), "member:alice");
-  field(dialog, t("issueTypeFieldLabel"), "bug");
-  expect((within(dialog).getByLabelText(t("issueAssignee")) as HTMLSelectElement).value).toBe("member:alice");
+  await chooseChip(dialog, t("issueAssignee"), "member:alice");
+  await chooseChip(dialog, t("issueTypeFieldLabel"), "bug");
+  expect(within(dialog).getByRole("button", { name: t("issueAssignee") }).textContent).toContain("Alice");
 
   fill(t("issueTitle"), "Keep manual assignee");
   click(t("issueCreate"));
@@ -419,13 +453,92 @@ test("creation waits only for unfinished prerequisites", async () => {
     respond: url => url.pathname === "/api/agents" ? Response.json({ agents: [activeAgent] }) : undefined,
   });
   const dialog = await open();
-  await within(dialog).findByRole("option", { name: activeAgent.name });
-  field(dialog, t("issueAssignee"), `agent:${activeAgent.id}`);
+  await chooseChip(dialog, t("issueAssignee"), `agent:${activeAgent.id}`);
   const starts = `创建后 ${activeAgent.name} 立即开始`;
   expect(within(dialog).getByText(starts)).toBeTruthy();
+  openMoreFields(dialog);
   fill(t("issueDependencyCreate"), "ACM-8, ACM-9");
   expect(within(dialog).queryByText(starts)).toBeNull();
   expect(await within(dialog).findByText(`前置任务完成后，${activeAgent.name} 才能开始。`)).toBeTruthy();
   fill(t("issueDependencyCreate"), "ACM-9");
   expect(await within(dialog).findByText(starts)).toBeTruthy();
+});
+
+test("composer supports create-more mode, Cmd+Enter submit, expand toggle, and copying parent fields", async () => {
+  let nextNum = 20;
+  const parentIssue = issue(5, "todo", {
+    title: "Parent epic",
+    priority: "high",
+    assignee: { type: "member", id: "alice" },
+    labels: [{ id: "bug", name: "Bug", color: "#ef4444" }],
+    project_id: project.id,
+  });
+  const { writes } = mountIssues(
+    <CreateIssueDialog
+      initialParent="ACM-5"
+      projects={[ProjectListItemSchema.parse(project)]}
+      members={[{ userId: "alice", name: "Alice", email: "alice@example.test", role: "owner", avatar: "" }]}
+      statusName={key => key}
+      onClose={() => {}}
+    />,
+    {
+      issues: [parentIssue],
+      respond: (url, method, body) => {
+        if (url.pathname === "/api/issues/ACM-5" && method === "GET") return Response.json(parentIssue);
+        if (url.pathname === "/api/issues" && method === "POST") {
+          const payload = body as { title: string };
+          return Response.json(issue(nextNum++, "todo", { title: payload.title }), { status: 201 });
+        }
+      },
+    },
+  );
+
+  const dialog = await screen.findByRole("dialog", { name: t("issueNew") });
+
+  // Expand / collapse width toggle.
+  fireEvent.click(within(dialog).getByRole("button", { name: t("issueCreateExpand") }));
+  expect(within(dialog).getByRole("button", { name: t("issueCreateCollapse") })).toBeTruthy();
+
+  // Copy parent fields copies priority, labels, and assignee from ACM-5.
+  const copyBtn = await within(dialog).findByRole("button", { name: t("issueCreateCopyParentFields") });
+  fireEvent.click(copyBtn);
+  expect(within(dialog).getByRole("button", { name: t("issuePriority") }).textContent).toContain(t("issuePriorityHigh"));
+  expect(within(dialog).getByRole("button", { name: t("issueAssignee") }).textContent).toContain("Alice");
+  expect(within(dialog).getByRole("button", { name: t("labels") }).textContent).toContain("Bug");
+
+  // Enable "继续创建" and submit via Cmd+Enter.
+  const toggle = within(dialog).getByRole("switch", { name: t("issueCreateContinue") });
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+
+  const titleInput = within(dialog).getByLabelText(t("issueTitle"));
+  fireEvent.change(titleInput, { target: { value: "First batch task" } });
+  fireEvent.change(within(dialog).getByLabelText(t("issueDescription")), { target: { value: "Details" } });
+  fireEvent.keyDown(titleInput, { key: "Enter", metaKey: true });
+
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toEqual({
+    path: "/api/issues",
+    method: "POST",
+    body: {
+      title: "First batch task",
+      description: "Details",
+      priority: "high",
+      assignee: { type: "member", id: "alice" },
+      label_ids: ["bug"],
+      project_id: project.id,
+      parent_id: "id-5",
+    },
+  });
+
+  // Dialog remains open with title/description cleared and priority/assignee preserved.
+  expect(await within(dialog).findByText(t("issueCreateCreatedAnother", { identifier: "ACM-20" }))).toBeTruthy();
+  expect(titleInput).toHaveProperty("value", "");
+  expect(within(dialog).getByLabelText(t("issueDescription"))).toHaveProperty("value", "");
+  expect(within(dialog).getByRole("button", { name: t("issuePriority") }).textContent).toContain(t("issuePriorityHigh"));
+  expect(within(dialog).getByRole("button", { name: t("issueAssignee") }).textContent).toContain("Alice");
+
+  // Clear parent pill.
+  fireEvent.click(within(dialog).getByRole("button", { name: t("issueCreateClearParent") }));
+  expect(within(dialog).queryByText(t("issueCreateSubtaskOf", { identifier: "ACM-5" }))).toBeNull();
 });

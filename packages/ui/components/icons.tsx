@@ -297,3 +297,53 @@ export function PinIcon({ filled = false, className = "size-3.5 shrink-0" }: { f
     />
   </Icon>;
 }
+
+export function EditIcon({ className = "size-3.5 shrink-0" }: { className?: string }) {
+  return <Icon className={className}>
+    <path d="M16.5 4.5a2.12 2.12 0 1 1 3 3L8 19l-4 1 1-4L16.5 4.5Z" />
+  </Icon>;
+}
+
+export function CalendarIcon({ className = "size-3.5 shrink-0" }: { className?: string }) {
+  return <Icon className={className}>
+    <rect x="3.5" y="5" width="17" height="15.5" rx="2" />
+    <path d="M8 3v4m8-4v4M3.5 10h17" />
+  </Icon>;
+}
+
+export function ExternalLinkIcon({ className = "size-3.5 shrink-0" }: { className?: string }) {
+  return <Icon className={className}>
+    <path d="M14.5 4.5h5v5m0-5-8.5 8.5M18 13.5v5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6h5" />
+  </Icon>;
+}
+
+export function LinkIcon({ className = "size-3.5 shrink-0" }: { className?: string }) {
+  return <Icon className={className}>
+    <path d="M10 13.5a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1.5 1.5" />
+    <path d="M14 10.5a4 4 0 0 0-5.66 0l-3 3a4 4 0 1 0 5.66 5.66l1.5-1.5" />
+  </Icon>;
+}
+
+export function TrashIcon({ className = "size-3.5 shrink-0" }: { className?: string }) {
+  return <Icon className={className}>
+    <path d="M4.5 7h15M9.5 7V4.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V7m-8 0 1 12.5a1.5 1.5 0 0 0 1.5 1.5h6a1.5 1.5 0 0 0 1.5-1.5L17.5 7M10 11v6m4-6v6" />
+  </Icon>;
+}
+
+export function SignalIcon({ className = "size-3.5 shrink-0" }: { className?: string }) {
+  return <Icon className={className}>
+    <path d="M5 19v-4m4.7 4v-8m4.6 8V8M19 19V5" />
+  </Icon>;
+}
+
+export function CircleDashedIcon({ className = "size-3.5 shrink-0" }: { className?: string }) {
+  return <Icon className={className}>
+    <circle cx="12" cy="12" r="8.5" strokeDasharray="3.2 3.2" />
+  </Icon>;
+}
+
+export function SwitchModeIcon({ className = "size-3.5 shrink-0" }: { className?: string }) {
+  return <Icon className={className}>
+    <path d="M4.5 8.5h15m-3.5-3.5 3.5 3.5-3.5 3.5M19.5 15.5h-15m3.5-3.5-3.5 3.5 3.5 3.5" />
+  </Icon>;
+}

@@ -22,10 +22,12 @@ import { errorMessage } from "../shared/error-message";
 import { LoadFeedback } from "../shared/load-feedback";
 import { statusLabel } from "../shared/status-label";
 import { type BatchOutcomeBanner } from "./batch-action-toolbar";
+import { IssueMenuContext, useIssueMenuTrigger } from "./issue-context-menu-trigger";
 import { actorLabel } from "./issue-display";
 import { useIssueStartConfirmation } from "./issue-start-confirm";
 import { SubtaskDagSwimlane } from "./subtask-dag-swimlane";
 import { CustomFieldControl, useWorkspaceIssueTypes } from "./use-issue-types";
+import { useStandaloneIssueContextMenu } from "./use-standalone-issue-context-menu";
 
 const BatchActionToolbar = lazy(() => import("./batch-action-toolbar").then(module => ({ default: module.BatchActionToolbar })));
 
@@ -217,6 +219,18 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents, 
     })),
   ], [members, agents, assignableAgents, assignableSquads]);
 
+  const issueMenu = useStandaloneIssueContextMenu({
+    issues: children,
+    statuses,
+    statusName: statusDisplay,
+    workflows: workflowsQuery.data?.workflows,
+    projects,
+    members,
+    membersTruncated,
+    agents,
+    squads,
+  });
+
   const isQuietEmpty = totalCount === 0 && draft === undefined && !query.isError && !query.data?.truncated;
 
   if (isQuietEmpty) {
@@ -238,6 +252,7 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents, 
   return (
     <section id="issue-sub-issues" aria-labelledby={heading} className="grid gap-3 border-t border-divider pt-5">
       {start.dialog}
+      {issueMenu.overlays}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -307,6 +322,7 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents, 
       </div>
 
       {rowError && <Callout tone="warning" role="alert">{rowError}</Callout>}
+      {issueMenu.notices}
       {batchBanner && (
         <Callout tone={batchBanner.tone} role="status">{batchBanner.message}</Callout>
       )}
@@ -332,149 +348,72 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents, 
               <LoadFeedback queries={[query]} />
               {query.data?.truncated && <p className="text-caption text-muted">{t("issueChildrenTruncated")}</p>}
               {children.length > 0 && (
-                <ul className="divide-y divide-divider/80 overflow-hidden rounded-control border border-divider/80">
-                  {children.map(child => {
-                    const status = statuses.find(item => item.key === child.statusKey);
-                    const assignee = child.assignee;
-                    const assigneeLabel = actorLabel(assignee, members, membersTruncated, agents, squads);
-                    const assigneeAgent = assignee?.type === "agent" ? findById(agents, assignee.id) : undefined;
-                    const assigneeMember = assignee?.type === "member" ? findMember(members, assignee.id) : undefined;
-                    const isRunning = child.statusKey === "in_progress" || runningIssueIds.has(child.id);
-                    const isPending = pendingChildIds.has(child.id);
-                    const checked = activeSelectedIds.includes(child.id);
-                    const overdue = isOverdueDate(child.dueDate, status?.category);
-                    const childWorkflow = resolveChildWorkflow(child);
-                    const statusChoices = childWorkflow.steps?.length
-                      ? childWorkflow.steps.map(step => step.statusKey)
-                      : statuses.map(item => item.key);
-                    const statusItems: MenuItem[] = statusChoices.map(key => ({
-                      id: key,
-                      label: statusDisplay(key),
-                      selected: key === child.statusKey,
-                      onSelect: () => {
-                        if (key === child.statusKey) return;
-                        const apply = (deferStart?: true) => {
-                          void patchChild(child.id, { statusKey: key, ...(deferStart && { deferStart }) });
-                        };
-                        if (!start.confirmBacklogExit([{ issue: child, workflow: childWorkflow }], key, apply)) {
-                          apply();
-                        }
-                      },
-                    }));
-                    const currentAssigneeKey = actorKeyOf(child.assignee);
-                    const assigneeItems: MenuItem[] = assigneeOptions.map(option => ({
-                      ...option,
-                      selected: option.id === currentAssigneeKey,
-                      onSelect: () => {
-                        if (option.id === currentAssigneeKey) return;
-                        const decoded = decodeActorKey(option.id);
-                        start.confirmAssignment([child], decoded, statusKey => {
-                          void patchChild(child.id, { assignee: decoded, ...(statusKey && { statusKey }) });
-                        });
-                      },
-                    }));
-                    const visibleLabels = (child.labels ?? []).slice(0, 2);
-                    const extraLabels = (child.labels?.length ?? 0) - visibleLabels.length;
+                <IssueMenuContext.Provider value={issueMenu.contextValue}>
+                  <ul className="divide-y divide-divider/80 overflow-hidden rounded-control border border-divider/80">
+                    {children.map(child => {
+                      const status = statuses.find(item => item.key === child.statusKey);
+                      const assignee = child.assignee;
+                      const assigneeLabel = actorLabel(assignee, members, membersTruncated, agents, squads);
+                      const assigneeAgent = assignee?.type === "agent" ? findById(agents, assignee.id) : undefined;
+                      const assigneeMember = assignee?.type === "member" ? findMember(members, assignee.id) : undefined;
+                      const isRunning = child.statusKey === "in_progress" || runningIssueIds.has(child.id);
+                      const isPending = pendingChildIds.has(child.id);
+                      const checked = activeSelectedIds.includes(child.id);
+                      const overdue = isOverdueDate(child.dueDate, status?.category);
+                      const childWorkflow = resolveChildWorkflow(child);
+                      const statusChoices = childWorkflow.steps?.length
+                        ? childWorkflow.steps.map(step => step.statusKey)
+                        : statuses.map(item => item.key);
+                      const statusItems: MenuItem[] = statusChoices.map(key => ({
+                        id: key,
+                        label: statusDisplay(key),
+                        selected: key === child.statusKey,
+                        onSelect: () => {
+                          if (key === child.statusKey) return;
+                          const apply = (deferStart?: true) => {
+                            void patchChild(child.id, { statusKey: key, ...(deferStart && { deferStart }) });
+                          };
+                          if (!start.confirmBacklogExit([{ issue: child, workflow: childWorkflow }], key, apply)) {
+                            apply();
+                          }
+                        },
+                      }));
+                      const currentAssigneeKey = actorKeyOf(child.assignee);
+                      const assigneeItems: MenuItem[] = assigneeOptions.map(option => ({
+                        ...option,
+                        selected: option.id === currentAssigneeKey,
+                        onSelect: () => {
+                          if (option.id === currentAssigneeKey) return;
+                          const decoded = decodeActorKey(option.id);
+                          start.confirmAssignment([child], decoded, statusKey => {
+                            void patchChild(child.id, { assignee: decoded, ...(statusKey && { statusKey }) });
+                          });
+                        },
+                      }));
 
-                    return (
-                      <li
-                        key={child.id}
-                        className={`group/sub flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 py-2 transition-colors hover:bg-surface-subtle/50 ${
-                          checked ? "bg-info-surface/35" : ""
-                        }`}
-                      >
-                        <div className="flex min-w-0 flex-1 items-center gap-2">
-                          {!guest && <input
-                            type="checkbox"
-                            aria-label={t("subIssueSelect", { identifier: child.identifier })}
-                            checked={checked}
-                            onChange={() => toggleSelect(child.id)}
-                            className={`size-3.5 shrink-0 cursor-pointer accent-action transition-opacity ${
-                              anySelected || checked ? "opacity-100" : "opacity-0 group-hover/sub:opacity-100 focus-visible:opacity-100"
-                            }`}
-                          />}
-                          {isRunning && (
-                            <span
-                              data-sub-issue-running="true"
-                              title={t("issueSubIssueRunning")}
-                              aria-label={t("issueSubIssueRunning")}
-                              className="relative inline-flex size-2 shrink-0"
-                            >
-                              <span aria-hidden="true" className="absolute inline-flex h-full w-full animate-ping rounded-full bg-info-ink opacity-75" />
-                              <span aria-hidden="true" className="relative inline-flex size-2 rounded-full bg-info-ink" />
-                            </span>
-                          )}
-                          <NavigationLink variant="title" href={paths.issue(slug, child.identifier)} className="min-w-0 text-[13.5px]">
-                            <span className="me-2 font-mono text-caption font-normal tabular-nums text-muted">{child.identifier}</span>
-                            <span className="wrap-anywhere">{child.title}</span>
-                          </NavigationLink>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5 text-caption text-muted">
-                          {child.priority !== "none" && (
-                            <Badge tone={child.priority === "urgent" ? "danger" : child.priority === "high" ? "warning" : "neutral"}>
-                              {projectPriorityLabel(child.priority)}
-                            </Badge>
-                          )}
-                          {visibleLabels.map(label => (
-                            <span
-                              key={label.id}
-                              className="inline-flex max-w-24 items-center gap-1 rounded-full bg-surface-subtle px-2 py-0.5 text-dense text-ink ring-1 ring-inset ring-divider"
-                            >
-                              <LabelDot color={label.color} />
-                              <span className="truncate">{label.name}</span>
-                            </span>
-                          ))}
-                          {extraLabels > 0 && (
-                            <span className="text-dense tabular-nums text-muted">+{extraLabels}</span>
-                          )}
-                          {child.dueDate && (
-                            <span className={`text-dense tabular-nums ${overdue ? "font-medium text-danger-ink" : "text-muted"}`}>
-                              {formatCalendarDate(child.dueDate)}
-                            </span>
-                          )}
-                          <Menu
-                            label={t("subIssueStatusAria", { identifier: child.identifier })}
-                            align="end"
-                            disabled={isPending || statusItems.length === 0}
-                            loading={isPending}
-                            triggerClassName="min-h-6! h-auto! px-1! py-0!"
-                            items={statusItems}
-                            icon={
-                              <Badge tone={categoryTones[status?.category ?? "unknown"]}>
-                                {status?.color && <ColorSwatch color={status.color} className="size-1.5! shrink-0 border-0!" />}
-                                {statusLabel(status ?? child.statusKey)}
-                              </Badge>
-                            }
-                          />
-                          <Menu
-                            label={t("subIssueAssigneeAria", { identifier: child.identifier })}
-                            align="end"
-                            disabled={isPending}
-                            search={{ label: t("issuePropertySearch", { property: t("issueAssignee") }), empty: t("issuePropertyNoMatches") }}
-                            triggerClassName="min-h-6! h-auto! px-1.5! py-0.5! text-caption text-muted hover:text-ink"
-                            items={assigneeItems}
-                            icon={
-                              <span className="inline-flex min-w-0 items-center gap-1.5">
-                                {assignee && assigneeLabel !== t("issueMemberUnavailable") && (
-                                  <Avatar
-                                    name={assigneeLabel}
-                                    size="xs"
-                                    kind={assignee.type === "agent" ? "agent" : assignee.type === "squad" ? "squad" : "member"}
-                                    avatar={assigneeAgent?.avatar ?? assigneeMember?.avatar}
-                                    seed={assignee.id}
-                                    isChiefOfStaff={assigneeAgent?.isChiefOfStaff}
-                                  />
-                                )}
-                                <span className="max-w-28 truncate">{assigneeLabel}</span>
-                              </span>
-                            }
-                          />
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
+                      return (
+                        <SubIssueRow
+                          key={child.id}
+                          child={child}
+                          slug={slug}
+                          guest={guest}
+                          status={status}
+                          assigneeLabel={assigneeLabel}
+                          assigneeAgent={assigneeAgent}
+                          assigneeMember={assigneeMember}
+                          isRunning={isRunning}
+                          isPending={isPending}
+                          checked={checked}
+                          anySelected={anySelected}
+                          overdue={overdue}
+                          statusItems={statusItems}
+                          assigneeItems={assigneeItems}
+                          onToggleSelect={() => toggleSelect(child.id)}
+                        />
+                      );
+                    })}
+                  </ul>
+                </IssueMenuContext.Provider>
               )}
 
               {activeSelectedIds.length > 0 && (
@@ -597,5 +536,144 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents, 
         </form>
       )}
     </section>
+  );
+}
+
+function SubIssueRow({
+  child,
+  slug,
+  guest,
+  status,
+  assigneeLabel,
+  assigneeAgent,
+  assigneeMember,
+  isRunning,
+  isPending,
+  checked,
+  anySelected,
+  overdue,
+  statusItems,
+  assigneeItems,
+  onToggleSelect,
+}: {
+  child: Issue;
+  slug: string;
+  guest: boolean;
+  status?: Status;
+  assigneeLabel: string;
+  assigneeAgent?: Agent;
+  assigneeMember?: Member;
+  isRunning: boolean;
+  isPending: boolean;
+  checked: boolean;
+  anySelected: boolean;
+  overdue: boolean;
+  statusItems: MenuItem[];
+  assigneeItems: MenuItem[];
+  onToggleSelect: () => void;
+}) {
+  const menu = useIssueMenuTrigger(child);
+  const assignee = child.assignee;
+  const visibleLabels = (child.labels ?? []).slice(0, 2);
+  const extraLabels = (child.labels?.length ?? 0) - visibleLabels.length;
+
+  return (
+    <li
+      data-issue-id={child.id}
+      {...menu.events}
+      className={`group group/sub flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 py-2 transition-colors hover:bg-surface-subtle/50 ${
+        checked ? "bg-info-surface/35" : ""
+      }`}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        {!guest && <input
+          type="checkbox"
+          aria-label={t("subIssueSelect", { identifier: child.identifier })}
+          checked={checked}
+          onChange={onToggleSelect}
+          className={`size-3.5 shrink-0 cursor-pointer accent-action transition-opacity ${
+            anySelected || checked ? "opacity-100" : "opacity-0 group-hover/sub:opacity-100 focus-visible:opacity-100"
+          }`}
+        />}
+        {isRunning && (
+          <span
+            data-sub-issue-running="true"
+            title={t("issueSubIssueRunning")}
+            aria-label={t("issueSubIssueRunning")}
+            className="relative inline-flex size-2 shrink-0"
+          >
+            <span aria-hidden="true" className="absolute inline-flex h-full w-full animate-ping rounded-full bg-info-ink opacity-75" />
+            <span aria-hidden="true" className="relative inline-flex size-2 rounded-full bg-info-ink" />
+          </span>
+        )}
+        <NavigationLink variant="title" href={paths.issue(slug, child.identifier)} className="min-w-0 text-[13.5px]">
+          <span className="me-2 font-mono text-caption font-normal tabular-nums text-muted">{child.identifier}</span>
+          <span className="wrap-anywhere">{child.title}</span>
+        </NavigationLink>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5 text-caption text-muted">
+        {child.priority !== "none" && (
+          <Badge tone={child.priority === "urgent" ? "danger" : child.priority === "high" ? "warning" : "neutral"}>
+            {projectPriorityLabel(child.priority)}
+          </Badge>
+        )}
+        {visibleLabels.map(label => (
+          <span
+            key={label.id}
+            className="inline-flex max-w-24 items-center gap-1 rounded-full bg-surface-subtle px-2 py-0.5 text-dense text-ink ring-1 ring-inset ring-divider"
+          >
+            <LabelDot color={label.color} />
+            <span className="truncate">{label.name}</span>
+          </span>
+        ))}
+        {extraLabels > 0 && (
+          <span className="text-dense tabular-nums text-muted">+{extraLabels}</span>
+        )}
+        {child.dueDate && (
+          <span className={`text-dense tabular-nums ${overdue ? "font-medium text-danger-ink" : "text-muted"}`}>
+            {formatCalendarDate(child.dueDate)}
+          </span>
+        )}
+        <Menu
+          label={t("subIssueStatusAria", { identifier: child.identifier })}
+          align="end"
+          disabled={isPending || statusItems.length === 0}
+          loading={isPending}
+          triggerClassName="min-h-6! h-auto! px-1! py-0!"
+          items={statusItems}
+          icon={
+            <Badge tone={categoryTones[status?.category ?? "unknown"]}>
+              {status?.color && <ColorSwatch color={status.color} className="size-1.5! shrink-0 border-0!" />}
+              {statusLabel(status ?? child.statusKey)}
+            </Badge>
+          }
+        />
+        <Menu
+          label={t("subIssueAssigneeAria", { identifier: child.identifier })}
+          align="end"
+          disabled={isPending}
+          search={{ label: t("issuePropertySearch", { property: t("issueAssignee") }), empty: t("issuePropertyNoMatches") }}
+          triggerClassName="min-h-6! h-auto! px-1.5! py-0.5! text-caption text-muted hover:text-ink"
+          items={assigneeItems}
+          icon={
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              {assignee && assigneeLabel !== t("issueMemberUnavailable") && (
+                <Avatar
+                  name={assigneeLabel}
+                  size="xs"
+                  kind={assignee.type === "agent" ? "agent" : assignee.type === "squad" ? "squad" : "member"}
+                  avatar={assigneeAgent?.avatar ?? assigneeMember?.avatar}
+                  seed={assignee.id}
+                  isChiefOfStaff={assigneeAgent?.isChiefOfStaff}
+                />
+              )}
+              <span className="max-w-28 truncate">{assigneeLabel}</span>
+            </span>
+          }
+        />
+        {menu.button}
+      </div>
+    </li>
   );
 }

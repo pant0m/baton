@@ -81,7 +81,7 @@ test("an empty tab explains itself and new issues are pre-assigned to the curren
 
   click(t("myIssuesCreateCta"));
   const dialog = await screen.findByRole("dialog", { name: t("issueNew") });
-  await waitFor(() => expect(within(dialog).getByLabelText(t("issueAssignee"))).toHaveProperty("value", "member:alice"));
+  await waitFor(() => expect(within(dialog).getByRole("button", { name: t("issueAssignee") }).textContent).toContain("Alice"));
   fireEvent.change(within(dialog).getByLabelText(t("issueTitle")), { target: { value: "Mine" } });
   click(t("issueCreate"));
   await waitFor(() => expect(writes).toEqual([{
@@ -123,4 +123,39 @@ test("my issues flattens paginated pages and loads more issues on demand", async
   expect(await screen.findByRole("link", { name: "Second page task" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "First page task" })).toBeTruthy();
   await waitFor(() => expect(screen.queryByRole("button", { name: t("issueLoadMore") })).toBeNull());
+});
+
+test("my issues supports right-click context menu on rows", async () => {
+  const { writes } = mountSettings(<MyIssuesPage />, (path, method, body, search) => {
+    if (path === "/api/issues" && method === "GET") {
+      const assignee = search.get("assignee");
+      const issues = assignee === "member:alice" ? [issue(1, "todo", { title: "Right-click me", assignee: alice, creator: bob })] : [];
+      return Response.json({ issues, next_cursor: null });
+    }
+    if (path === "/api/issues/id-1" && method === "PATCH") return Response.json({ ...issue(1, "todo"), ...(body as object) });
+    if (path === "/api/statuses") return Response.json({ statuses: library });
+    if (path === "/api/projects") return Response.json({ projects: [project] });
+    if (path === "/api/labels") return Response.json({ labels });
+    if (path === "/api/workflows") return Response.json({ workflows: [] });
+    if (path === "/api/members") return Response.json({ members: [{ user_id: "alice", name: "Alice", email: "a@example.test", role: "owner" }] });
+    if (path === "/api/agents") return Response.json({ agents: [] });
+    if (path === "/api/squads") return Response.json({ squads: [] });
+    if (path === "/api/pins") return Response.json({ pins: [] });
+    if (path === "/api/quick-actions") return Response.json({ quick_actions: [] });
+    if (path === "/api/issue-types") return Response.json({ issue_types: [] });
+    return failure("not_found", 404);
+  });
+
+  const row = (await screen.findByRole("link", { name: "Right-click me" })).closest("li")!;
+  fireEvent.contextMenu(row, { clientX: 120, clientY: 160 });
+  const menu = await screen.findByRole("menu", { name: t("issueContextMenu", { name: "ACM-1" }) });
+  fireEvent.click(within(menu).getByRole("menuitem", { name: t("issueActionRename") }));
+  const renameDialog = await screen.findByRole("dialog", { name: t("issueActionRename") });
+  fireEvent.change(within(renameDialog).getByLabelText(t("issueTitle")), { target: { value: "Renamed from My Issues" } });
+  fireEvent.click(within(renameDialog).getByRole("button", { name: t("save") }));
+  await waitFor(() => expect(writes).toContainEqual({
+    path: "/api/issues/id-1",
+    method: "PATCH",
+    body: { title: "Renamed from My Issues", title_revision: 1 },
+  }));
 });
