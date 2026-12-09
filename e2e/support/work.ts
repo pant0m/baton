@@ -29,18 +29,30 @@ export async function uploadAttachment(page: Page, workspaceId: string, file: { 
   return await response.json() as { id: string; filename: string };
 }
 
+export async function pickComposerChipById(dialog: Locator, property: MessageKey, optionId: string) {
+  const name = t(property);
+  await dialog.getByRole("button", { name, exact: true }).click();
+  const menu = dialog.getByRole("menu", { name, exact: true });
+  await menu.locator(`[data-menu-item-id="${optionId}"]`).click();
+}
+
 export async function createIssue(page: Page, title: string,
   options: { status?: string; assignee?: string; project?: string; labels?: readonly string[] } = {}) {
   await page.getByRole("button", { name: t("issueNew"), exact: true }).click();
   const dialog = page.getByRole("dialog", { name: t("issueNew") });
   await dialog.getByLabel(t("issueTitle"), { exact: true }).fill(title);
-  if (options.project) await dialog.getByLabel(t("projects"), { exact: true }).selectOption(options.project);
-  if (options.assignee) await dialog.getByLabel(t("issueAssignee"), { exact: true }).selectOption(options.assignee);
-  if (options.status) await dialog.getByLabel(t("issueStatus"), { exact: true }).selectOption(options.status);
-  for (const name of options.labels ?? []) {
-    const toggle = dialog.getByRole("group", { name: t("labelPicker"), exact: true }).getByRole("button", { name, exact: true });
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  if (options.project) await pickComposerChipById(dialog, "projects", options.project);
+  if (options.assignee) await pickComposerChipById(dialog, "issueAssignee", options.assignee);
+  if (options.status) await pickComposerChipById(dialog, "issueStatus", options.status);
+  if (options.labels?.length) {
+    await dialog.getByRole("button", { name: t("labels"), exact: true }).click();
+    const menu = dialog.getByRole("menu", { name: t("labels"), exact: true });
+    for (const name of options.labels) {
+      const toggle = menu.getByRole("menuitemcheckbox", { name, exact: true });
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-checked", "true");
+    }
+    await page.keyboard.press("Escape");
   }
   const created = page.waitForResponse(response => new URL(response.url()).pathname === "/api/issues" &&
     response.request().method() === "POST");

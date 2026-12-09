@@ -3,7 +3,7 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { t } from "../packages/views/i18n";
 import { joinAsMember } from "./support/member";
-import { workspace, write } from "./support/work";
+import { pickComposerChipById, workspace, write } from "./support/work";
 
 async function apiWrite<T>(
   page: Page,
@@ -83,13 +83,13 @@ test("Top-2 triage UX E2E: local recent assignee chips & optgroup, rolling creat
     // Open New Issue dialog -> assign `后端主力智能体` and `代码走查智能体` + `Bob` to populate local MRU/frequency picks!
     await page.getByRole("button", { name: t("issueNew"), exact: true }).click();
     const createDialog = page.getByRole("dialog", { name: t("issueNew") });
-    const assigneeSelect = createDialog.getByLabel(t("issueAssignee"), { exact: true });
-    await assigneeSelect.selectOption(`agent:${coderId}`);
-    await assigneeSelect.selectOption(`agent:${reviewerBotId}`);
-    await assigneeSelect.selectOption(`member:${bob.id}`);
-    await assigneeSelect.selectOption(`agent:${coderId}`);
+    const assigneeTrigger = createDialog.getByRole("button", { name: t("issueAssignee"), exact: true });
+    await pickComposerChipById(createDialog, "issueAssignee", `agent:${coderId}`);
+    await pickComposerChipById(createDialog, "issueAssignee", `agent:${reviewerBotId}`);
+    await pickComposerChipById(createDialog, "issueAssignee", `member:${bob.id}`);
+    await pickComposerChipById(createDialog, "issueAssignee", `agent:${coderId}`);
 
-    // Top recent chip is `后端主力智能体` (freq 2), followed by `Bob` and `代码走查智能体`, and optgroup `最近常用` is rendered!
+    // Top recent chip is `后端主力智能体` (freq 2), followed by `Bob` and `代码走查智能体`, and recent group is rendered!
     const chips = createDialog.locator("[data-recent-assignee-chip]");
     await expect(chips).toHaveCount(3);
     await expect(chips.first()).toHaveAttribute("data-recent-assignee-chip", `agent:${coderId}`);
@@ -97,7 +97,7 @@ test("Top-2 triage UX E2E: local recent assignee chips & optgroup, rolling creat
 
     // 1-click chip switches assignee to `代码走查智能体`!
     await createDialog.locator(`[data-recent-assignee-chip="agent:${reviewerBotId}"]`).click();
-    await expect(assigneeSelect).toHaveValue(`agent:${reviewerBotId}`);
+    await expect(assigneeTrigger).toContainText("代码走查智能体");
     await createDialog.getByLabel(t("issueTitle")).fill("利用快捷常用胶囊指派走查任务");
     await maybeShot(page, "top2_01_recent_assignee_chips.png");
     await createDialog.getByRole("button", { name: t("issueCreate"), exact: true }).click();

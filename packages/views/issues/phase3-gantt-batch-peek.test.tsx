@@ -78,6 +78,7 @@ test("validates start/due date order in CreateIssueDialog, renders GanttView wit
   click(t("issueNew"));
   const createDialog = await screen.findByRole("dialog", { name: t("issueNew") });
   fill(t("issueTitle"), "Invalid dates task");
+  fireEvent.click(within(createDialog).getByRole("button", { name: t("issueCreateMoreFields") }));
   fireEvent.change(within(createDialog).getByLabelText(t("issueStartDate")), { target: { value: "2026-12-10" } });
   fireEvent.change(within(createDialog).getByLabelText(t("issueDueDate")), { target: { value: "2026-12-05" } });
   within(createDialog).getByRole("button", { name: t("issueCreate") }).click();
@@ -88,11 +89,19 @@ test("validates start/due date order in CreateIssueDialog, renders GanttView wit
   // Switch to Gantt layout.
   await switchLayout("issueGanttView");
   const ganttRegion = await screen.findByRole("region", { name: t("ganttViewLabel") });
-  expect(ganttRegion.querySelector('[data-gantt-bar="ACM-1"]')).toBeTruthy();
+  const bar1 = ganttRegion.querySelector('[data-gantt-bar="ACM-1"]')!;
+  expect(bar1).toBeTruthy();
   expect(ganttRegion.querySelector('[data-gantt-bar="ACM-2"]')).toBeTruthy();
   await waitFor(() => {
     expect(ganttRegion.querySelector('[data-gantt-edge="id-1->id-2"]')).toBeTruthy();
   });
+
+  // Right-clicking a Gantt timeline bar opens the issue context menu.
+  fireEvent.contextMenu(bar1, { clientX: 200, clientY: 180 });
+  const ganttMenu = await screen.findByRole("menu", { name: t("issueContextMenu", { name: "ACM-1" }) });
+  expect(within(ganttMenu).getByRole("menuitem", { name: t("issueActionRename") })).toBeTruthy();
+  fireEvent.keyDown(ganttMenu, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("menu", { name: t("issueContextMenu", { name: "ACM-1" }) })).toBeNull());
 
   // Toggle scale to Week and back to Day.
   fireEvent.click(within(ganttRegion).getByRole("button", { name: t("ganttScaleWeek") }));

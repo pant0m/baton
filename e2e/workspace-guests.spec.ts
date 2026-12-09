@@ -76,8 +76,10 @@ test("a guest works only in the projects they were invited to and never involves
     await guestPage.getByRole("button", { name: t("issueNew"), exact: true }).click();
     const create = guestPage.getByRole("dialog", { name: t("issueNew"), exact: true });
     await create.getByLabel(t("issueTitle"), { exact: true }).fill("Guest feedback");
-    await expect(create.getByLabel(t("projects"), { exact: true })).toHaveValue(portal.id);
-    await expect(create.getByLabel(t("issueAssignee"), { exact: true }).getByRole("option", { name: /Builder/u })).toHaveCount(0);
+    await expect(create.getByRole("button", { name: t("projects"), exact: true })).toContainText("Client Portal");
+    await create.getByRole("button", { name: t("issueAssignee"), exact: true }).click();
+    await expect(create.getByRole("menu", { name: t("issueAssignee"), exact: true }).getByRole("menuitemradio", { name: /Builder/u })).toHaveCount(0);
+    await guestPage.keyboard.press("Escape");
     const posted = guestPage.waitForResponse(response => new URL(response.url()).pathname === "/api/issues" && response.request().method() === "POST");
     await create.getByRole("button", { name: t("issueCreate"), exact: true }).click();
     expect((await posted).status()).toBe(201);

@@ -523,7 +523,7 @@ test("SquadDetailPage renders compiled member brief previews and quick assign-wo
   // Clicking "分配工作" opens CreateIssueDialog pre-assigned to this squad.
   click(t("squadAssignWork"));
   const dialog = await screen.findByRole("dialog", { name: t("issueNew") });
-  expect((within(dialog).getByLabelText(t("issueAssignee")) as HTMLSelectElement).value).toBe(`squad:${activeSquad.id}`);
+  await waitFor(() => expect(within(dialog).getByRole("button", { name: t("issueAssignee") }).textContent).toContain(activeSquad.name));
 });
 
 test("SquadsPage shows overlapping member avatars with +N overflow and creator column", async () => {

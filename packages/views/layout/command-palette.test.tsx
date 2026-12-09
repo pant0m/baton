@@ -286,18 +286,19 @@ test("opening the create issue dialog on a project page preselects that project 
 
   click(t("quickNewIssue"));
   const quickDialog = await screen.findByRole("dialog", { name: t("issueNew") });
-  const quickSelect = within(quickDialog).getByLabelText(t("projects")) as HTMLSelectElement;
-  expect(quickSelect.disabled).toBe(false);
-  expect(quickSelect.value).toBe(project.id);
-  expect(await within(quickSelect).findByRole("option", { name: project.name, selected: true })).toBeTruthy();
+  const quickChip = within(quickDialog).getByRole("button", { name: t("projects") }) as HTMLButtonElement;
+  expect(quickChip.disabled).toBe(false);
+  await waitFor(() => expect(quickChip.textContent).toContain(project.name));
+  fireEvent.click(quickChip);
+  expect(await within(quickDialog).findByRole("menuitemradio", { name: project.name, checked: true })).toBeTruthy();
   click(t("cancel"));
 
   await openWithShortcut();
   const input = search(t("issueNew"));
   fireEvent.keyDown(input, { key: "Enter" });
   const paletteDialog = await screen.findByRole("dialog", { name: t("issueNew") });
-  const paletteSelect = within(paletteDialog).getByLabelText(t("projects")) as HTMLSelectElement;
-  expect(paletteSelect.value).toBe(project.id);
+  const paletteChip = within(paletteDialog).getByRole("button", { name: t("projects") });
+  await waitFor(() => expect(paletteChip.textContent).toContain(project.name));
   fill(t("issueTitle"), "In Atlas");
   fireEvent.click(within(paletteDialog).getByRole("button", { name: t("issueCreate") }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

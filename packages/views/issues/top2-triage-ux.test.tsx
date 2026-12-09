@@ -37,20 +37,30 @@ test("recent assignee chips and optgroup rank picks by frequency then recency, f
   await screen.findByRole("region", { name: t("statusTodo") });
   click(t("issueNew"));
   const dialog = await screen.findByRole("dialog");
-  const assigneeSelect = within(dialog).getByLabelText(t("issueAssignee")) as HTMLSelectElement;
-  await within(assigneeSelect).findByRole("option", { name: activeAgent.name });
+  const assigneeChip = () => within(dialog).getByRole("button", { name: t("issueAssignee") });
+  const pickAssignee = async (optionId: string) => {
+    fireEvent.click(assigneeChip());
+    const menu = await within(dialog).findByRole("menu", { name: t("issueAssignee") });
+    const item = menu.querySelector<HTMLButtonElement>(`[data-menu-item-id="${optionId}"]`);
+    if (!item) throw new Error(`Missing assignee option ${optionId}`);
+    fireEvent.click(item);
+  };
 
-  // Empty history renders zero recent chips and zero recent optgroup.
+  // Wait for agents to load, verify empty history renders zero recent chips and zero recent group.
+  fireEvent.click(assigneeChip());
+  const initialMenu = within(await within(dialog).findByRole("menu", { name: t("issueAssignee") }));
+  expect(await initialMenu.findByRole("menuitemradio", { name: activeAgent.name })).toBeTruthy();
   expect(dialog.querySelectorAll("[data-recent-assignee-chip]")).toHaveLength(0);
-  expect(within(assigneeSelect).queryByRole("group", { name: t("actorGroupRecent") })).toBeNull();
+  expect(initialMenu.queryByText(t("actorGroupRecent"))).toBeNull();
+  fireEvent.keyDown(initialMenu.getByRole("menuitemradio", { name: activeAgent.name }), { key: "Escape" });
 
   // Pick Alice once, Review Bot twice, Dispatch Bot once, Bob once, Deploy Bot once.
-  fireEvent.change(assigneeSelect, { target: { value: "member:alice" } });
-  fireEvent.change(assigneeSelect, { target: { value: `agent:${botTwo.id}` } });
-  fireEvent.change(assigneeSelect, { target: { value: `agent:${activeAgent.id}` } });
-  fireEvent.change(assigneeSelect, { target: { value: `agent:${botTwo.id}` } });
-  fireEvent.change(assigneeSelect, { target: { value: "member:bob" } });
-  fireEvent.change(assigneeSelect, { target: { value: `agent:${botThree.id}` } });
+  await pickAssignee("member:alice");
+  await pickAssignee(`agent:${botTwo.id}`);
+  await pickAssignee(`agent:${activeAgent.id}`);
+  await pickAssignee(`agent:${botTwo.id}`);
+  await pickAssignee("member:bob");
+  await pickAssignee(`agent:${botThree.id}`);
 
   // Top 4 chips: Review Bot (freq 2), then Deploy Bot, Bob, Dispatch Bot (freq 1, most-recent first).
   const chips = Array.from(dialog.querySelectorAll<HTMLButtonElement>("[data-recent-assignee-chip]"));
@@ -63,13 +73,17 @@ test("recent assignee chips and optgroup rank picks by frequency then recency, f
   expect(chips[1]?.getAttribute("aria-pressed")).toBe("true");
   expect(chips[0]?.getAttribute("aria-pressed")).toBe("false");
 
-  // Top 5 recent optgroup includes Alice as 5th and excludes archivedAgent.
-  const recentGroup = within(assigneeSelect).getByRole("group", { name: t("actorGroupRecent") });
-  expect(within(recentGroup).getAllByRole("option")).toHaveLength(5);
+  // Top 5 recent group includes Alice as 5th and excludes archivedAgent.
+  fireEvent.click(assigneeChip());
+  const populatedMenu = within(await within(dialog).findByRole("menu", { name: t("issueAssignee") }));
+  expect(populatedMenu.getByText(t("actorGroupRecent"))).toBeTruthy();
+  expect(populatedMenu.queryByRole("menuitemradio", { name: archivedAgent.name })).toBeNull();
+  expect(populatedMenu.getByRole("menuitemradio", { name: "Alice" })).toBeTruthy();
+  fireEvent.keyDown(populatedMenu.getByRole("menuitemradio", { name: "Alice" }), { key: "Escape" });
 
   // Clicking a chip selects that assignee and marks aria-pressed="true".
   fireEvent.click(chips[2]!);
-  expect(assigneeSelect.value).toBe("member:bob");
+  expect(assigneeChip().textContent).toContain("Bob");
   const reorderedChips = Array.from(dialog.querySelectorAll<HTMLButtonElement>("[data-recent-assignee-chip]"));
   // Bob now also has frequency 2 and was picked more recently than Review Bot!
   expect(reorderedChips[0]?.dataset.recentAssigneeChip).toBe("member:bob");

@@ -18,7 +18,7 @@ test("a private agent creates a task through chat and the requester triages it f
     await page.goto(`/${owner.slug}/issues`);
     await page.getByRole("button", { name: t("issueNew"), exact: true }).click();
     const dialog = page.getByRole("dialog", { name: t("issueNew"), exact: true });
-    await dialog.getByRole("radio", { name: t("issueCreateWithAgent") }).click();
+    await dialog.getByRole("button", { name: t("issueCreateSwitchToAgent"), exact: true }).click();
     await dialog.getByLabel(t("issueCreateAgent")).selectOption(agentId);
     await dialog.getByLabel(t("issueCreateAgentPrompt")).fill("Create an issue to verify the staging rollout.");
     await dialog.getByRole("button", { name: t("issueCreateAgentSubmit") }).click();

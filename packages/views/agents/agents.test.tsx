@@ -296,8 +296,10 @@ test.each(["chat", "assign"] as const)("the done step continues into the %s dial
     expect(await chat.findByRole("radio", { name: /Altair/u, checked: true })).toBeTruthy();
   } else {
     fireEvent.click(done.getByRole("button", { name: t("agentAssignIssue") }));
-    const picker = within(await screen.findByLabelText(t("issueAssignee")));
-    expect(await picker.findByRole("option", { name: created.name, selected: true })).toBeTruthy();
+    const dialog = within(await screen.findByRole("dialog", { name: t("issueNew") }));
+    await waitFor(() => expect(dialog.getByRole("button", { name: t("issueAssignee") }).textContent).toContain(created.name));
+    fireEvent.click(dialog.getByRole("button", { name: t("issueAssignee") }));
+    expect(await dialog.findByRole("menuitemradio", { name: created.name, checked: true })).toBeTruthy();
   }
   expect(screen.queryByRole("dialog", { name: t("agentCreated") })).toBeNull();
 });
@@ -667,13 +669,18 @@ test("opens issue creation with the detail agent and loads project, workflow and
   });
   await screen.findByRole("heading", { name: agent.name });
   click(t("agentAssignIssue"));
-  const picker = within(await screen.findByLabelText(t("issueAssignee")));
-  expect(await picker.findByRole("option", { name: agent.name, selected: true })).toBeTruthy();
-  expect(picker.getByRole("option", { name: "Alice Chen" })).toBeTruthy();
-  const dialog = within(screen.getByRole("dialog", { name: t("issueNew") }));
-  expect(await within(dialog.getByLabelText(t("projects"))).findByRole("option", { name: project.name })).toBeTruthy();
-  fill(t("projects"), project.id);
-  expect(await within(dialog.getByLabelText(t("issueStatus"))).findByRole("option", { name: t("statusDone") })).toBeTruthy();
+  const dialog = within(await screen.findByRole("dialog", { name: t("issueNew") }));
+  await waitFor(() => expect(dialog.getByRole("button", { name: t("issueAssignee") }).textContent).toContain(agent.name));
+  fireEvent.click(dialog.getByRole("button", { name: t("issueAssignee") }));
+  const assigneeMenu = within(await dialog.findByRole("menu", { name: t("issueAssignee") }));
+  expect(assigneeMenu.getByRole("menuitemradio", { name: agent.name, checked: true })).toBeTruthy();
+  expect(assigneeMenu.getByRole("menuitemradio", { name: "Alice Chen" })).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: t("projects") }));
+  const projectMenu = within(await dialog.findByRole("menu", { name: t("projects") }));
+  fireEvent.click(await projectMenu.findByRole("menuitemradio", { name: project.name }));
+  fireEvent.click(dialog.getByRole("button", { name: t("issueStatus") }));
+  const statusMenu = within(await dialog.findByRole("menu", { name: t("issueStatus") }));
+  expect(await statusMenu.findByRole("menuitemradio", { name: t("statusDone") })).toBeTruthy();
 });
 
 test.each(["running", "claimed"])("shows recent issue runs and detects a %s run outside the recent list", async status => {

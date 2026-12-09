@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { t } from "../packages/views/i18n";
 import { withMultiCLIDaemon } from "./support/daemon";
-import { createIssue, issueLink, workspace, write } from "./support/work";
+import { createIssue, issueLink, pickComposerChipById, workspace, write } from "./support/work";
 
 async function issueRuns(page: Page, workspaceId: string, issueId: string) {
   const response = await page.request.get(`/api/runs?issue_id=${issueId}`, {
@@ -30,7 +30,8 @@ test("issue dependencies hold assignment until the last unmet blocker is complet
   await page.getByRole("button", { name: t("issueNew"), exact: true }).click();
   const dialog = page.getByRole("dialog", { name: t("issueNew") });
   await dialog.getByLabel(t("issueTitle"), { exact: true }).fill(dTitle);
-  await dialog.getByLabel(t("issueAssignee"), { exact: true }).selectOption(`agent:${agent.id}`);
+  await pickComposerChipById(dialog, "issueAssignee", `agent:${agent.id}`);
+  await dialog.getByRole("button", { name: t("issueCreateMoreFields"), exact: true }).click();
   await dialog.getByLabel(t("issueDependencyCreate"), { exact: true }).fill(`${b.identifier}, ${c.identifier}`);
   const created = page.waitForResponse(response => new URL(response.url()).pathname === "/api/issues" &&
     response.request().method() === "POST");

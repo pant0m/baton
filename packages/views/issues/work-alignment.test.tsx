@@ -163,8 +163,8 @@ test("board column quick-create opens dialog with prefilled status and board car
   // Column + quick-create button pre-fills status_key in CreateIssueDialog.
   fireEvent.click(screen.getByRole("button", { name: t("issueColumnQuickCreate", { name: t("statusDone") }) }));
   const createDialog = await screen.findByRole("dialog", { name: t("issueNew") });
-  const statusSelect = within(createDialog).getByLabelText<HTMLSelectElement>(t("issueStatus"));
-  expect(statusSelect.value).toBe("done");
+  const statusChip = within(createDialog).getByRole("button", { name: t("issueStatus") });
+  expect(statusChip.textContent).toContain(t("statusDone"));
   fireEvent.click(within(createDialog).getByRole("button", { name: t("cancel") }));
 
   // Board card checkbox activates BatchActionToolbar.

@@ -1,5 +1,5 @@
 import { paths, useDelegateIssueCreationMutation, type Agent, type AgentWorkload, type ProjectListItem } from "@baton/core";
-import { Button, Callout, DialogBody, DialogFooter, DialogForm, Field, Select, Textarea } from "@baton/ui";
+import { Button, Callout, DialogBody, DialogFooter, DialogForm, Field, Select, SwitchModeIcon, Textarea } from "@baton/ui";
 import { useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
@@ -9,7 +9,7 @@ import { workloadOptionLabel } from "../shared/agent-workload";
 import { errorMessage } from "../shared/error-message";
 
 export default function AgentCreateIssuePanel({
-  agents, workload, projects, fixedProject, initialProjectId, feedback, onClose, onPendingChange,
+  agents, workload, projects, fixedProject, initialProjectId, feedback, onClose, onPendingChange, onSwitchToManual,
 }: {
   agents?: readonly Agent[];
   workload: ReadonlyMap<string, AgentWorkload>;
@@ -19,6 +19,7 @@ export default function AgentCreateIssuePanel({
   feedback: ReactNode;
   onClose: () => void;
   onPendingChange: (pending: boolean) => void;
+  onSwitchToManual?: () => void;
 }) {
   const api = useApi();
   const { id, slug } = useWorkspace();
@@ -70,8 +71,18 @@ export default function AgentCreateIssuePanel({
       {delegate.isError && <Callout tone="warning" role="alert">{errorMessage(delegate.error)}</Callout>}
     </DialogBody>
     <DialogFooter>
-      <Button variant="ghost" disabled={delegate.isPending} onClick={onClose}>{t("cancel")}</Button>
-      <Button type="submit" disabled={!ready} loading={delegate.isPending}>{t("issueCreateAgentSubmit")}</Button>
+      <div className="flex w-full flex-wrap items-center justify-between gap-2">
+        <Button variant="ghost" size="sm" disabled={delegate.isPending} onClick={onClose}>{t("cancel")}</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onSwitchToManual && (
+            <Button variant="secondary" size="sm" disabled={delegate.isPending} onClick={onSwitchToManual}>
+              <SwitchModeIcon />
+              {t("issueCreateSwitchToManual")}
+            </Button>
+          )}
+          <Button type="submit" disabled={!ready} loading={delegate.isPending}>{t("issueCreateAgentSubmit")}</Button>
+        </div>
+      </div>
     </DialogFooter>
   </DialogForm>;
 }
