@@ -311,7 +311,7 @@ test("workspace setup guide walks through runtime, agent creation, starter task 
   const sampleDialog = await screen.findByRole("dialog", { name: t("issueNew") });
   expect(within(sampleDialog).getByLabelText(t("issueTitle"))).toHaveProperty("value", t("guideSampleTaskTitle"));
   expect(within(sampleDialog).getByLabelText(t("issueDescription"))).toHaveProperty("value", t("guideSampleTaskBody"));
-  expect((within(sampleDialog).getByLabelText(t("issueAssignee")) as HTMLSelectElement).value).toBe("agent:agent-new");
+  await waitFor(() => expect(within(sampleDialog).getByRole("button", { name: t("issueAssignee") }).textContent).toContain("Code Pilot"));
   fireEvent.click(within(sampleDialog).getByRole("button", { name: t("cancel") }));
 
   // Confirm the first assignment before dispatching ACM-3 to Code Pilot.

@@ -515,6 +515,8 @@ test("context menu supports rename, create subtask, pin toggle, and agent start 
   // Create subtask pre-fills parent identifier in CreateIssueDialog.
   fireEvent.click((await openCardMenu(1)).getByRole("menuitem", { name: t("issueActionCreateSubtask") }));
   const createDialog = await screen.findByRole("dialog", { name: t("issueNew") });
+  expect(within(createDialog).getByText(t("issueCreateSubtaskOf", { identifier: "ACM-1" }))).toBeTruthy();
+  fireEvent.click(within(createDialog).getByRole("button", { name: t("issueCreateMoreFields") }));
   expect((within(createDialog).getByLabelText(t("issueParent")) as HTMLInputElement).value).toBe("ACM-1");
 });
 

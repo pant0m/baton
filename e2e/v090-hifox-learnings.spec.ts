@@ -3,7 +3,7 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { t } from "../packages/views/i18n";
 import { joinAsMember } from "./support/member";
-import { chooseIssueProperty, workspace, write } from "./support/work";
+import { chooseIssueProperty, pickComposerChipById, workspace, write } from "./support/work";
 
 async function apiWrite<T>(
   page: Page,
@@ -164,10 +164,10 @@ test("v0.9.0 E2E: workspace issue types & dynamic fields, owner vs assignee + in
     await page.getByRole("button", { name: t("issueNew"), exact: true }).click();
     const newIssueDialog = page.getByRole("dialog", { name: t("issueNew") });
     await newIssueDialog.getByLabel(t("issueTitle")).fill("结算回调 502 突增止损");
-    await newIssueDialog.getByLabel(t("issueTypeFieldLabel")).selectOption("incident");
+    await pickComposerChipById(newIssueDialog, "issueTypeFieldLabel", "incident");
 
     // Default assignee & acceptance template auto-prefilled from `线上工单`!
-    await expect(newIssueDialog.getByLabel(t("issueAssignee"))).toHaveValue(`agent:${devAgentId}`);
+    await expect(newIssueDialog.getByRole("button", { name: t("issueAssignee"), exact: true })).toContainText("订单研发智能体");
     await expect(newIssueDialog.getByLabel(t("issueTypeCfgAcceptanceLabel"))).toHaveValue("- 15 分钟内完成止损\n- 输出根因与防复发项");
 
     // Required custom field validation blocks empty submit first.
