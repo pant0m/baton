@@ -560,7 +560,7 @@ export function GanttView({
                             initialFocus: "first",
                           });
                         }}
-                        className={`absolute top-1.5 z-20 flex h-7 cursor-pointer items-center gap-1.5 truncate rounded-control border px-2 text-dense font-medium shadow-xs transition-transform hover:brightness-95 ${barToneClasses(item, statuses)}`}
+                        className={`absolute top-1.5 z-20 flex h-7 cursor-pointer items-center gap-1.5 truncate rounded-control border px-2 text-dense font-medium shadow-xs transition-[filter,box-shadow] duration-(--duration-micro) hover:brightness-95 ${barToneClasses(item, statuses)}`}
                       >
                         <span className="font-mono text-[10.5px] opacity-80">{item.identifier}</span>
                         <span className="truncate">{item.title}</span>

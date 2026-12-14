@@ -1,7 +1,7 @@
 "use client";
 
 import { useCreateChatWakeupMutation, useDeleteWakeupMutation, useUpdateWakeupMutation, type Agent, type Member, type Wakeup } from "@baton/core";
-import { ArrowDownIcon, Badge, Button, Callout, PlusIcon } from "@baton/ui";
+import { Badge, Button, Callout, DisclosureChevron, PlusIcon } from "@baton/ui";
 import { useId, useState } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
@@ -70,7 +70,7 @@ export function ChatWaitingBar({ chatId, archived, compact, scheduling, setSched
             {current && <ChatWakeupStatus wakeup={current} reported={current === latestReported} />}
             {nextPending && <ChatWakeupTime wakeup={nextPending} />}
             {pendingWakeups.length > 1 && <Badge tone="info">{t("wakeupPendingSummary", { count: pendingWakeups.length })}</Badge>}
-            <span className={expanded ? "rotate-180" : undefined}><ArrowDownIcon /></span>
+            <DisclosureChevron expanded={expanded} />
           </Button>
         )}
         <div className="flex items-center gap-1.5">

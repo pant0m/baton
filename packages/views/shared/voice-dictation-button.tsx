@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, CloseIcon } from "@baton/ui";
+import { Button, CloseIcon, popoverEnterClassName } from "@baton/ui";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { t } from "../i18n";
 import { applyVocabularyCorrections, useWorkspaceVocabulary } from "./voice-vocabulary-store";
@@ -288,7 +288,7 @@ export function VoiceDictationButton({
           <span
             data-testid="voice-recording-indicator"
             aria-hidden="true"
-            className="size-2 animate-pulse rounded-full bg-error"
+            className="size-2 animate-pulse rounded-full bg-error motion-reduce:animate-none"
           />
         ) : (
           <MicIcon muted={!supported} />
@@ -337,7 +337,7 @@ export function VoiceDictationButton({
               setVocabOpen(false);
             }
           }}
-          className="absolute bottom-full left-0 z-30 mb-1.5 grid w-64 gap-2 rounded-panel border border-divider bg-surface p-3 text-caption shadow-(--shadow-popover)"
+          className={`absolute bottom-full left-0 z-30 mb-1.5 grid w-64 max-w-[calc(100vw-2rem)] gap-2 rounded-panel border border-divider bg-surface p-3 text-caption shadow-(--shadow-popover) ${popoverEnterClassName({ origin: "origin-bottom-left", above: true })}`}
         >
           <div className="grid gap-0.5">
             <span className="font-semibold text-ink">{t("voiceVocabPopoverLabel")}</span>

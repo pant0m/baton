@@ -1,5 +1,6 @@
 import { Button, Dialog, DialogBody, DialogFooter } from "@baton/ui";
 import { t } from "../i18n";
+import { formatModShortcut, isApplePlatform, modKeyLabel } from "../shared/platform-shortcut";
 
 type ShortcutEntry = {
   id: string;
@@ -52,10 +53,12 @@ function ShortcutSection({ title, items }: { title: string; items: readonly Shor
 }
 
 export function KeyboardShortcutsDialog({ onClose }: { onClose: () => void }) {
+  const apple = isApplePlatform();
+  const mod = modKeyLabel(apple);
   const globalShortcuts: readonly ShortcutEntry[] = [
-    { id: "palette", label: t("shortcutGlobalSearch"), keys: ["⌘K"] },
-    { id: "quick-chat", label: t("shortcutGlobalQuickChat"), keys: ["⌘J"] },
-    { id: "new-chat", label: t("shortcutGlobalNewChat"), keys: ["Shift", "⌘J"] },
+    { id: "palette", label: t("shortcutGlobalSearch"), keys: [formatModShortcut("K", apple)] },
+    { id: "quick-chat", label: t("shortcutGlobalQuickChat"), keys: [formatModShortcut("J", apple)] },
+    { id: "new-chat", label: t("shortcutGlobalNewChat"), keys: ["Shift", formatModShortcut("J", apple)] },
     { id: "help", label: t("shortcutGlobalHelp"), keys: ["?"] },
   ];
 
@@ -94,7 +97,7 @@ export function KeyboardShortcutsDialog({ onClose }: { onClose: () => void }) {
     { id: "detail-dates", label: t("shortcutIssueDates"), keys: ["Shift", "D"] },
     { id: "detail-quick-actions", label: t("shortcutIssueQuickActions"), keys: ["Q"] },
     { id: "detail-reply", label: t("shortcutIssueReply"), keys: ["R"] },
-    { id: "detail-sidebar", label: t("shortcutIssueToggleSidebar"), keys: ["⌘", "/"] },
+    { id: "detail-sidebar", label: t("shortcutIssueToggleSidebar"), keys: [mod, "/"] },
   ];
 
   return (

@@ -23,6 +23,7 @@ import {
   Callout,
   CloseIcon,
   CopyButton,
+  prefersReducedMotion,
   IconButton,
   Input,
   PanelDialog,
@@ -868,7 +869,7 @@ export function RunLogModal({
       }
     }
     const node = rowRefs.current.get(scrollRequest.key);
-    node?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    node?.scrollIntoView?.({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
   }, [filteredSteps, scrollRequest, virtualMetrics]);
 
   function toggleStep(key: string) {

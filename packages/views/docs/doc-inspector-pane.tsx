@@ -9,7 +9,7 @@ import {
   type DocRevision,
   type Member,
 } from "@baton/core";
-import { Badge, Button, Callout, ConfirmDialog } from "@baton/ui";
+import { Badge, Button, Callout, ConfirmDialog, prefersReducedMotion } from "@baton/ui";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { formatDateTimeShort, t } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
@@ -167,7 +167,7 @@ export function DocInspectorPane({
                       onClick={() => {
                         setActiveOutlineSlug(heading.slug);
                         const target = document.getElementById(`doc-heading-${heading.slug}`);
-                        target?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+                        target?.scrollIntoView?.({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
                       }}
                       className={`flex w-full cursor-pointer items-center gap-2 rounded-control border-l-2 py-1.5 pr-2 text-left text-caption transition-colors ${
                         isActive
@@ -188,7 +188,7 @@ export function DocInspectorPane({
         </div>
       )}
 
-      {activeTab === "comments" && <Suspense fallback={<p role="status" className="text-caption text-muted">{t("loading")}</p>}>
+      {activeTab === "comments" && <Suspense fallback={<p role="status" className="text-caption text-muted transition-opacity delay-150 duration-(--duration-overlay) ease-(--ease-out-quart) starting:opacity-0 motion-reduce:transition-none">{t("loading")}</p>}>
         <DocDiscussionPanel docId={doc.id} slug={slug} members={members} membersTruncated={membersTruncated} agents={agents}
           attached={attached} edited={edited} draft={draft} thread={thread} onSelectThread={onSelectThread} onStartDraft={onStartDraft} onEndDraft={onEndDraft} />
       </Suspense>}

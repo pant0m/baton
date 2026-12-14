@@ -197,11 +197,11 @@ function WorkspaceForm({ user, workspaces }: { user: User; workspaces: readonly 
             <form className="grid gap-4" onSubmit={submit}>
               {errors.form && <Callout tone="warning" role="alert">{errors.form}</Callout>}
               <Field label={t("personalName")} error={errors.personalName}>
-                {(props) => <Input {...props} required autoComplete="name" value={personalName} disabled={pending}
+                {(props) => <Input {...props} required autoFocus={!personalName.trim()} autoComplete="name" value={personalName} disabled={pending}
                   onChange={(event) => { setPersonalName(event.target.value); setErrors({}); }} />}
               </Field>
               <Field label={t("workspaceName")} error={errors.workspaceName}>
-                {(props) => <Input {...props} required value={workspaceName} disabled={pending}
+                {(props) => <Input {...props} required autoFocus={Boolean(personalName.trim())} value={workspaceName} disabled={pending}
                   onChange={(event) => { setWorkspaceName(event.target.value); setErrors({}); }} />}
               </Field>
               <Field label={t("slug")} error={errors.slug}

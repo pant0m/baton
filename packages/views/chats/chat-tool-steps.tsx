@@ -96,7 +96,7 @@ export function ChatToolSteps(props: { tools: readonly ChatStreamTool[] } | { ch
     <details className="min-w-0 rounded-control border border-divider bg-surface-subtle/40 px-3 py-1.5"
       open={open} onToggle={event => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer rounded-control py-0.5 text-caption text-muted focus-visible:outline-2 focus-visible:outline-action">
-        <span>{t("chatRunMetaTools", { count })}</span>
+        <span className="tabular-nums">{t("chatRunMetaTools", { count })}</span>
         {live && <StatusDot tone="busy" className="ms-2 motion-safe:animate-pulse" />}
       </summary>
       {live ? props.tools.map(tool => <ToolStep key={tool.id} tool={tool} live />)

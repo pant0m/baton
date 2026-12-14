@@ -189,3 +189,15 @@ test("requesting an email code clears a sign-in failure shown from the URL", asy
   await sendCode();
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+test("pasting a spaced 6-digit verification code strips whitespace without browser maxLength truncation", async () => {
+  const { api, navigation } = setup(<LoginPage />);
+  await sendCode();
+  const input = screen.getByLabelText<HTMLInputElement>(t("verificationCode"));
+  expect(input.getAttribute("maxlength")).toBeNull();
+  fill(t("verificationCode"), " 123 456 ");
+  expect(input.value).toBe("123456");
+  click(t("verifyCode"));
+  await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/"));
+  expect(api.verifyCode).toHaveBeenCalledExactlyOnceWith(me.user.email, "123456");
+});

@@ -1,4 +1,5 @@
 import { t } from "../i18n";
+import { formatModShortcut } from "../shared/platform-shortcut";
 
 function Keycap({ children }: { children: string }) {
   return (
@@ -32,7 +33,7 @@ export function CommandPaletteFooter({
           <span className="hidden items-center gap-2 sm:inline-flex">
             {canOpenInNewTab && (
               <span className="inline-flex items-center gap-1">
-                <Keycap>⌘↵</Keycap>
+                <Keycap>{formatModShortcut("↵")}</Keycap>
                 <span>{t("commandFooterNewTab")}</span>
               </span>
             )}

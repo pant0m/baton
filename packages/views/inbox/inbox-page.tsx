@@ -21,7 +21,7 @@ import {
   type InboxTab,
   type Status,
 } from "@baton/core";
-import { Badge, Button, Callout, CheckIcon, EmptyState, InboxIcon, Menu, SegmentedControl, type BadgeTone, type MenuAnchor, type MenuItem } from "@baton/ui";
+import { Badge, Button, Callout, CheckIcon, EmptyState, InboxIcon, inlineRevealClassName, Menu, SegmentedControl, type BadgeTone, type MenuAnchor, type MenuItem } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { snoozeMenuItems, type InboxActionsProps } from "./inbox-actions";
@@ -58,12 +58,10 @@ const tabMeta: Record<InboxTab, { label: MessageKey; emptyTitle: MessageKey; emp
   snoozed: {
     label: "inboxTabSnoozed",
     emptyTitle: "inboxEmptySnoozedTitle",
-    emptyDesc: "inboxEmptySnoozedDesc",
   },
   archived: {
     label: "archived",
     emptyTitle: "inboxEmptyArchivedTitle",
-    emptyDesc: "inboxEmptyArchivedDesc",
   },
 };
 
@@ -345,6 +343,11 @@ export function InboxPage() {
     if (target instanceof Element && target.closest('[role="menu"]')) return;
     if (target instanceof HTMLElement && target !== document.body && !root.current?.contains(target)) return;
     const key = event.key.toLowerCase();
+    if (key === "escape" && selected) {
+      event.preventDefault();
+      closePreview();
+      return;
+    }
     if (event.shiftKey && key !== "e") return;
     if (key === "z" && (departed || lastAction)) {
       event.preventDefault();
@@ -526,14 +529,14 @@ export function InboxPage() {
           <div ref={split} className={`grid min-w-0 items-start gap-3 ${issueOpen ? SPLIT_LAYOUT
             : selected ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]" : ""}`}>
             {selected?.issueId && <div className="min-w-0 lg:relative lg:order-last lg:h-full lg:overflow-y-auto lg:overscroll-contain">
-              <Suspense fallback={<p role="status" className="p-4 text-control text-muted">{t("loading")}</p>}>
+              <Suspense fallback={<p role="status" className="p-4 text-control text-muted transition-opacity delay-150 duration-(--duration-overlay) ease-(--ease-out-quart) starting:opacity-0 motion-reduce:transition-none">{t("loading")}</p>}>
                 <InboxIssuePane item={selected} issueId={selected.issueId} controls={actions(selected)} departure={departure}
                   showBar={!barHidden} snoozeRequest={snoozeRequest} restoring={undoing}
                   onBack={closePreview} onNext={openNextAfterDeparture} onRestore={restoreDeparted} />
               </Suspense>
             </div>}
             {selected && !selected.issueId && <div className="min-w-0 lg:order-last lg:sticky lg:top-4">
-              <Suspense fallback={<p role="status" className="p-4 text-control text-muted">{t("loading")}</p>}>
+              <Suspense fallback={<p role="status" className="p-4 text-control text-muted transition-opacity delay-150 duration-(--duration-overlay) ease-(--ease-out-quart) starting:opacity-0 motion-reduce:transition-none">{t("loading")}</p>}>
                 <InboxTriagePanel item={selected} target={inboxItemTarget(workspace.slug, selected)} targetLabel={inboxTargetLabel(selected)} onClose={closePreview}
                   onOpen={() => openItem(selected)}>
                   <InboxActions key={selected.id} {...actions(selected)} inPreview snoozeRequest={snoozeRequest} />
@@ -764,6 +767,14 @@ function InboxRow({
     <li
       data-inbox-item-id={item.id}
       data-unread={unread ? "true" : "false"}
+      onClick={event => {
+        if (event.defaultPrevented) return;
+        if (typeof window !== "undefined" && window.getSelection()?.toString()) return;
+        if (event.target instanceof Element && event.target.closest('a, button, input, select, textarea, [role="menuitem"], [role="menu"], [data-inbox-actions]')) {
+          return;
+        }
+        onSelect();
+      }}
       onContextMenu={event => {
         if (event.defaultPrevented) return;
         event.preventDefault();
@@ -775,7 +786,7 @@ function InboxRow({
         event.preventDefault();
         onContextMenu(undefined);
       }}
-      className={`group flex min-w-0 flex-col gap-1.5 px-3.5 py-2.5 transition-colors ${!split ? "sm:flex-row sm:items-center sm:justify-between sm:gap-3" : ""} ${
+      className={`group flex min-w-0 cursor-pointer flex-col gap-1.5 px-3.5 py-2.5 transition-colors duration-(--duration-micro) ${!split ? "sm:flex-row sm:items-center sm:justify-between sm:gap-3" : ""} ${
         selected ? "bg-info-surface/60 ring-1 ring-inset ring-info-ink/30" :
           unread ? "bg-info-surface/20 hover:bg-info-surface/35" : "hover:bg-surface-subtle/50"
       }`}
@@ -784,7 +795,7 @@ function InboxRow({
         <span
           aria-label={unread ? t("inboxUnreadIndicator") : undefined}
           aria-hidden={unread ? undefined : true}
-          className={`mt-2 size-2 shrink-0 rounded-full ${unread ? "bg-action" : "bg-transparent"}`}
+          className={`mt-2 size-2 shrink-0 rounded-full transition-[background-color,transform,scale] duration-(--duration-micro) ease-(--ease-out-quart) motion-reduce:transition-none ${unread ? "scale-100 bg-action" : "scale-75 bg-transparent"}`}
         />
         <div className="grid min-w-0 flex-1 gap-1">
           {/* Each part keeps to one line so rows are the same height at every list width. */}
@@ -882,7 +893,7 @@ function UndoButton({ busy, onUndo }: { busy: boolean; onUndo: () => void }) {
 
 function UndoNotice({ action, busy, onUndo }: { action: UndoableAction; busy: boolean; onUndo: () => void }) {
   return <div role="status" aria-label={t("inboxUndoNoticeLabel")}
-    className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-control border border-divider bg-surface-subtle/60 px-3 py-1.5 text-caption">
+    className={`flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-control border border-divider bg-surface-subtle/60 px-3 py-1.5 text-caption ${inlineRevealClassName}`}>
     <span className="min-w-0 truncate text-ink">{undoNoticeText(action)}</span>
     <UndoButton busy={busy} onUndo={onUndo} />
   </div>;

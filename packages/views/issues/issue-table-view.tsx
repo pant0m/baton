@@ -12,7 +12,7 @@ import {
   type Status,
 } from "@baton/core";
 import {
-  Avatar, Badge, Button, Checkbox, DataTable, Icon, Input, Menu, TableBody, TableCell, TableHead, TableHeaderCell,
+  Avatar, Badge, Button, Checkbox, DataTable, DisclosureChevron, Icon, Input, Menu, TableBody, TableCell, TableHead, TableHeaderCell,
   TableRow,
 } from "@baton/ui";
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
@@ -143,9 +143,7 @@ function IssueTableRow({
                       onClick={onToggleCollapse}
                       className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted hover:bg-surface-subtle hover:text-ink"
                     >
-                      <Icon className={`size-3 transition-transform ${isCollapsed ? "-rotate-90" : ""}`}>
-                        <path d="m6 9 6 6 6-6" />
-                      </Icon>
+                      <DisclosureChevron expanded={!isCollapsed} className="size-3" />
                     </button>
                   )}
                   {depth > 0 && <span aria-hidden="true" className="shrink-0 font-mono text-caption text-muted">↳</span>}

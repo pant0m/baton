@@ -66,7 +66,7 @@ import type { connectEditor, Presence } from "./live-binding";
 import { mentionTermAtCaret } from "@baton/editor/markdown-source";
 import { takeLiveTicket } from "../shared/live-tickets";
 
-export type RichBodyHandle = { restoreDraft: (index: number) => void };
+export type RichBodyHandle = { restoreDraft: (index: number) => void; focus: () => void };
 
 type Props = {
   ref?: Ref<RichBodyHandle>;
@@ -130,6 +130,12 @@ export function RichBody(props: Props) {
         session.edit({ ...(draft.title.trim() ? { title: draft.title } : {}), content: draft.content });
       }
       session.discardRetained(index);
+    },
+    focus() {
+      const ed = editor.current;
+      if (ed && !ed.isDestroyed) {
+        ed.commands.focus("start");
+      }
     },
   }), []);
   const rejoin = useRef<(() => void) | undefined>(undefined);

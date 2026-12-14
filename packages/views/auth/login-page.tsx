@@ -154,8 +154,8 @@ export function LoginPage() {
               {sent.devCode && <Callout>{t("devCode", { code: sent.devCode })}</Callout>}
               <Field label={t("verificationCode")} error={error?.field === "code" ? error.message : undefined}>
                 {(props) => <Input {...props} required autoFocus inputMode="numeric" autoComplete="one-time-code"
-                  pattern="[0-9]{6}" maxLength={6} disabled={busy} value={code}
-                  onChange={(event) => { setCode(event.target.value); setError(undefined); }} />}
+                  pattern="[0-9]{6}" disabled={busy} value={code}
+                  onChange={(event) => { setCode(event.target.value.replace(/\s+/gu, "").slice(0, 6)); setError(undefined); }} />}
               </Field>
               <Button type="submit" loading={verifying} disabled={busy}>{t("verifyCode")}</Button>
               <div className="flex flex-wrap justify-between gap-1 border-t border-divider pt-3">
@@ -170,7 +170,7 @@ export function LoginPage() {
           ) : (
             <>
               <Field label={t("email")} error={error?.field === "email" ? error.message : undefined}>
-                {(props) => <Input {...props} required type="email" autoComplete="email" disabled={busy} value={email}
+                {(props) => <Input {...props} required autoFocus={!showProviders} type="email" autoComplete="email" disabled={busy} value={email}
                   onChange={(event) => { setEmail(event.target.value); setError(undefined); }} />}
               </Field>
               <Button type="submit" loading={sendCode.isPending}>{t("sendCode")}</Button>

@@ -9,7 +9,7 @@ import {
   type IssueSwimlaneBy,
   type IssueView,
 } from "@baton/core";
-import { Button, Checkbox, Select } from "@baton/ui";
+import { Button, Checkbox, popoverEnterClassName, Select } from "@baton/ui";
 import { useEffect, useId, useRef } from "react";
 import { t, type MessageKey } from "../i18n";
 
@@ -135,7 +135,7 @@ export function IssueDisplayPopover({
       role="dialog"
       aria-label={t("issueDisplayButton")}
       data-display-popover=""
-      className="absolute right-0 top-full z-40 mt-1.5 grid w-80 max-h-[min(34rem,80dvh)] gap-3.5 overflow-y-auto rounded-panel border border-divider bg-surface p-3.5 shadow-(--shadow-popover)"
+      className={`absolute right-0 top-full z-40 mt-1.5 grid w-80 max-w-[calc(100vw-2rem)] max-h-[min(34rem,80dvh)] gap-3.5 overflow-y-auto rounded-panel border border-divider bg-surface p-3.5 shadow-(--shadow-popover) ${popoverEnterClassName({ origin: "origin-top-right" })}`}
     >
       <div className="grid gap-1.5">
         <span className="text-caption font-semibold text-muted">{t("issueDisplayLayout")}</span>

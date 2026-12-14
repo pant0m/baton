@@ -262,7 +262,7 @@ export function RunDetailPage({ slug, id }: { slug: string; id: string }) {
               <dt className="text-muted">{t("runTrigger")}</dt>
               <dd className="flex flex-wrap gap-2">
                 <span>{runTriggerLabel(run.triggerKind)}</span>
-                <span>{t("runAttempt", { number: run.attempt })}</span>
+                <span className="tabular-nums">{t("runAttempt", { number: run.attempt })}</span>
                 {run.retryOfRunId && <NavigationLink variant="title" href={paths.run(slug, run.retryOfRunId)}>{t("runRetryOf")}</NavigationLink>}
               </dd>
             </div>

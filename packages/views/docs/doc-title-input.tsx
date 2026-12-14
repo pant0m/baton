@@ -9,6 +9,7 @@ export function DocTitleInput({
   value,
   readOnly = false,
   onChange,
+  onEnter,
   onCompositionStart,
   onCompositionEnd,
 }: {
@@ -18,6 +19,7 @@ export function DocTitleInput({
   value: string;
   readOnly?: boolean;
   onChange: (nextValue: string) => void;
+  onEnter?: () => void;
   onCompositionStart?: (event: CompositionEvent<HTMLTextAreaElement>) => void;
   onCompositionEnd?: (event: CompositionEvent<HTMLTextAreaElement>) => void;
 }) {
@@ -28,7 +30,11 @@ export function DocTitleInput({
     if (event.nativeEvent.isComposing || composingRef.current || event.keyCode === 229) {
       return;
     }
-    if (event.key === "Enter" || event.key === "Escape") {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      event.currentTarget.blur();
+      onEnter?.();
+    } else if (event.key === "Escape") {
       event.preventDefault();
       event.currentTarget.blur();
     }

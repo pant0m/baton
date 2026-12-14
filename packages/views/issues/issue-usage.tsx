@@ -28,7 +28,7 @@ function UsageMetrics({ totals }: { totals: IssueUsage["totals"] }) {
         <dd className="text-right">{formatReportedCost(totals.costUsd, totals.costMissingRuns > 0)}</dd>
       </div>
     </dl>
-    {totals.costUsd !== null && totals.costMissingRuns > 0 && <p className="text-caption text-muted">
+    {totals.costUsd !== null && totals.costMissingRuns > 0 && <p className="text-caption tabular-nums text-muted">
       {t("issueUsageMissingCost", { count: formatCount(totals.costMissingRuns) })}
     </p>}
   </>;
@@ -54,7 +54,7 @@ export function IssueUsageSection({
     <h3 id={heading} className="sr-only">{t("issueUsageHeading")}</h3>
     <LoadFeedback queries={[usage]} />
     {data && (data.totals.runCount === 0 ? <p className="text-caption text-muted">{t("issueUsageEmpty")}</p> : <>
-      <p className="text-caption text-muted">{t("issueUsageRunCounts", {
+      <p className="text-caption tabular-nums text-muted">{t("issueUsageRunCounts", {
         runs: formatCount(data.totals.runCount), retries: formatCount(data.totals.retryCount),
         agents: formatCount(data.byAgent.length),
       })}</p>
@@ -64,7 +64,7 @@ export function IssueUsageSection({
         <ul className="mt-2 grid gap-3">
           {data.byAgent.map(row => <li key={row.agentId} className="grid gap-1.5 border-t border-divider pt-2">
             <p className="font-medium wrap-anywhere">{agentName(row.agentId, agents)}</p>
-            <p className="text-muted">{t("issueUsageAgentRuns", {
+            <p className="tabular-nums text-muted">{t("issueUsageAgentRuns", {
               runs: formatCount(row.runCount), retries: formatCount(row.retryCount),
             })}</p>
             <UsageMetrics totals={row} />

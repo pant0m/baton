@@ -1,5 +1,5 @@
 import { activeIssueRunsQueryOptions, paths, useStartDeferredIssueMutation, type Agent, type IssueDetail, type Run } from "@baton/core";
-import { Avatar, Button, Callout, StatusDot } from "@baton/ui";
+import { Avatar, Button, Callout, popoverEnterClassName, StatusDot } from "@baton/ui";
 import { useQueries } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { t } from "../i18n";
@@ -128,7 +128,7 @@ export default function IssueRunHeader({ issue, agents }: { issue: IssueDetail; 
               id={popoverId}
               role="region"
               aria-label={t("issueActiveRunsTitle")}
-              className="absolute end-0 top-full z-40 mt-1.5 grid w-80 max-w-[calc(100vw-1.5rem)] gap-2 rounded-panel border border-divider bg-surface p-3 shadow-(--shadow-popover)"
+              className={`absolute end-0 top-full z-40 mt-1.5 grid w-80 max-w-[calc(100vw-1.5rem)] gap-2 rounded-panel border border-divider bg-surface p-3 shadow-(--shadow-popover) ${popoverEnterClassName({ origin: "origin-top-right" })}`}
             >
               <div className="flex items-center justify-between gap-2 border-b border-divider pb-2">
                 <span className="text-caption font-semibold text-ink">{t("issueActiveRunsTitle")}</span>

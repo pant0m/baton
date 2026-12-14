@@ -1,5 +1,5 @@
 import { issueQueryOptions, paths, statusesQueryOptions, type InboxItem } from "@baton/core";
-import { ArchiveIcon, Button, ClockIcon, Menu, MoreHorizontalIcon } from "@baton/ui";
+import { ArchiveIcon, Button, ClockIcon, CloseIcon, floatingBarEnterClassName, IconButton, Menu, MoreHorizontalIcon } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, type ReactNode } from "react";
 import { formatDateTimeShort, t } from "../i18n";
@@ -34,14 +34,19 @@ export default function InboxIssuePane({ item, issueId, controls, departure, sho
     <NavigationLink variant="inline" className="text-caption" href={paths.issue(slug, item.issueIdentifier || issueId)}>
       {t("inboxOpenInIssuePage")}
     </NavigationLink>
+    <IconButton size="sm" className="ml-auto max-lg:hidden" aria-label={t("close")} title={t("close")} onClick={onBack}>
+      <CloseIcon />
+    </IconButton>
   </>;
   return <section aria-label={t("inboxIssuePane")} className="min-w-0">
-    <EmbeddedIssueDetail key={issueId} issueRef={issueId} onDeleted={onBack} frame={{
-      header,
-      focusCommentId: item.details?.comment_id,
-      bar: showBar ? fields => <InboxActionBar fields={fields} issueId={issueId} controls={controls} departure={departure}
-        snoozeRequest={snoozeRequest} restoring={restoring} onNext={onNext} onRestore={onRestore} /> : undefined,
-    }} />
+    <div key={issueId} className="transition-opacity duration-(--duration-micro) ease-(--ease-out-quart) starting:opacity-0 motion-reduce:transition-none">
+      <EmbeddedIssueDetail issueRef={issueId} onDeleted={onBack} frame={{
+        header,
+        focusCommentId: item.details?.comment_id,
+        bar: showBar ? fields => <InboxActionBar fields={fields} issueId={issueId} controls={controls} departure={departure}
+          snoozeRequest={snoozeRequest} restoring={restoring} onNext={onNext} onRestore={onRestore} /> : undefined,
+      }} />
+    </div>
   </section>;
 }
 
@@ -74,7 +79,7 @@ function InboxActionBar({ fields, issueId, controls, departure, snoozeRequest, r
   }, [snoozeRequest]);
   const { tab, busy } = controls;
   return <div role="toolbar" aria-label={t("inboxActionBar")}
-    className="sticky bottom-[calc(1rem+var(--shell-bottom-inset,0px)+var(--shell-launcher-inset,0px))] z-10 lg:bottom-4 flex max-w-full flex-wrap items-center justify-center gap-1 justify-self-center rounded-panel border border-divider bg-surface px-2 py-1.5 shadow-(--shadow-popover)">
+    className={`sticky bottom-[calc(1rem+var(--shell-bottom-inset,0px)+var(--shell-launcher-inset,0px))] z-10 lg:bottom-4 flex max-w-full flex-wrap items-center justify-center gap-1 justify-self-center rounded-panel border border-divider bg-surface px-2 py-1.5 shadow-(--shadow-popover) ${floatingBarEnterClassName}`}>
     {departure ? <>
       <DepartureText issueId={issueId} departure={departure} />
       {/* Only the row comes back; a status change that archived it stays, so this is not called undo. */}

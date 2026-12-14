@@ -1,4 +1,5 @@
 import type { Issue } from "@baton/core";
+import { prefersReducedMotion } from "@baton/ui";
 import {
   closestCorners, DndContext, DragOverlay, KeyboardSensor, PointerSensor, pointerWithin, useSensor, useSensors,
   type CollisionDetection, type DragOverEvent, type DroppableContainer, type KeyboardCoordinateGetter, type UniqueIdentifier,
@@ -134,8 +135,8 @@ export function Board({ children, onMove, statusName, dropPosition }: {
       }}>
       {children(dragged)}
       <span aria-live="polite" className="sr-only">{preview}</span>
-      <DragOverlay dropAnimation={null}>{dragged && <div aria-hidden="true"
-        className="pointer-events-none grid gap-1.5 rounded-control border border-border-strong bg-surface p-3 shadow-(--shadow-popover)">
+      <DragOverlay dropAnimation={prefersReducedMotion() ? null : { duration: 220, easing: "cubic-bezier(0.32, 0.72, 0, 1)" }}>{dragged && <div aria-hidden="true"
+        className="pointer-events-none grid scale-[1.02] gap-1.5 rounded-control border border-border-strong bg-surface p-3 shadow-(--shadow-popover) motion-reduce:scale-100">
         <span className="font-mono text-[11.5px] leading-4 tabular-nums text-muted">{dragged.identifier}</span>
         <span className="text-[13.5px] leading-snug font-medium text-ink wrap-anywhere">{dragged.title}</span>
       </div>}</DragOverlay>

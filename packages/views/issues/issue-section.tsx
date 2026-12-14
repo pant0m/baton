@@ -1,5 +1,5 @@
 import type { IssueSection as Section } from "@baton/core";
-import { ArrowDownIcon, Button, Icon } from "@baton/ui";
+import { Button, DisclosureChevron } from "@baton/ui";
 import { Suspense, useId, useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -58,9 +58,7 @@ export function SidebarSection({
             onClick={() => setOpen(!open)}
             className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-control px-1 py-0.5 text-start text-caption font-semibold text-muted transition-colors hover:bg-surface-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
           >
-            <Icon className={`size-3 shrink-0 transition-transform ${open ? "" : "-rotate-90"}`}>
-              <path d="m6 9 6 6 6-6" />
-            </Icon>
+            <DisclosureChevron expanded={open} className="size-3" />
             <span id={headingId} className="truncate">{title}</span>
           </button>
         </h3>
@@ -72,7 +70,7 @@ export function SidebarSection({
         {status && <div className="shrink-0">{status}</div>}
         {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
       </div>
-      {open && <div id={panelId} className="grid min-w-0 gap-2">{children}</div>}
+      {open && <div id={panelId} className="grid min-w-0 gap-2 transition-opacity duration-(--duration-micro) ease-(--ease-out-quart) starting:opacity-0 motion-reduce:transition-none">{children}</div>}
     </section>
   );
 }
@@ -84,11 +82,11 @@ export function IssueDisclosure({ label, description, open, onToggle, summary, c
   return <div className="grid min-w-0 gap-1">
     <Button variant="ghost" size="sm" aria-label={label} aria-description={description} aria-expanded={open} aria-controls={open ? panel : undefined}
       className="min-w-0 justify-start gap-2 px-1.5 text-start" onClick={onToggle}>
-      <span aria-hidden="true" className={open ? "" : "-rotate-90"}><ArrowDownIcon /></span>
+      <DisclosureChevron expanded={open} />
       <span className="min-w-0 text-control wrap-anywhere">{label}</span>
       {summary && <span className="ms-auto">{summary}</span>}
     </Button>
-    {open && <div id={panel} className="min-w-0">
+    {open && <div id={panel} className="min-w-0 transition-opacity duration-(--duration-micro) ease-(--ease-out-quart) starting:opacity-0 motion-reduce:transition-none">
       <Suspense fallback={<p role="status" className="px-2 py-1 text-caption text-muted">{t("loading")}</p>}>
         {children}
       </Suspense>

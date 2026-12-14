@@ -3,7 +3,7 @@ import {
   useUpdateProjectResourceMutation, type LocalDirectoryMode, type ProjectResource, type UpdateProjectResourceInput,
   type VerificationPolicy, type VerificationPolicyInput,
 } from "@baton/core";
-import { Badge, Button, Callout, Checkbox, ConfirmDialog, Dialog, EmptyState, Field, Input, PlusIcon, Select } from "@baton/ui";
+import { Badge, Button, Callout, Checkbox, ConfirmDialog, Dialog, DialogBody, DialogFooter, DialogForm, EmptyState, Field, Input, PlusIcon, Select } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState, type FormEvent } from "react";
 import { errorMessage, validationField } from "../shared/error-message";
@@ -102,18 +102,18 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                       <dd className="wrap-anywhere">{resource.ref.url}</dd>
                     </div>}
                     {resource.ref.gitRef && <div className="flex flex-wrap gap-x-2 text-caption">
-                      <dt className="text-muted">{t("projectGitRef")}</dt><dd className="min-w-0 wrap-anywhere">{resource.ref.gitRef}</dd>
+                      <dt className="text-muted">{t("projectGitRef")}</dt><dd className="min-w-0 font-mono wrap-anywhere">{resource.ref.gitRef}</dd>
                     </div>}
                     {resource.ref.baseBranch && <div className="flex flex-wrap gap-x-2 text-caption">
-                      <dt className="text-muted">{t("projectBaseBranch")}</dt><dd className="min-w-0 wrap-anywhere">{resource.ref.baseBranch}</dd>
+                      <dt className="text-muted">{t("projectBaseBranch")}</dt><dd className="min-w-0 font-mono wrap-anywhere">{resource.ref.baseBranch}</dd>
                     </div>}
                   </dl>
-                  <div className="flex flex-wrap gap-1">
+                  <div className="flex flex-wrap items-center gap-1">
                     <Button variant="secondary" size="sm" aria-label={t("projectEditResource", { name: resource.label || resource.ref.url })}
                       onClick={() => setDialog({ type: "edit", resource })}>
                       {t("edit")}
                     </Button>
-                    <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!"
+                    <Button variant="ghost" size="sm" className="ms-auto text-danger-ink! hover:bg-danger-surface!"
                       aria-label={t("projectRemoveResource", { name: resource.label || resource.ref.url })}
                       onClick={() => setDialog({ type: "remove", resource })}>
                       {t("remove")}
@@ -138,7 +138,7 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                       {resource.label && <p className="font-medium wrap-anywhere">{resource.label}</p>}
                       <dl className="grid gap-1">
                         <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectMachine")}</dt><dd className="min-w-0 wrap-anywhere">{machineNames.get(resource.ref.machineId) ?? resource.ref.machineId}</dd></div>
-                        <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectDirectoryPath")}</dt><dd className="min-w-0 wrap-anywhere">{resource.ref.path}</dd></div>
+                        <div className="flex flex-wrap gap-x-2"><dt className="text-muted">{t("projectDirectoryPath")}</dt><dd className="min-w-0 font-mono wrap-anywhere">{resource.ref.path}</dd></div>
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <dt className="text-muted">{t("projectDirectoryMode")}</dt>
                           <dd>
@@ -176,7 +176,7 @@ export function ResourcesPanel({ projectId, deleting = false }: { projectId: str
                         {isWorktreeMode(resource.ref.mode) && resource.ref.baseBranch && (
                           <div className="flex flex-wrap gap-x-2 text-caption">
                             <dt className="text-muted">{t("projectBaseBranch")}</dt>
-                            <dd className="min-w-0 wrap-anywhere">{resource.ref.baseBranch}</dd>
+                            <dd className="min-w-0 font-mono wrap-anywhere">{resource.ref.baseBranch}</dd>
                           </div>
                         )}
                       </dl>
@@ -510,47 +510,51 @@ function RepositoryForm({ projectId, resource, onClose }: { projectId: string; r
     !fieldError("verification_policy") && (resource || !fieldError("url"));
   return (
     <Dialog title={t(resource ? "projectEditRepository" : "projectAddRepository")} busy={pending} onClose={onClose}>
-      <form className="grid gap-4" noValidate onSubmit={event => { void submit(event); }}>
-        {resource ? <p className="text-muted wrap-anywhere">{resource.ref.url}</p> : (
-          <Field label={t("projectRepositoryUrl")} error={fieldError("url")}>
-            {control => <Input {...control} required autoFocus disabled={pending} value={url}
-              onChange={event => { setUrl(event.target.value); setError(undefined); }} />}
-          </Field>
-        )}
-        <Field label={t("projectGitRef")} error={fieldError("git_ref")}>
-          {control => <Input {...control} disabled={pending} value={gitRef}
-            onChange={event => { setGitRef(event.target.value); setError(undefined); }} />}
-        </Field>
-        <Field label={t("projectResourceLabel")} error={fieldError("label")}>
-          {control => <Input {...control} disabled={pending} value={label}
-            onChange={event => { setLabel(event.target.value); setError(undefined); }} />}
-        </Field>
-        <BatonShipFields
-          autoPr={autoPr}
-          baseBranch={baseBranch}
-          disabled={pending}
-          baseBranchError={fieldError("base_branch")}
-          onChange={patch => {
-            if (patch.autoPr !== undefined) setAutoPr(patch.autoPr);
-            if (patch.baseBranch !== undefined) setBaseBranch(patch.baseBranch);
-            setError(undefined);
-          }}
-        />
-        <VerificationPolicyEditor
-          draft={verification}
-          disabled={pending}
-          error={fieldError("verification_policy")}
-          onChange={next => {
-            setVerification(next);
-            setError(undefined);
-          }}
-        />
+      <DialogForm noValidate onSubmit={event => { void submit(event); }}>
+        <DialogBody>
+          <div className="grid gap-4">
+            {resource ? <p className="text-muted wrap-anywhere">{resource.ref.url}</p> : (
+              <Field label={t("projectRepositoryUrl")} error={fieldError("url")}>
+                {control => <Input {...control} required autoFocus disabled={pending} value={url}
+                  onChange={event => { setUrl(event.target.value); setError(undefined); }} />}
+              </Field>
+            )}
+            <Field label={t("projectGitRef")} error={fieldError("git_ref")}>
+              {control => <Input {...control} disabled={pending} value={gitRef}
+                onChange={event => { setGitRef(event.target.value); setError(undefined); }} />}
+            </Field>
+            <Field label={t("projectResourceLabel")} error={fieldError("label")}>
+              {control => <Input {...control} disabled={pending} value={label}
+                onChange={event => { setLabel(event.target.value); setError(undefined); }} />}
+            </Field>
+            <BatonShipFields
+              autoPr={autoPr}
+              baseBranch={baseBranch}
+              disabled={pending}
+              baseBranchError={fieldError("base_branch")}
+              onChange={patch => {
+                if (patch.autoPr !== undefined) setAutoPr(patch.autoPr);
+                if (patch.baseBranch !== undefined) setBaseBranch(patch.baseBranch);
+                setError(undefined);
+              }}
+            />
+            <VerificationPolicyEditor
+              draft={verification}
+              disabled={pending}
+              error={fieldError("verification_policy")}
+              onChange={next => {
+                setVerification(next);
+                setError(undefined);
+              }}
+            />
+          </div>
+        </DialogBody>
         {general && <Callout tone="warning" role="alert">{error.message}</Callout>}
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" loading={pending}>{t(resource ? "save" : "projectAdd")}</Button>
+        <DialogFooter>
           <Button variant="ghost" disabled={pending} onClick={onClose}>{t("cancel")}</Button>
-        </div>
-      </form>
+          <Button type="submit" loading={pending}>{t(resource ? "save" : "projectAdd")}</Button>
+        </DialogFooter>
+      </DialogForm>
     </Dialog>
   );
 }
@@ -622,67 +626,71 @@ function LocalDirectoryEditForm({ projectId, resource, supportsWorktree, support
     !fieldError("verification_policy");
   return (
     <Dialog title={t("projectEditLocalDirectory")} busy={pending} onClose={onClose}>
-      <form className="grid gap-4" noValidate onSubmit={event => { void submit(event); }}>
-        <p className="font-mono text-caption text-muted wrap-anywhere">{resource.ref.path}</p>
-        <Field label={t("projectResourceLabel")} error={fieldError("label")}>
-          {control => <Input {...control} disabled={pending} value={label}
-            onChange={event => { setLabel(event.target.value); setError(undefined); }} />}
-        </Field>
-        <Field label={t("projectDirectoryMode")}>
-          {control => (
-            <Select {...control} disabled={pending} value={mode}
-              onChange={event => {
-                const next = event.target.value;
-                if (next === "in_place" || next === "worktree" || next === "docker_worktree") {
-                  setMode(next);
+      <DialogForm noValidate onSubmit={event => { void submit(event); }}>
+        <DialogBody>
+          <div className="grid gap-4">
+            <p className="font-mono text-caption text-muted wrap-anywhere">{resource.ref.path}</p>
+            <Field label={t("projectResourceLabel")} error={fieldError("label")}>
+              {control => <Input {...control} disabled={pending} value={label}
+                onChange={event => { setLabel(event.target.value); setError(undefined); }} />}
+            </Field>
+            <Field label={t("projectDirectoryMode")}>
+              {control => (
+                <Select {...control} disabled={pending} value={mode}
+                  onChange={event => {
+                    const next = event.target.value;
+                    if (next === "in_place" || next === "worktree" || next === "docker_worktree") {
+                      setMode(next);
+                      setError(undefined);
+                    }
+                  }}>
+                  <option value="in_place">{t("projectInPlace")}</option>
+                  <option value="worktree" disabled={!supportsWorktree && initialMode !== "worktree"}>
+                    {t("projectWorktree")}
+                  </option>
+                  <option value="docker_worktree">{t("projectDockerWorktree")}</option>
+                </Select>
+              )}
+            </Field>
+            {mode === "docker_worktree" && !supportsDockerSandbox && (
+              <p className="text-caption text-warning-ink">{t("projectDockerSandboxUnsupportedHint")}</p>
+            )}
+            {mode === "docker_worktree" && (
+              <Field label={t("projectDockerImage")} hint={t("projectDockerImageHint")} error={fieldError("docker_image")}>
+                {control => <Input {...control} disabled={pending} placeholder="ubuntu:24.04" spellCheck={false}
+                  value={dockerImage} onChange={event => { setDockerImage(event.target.value); setError(undefined); }} />}
+              </Field>
+            )}
+            {isWorktreeMode(mode) && (
+              <BatonShipFields
+                autoPr={autoPr}
+                baseBranch={baseBranch}
+                disabled={pending}
+                baseBranchError={fieldError("base_branch")}
+                onChange={patch => {
+                  if (patch.autoPr !== undefined) setAutoPr(patch.autoPr);
+                  if (patch.baseBranch !== undefined) setBaseBranch(patch.baseBranch);
                   setError(undefined);
-                }
-              }}>
-              <option value="in_place">{t("projectInPlace")}</option>
-              <option value="worktree" disabled={!supportsWorktree && initialMode !== "worktree"}>
-                {t("projectWorktree")}
-              </option>
-              <option value="docker_worktree">{t("projectDockerWorktree")}</option>
-            </Select>
-          )}
-        </Field>
-        {mode === "docker_worktree" && !supportsDockerSandbox && (
-          <p className="text-caption text-warning-ink">{t("projectDockerSandboxUnsupportedHint")}</p>
-        )}
-        {mode === "docker_worktree" && (
-          <Field label={t("projectDockerImage")} hint={t("projectDockerImageHint")} error={fieldError("docker_image")}>
-            {control => <Input {...control} disabled={pending} placeholder="ubuntu:24.04" spellCheck={false}
-              value={dockerImage} onChange={event => { setDockerImage(event.target.value); setError(undefined); }} />}
-          </Field>
-        )}
-        {isWorktreeMode(mode) && (
-          <BatonShipFields
-            autoPr={autoPr}
-            baseBranch={baseBranch}
-            disabled={pending}
-            baseBranchError={fieldError("base_branch")}
-            onChange={patch => {
-              if (patch.autoPr !== undefined) setAutoPr(patch.autoPr);
-              if (patch.baseBranch !== undefined) setBaseBranch(patch.baseBranch);
-              setError(undefined);
-            }}
-          />
-        )}
-        <VerificationPolicyEditor
-          draft={verification}
-          disabled={pending}
-          error={fieldError("verification_policy")}
-          onChange={next => {
-            setVerification(next);
-            setError(undefined);
-          }}
-        />
+                }}
+              />
+            )}
+            <VerificationPolicyEditor
+              draft={verification}
+              disabled={pending}
+              error={fieldError("verification_policy")}
+              onChange={next => {
+                setVerification(next);
+                setError(undefined);
+              }}
+            />
+          </div>
+        </DialogBody>
         {general && <Callout tone="warning" role="alert">{error.message}</Callout>}
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" loading={pending}>{t("save")}</Button>
+        <DialogFooter>
           <Button variant="ghost" disabled={pending} onClick={onClose}>{t("cancel")}</Button>
-        </div>
-      </form>
+          <Button type="submit" loading={pending}>{t("save")}</Button>
+        </DialogFooter>
+      </DialogForm>
     </Dialog>
   );
 }
@@ -690,9 +698,9 @@ function LocalDirectoryEditForm({ projectId, resource, supportsWorktree, support
 function RemoveRepository({ projectId, resource, onClose }: { projectId: string; resource: Repository | LocalDirectory; onClose: () => void }) {
   const remove = useRemoveProjectResourceMutation(useApi(), useWorkspace().id);
   const isLocal = resource.kind === "local_directory";
-  return <ConfirmDialog title={t(isLocal ? "projectConfirmRemoveLocalDirectory" : "projectConfirmRemoveResource")} cancelLabel={t("cancel")} pending={remove.isPending}
+  return <ConfirmDialog title={t(isLocal ? "projectConfirmRemoveLocalDirectory" : "projectConfirmRemoveResource")} cancelLabel={t("cancel")} danger pending={remove.isPending}
     error={remove.isError ? errorMessage(remove.error) : undefined} onClose={onClose}
-    onConfirm={() => remove.mutate({ projectId, resourceId: resource.id }, { onSuccess: onClose })}>
+    onConfirm={() => { void remove.mutateAsync({ projectId, resourceId: resource.id }).then(onClose, () => {}); }}>
     <p className="text-muted">{t(isLocal ? "projectRemoveLocalDirectoryWarning" : "projectRemoveResourceWarning")}</p>
   </ConfirmDialog>;
 }

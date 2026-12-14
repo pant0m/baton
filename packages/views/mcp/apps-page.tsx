@@ -91,7 +91,7 @@ function AppCard({ app, admin, slug, catalogText, selected, onAction }: {
         onClick={() => act(app.oauthStatus === "connected" || teamExpired ? "disconnectTeam" : "connectTeam")}>
         {t(app.oauthStatus === "connected" || teamExpired ? "appDisconnectTeam" : "appConnectTeam")}</Button>}
       {admin && app.oauthEnabled && <Button size="sm" variant="ghost" onClick={() => act("policy")}>{t("appAccountPolicy")}</Button>}
-      {admin && <Button size="sm" variant="ghost" onClick={() => act("remove")}>{t("appRemove")}</Button>}
+      {admin && <Button size="sm" variant="ghost" className="ms-auto text-danger-ink! hover:bg-danger-surface!" onClick={() => act("remove")}>{t("appRemove")}</Button>}
     </div>
   </article>;
 }

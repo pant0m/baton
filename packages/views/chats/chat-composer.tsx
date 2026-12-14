@@ -348,7 +348,7 @@ export function ChatComposer({
     element.style.height = "auto";
     element.style.height = `${Math.min(element.scrollHeight, limit)}px`;
   }, [compact]);
-  useEffect(() => fitInput(), [draft, fitInput]);
+  useLayoutEffect(() => fitInput(), [draft, fitInput]);
   useEffect(() => {
     window.addEventListener("resize", fitInput);
     return () => window.removeEventListener("resize", fitInput);

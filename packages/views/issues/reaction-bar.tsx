@@ -1,4 +1,5 @@
 import { QUICK_REACTION_EMOJIS, useToggleIssueReactionMutation, type IssueDetail } from "@baton/core";
+import { popoverEnterClassName } from "@baton/ui";
 import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
@@ -93,7 +94,7 @@ export function ReactionBar({
           <div
             role="group"
             aria-label={addLabel}
-            className="inline-flex items-center gap-0.5 rounded-full border border-divider bg-surface px-1.5 py-0.5 shadow-(--shadow-popover)"
+            className={`inline-flex items-center gap-0.5 rounded-full border border-divider bg-surface px-1.5 py-0.5 shadow-(--shadow-popover) ${popoverEnterClassName({ origin: "origin-left" })}`}
           >
             {QUICK_REACTION_EMOJIS.map(emoji => (
               <button
@@ -105,7 +106,7 @@ export function ReactionBar({
                   onToggle(emoji);
                   setPickerOpen(false);
                 }}
-                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-body transition-transform hover:scale-110 hover:bg-surface-subtle"
+                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-body transition-transform hover:scale-110 hover:bg-surface-subtle motion-reduce:transition-none motion-reduce:hover:scale-100"
               >
                 {emoji}
               </button>

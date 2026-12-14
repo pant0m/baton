@@ -141,8 +141,8 @@ export function WorkspaceSetupGuide({
           ) : (
             <div aria-hidden="true" className="h-1.5 w-24 overflow-hidden rounded-full bg-surface-subtle">
               <div
-                className="h-full rounded-full bg-action transition-all duration-300"
-                style={{ width: `${Math.round((completedCount / 3) * 100)}%` }}
+                className="h-full w-full origin-left rounded-full bg-action transition-transform duration-(--duration-sheet) ease-(--ease-out-quart) motion-reduce:transition-none"
+                style={{ transform: `scaleX(${completedCount / 3})` }}
               />
             </div>
           )}
@@ -259,72 +259,88 @@ export function WorkspaceSetupGuide({
                   </div>
                 </Callout>
               )}
-              <p className="text-caption leading-relaxed text-muted">{t("guideRuntimeBody")}</p>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <div role="group" aria-label={t("runtimeConnectTarget")} className="flex flex-wrap gap-1.5">
-                    {targets.map(([value, labelKey]) => (
-                      <Button
-                        key={value}
-                        size="sm"
-                        variant={target === value ? "primary" : "ghost"}
-                        aria-pressed={target === value}
-                        onClick={() => { setTarget(value); setCopiedIndex(undefined); copy.reset(); }}
-                      >
-                        {t(labelKey)}
-                      </Button>
-                    ))}
-                  </div>
-                  <div role="group" aria-label={t("runtimeConnectOs")} className="flex flex-wrap gap-1 rounded-control border border-divider bg-canvas p-0.5">
-                    {osOptions.map(([value, labelKey]) => (
-                      <Button
-                        key={value}
-                        size="sm"
-                        variant={os === value ? "secondary" : "ghost"}
-                        aria-pressed={os === value}
-                        onClick={() => { setOsOverride(value); setCopiedIndex(undefined); copy.reset(); }}
-                      >
-                        {t(labelKey)}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-                {!inDesktop && (
-                  <a
-                    href={desktopReleasesUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex min-h-7 items-center rounded-control border border-divider bg-surface px-2.5 py-1 text-caption font-medium text-muted transition-colors hover:border-border-strong hover:text-ink"
-                  >
-                    {t("runtimeDownloadDesktop")}
-                  </a>
-                )}
-              </div>
-              <div className="grid gap-2">
-                {commandSteps.map((step, index) => (
-                  <div key={step.kind} className="grid gap-1.5">
-                    <p className="text-caption text-muted">
-                      {index + 1}. <GuideCommandHint step={step} os={os} placeholder={placeholder} slug={slug} />
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <code className="min-w-0 flex-1 rounded-control border border-divider bg-canvas px-3 py-2 text-caption wrap-anywhere select-all">
-                        {step.command}
-                      </code>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        aria-label={t("runtimeCopyCommand", { number: index + 1 })}
-                        onClick={() => copyCommand(index, step.command)}
-                      >
-                        {copiedIndex === index && copy.status === "copied" ? t("runtimeCommandCopied") : t("copy")}
-                      </Button>
+              {(() => {
+                const cliSetupBlock = (
+                  <div className="grid gap-3">
+                    <p className="text-caption leading-relaxed text-muted">{t("guideRuntimeBody")}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div role="group" aria-label={t("runtimeConnectTarget")} className="flex flex-wrap gap-1.5">
+                          {targets.map(([value, labelKey]) => (
+                            <Button
+                              key={value}
+                              size="sm"
+                              variant={target === value ? "primary" : "ghost"}
+                              aria-pressed={target === value}
+                              onClick={() => { setTarget(value); setCopiedIndex(undefined); copy.reset(); }}
+                            >
+                              {t(labelKey)}
+                            </Button>
+                          ))}
+                        </div>
+                        <div role="group" aria-label={t("runtimeConnectOs")} className="flex flex-wrap gap-1 rounded-control border border-divider bg-canvas p-0.5">
+                          {osOptions.map(([value, labelKey]) => (
+                            <Button
+                              key={value}
+                              size="sm"
+                              variant={os === value ? "secondary" : "ghost"}
+                              aria-pressed={os === value}
+                              onClick={() => { setOsOverride(value); setCopiedIndex(undefined); copy.reset(); }}
+                            >
+                              {t(labelKey)}
+                            </Button>
+                          ))}
+                        </div>
+                      </div>
+                      {!inDesktop && (
+                        <a
+                          href={desktopReleasesUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-7 items-center rounded-control border border-divider bg-surface px-2.5 py-1 text-caption font-medium text-muted transition-colors hover:border-border-strong hover:text-ink"
+                        >
+                          {t("runtimeDownloadDesktop")}
+                        </a>
+                      )}
                     </div>
-                    {copiedIndex === index && copy.status === "failed" && (
-                      <Callout tone="warning" role="alert">{t("runtimeCopyFailed")}</Callout>
-                    )}
+                    <div className="grid gap-2">
+                      {commandSteps.map((step, index) => (
+                        <div key={step.kind} className="grid gap-1.5">
+                          <p className="text-caption text-muted">
+                            {index + 1}. <GuideCommandHint step={step} os={os} placeholder={placeholder} slug={slug} />
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <code className="min-w-0 flex-1 rounded-control border border-divider bg-canvas px-3 py-2 text-caption wrap-anywhere select-all">
+                              {step.command}
+                            </code>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              aria-label={t("runtimeCopyCommand", { number: index + 1 })}
+                              onClick={() => copyCommand(index, step.command)}
+                            >
+                              {copiedIndex === index && copy.status === "copied" ? t("runtimeCommandCopied") : t("copy")}
+                            </Button>
+                          </div>
+                          {copiedIndex === index && copy.status === "failed" && (
+                            <Callout tone="warning" role="alert">{t("runtimeCopyFailed")}</Callout>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                ))}
-              </div>
+                );
+                return inDesktop && desktopDaemonStatus === "running" ? (
+                  <details className="rounded-control border border-divider bg-surface px-3 py-2">
+                    <summary className="cursor-pointer text-caption font-medium text-muted hover:text-ink">
+                      {t("runtimeConnectOther")}
+                    </summary>
+                    <div className="mt-2.5 border-t border-divider pt-2.5">
+                      {cliSetupBlock}
+                    </div>
+                  </details>
+                ) : cliSetupBlock;
+              })()}
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-divider/80 pt-2.5">
                 {onlineRuntimes.length > 0 ? (
                   <>

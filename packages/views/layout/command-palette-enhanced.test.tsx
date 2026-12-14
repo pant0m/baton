@@ -169,32 +169,58 @@ test("scope prefixes (> # @) restrict results and search covers members, views, 
 
   const input = within(dialog).getByRole("combobox", { name: t("quickSearch") });
 
-  // '@' scope restricts to people (members, agents, squads).
+  // '@' scope restricts to people (members, agents, squads) and opens the selected member's detail page.
   fireEvent.change(input, { target: { value: "@bob@example" } });
   const membersGroup = await within(dialog).findByRole("group", { name: t("commandGroupMembers") });
   expect(within(membersGroup).getByRole("option", { name: /Bob Chen/u })).toBeTruthy();
   expect(within(dialog).queryByRole("group", { name: t("commandGroupPages") })).toBeNull();
+  fireEvent.click(within(membersGroup).getByRole("option", { name: /Bob Chen/u }));
+  expect(navigation.push).toHaveBeenCalledWith(paths.member(workspace.slug, "bob"));
+
+  const reopened = await openPalette();
+  const reopenedInput = within(reopened).getByRole("combobox", { name: t("quickSearch") });
 
   // '>' scope restricts to commands/pages only (no entity groups).
-  fireEvent.change(input, { target: { value: "> " } });
-  expect(within(dialog).getByRole("group", { name: t("commandGroupActions") })).toBeTruthy();
-  expect(within(dialog).queryByRole("group", { name: t("commandGroupMembers") })).toBeNull();
+  fireEvent.change(reopenedInput, { target: { value: "> " } });
+  expect(within(reopened).getByRole("group", { name: t("commandGroupActions") })).toBeTruthy();
+  expect(within(reopened).queryByRole("group", { name: t("commandGroupMembers") })).toBeNull();
 
   // '#' scope searches only issues.
-  fireEvent.change(input, { target: { value: "#OAuth" } });
-  const issuesGroup = await within(dialog).findByRole("group", { name: t("commandGroupIssues") });
+  fireEvent.change(reopenedInput, { target: { value: "#OAuth" } });
+  const issuesGroup = await within(reopened).findByRole("group", { name: t("commandGroupIssues") });
   expect(await within(issuesGroup).findByRole("option", { name: /Fix OAuth callback/u })).toBeTruthy();
-  expect(within(dialog).queryByRole("group", { name: t("commandGroupPages") })).toBeNull();
+  expect(within(reopened).queryByRole("group", { name: t("commandGroupPages") })).toBeNull();
 
   // Saved views and workspaces are searchable in default scope.
-  fireEvent.change(input, { target: { value: "Urgent Bugs" } });
-  const viewsGroup = await within(dialog).findByRole("group", { name: t("commandGroupViews") });
+  fireEvent.change(reopenedInput, { target: { value: "Urgent Bugs" } });
+  const viewsGroup = await within(reopened).findByRole("group", { name: t("commandGroupViews") });
   expect(within(viewsGroup).getByRole("option", { name: /Urgent Bugs/u })).toBeTruthy();
 
-  fireEvent.change(input, { target: { value: "Beta Labs" } });
-  const wsGroup = await within(dialog).findByRole("group", { name: t("commandGroupWorkspaces") });
+  fireEvent.change(reopenedInput, { target: { value: "Beta Labs" } });
+  const wsGroup = await within(reopened).findByRole("group", { name: t("commandGroupWorkspaces") });
   fireEvent.click(within(wsGroup).getByRole("option", { name: /Beta Labs/u }));
   expect(navigation.push).toHaveBeenCalledWith(paths.workspace("beta-labs"));
+
+  // Typing an agent's name surfaces "Chat with {Agent}" and preselects that agent in Quick Chat.
+  const secondAgent = { ...activeAgent, id: "agent-second", name: "Security Bot" };
+  mountPaletteShell({
+    issues: [task1],
+    respond: (url) => {
+      if (url.pathname === "/api/agents") return Response.json({ agents: [activeAgent, secondAgent] });
+      if (url.pathname === "/api/chats") return Response.json({ chats: [], next_cursor: null });
+      if (url.pathname === "/api/chats/pinned-agents") return Response.json({ pinned_agents: [] });
+      return undefined;
+    },
+  });
+  const agentDialog = (await screen.findAllByRole("button", { name: new RegExp(t("quickSearch")) })).at(-1)!;
+  fireEvent.click(agentDialog);
+  const palette2 = await screen.findByRole("dialog", { name: t("commandPaletteLabel") });
+  fireEvent.change(within(palette2).getByRole("combobox", { name: t("quickSearch") }), { target: { value: "Security Bot" } });
+  const chatOption = await within(palette2).findByRole("option", { name: new RegExp(t("commandChatWithAgent", { name: "Security Bot" })) });
+  fireEvent.click(chatOption);
+  const quickDrawer = await screen.findByRole("region", { name: t("quickChatTitle") });
+  const startButtons = await within(quickDrawer).findAllByRole("button", { name: /^与 .+ 开始对话$/u });
+  expect(startButtons[0]?.getAttribute("aria-label") || startButtons[0]?.textContent).toContain("Security Bot");
 });
 
 test("issue route context exposes sub-pages for quick actions and priority", async () => {

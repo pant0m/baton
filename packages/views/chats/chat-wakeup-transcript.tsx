@@ -22,7 +22,7 @@ export function ChatWakeupPromise({ wakeup, reported }: { wakeup: Wakeup; report
         <span className="min-w-0 flex-1 basis-48 wrap-anywhere font-medium">{wakeup.summary || condition}</span>
         <ChatWakeupStatus wakeup={wakeup} reported={reported} />
         {wakeup.status === "pending" && <ChatWakeupTime wakeup={wakeup} />}
-        <span aria-hidden="true" className="text-muted group-open:rotate-180"><ArrowDownIcon /></span>
+        <span aria-hidden="true" className="inline-flex text-muted transition-transform duration-(--duration-micro) ease-(--ease-out-quart) group-open:rotate-180 motion-reduce:transition-none"><ArrowDownIcon /></span>
       </summary>
       {wakeup.summary && <p className="mt-2 wrap-anywhere text-muted">{condition}</p>}
       <p className="mt-2 whitespace-pre-wrap wrap-anywhere text-muted">{wakeup.prompt}</p>

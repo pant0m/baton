@@ -4,7 +4,7 @@ import {
   paths, skillQueryOptions, useDeleteSkillFileMutation, useDeleteSkillMutation,
   useRefreshSkillMutation, useUpdateSkillMutation, useUpsertSkillFileMutation, type SkillDetail, type SkillFile,
 } from "@baton/core";
-import { Badge, BadgeRibbonIcon, Button, Callout, Checkbox, ConfirmDialog, Dialog, EmptyState, Field, Input, Textarea } from "@baton/ui";
+import { Badge, BadgeRibbonIcon, Button, Callout, ConfirmDialog, Dialog, EmptyState, Field, Input, Switch, Textarea } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { canManageAgents } from "../shared/agent-display";
@@ -90,12 +90,12 @@ function SkillDetailView({ skill }: { skill: SkillDetail }) {
           <div className="grid gap-2 border-t border-divider pt-3">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <label className="inline-flex cursor-pointer items-center gap-2 text-control font-medium text-ink">
-                <Checkbox
-                  role="switch"
+                <Switch
+                  size="sm"
                   checked={skill.autoBind}
                   disabled={update.isPending}
-                  onChange={event => {
-                    update.mutate({ id: skill.id, input: { autoBind: event.target.checked } });
+                  onChange={checked => {
+                    update.mutate({ id: skill.id, input: { autoBind: checked } });
                   }}
                 />
                 <span>{t("skillAutoBindToggle")}</span>

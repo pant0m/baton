@@ -1092,7 +1092,7 @@ test("the pinned queue offers confirmed send-now for its head and delete keeps t
   expect(await within(first!).findByText(t("chatQueuedWakeup"))).toBeTruthy();
   expect(within(first!).getByText(new RegExp(t("wakeupDescriptionChildren", { issue: "BAT-12" }), "u"))).toBeTruthy();
   expect(within(first!).queryByText(/internal instructions/u)).toBeNull();
-  expect(within(first!).getByRole("button", { name: t("chatQueuedEditLabel") })).toHaveProperty("disabled", true);
+  expect(within(first!).queryByRole("button", { name: t("chatQueuedEditLabel") })).toBeNull();
   expect(within(second!).queryByRole("button", { name: "立即发送" })).toBeNull();
   fireEvent.click(within(first!).getByRole("button", { name: "立即发送" }));
   const confirm = await screen.findByRole("dialog");
@@ -2063,7 +2063,7 @@ test("queued wakeups display their instruction and disable editing", async () =>
   expect(await within(queue).findByText("唤醒汇报")).toBeTruthy();
   expect(await within(queue).findByText(/汇总验证结果/u)).toBeTruthy();
   expect(within(queue).queryByText(/Follow-up Wakeup/u)).toBeNull();
-  expect(within(queue).getByRole("button", { name: t("chatQueuedEditLabel") })).toHaveProperty("disabled", true);
+  expect(within(queue).queryByRole("button", { name: t("chatQueuedEditLabel") })).toBeNull();
   expect(within(queue).getByRole("button", { name: t("chatQueuedDeleteLabel") })).toHaveProperty("disabled", false);
   expect(within(queue).getByRole("button", { name: t("chatQueuedSendNow") })).toHaveProperty("disabled", false);
 });
@@ -2083,7 +2083,7 @@ test("autopilot messages render with automated attribution and queued autopilot 
   expect(screen.getByText("Check nightly metrics")).toBeTruthy();
   const queue = await screen.findByRole("region", { name: t("chatQueuedCount", { count: 1 }) });
   expect(within(queue).getByText(t("chatQueuedAutopilot"))).toBeTruthy();
-  expect(within(queue).getByRole("button", { name: t("chatQueuedEditLabel") })).toHaveProperty("disabled", true);
+  expect(within(queue).queryByRole("button", { name: t("chatQueuedEditLabel") })).toBeNull();
   expect(within(queue).getByRole("button", { name: t("chatQueuedDeleteLabel") })).toHaveProperty("disabled", false);
 });
 

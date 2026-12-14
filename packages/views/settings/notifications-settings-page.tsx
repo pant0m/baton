@@ -26,15 +26,15 @@ const autoArchiveLabels: Record<AutoArchiveLevel, MessageKey> = {
 const preferenceItems: readonly {
   key: NotificationSwitch;
   labelKey: MessageKey;
-  descKey: MessageKey;
+  descKey?: MessageKey;
 }[] = [
-  { key: "desktopEnabled", labelKey: "notifDesktopEnabledLabel", descKey: "notifDesktopEnabledDesc" },
-  { key: "runCompleted", labelKey: "notifRunCompletedLabel", descKey: "notifRunCompletedDesc" },
-  { key: "runFailed", labelKey: "notifRunFailedLabel", descKey: "notifRunFailedDesc" },
+  { key: "desktopEnabled", labelKey: "notifDesktopEnabledLabel" },
+  { key: "runCompleted", labelKey: "notifRunCompletedLabel" },
+  { key: "runFailed", labelKey: "notifRunFailedLabel" },
   { key: "chatReplies", labelKey: "notifChatRepliesLabel", descKey: "notifChatRepliesDesc" },
-  { key: "reviewRequested", labelKey: "notifReviewRequestedLabel", descKey: "notifReviewRequestedDesc" },
-  { key: "commentMentions", labelKey: "notifCommentMentionsLabel", descKey: "notifCommentMentionsDesc" },
-  { key: "issueAssigned", labelKey: "notifIssueAssignedLabel", descKey: "notifIssueAssignedDesc" },
+  { key: "reviewRequested", labelKey: "notifReviewRequestedLabel" },
+  { key: "commentMentions", labelKey: "notifCommentMentionsLabel" },
+  { key: "issueAssigned", labelKey: "notifIssueAssignedLabel" },
 ];
 
 export function NotificationsSettingsPage() {
@@ -101,9 +101,8 @@ export function NotificationsSettingsPage() {
 
   return (
     <section className="grid gap-6">
-      <header className="grid gap-1.5">
+      <header>
         <h1 className="text-title font-semibold tracking-tight">{t("settingsNotifications")}</h1>
-        <p className="text-[13.5px] text-muted">{t("notificationsIntro")}</p>
       </header>
       <LoadFeedback queries={[query]} />
       {desktopMismatch && preferences && (
@@ -129,7 +128,6 @@ export function NotificationsSettingsPage() {
       {preferences && (
         <SettingsCard
           title={t("notificationsCardTitle")}
-          description={t("notificationsCardIntro")}
           footer={<SavedStatus visible={saved} />}
         >
           {saveError && <Callout tone="warning" role="alert">{saveError}</Callout>}
@@ -139,11 +137,11 @@ export function NotificationsSettingsPage() {
               return (
                 <li
                   key={key}
-                  className={`flex items-start justify-between gap-4 py-3.5 first:pt-0 last:pb-0 transition-opacity ${dimmed ? "opacity-65" : ""}`}
+                  className={`flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0 transition-opacity ${dimmed ? "opacity-65" : ""}`}
                 >
                   <div className="grid min-w-0 gap-0.5">
                     <span className="text-body font-medium text-ink">{t(labelKey)}</span>
-                    <span className="text-caption text-muted">{t(descKey)}</span>
+                    {descKey && <span className="text-caption text-muted">{t(descKey)}</span>}
                   </div>
                   <ToggleSwitch
                     label={t(labelKey)}

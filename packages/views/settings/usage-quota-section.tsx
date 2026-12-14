@@ -159,8 +159,8 @@ function QuotaMeter({ label, used, limit, format: formatValue, note }: {
         aria-valuenow={Math.min(percent, 100)} aria-valuetext={`${usedText} · ${t("usageQuotaPercent", { percent })}`}
         data-level={level}
         className="h-2 overflow-hidden rounded-full bg-surface-subtle">
-        <div className={`h-full rounded-full transition-[width] ${barColors[level]}`}
-          style={{ width: `${Math.min(ratio, 1) * 100}%` }} />
+        <div className={`h-full w-full origin-left rounded-full transition-transform duration-(--duration-sheet) ease-(--ease-out-quart) motion-reduce:transition-none ${barColors[level]}`}
+          style={{ transform: `scaleX(${Math.max(0, Math.min(ratio, 1))})` }} />
       </div>
       <div className="flex flex-wrap justify-between gap-x-3 text-caption text-muted tabular-nums">
         <span>{usedText}</span>

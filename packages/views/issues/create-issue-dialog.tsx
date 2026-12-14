@@ -6,7 +6,7 @@ import {
 import {
   ArrowUpIcon, Avatar, Button, CalendarIcon, Callout, ChecklistIcon, CircleDashedIcon, CloseIcon,
   Dialog, DialogBody, DialogFooter, DialogForm, Field, FlowchartIcon, FolderIcon, IconButton, Input,
-  MaximizeIcon, MinimizeIcon, MoreHorizontalIcon, PropertyChip, Select, SignalIcon, SwitchModeIcon,
+  MaximizeIcon, MinimizeIcon, MoreHorizontalIcon, PropertyChip, Select, SignalIcon, Switch, SwitchModeIcon,
   TagIcon, Textarea, UserIcon, type PropertyOption,
 } from "@baton/ui";
 import { useQueries, useQuery } from "@tanstack/react-query";
@@ -24,8 +24,10 @@ import { LabelDot } from "../labels/label-chip";
 import { useWorkspaceLabels } from "../labels/use-labels";
 import { useApi } from "../platform/api-context";
 import { issuePriorityLabel, priorities } from "../shared/issue-priority";
+import { formatModShortcut } from "../shared/platform-shortcut";
 import { actorLabel, memberName } from "./issue-display";
 import { useWorkspaceAssigneePicks } from "../shared/issue-view-provider";
+import { IssueLookupInput } from "./issue-lookup-input";
 import { useWorkspaceIssueTypes } from "./use-issue-types";
 
 const AgentCreateIssuePanel = lazy(() => import("./agent-create-issue-panel"));
@@ -500,7 +502,9 @@ export function CreateIssueDialog({
     }
     const items: PropertyOption[] = [];
     if (!guest) {
-      items.push({ id: "", label: t("issueProjectUnset"), icon: <FolderIcon className="size-3.5 shrink-0" /> });
+      if (parent.trim()) {
+        items.push({ id: "", label: t("issueProjectUnset"), icon: <FolderIcon className="size-3.5 shrink-0" /> });
+      }
       items.push({ id: "none", label: t("issueCreateNoProject"), icon: <FolderIcon className="size-3.5 shrink-0" /> });
     }
     if (defaultProjectId && !defaultProject?.archivedAt && !openProjects.some(item => item.id === defaultProjectId)) {
@@ -515,7 +519,7 @@ export function CreateIssueDialog({
       });
     });
     return items;
-  }, [defaultProject, defaultProjectId, fixedProject, guest, initialProjectId, openProjects]);
+  }, [defaultProject, defaultProjectId, fixedProject, guest, initialProjectId, openProjects, parent]);
 
   const labelOptions: PropertyOption[] = useMemo(() => (
     labels?.map(item => ({
@@ -796,12 +800,12 @@ export function CreateIssueDialog({
                   </Field>
                   <Field label={t("issueParent")} error={errors.parent}>
                     {props => (
-                      <Input
+                      <IssueLookupInput
                         {...props}
                         value={parent}
-                        onChange={event => {
-                          setParent(event.currentTarget.value);
-                          chatDraft?.onEdit({ parent: event.currentTarget.value });
+                        onValueChange={nextValue => {
+                          setParent(nextValue);
+                          chatDraft?.onEdit({ parent: nextValue });
                           setErrors(previous => ({ ...previous, parent: undefined }));
                         }}
                       />
@@ -1046,22 +1050,13 @@ export function CreateIssueDialog({
                     htmlFor={continueId}
                     className="inline-flex cursor-pointer items-center gap-1.5 text-caption text-muted select-none hover:text-ink"
                   >
-                    <input
+                    <Switch
                       id={continueId}
-                      type="checkbox"
-                      role="switch"
-                      aria-checked={createMore}
+                      size="sm"
                       checked={createMore}
                       disabled={busy}
-                      onChange={event => setCreateMore(event.currentTarget.checked)}
-                      className="sr-only peer"
+                      onChange={setCreateMore}
                     />
-                    <span
-                      aria-hidden="true"
-                      className="relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full border border-divider bg-surface-subtle transition-colors peer-checked:border-action peer-checked:bg-action peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-action"
-                    >
-                      <span className={`inline-block size-3.5 rounded-full bg-surface shadow-xs transition-transform motion-reduce:transition-none ${createMore ? "translate-x-3.5" : "translate-x-0.5"}`} />
-                    </span>
                     <span>{t("issueCreateContinue")}</span>
                   </label>
                 )}
@@ -1071,7 +1066,7 @@ export function CreateIssueDialog({
                     aria-hidden="true"
                     className="ms-1 hidden rounded border border-on-action/25 px-1 text-dense font-sans font-normal opacity-80 sm:inline"
                   >
-                    ⌘↵
+                    {formatModShortcut("↵")}
                   </kbd>
                 </Button>
               </div>

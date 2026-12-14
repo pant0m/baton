@@ -160,7 +160,7 @@ export function ProjectInsightsPanel({
         </dl>
         {!deleting && total > 0 && (
           <div className="border-t border-divider/70 pt-3">
-            <Suspense fallback={<div className="h-24 animate-pulse rounded-control bg-surface-subtle/60" aria-hidden="true" />}>
+            <Suspense fallback={<div className="h-24 animate-pulse rounded-control bg-surface-subtle/60 motion-reduce:animate-none" aria-hidden="true" />}>
               <ProjectProgressTrend projectId={project.id} targetDate={project.targetDate} enabled={!deleting} />
             </Suspense>
           </div>

@@ -1,4 +1,4 @@
-import { Button, Checkbox, Field, Select } from "@baton/ui";
+import { Button, Field, Select, Switch } from "@baton/ui";
 import { useState, type ReactNode } from "react";
 import { t } from "../i18n";
 
@@ -40,9 +40,9 @@ export function BindingControls({ name, enabled, pending, onToggle, onRemove }: 
   const status = t(enabled ? "bindingEnabled" : "bindingDisabled");
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {onToggle ? <label className="flex min-h-10 items-center gap-2">
-        <Checkbox role="switch" aria-label={t("bindingToggleNamed", { name })} checked={enabled} disabled={pending}
-          onChange={event => onToggle(event.target.checked)} />
+      {onToggle ? <label className="flex min-h-10 cursor-pointer items-center gap-2">
+        <Switch size="sm" aria-label={t("bindingToggleNamed", { name })} checked={enabled} disabled={pending}
+          onChange={checked => onToggle(checked)} />
         <span className="text-caption text-muted">{status}</span>
       </label> : <span className="text-caption text-muted">{status}</span>}
       {onRemove && <Button variant="ghost" size="sm" className="text-danger-ink! hover:bg-danger-surface!" disabled={pending} aria-label={t("bindingRemoveNamed", { name })}

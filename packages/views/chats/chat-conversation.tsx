@@ -30,7 +30,7 @@ import {
   type Squad,
   type Workflow,
 } from "@baton/core";
-import { ArrowDownIcon, Avatar, Badge, Button, Callout, CloseIcon, CopyButton, IconButton, StatusDot } from "@baton/ui";
+import { ArrowDownIcon, Avatar, Badge, Button, Callout, CloseIcon, CopyButton, IconButton, prefersReducedMotion, StatusDot } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentName } from "../shared/actor-options";
@@ -724,7 +724,7 @@ export function ChatConversationPane({ conversation, compact = false }: {
     if (!scroller) return;
     followRef.current = true;
     setScrolledUp(false);
-    scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: prefersReducedMotion() ? "auto" : "smooth" });
   }
 
   const members = membersQuery.data?.members ?? [];

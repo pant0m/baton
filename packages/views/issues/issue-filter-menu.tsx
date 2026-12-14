@@ -17,7 +17,7 @@ import {
   type ProjectListItem,
   type Squad,
 } from "@baton/core";
-import { Button, Input } from "@baton/ui";
+import { Button, Input, popoverEnterClassName } from "@baton/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../i18n";
 import {
@@ -286,7 +286,7 @@ export function IssueFilterMenu({
       role="dialog"
       aria-label={t("issueFilterButton")}
       data-filter-menu=""
-      className="absolute left-0 top-full z-40 mt-1.5 grid w-72 max-h-[min(28rem,75dvh)] gap-2 overflow-hidden rounded-panel border border-divider bg-surface p-2.5 shadow-(--shadow-popover)"
+      className={`absolute left-0 top-full z-40 mt-1.5 grid w-72 max-w-[calc(100vw-2rem)] max-h-[min(28rem,75dvh)] gap-2 overflow-hidden rounded-panel border border-divider bg-surface p-2.5 shadow-(--shadow-popover) ${popoverEnterClassName({ origin: "origin-top-left" })}`}
     >
       <Input
         autoFocus

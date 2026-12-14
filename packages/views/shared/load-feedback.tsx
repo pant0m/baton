@@ -55,13 +55,19 @@ export function LoadFeedback({ queries, pending = false, back }: {
     <RetryCallout message={errorMessage(shown.error)} retrying={retryable.some(query => query.isFetching)}
       onRetry={() => { void Promise.all(retryable.map(query => query.refetch())); }} />
   );
-  if (pending || queries.some(query => query.isPending)) return <p role="status" className="text-muted">{t("loading")}</p>;
+  if (pending || queries.some(query => query.isPending)) {
+    return (
+      <p role="status" className="text-muted transition-opacity delay-150 duration-(--duration-overlay) ease-(--ease-out-quart) starting:opacity-0 motion-reduce:transition-none">
+        {t("loading")}
+      </p>
+    );
+  }
   return null;
 }
 
 export function OverlayLoading() {
   return (
-    <p role="status" className="pointer-events-none fixed right-5 bottom-[calc(1.25rem+var(--shell-bottom-inset,0px))] z-40 rounded-control border border-divider bg-surface px-3 py-2 text-control text-muted shadow-(--shadow-popover)">
+    <p role="status" className="pointer-events-none fixed right-5 bottom-[calc(1.25rem+var(--shell-bottom-inset,0px))] z-40 rounded-control border border-divider bg-surface px-3 py-2 text-control text-muted shadow-(--shadow-popover) transition-opacity delay-150 duration-(--duration-overlay) ease-(--ease-out-quart) starting:opacity-0 motion-reduce:transition-none">
       {t("loading")}
     </p>
   );

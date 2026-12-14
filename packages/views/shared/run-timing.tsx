@@ -35,8 +35,9 @@ export function RunDuration({ startedAt, finishedAt, status, live: forceLive }: 
     return () => clearInterval(timer);
   }, [live]);
 
-  if (!startedAt || (!live && !finishedAt)) return t("runUnknown");
+  if (!startedAt || (!live && !finishedAt)) return <span className="tabular-nums">{t("runUnknown")}</span>;
   const end = finishedAt ? Date.parse(finishedAt) : now;
   const duration = end - Date.parse(startedAt);
-  return Number.isFinite(duration) ? formatRunDuration(Math.max(0, duration)) : t("runUnknown");
+  const text = Number.isFinite(duration) ? formatRunDuration(Math.max(0, duration)) : t("runUnknown");
+  return <span className="tabular-nums">{text}</span>;
 }

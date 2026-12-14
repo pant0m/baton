@@ -5,7 +5,7 @@ import {
   type Agent, type Issue, type IssueDetail, type Member, type ProjectListItem, type Squad, type Status, type StatusCategory,
 } from "@baton/core";
 import {
-  Avatar, Badge, Button, Callout, ColorSwatch, Field, Icon, Input, Menu, PlusIcon,
+  Avatar, Badge, Button, Callout, ColorSwatch, DisclosureChevron, Field, Input, Menu, PlusIcon,
   SegmentedControl, StatusDot, type BadgeTone, type MenuItem,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -263,9 +263,7 @@ export function SubIssues({ issue, statuses, members, membersTruncated, agents, 
             onClick={() => setExpanded(prev => !prev)}
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-control px-1 py-0.5 text-muted transition-colors hover:bg-surface-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
           >
-            <Icon className={`size-3.5 shrink-0 transition-transform ${expanded ? "" : "-rotate-90"}`}>
-              <path d="m6 9 6 6 6-6" />
-            </Icon>
+            <DisclosureChevron expanded={expanded} />
           </button>
           <h2 id={heading} className="text-heading font-semibold tracking-tight">{t("issueChildren")}</h2>
           {totalCount > 0 && (
@@ -602,7 +600,7 @@ function SubIssueRow({
             aria-label={t("issueSubIssueRunning")}
             className="relative inline-flex size-2 shrink-0"
           >
-            <span aria-hidden="true" className="absolute inline-flex h-full w-full animate-ping rounded-full bg-info-ink opacity-75" />
+            <span aria-hidden="true" className="absolute inline-flex h-full w-full animate-ping rounded-full bg-info-ink opacity-75 motion-reduce:animate-none" />
             <span aria-hidden="true" className="relative inline-flex size-2 rounded-full bg-info-ink" />
           </span>
         )}

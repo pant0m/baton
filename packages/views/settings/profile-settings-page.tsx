@@ -190,6 +190,7 @@ function TimezoneCard({ storedTimezone }: { storedTimezone: string | null }) {
         <div className="max-w-lg">
           <Field
             label={t("profileTimezone")}
+            hideLabel
             hint={isPrefilled ? t("profileTimezonePrefilledHint") : undefined}
             error={error?.field === "timezone" ? error.message : undefined}
           >

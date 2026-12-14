@@ -1,7 +1,7 @@
 "use client";
 
 import { extractDocOutline, type DocOutlineHeading } from "@baton/core";
-import { Badge, Button, Icon } from "@baton/ui";
+import { Badge, Button, Icon, popoverEnterClassName, prefersReducedMotion } from "@baton/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../i18n";
 
@@ -14,9 +14,10 @@ function OutlineGlyph() {
 }
 
 function scrollToOutlineHeading(heading: DocOutlineHeading, indexInDoc: number) {
+  const behavior: ScrollBehavior = prefersReducedMotion() ? "auto" : "smooth";
   const byId = document.getElementById(`doc-heading-${heading.slug}`);
   if (byId) {
-    byId.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    byId.scrollIntoView?.({ behavior, block: "start" });
     return;
   }
   const headings = Array.from(
@@ -24,11 +25,11 @@ function scrollToOutlineHeading(heading: DocOutlineHeading, indexInDoc: number) 
   );
   const direct = headings[indexInDoc];
   if (direct && direct.textContent?.trim() === heading.text) {
-    direct.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    direct.scrollIntoView?.({ behavior, block: "start" });
     return;
   }
   const byText = headings.find((el) => el.textContent?.trim() === heading.text);
-  byText?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  byText?.scrollIntoView?.({ behavior, block: "start" });
 }
 
 export function DocOutlineToggle({
@@ -85,7 +86,7 @@ export function DocOutlineToggle({
       {open && (
         <nav
           aria-label={t("docsOutlineTitle")}
-          className="absolute top-full right-0 z-30 mt-1 w-72 max-w-[calc(100vw-2rem)] rounded-panel border border-divider bg-surface p-2.5 shadow-(--shadow-popover)"
+          className={`absolute top-full right-0 z-30 mt-1 w-72 max-w-[calc(100vw-2rem)] rounded-panel border border-divider bg-surface p-2.5 shadow-(--shadow-popover) ${popoverEnterClassName({ origin: "origin-top-right" })}`}
         >
           <div className="mb-1.5 flex items-center justify-between border-b border-divider pb-1.5">
             <span className="text-caption font-semibold text-ink">{t("docsOutlineTitle")}</span>

@@ -110,11 +110,14 @@ function CreateTokenDialog({ onClose }: { onClose: () => void }) {
         <div className="grid gap-4">
           <Callout tone="warning">{t("tokenOnce")}</Callout>
           <code className="rounded-control border border-divider bg-canvas p-3 wrap-anywhere select-all">{secret}</code>
-          {copyStatus === "copied" && <p role="status">{t("copied")}</p>}
           {copyStatus === "failed" && <Callout tone="warning" role="alert">{t("copyFailed")}</Callout>}
-          <div className="flex flex-wrap gap-2">
-            <Button autoFocus onClick={() => void copy(secret)}>{t("copyToken")}</Button>
+          <div className="flex flex-wrap justify-end gap-2">
             <Button variant="ghost" onClick={onClose}>{t("close")}</Button>
+            <Button autoFocus onClick={() => void copy(secret)}>
+              <span role={copyStatus === "copied" ? "status" : undefined}>
+                {copyStatus === "copied" ? t("copied") : t("copyToken")}
+              </span>
+            </Button>
           </div>
         </div>
       ) : (
@@ -133,9 +136,9 @@ function CreateTokenDialog({ onClose }: { onClose: () => void }) {
               </select>
             )}
           </Field>
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" loading={pending}>{t("createToken")}</Button>
+          <div className="flex flex-wrap justify-end gap-2">
             <Button variant="ghost" disabled={pending} onClick={onClose}>{t("cancel")}</Button>
+            <Button type="submit" loading={pending}>{t("createToken")}</Button>
           </div>
         </form>
       )}
@@ -147,9 +150,9 @@ function RevokeTokenDialog({ token, onClose }: { token: AccessToken; onClose: ()
   const revoke = useRevokeTokenMutation(useApi());
 
   return (
-    <ConfirmDialog title={t("confirmRevoke")} cancelLabel={t("cancel")} pending={revoke.isPending}
+    <ConfirmDialog title={t("confirmRevoke")} cancelLabel={t("cancel")} danger pending={revoke.isPending}
       error={revoke.isError ? errorMessage(revoke.error) : undefined}
-      onConfirm={() => revoke.mutate(token.id, { onSuccess: onClose })} onClose={onClose}>
+      onConfirm={() => { void revoke.mutateAsync(token.id).then(onClose, () => {}); }} onClose={onClose}>
       <p className="font-medium wrap-anywhere">{token.name}</p>
       <p className="text-muted">{t("revokeWarning")}</p>
     </ConfirmDialog>

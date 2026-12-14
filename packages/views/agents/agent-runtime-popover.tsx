@@ -1,7 +1,7 @@
 "use client";
 
 import { cliKindLabel, useUpdateAgentMutation, type Runtime } from "@baton/core";
-import { Button, Callout, CheckIcon, StatusDot } from "@baton/ui";
+import { Button, Callout, CheckIcon, popoverEnterClassName, StatusDot } from "@baton/ui";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
@@ -119,7 +119,7 @@ export function AgentRuntimePopover({ agentId, runtimeId, runtime, runtimes }: {
       {open && (
         <div ref={panel} id={dialogId} role="dialog" tabIndex={-1} aria-label={t("agentChooseRuntime")}
           aria-busy={updateAgent.isPending || undefined}
-          className="absolute end-0 top-full z-30 mt-1 grid w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-popover) focus:outline-none">
+          className={`absolute end-0 top-full z-30 mt-1 grid w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-popover) focus:outline-none ${popoverEnterClassName({ origin: "origin-top-right" })}`}>
           {machine && (
             <div className="flex min-w-0 items-center justify-between gap-2 border-b border-divider px-2 py-1.5">
               {machines.length > 1 ? (

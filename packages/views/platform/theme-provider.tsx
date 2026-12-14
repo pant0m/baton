@@ -23,19 +23,43 @@ function subscribeToScheme(onChange: () => void) {
 const prefersDark = () => darkSchemeMedia()?.matches === true;
 const serverPrefersDark = () => false;
 
-function applyTheme(theme: ThemePreference) {
+let switchCleanupFrame = 0;
+
+function applyTheme(theme: ThemePreference, atomic = false) {
   const root = document.documentElement;
+  if (atomic) {
+    root.dataset.themeSwitching = "";
+  }
   // Without the attribute, the stylesheet's prefers-color-scheme rules choose the palette.
   if (theme === "system") delete root.dataset.theme;
   else root.dataset.theme = theme;
+  if (atomic && typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+    window.cancelAnimationFrame(switchCleanupFrame);
+    switchCleanupFrame = window.requestAnimationFrame(() => {
+      switchCleanupFrame = window.requestAnimationFrame(() => {
+        delete root.dataset.themeSwitching;
+      });
+    });
+  } else if (atomic) {
+    delete root.dataset.themeSwitching;
+  }
 }
 
 export function ThemeProvider({ store, children }: { store: ThemeStore; children: ReactNode }) {
   // Reads the store directly: the hydration render sees the server snapshot ("system"),
   // and applying that would briefly undo the pre-paint script's explicit choice.
   useEffect(() => {
-    applyTheme(store.getState().theme);
-    return store.subscribe(state => { applyTheme(state.theme); });
+    applyTheme(store.getState().theme, false);
+    const unsubStore = store.subscribe(state => { applyTheme(state.theme, true); });
+    const unsubScheme = subscribeToScheme(() => {
+      if (store.getState().theme === "system") {
+        applyTheme("system", true);
+      }
+    });
+    return () => {
+      unsubStore();
+      unsubScheme();
+    };
   }, [store]);
 
   return <ThemeContext.Provider value={store}>{children}</ThemeContext.Provider>;

@@ -216,7 +216,8 @@ test("confirmed project delete keeps issues and avoids detail reads or alerts be
   act(() => { void client.refetchQueries({ queryKey, exact: true }); });
   expect(detailReads).toBe(2);
   expect(client.getQueryState(queryKey)?.fetchStatus).toBe("fetching");
-  click(t("projectDelete"));
+  click(t("projectRowActions"));
+  fireEvent.click(screen.getByRole("menuitem", { name: t("projectDelete") }));
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getByText(t("projectDeleteWarning"))).toBeTruthy();
   expect(writes).toEqual([]);
@@ -247,7 +248,8 @@ test("a failed project delete restores the board and resumes detail and resource
   await screen.findByRole("heading", { name: "Atlas" });
   await screen.findByText(t("projectResourcesEmpty"));
   expect(screen.getByRole("heading", { name: t("issues") })).toBeTruthy();
-  click(t("projectDelete"));
+  click(t("projectRowActions"));
+  fireEvent.click(screen.getByRole("menuitem", { name: t("projectDelete") }));
   const dialog = within(screen.getByRole("dialog"));
   const confirm = dialog.getByRole("button", { name: t("projectConfirmDelete") });
   fireEvent.click(confirm);
@@ -599,7 +601,8 @@ test("private project deletion confirms the server's retained task and doc count
     }
   });
   await screen.findByRole("heading", { name: "Atlas" });
-  click(t("projectDelete"));
+  click(t("projectRowActions"));
+  fireEvent.click(screen.getByRole("menuitem", { name: t("projectDelete") }));
   const dialog = within(screen.getByRole("dialog"));
   fireEvent.click(dialog.getByRole("button", { name: t("projectConfirmDelete") }));
   await dialog.findByText(t("projectDeleteVisibilityWarning", counts));

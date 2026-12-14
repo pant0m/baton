@@ -234,12 +234,11 @@ test("a squad leader dispatches to a member, receives the result, and inherits w
   await expect(form.getByRole("radio", { name: new RegExp(t("squadModeLeaderDispatch"), "u") })).toBeChecked();
   await label(form, t("squadLeader")).selectOption(leader.id);
   await label(form, t("squadMemberSelect")).selectOption(`agent:${reviewer.id}`);
-  await button(form, t("squadMemberAdd")).click();
   await label(form, t("squadMemberRoleNamed", { name: reviewer.name })).fill("Check the artifact");
   await expectDialogReachableAcrossViewports(page, form, [
     label(form, t("squadLeader")),
     label(form, t("squadMemberRoleNamed", { name: reviewer.name })),
-    button(form, t("squadMemberAdd")),
+    label(form, t("squadMemberSelect")),
   ]);
   await button(form, t("save")).click();
   await expect(page.getByRole("heading", { name: "Release squad", exact: true })).toBeVisible();

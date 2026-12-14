@@ -61,7 +61,7 @@ export function SkillImportDialog({ skills, onClose }: { skills: readonly SkillS
   const [mode, setMode] = useState<typeof modes[number]>("upload");
   const [local, setLocal] = useState<ImportSkillUploadInput>();
   const [url, setUrl] = useState("");
-  const [runtimeId, setRuntimeId] = useState("");
+  const [runtimeId, setRuntimeId] = useState<string>();
   const [sourceFilter, setSourceFilter] = useState("all");
   const [selected, setSelected] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
@@ -73,7 +73,9 @@ export function SkillImportDialog({ skills, onClose }: { skills: readonly SkillS
   const runtimeImport = useImportSkillRuntimeMutation(api, id);
   const runtimes = useQuery({ ...runtimesQueryOptions(api, id), enabled: mode === "runtime" });
   const online = runtimes.data?.runtimes.filter(runtime => runtime.online) ?? [];
-  const activeRuntimeId = online.some(runtime => runtime.id === runtimeId) ? runtimeId : "";
+  const activeRuntimeId = runtimeId !== undefined
+    ? (online.some(runtime => runtime.id === runtimeId) ? runtimeId : "")
+    : (online.length === 1 ? online[0]!.id : "");
   const candidates = useQuery({
     ...localSkillsQueryOptions(api, id, activeRuntimeId),
     enabled: mode === "runtime" && activeRuntimeId !== "",
@@ -313,9 +315,9 @@ export function SkillImportDialog({ skills, onClose }: { skills: readonly SkillS
                   </>}
                 </>}
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Button type="submit" disabled={!canSubmit}>{t("skillImportSubmit")}</Button>
+              <div className="flex flex-wrap justify-end gap-2">
                 <Button variant="ghost" onClick={onClose}>{t("cancel")}</Button>
+                <Button type="submit" disabled={!canSubmit}>{t("skillImportSubmit")}</Button>
               </div>
             </fieldset>
           </form>

@@ -1,5 +1,5 @@
 import { cliKindLabel, type Agent, type Runtime } from "@baton/core";
-import { Button, Checkbox, Field, Input, Select, Textarea } from "@baton/ui";
+import { Button, Checkbox, Field, Input, Select, Switch, Textarea } from "@baton/ui";
 import { t } from "../i18n";
 import { findById } from "../shared/actor-directory";
 import { AvatarPicker } from "../shared/avatar-picker";
@@ -28,24 +28,12 @@ export function PillSwitch({
   onToggle: () => void;
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
+    <Switch
+      checked={checked}
       disabled={disabled}
-      onClick={onToggle}
-      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-50 ${
-        checked ? "bg-action" : "bg-divider"
-      }`}
-    >
-      <span
-        aria-hidden="true"
-        className={`pointer-events-none inline-block size-4 rounded-full bg-white shadow-xs transition-transform ${
-          checked ? "translate-x-4" : "translate-x-0.5"
-        }`}
-      />
-    </button>
+      aria-label={label}
+      onChange={() => onToggle()}
+    />
   );
 }
 

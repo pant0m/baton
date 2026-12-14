@@ -4,7 +4,7 @@ import {
   useUpdateCommentMutation,
   type Actor, type Agent, type BusyRunConflict, type Comment, type CreateCommentInput, type CreateCommentResponse, type Member,
 } from "@baton/core";
-import { Avatar, Badge, Button, Callout, CloseIcon, ConfirmDialog, Menu, MoreHorizontalIcon, PinIcon, useCopy, type MenuItem } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, CloseIcon, ConfirmDialog, Menu, MoreHorizontalIcon, PinIcon, prefersReducedMotion, useCopy, type MenuItem } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { describeError, errorMessage } from "../shared/error-message";
@@ -12,6 +12,7 @@ import { t } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
+import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink } from "../platform/navigation";
 import { runWaitLabel } from "../runs/run-display";
 import { useCommentDraft } from "../shared/issue-view-provider";
@@ -208,6 +209,7 @@ function LiveComment({
   resolvePending?: boolean;
 }) {
   const api = useApi();
+  const publicServerUrl = usePublicServerUrl();
   const { id, slug, role } = useWorkspace();
   const { me } = useAuth();
   const remove = useDeleteCommentMutation(api, id);
@@ -230,7 +232,7 @@ function LiveComment({
 
   useEffect(() => {
     if (!highlighted) return;
-    articleRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    articleRef.current?.scrollIntoView?.({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "center" });
   }, [highlighted]);
 
   useEffect(() => {
@@ -249,7 +251,7 @@ function LiveComment({
     const base = context.issueIdentifier
       ? paths.issue(slug, context.issueIdentifier)
       : (typeof window !== "undefined" ? window.location.pathname : paths.issue(slug, context.issueId));
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const origin = publicServerUrl || (typeof window !== "undefined" ? window.location.origin : "");
     return `${origin}${base}#comment-${comment.id}`;
   }
 

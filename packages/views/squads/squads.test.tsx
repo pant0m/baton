@@ -135,16 +135,15 @@ test("SquadsPage lists active squads, toggles archived squads, and creates a squ
   expect(dialog.getByText(t("squadCapRulesHint"))).toBeTruthy();
 
   fireEvent.change(dialog.getByLabelText(t("squadLeader")), { target: { value: activeAgent.id } });
-  expect(dialog.getByRole("button", {
+  expect(dialog.queryByRole("button", {
     name: t("squadMemberRemoveNamed", { name: activeAgent.name }),
-  })).toHaveProperty("disabled", true);
+  })).toBeNull();
   fireEvent.change(dialog.getByLabelText(t("squadMemberRoleNamed", { name: activeAgent.name })), {
     target: { value: "Release Lead" },
   });
 
   await dialog.findByRole("option", { name: bobMember.name });
   fireEvent.change(dialog.getByLabelText(t("squadMemberSelect")), { target: { value: `member:${bobMember.user_id}` } });
-  fireEvent.click(dialog.getByRole("button", { name: t("squadMemberAdd") }));
   fireEvent.change(dialog.getByLabelText(t("squadMemberRoleNamed", { name: bobMember.name })), {
     target: { value: "Approver" },
   });
@@ -196,19 +195,17 @@ test("SquadDetailPage edits fields, switches mode, protects current leader until
 
   click(t("squadEdit"));
   const dialog = within(screen.getByRole("dialog", { name: t("squadEdit") }));
-  const leaderRemove = dialog.getByRole("button", {
+  expect(dialog.queryByRole("button", {
     name: t("squadMemberRemoveNamed", { name: activeAgent.name }),
-  });
-  expect(leaderRemove).toHaveProperty("disabled", true);
-  expect(dialog.getByText(t("squadLeaderProtectedHint"))).toBeTruthy();
+  })).toBeNull();
 
   fireEvent.change(dialog.getByLabelText(t("squadName")), { target: { value: "Platform Core" } });
   fireEvent.click(dialog.getByRole("radio", { name: new RegExp(t("squadModeDirectHandoff"), "u") }));
   fireEvent.change(dialog.getByLabelText(t("squadLeader")), { target: { value: secondActiveAgent.id } });
 
-  expect(dialog.getByRole("button", {
+  expect(dialog.queryByRole("button", {
     name: t("squadMemberRemoveNamed", { name: secondActiveAgent.name }),
-  })).toHaveProperty("disabled", true);
+  })).toBeNull();
   const formerLeaderRemove = dialog.getByRole("button", {
     name: t("squadMemberRemoveNamed", { name: activeAgent.name }),
   });

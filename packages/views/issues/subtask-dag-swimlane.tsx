@@ -356,7 +356,7 @@ export function SubtaskDagSwimlane({
                         data-dag-node-id={node.id}
                         onClick={() => setSelectedId(node.id)}
                         style={{ height: CARD_HEIGHT }}
-                        className={`flex w-full cursor-pointer flex-col justify-between overflow-hidden rounded-panel border bg-surface p-3 text-left transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action ${
+                        className={`flex w-full cursor-pointer flex-col justify-between overflow-hidden rounded-panel border bg-surface p-3 text-left transition-[border-color,box-shadow] duration-(--duration-micro) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action ${
                           isSelected
                             ? "border-action ring-2 ring-action/25 shadow-sm"
                             : "border-divider shadow-2xs hover:border-border-strong hover:shadow-xs"
@@ -371,7 +371,7 @@ export function SubtaskDagSwimlane({
                                 aria-label={t("issueSubIssueRunning")}
                                 className="relative inline-flex size-2 shrink-0"
                               >
-                                <span aria-hidden="true" className="absolute inline-flex h-full w-full animate-ping rounded-full bg-info-ink opacity-75" />
+                                <span aria-hidden="true" className="absolute inline-flex h-full w-full animate-ping rounded-full bg-info-ink opacity-75 motion-reduce:animate-none" />
                                 <span aria-hidden="true" className="relative inline-flex size-2 rounded-full bg-info-ink" />
                               </span>
                             )}

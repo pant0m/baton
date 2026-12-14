@@ -30,7 +30,7 @@ export const wakeupEditorCopyEn = {
   issueWakeupScheduleHourly: "Hourly",
   issueWakeupScheduleDaily: "Daily",
   issueWakeupDailyTime: "Daily check time",
-  issueWakeupPeriodicEnd: "Finished at",
+  issueWakeupPeriodicEnd: "End time",
   issueWakeupCommenter: "Replying member",
   issueWakeupEveryone: "Any member",
   issueWakeupRunAgent: "Agent that ran",

@@ -17,6 +17,7 @@ import {
 import {
   Badge,
   Callout,
+  DisclosureChevron,
   Icon,
   Input,
   Menu,
@@ -37,11 +38,7 @@ import { NavigationLink } from "../platform/navigation";
 import { errorMessage } from "../shared/error-message";
 
 function ChevronGlyph({ expanded }: { expanded: boolean }) {
-  return (
-    <Icon className="size-3.5 shrink-0">
-      {expanded ? <path d="m6 9 6 6 6-6" /> : <path d="m9 6 6 6-6 6" />}
-    </Icon>
-  );
+  return <DisclosureChevron expanded={expanded} />;
 }
 
 export function displayDocIcon(icon?: string | null): string | null {
@@ -272,6 +269,7 @@ function DocBranch({
         const collapseKey = `doc:${node.doc.id}`;
         const isCollapsed = collapsedIds.has(collapseKey);
         const isSelected = activeDocId === node.doc.id;
+        const isDragging = dragged?.kind === "doc" && dragged.id === node.doc.id;
         const dragItem: DocTreeDragItem = {
           kind: "doc",
           id: node.doc.id,
@@ -291,7 +289,9 @@ function DocBranch({
               onMouseEnter={() => actions.onPrefetchDocHover(node.doc.id)}
               onMouseLeave={actions.onCancelPrefetchDoc}
               onContextMenu={(event) => actions.onOpenContextMenu({ kind: "doc", doc: node.doc }, event)}
-              className={`group flex min-w-0 items-center gap-0.5 rounded-control pr-0.5 transition-colors ${
+              className={`group flex min-w-0 items-center gap-0.5 rounded-control pr-0.5 transition-[background-color,color,opacity] duration-(--duration-micro) ${
+                isDragging ? "opacity-50" : ""
+              } ${
                 isSelected
                   ? "bg-info-surface/70 text-ink font-medium"
                   : "text-ink/90 hover:bg-surface-subtle"
@@ -407,6 +407,7 @@ function FolderBranch({
           parentId: node.folder.parentId,
         };
         const activeDrop = Boolean(dragged && dropTarget === node.folder.id);
+        const isDragging = dragged?.kind === "folder" && dragged.id === node.folder.id;
         return (
           <li key={node.folder.id} className="grid gap-0.5">
             <div
@@ -417,7 +418,9 @@ function FolderBranch({
               onDragStart={(event) => onDragStart(dragItem, event)}
               onDragEnd={onDragEnd}
               onContextMenu={(event) => actions.onOpenContextMenu({ kind: "folder", folder: node.folder }, event)}
-              className={`group flex min-w-0 items-center gap-0.5 rounded-control pr-0.5 text-ink/90 transition-colors hover:bg-surface-subtle ${
+              className={`group flex min-w-0 items-center gap-0.5 rounded-control pr-0.5 text-ink/90 transition-[background-color,color,opacity] duration-(--duration-micro) hover:bg-surface-subtle ${
+                isDragging ? "opacity-50" : ""
+              } ${
                 activeDrop ? "bg-info-surface/35 ring-1 ring-action data-[drop-cycle=true]:cursor-not-allowed data-[drop-cycle=true]:bg-danger-surface/35 data-[drop-cycle=true]:ring-danger-ink/50" : ""
               }`}
             >
@@ -713,6 +716,13 @@ export function DocTreeSidebar({
   }
 
   const descendants = useMemo(() => dragged?.kind === "folder" ? folderAndDescendants(folders, dragged.id) : new Set<string>(), [dragged, folders]);
+  useEffect(() => {
+    if (!dragged || typeof dropTarget !== "string" || descendants.has(dropTarget)) return;
+    const key = `folder:${dropTarget}`;
+    if (!collapsedIds.has(key)) return;
+    const timer = setTimeout(() => expandNode(key), 500);
+    return () => clearTimeout(timer);
+  }, [collapsedIds, descendants, dragged, dropTarget]);
   function dropProps(destination: string | null): DropProps {
     const disposition = dragged && dropDisposition(dragged, destination, descendants);
     return {

@@ -1,7 +1,7 @@
 "use client";
 
 import { matchesSection, paths } from "@baton/core";
-import { Button, CloseIcon, Icon, IconButton, Input, NavTabs, PanelDialog } from "@baton/ui";
+import { Button, CloseIcon, DisclosureChevron, IconButton, Input, NavTabs, PanelDialog } from "@baton/ui";
 import { Suspense, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { t, useLanguage } from "../i18n";
 import { useDesktopBridge } from "../platform/desktop-bridge";
@@ -116,9 +116,9 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
               <Button size="sm" variant="ghost" className="w-full justify-between" aria-expanded={expanded}
                 aria-controls={advancedId} disabled={forceExpanded} onClick={() => setAdvancedOpen(!advancedOpen)}>
                 {t("settingsGroupAdvanced")}
-                <Icon className={`size-4 shrink-0 ${expanded ? "rotate-90" : ""}`}><path d="m9 6 6 6-6 6" /></Icon>
+                <DisclosureChevron expanded={expanded} className="size-4" />
               </Button>
-              <div id={advancedId} hidden={!expanded}>
+              <div id={advancedId} hidden={!expanded} className="transition-opacity duration-(--duration-micro) ease-(--ease-out-quart) starting:opacity-0 motion-reduce:transition-none">
                 <SectionGroup slug={slug} items={advanced} />
               </div>
             </div>

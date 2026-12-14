@@ -1,6 +1,6 @@
 import type { AgentWorkload } from "@baton/core";
 import { isMarkdownLiteralAt, mentionTermAtCaret } from "@baton/editor/markdown-source";
-import { Avatar, Badge, StatusDot } from "@baton/ui";
+import { Avatar, Badge, popoverEnterClassName, StatusDot } from "@baton/ui";
 import { Fragment } from "react";
 import { t, type MessageKey } from "../i18n";
 import { AgentWorkloadBadges, workloadOptionLabel } from "./agent-workload";
@@ -146,9 +146,10 @@ type SkillPopoverProps = {
 export type UnifiedComposerPopoverProps = MentionPopoverProps | SkillPopoverProps;
 
 export function UnifiedComposerPopover(props: UnifiedComposerPopoverProps) {
-  const placementClass = (props.placement ?? "below") === "above"
+  const above = (props.placement ?? "below") === "above";
+  const placementClass = `${above
     ? "bottom-full mb-1.5 shadow-(--shadow-popover)"
-    : "top-full mt-1 shadow-(--shadow-popover)";
+    : "top-full mt-1 shadow-(--shadow-popover)"} ${popoverEnterClassName({ origin: above ? "origin-bottom" : "origin-top", above })}`;
 
   if (props.mode === "skill") {
     const { id, skills, activeIndex, onSelect, open = false } = props;
@@ -163,7 +164,7 @@ export function UnifiedComposerPopover(props: UnifiedComposerPopoverProps) {
             id={id}
             role="listbox"
             aria-label={t("composerSkillListLabel")}
-            className={`absolute inset-x-0 z-20 max-h-60 overflow-auto rounded-control border border-divider bg-surface p-1 ${placementClass}`}
+            className={`absolute inset-x-0 z-20 max-h-60 overflow-auto rounded-panel border border-divider bg-surface p-1 ${placementClass}`}
           >
             {skills.length === 0 ? (
               <li role="presentation" className="px-3 py-2 text-caption text-muted">
@@ -180,7 +181,7 @@ export function UnifiedComposerPopover(props: UnifiedComposerPopoverProps) {
                   ref={node => {
                     if (index === activeIndex) node?.scrollIntoView?.({ block: "nearest" });
                   }}
-                  className="grid cursor-pointer gap-0.5 rounded-control px-3 py-2 aria-selected:bg-info-surface"
+                  className="grid cursor-pointer gap-0.5 rounded-control px-3 py-2 transition-colors hover:bg-surface-subtle aria-selected:bg-info-surface"
                   onMouseDown={event => event.preventDefault()}
                   onClick={() => onSelect(skill)}
                 >
@@ -218,7 +219,7 @@ export function UnifiedComposerPopover(props: UnifiedComposerPopoverProps) {
           id={id}
           role="listbox"
           aria-label={extended ? t("mentionActors") : t("issueMentionMembers")}
-          className={`absolute inset-x-0 z-20 max-h-64 overflow-auto rounded-control border border-divider bg-surface p-1 ${placementClass}`}
+          className={`absolute inset-x-0 z-20 max-h-64 overflow-auto rounded-panel border border-divider bg-surface p-1 ${placementClass}`}
         >
           {groups.map(group => (
             <Fragment key={group.type}>
@@ -243,7 +244,7 @@ export function UnifiedComposerPopover(props: UnifiedComposerPopoverProps) {
                     ref={node => {
                       if (index === activeIndex) node?.scrollIntoView?.({ block: "nearest" });
                     }}
-                    className="flex cursor-pointer items-center justify-between gap-3 rounded-control px-2.5 py-1.5 aria-selected:bg-info-surface"
+                    className="flex cursor-pointer items-center justify-between gap-3 rounded-control px-2.5 py-1.5 transition-colors hover:bg-surface-subtle aria-selected:bg-info-surface"
                     onMouseDown={event => event.preventDefault()}
                     onClick={() => onSelect(option)}
                   >

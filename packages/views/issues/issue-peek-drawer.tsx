@@ -186,6 +186,13 @@ export function IssuePeekDrawer({
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (event.target instanceof Element && event.target.closest("dialog")) return;
     if (event.key === "Escape") {
+      if (event.target instanceof HTMLElement && shouldIgnorePageShortcut(event.nativeEvent)) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.target.blur();
+        panelRef.current?.focus();
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       onClose();
@@ -269,7 +276,7 @@ export function IssuePeekDrawer({
         data-issue-peek-drawer={issueRef}
         tabIndex={-1}
         onKeyDown={onKeyDown}
-        className="fixed inset-y-0 end-0 z-40 flex w-[min(42rem,100vw)] flex-col overflow-hidden border-s border-divider bg-surface text-ink shadow-(--shadow-popover) outline-none"
+        className="fixed inset-y-0 end-0 z-40 flex w-[min(42rem,100vw)] flex-col overflow-hidden border-s border-divider bg-surface text-ink shadow-(--shadow-popover) outline-none transition-transform duration-(--duration-sheet) ease-(--ease-sheet) starting:translate-x-full rtl:starting:-translate-x-full motion-reduce:transition-none"
       >
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-divider bg-surface-subtle/40 px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-1.5">
@@ -448,7 +455,7 @@ export function IssuePeekDrawer({
                 </Button>
               </div>
 
-              {(datesOpen || detail.startDate || detail.dueDate) && (
+              {datesOpen && (
                 <div className="grid gap-2.5 rounded-control border border-divider/80 bg-surface-subtle/40 p-2.5 sm:grid-cols-2">
                   <Field label={t("issueStartDate")}>
                     {props => (

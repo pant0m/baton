@@ -12,7 +12,7 @@ import {
   type Member,
   type Status,
 } from "@baton/core";
-import { Avatar, Badge, type BadgeTone } from "@baton/ui";
+import { Avatar, Badge, popoverEnterClassName, type BadgeTone } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { formatCalendarDate, t } from "../i18n";
@@ -109,16 +109,18 @@ function IssueHoverCardBody({
   const members = membersProp ?? membersQuery.data?.members;
   const agents = agentsProp ?? agentsQuery.data?.agents;
 
+  const cardClass = `absolute start-0 bottom-full z-50 mb-1.5 grid w-80 max-w-[calc(100vw-2rem)] gap-2 rounded-panel border border-divider bg-surface p-3.5 text-caption shadow-(--shadow-popover) ${popoverEnterClassName({ origin: "origin-bottom", above: true })}`;
+
   if (issueQuery.isPending) {
     return (
-      <div
+      <span
         role="tooltip"
         aria-label={t("issueHoverPreviewLabel", { identifier })}
         data-issue-hover-card={identifier}
-        className="absolute start-0 bottom-full z-50 mb-1.5 w-72 rounded-panel border border-divider bg-surface p-3 text-caption text-muted shadow-(--shadow-popover)"
+        className={`${cardClass} text-muted`}
       >
         {t("loading")}
-      </div>
+      </span>
     );
   }
 
@@ -134,19 +136,19 @@ function IssueHoverCardBody({
     : t("issueOwnerUnset");
 
   return (
-    <div
+    <span
       role="tooltip"
       aria-label={t("issueHoverPreviewLabel", { identifier: issue.identifier })}
       data-issue-hover-card={issue.identifier}
-      className="absolute start-0 bottom-full z-50 mb-1.5 grid w-80 max-w-[calc(100vw-2rem)] gap-2 rounded-panel border border-divider bg-surface p-3.5 text-caption text-ink shadow-(--shadow-popover)"
+      className={`${cardClass} text-ink`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-1.5">
+      <span className="flex flex-wrap items-center justify-between gap-1.5">
         <span className="font-mono text-dense font-semibold tabular-nums text-muted">{issue.identifier}</span>
-        <div className="flex flex-wrap items-center gap-1">
+        <span className="flex flex-wrap items-center gap-1">
           <Badge tone="neutral">{statusText}</Badge>
           <Badge tone={hoverPriorityTones[issue.priority]}>{issuePriorityLabel(issue.priority)}</Badge>
-        </div>
-      </div>
+        </span>
+      </span>
 
       {slug ? (
         <NavigationLink
@@ -157,12 +159,12 @@ function IssueHoverCardBody({
           {issue.title}
         </NavigationLink>
       ) : (
-        <p className="text-control font-semibold text-ink wrap-anywhere">{issue.title}</p>
+        <span className="text-control font-semibold text-ink wrap-anywhere">{issue.title}</span>
       )}
 
-      <dl className="grid grid-cols-[auto_1fr] items-center gap-x-2.5 gap-y-1 border-t border-divider/70 pt-2 text-caption">
-        <dt className="text-muted">{t("issueAssignee")}</dt>
-        <dd className="flex min-w-0 items-center gap-1.5 text-ink">
+      <span className="grid grid-cols-[auto_1fr] items-center gap-x-2.5 gap-y-1 border-t border-divider/70 pt-2 text-caption">
+        <span className="text-muted">{t("issueAssignee")}</span>
+        <span className="flex min-w-0 items-center gap-1.5 text-ink">
           {assignee && assigneeText !== t("issueMemberUnavailable") && (
             <Avatar
               name={assigneeText}
@@ -174,21 +176,21 @@ function IssueHoverCardBody({
             />
           )}
           <span className="truncate">{assigneeText}</span>
-        </dd>
+        </span>
 
-        <dt className="text-muted">{t("issueOwnerLabel")}</dt>
-        <dd className="truncate text-ink">{ownerText}</dd>
+        <span className="text-muted">{t("issueOwnerLabel")}</span>
+        <span className="truncate text-ink">{ownerText}</span>
 
         {(issue.dueDate || issue.startDate) && (
           <>
-            <dt className="text-muted">{t("issueDueDate")}</dt>
-            <dd className="font-mono text-dense tabular-nums text-ink">
+            <span className="text-muted">{t("issueDueDate")}</span>
+            <span className="font-mono text-dense tabular-nums text-ink">
               {[issue.startDate, issue.dueDate].flatMap(date => date ? [formatCalendarDate(date)] : []).join(" → ")}
-            </dd>
+            </span>
           </>
         )}
-      </dl>
-    </div>
+      </span>
+    </span>
   );
 }
 

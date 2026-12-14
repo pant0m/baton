@@ -59,7 +59,7 @@ function SortablePinnedAgentItem({
     <li
       ref={setNodeRef}
       data-pinned-agent-id={agent.id}
-      className={`group/pinned relative shrink-0 ${isDragging ? "z-20 opacity-75" : ""}`}
+      className={`group/pinned relative shrink-0 motion-reduce:transition-none! ${isDragging ? "z-20 scale-105 opacity-80" : ""}`}
       style={{
         transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
         transition,

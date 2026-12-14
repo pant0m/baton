@@ -17,9 +17,8 @@ export function StatusesPage() {
 
   return (
     <section className="grid gap-6">
-      <header className="grid gap-1.5">
+      <header>
         <h1 className="text-title font-semibold tracking-tight">{t("statuses")}</h1>
-        <p className="text-[13.5px] text-muted">{t("statusesIntro")}</p>
       </header>
       <LoadFeedback queries={[query]} />
       <StatusLibraryPanel

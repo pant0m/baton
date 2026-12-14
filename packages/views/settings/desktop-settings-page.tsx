@@ -1,6 +1,6 @@
 "use client";
 
-import { Badge, Button, Callout, Checkbox, Field, Input, StatusDot, type BadgeTone } from "@baton/ui";
+import { Badge, Button, Callout, Checkbox, Field, Input, StatusDot, Switch, type BadgeTone } from "@baton/ui";
 import { useState, type FormEvent } from "react";
 import { t } from "../i18n";
 import {
@@ -268,8 +268,8 @@ function UpdateSettingsCard({ bridge, state, applyState }: {
           className="h-2 overflow-hidden rounded-full bg-surface-subtle"
         >
           <div
-            className="h-full rounded-full bg-action transition-[width]"
-            style={{ width: `${downloadPercent}%` }}
+            className="h-full w-full origin-left rounded-full bg-action transition-transform duration-(--duration-sheet) ease-(--ease-out-quart) motion-reduce:transition-none"
+            style={{ transform: `scaleX(${Math.max(0, Math.min(1, (downloadPercent ?? 0) / 100))})` }}
           />
         </div>
       )}
@@ -356,12 +356,10 @@ function NotificationSettingsCard({ bridge, state, applyState }: {
       }
     >
       {actionError && <Callout tone="warning" role="alert">{actionError}</Callout>}
-      <label className="inline-flex cursor-pointer items-center gap-2 text-control text-ink">
-        <Checkbox
-          role="switch"
-          aria-checked={state.notificationsEnabled}
+      <label className="inline-flex cursor-pointer items-center gap-2.5 text-control text-ink">
+        <Switch
           checked={state.notificationsEnabled}
-          onChange={event => { void handleToggleNotifications(event.currentTarget.checked); }}
+          onChange={checked => { void handleToggleNotifications(checked); }}
         />
         <span>{t("desktopNotificationsEnable")}</span>
       </label>

@@ -1,7 +1,7 @@
 "use client";
 
 import type { Editor } from "@tiptap/core";
-import { Button, Input } from "@baton/ui";
+import { Button, Input, popoverEnterClassName } from "@baton/ui";
 import { useState, type FormEvent } from "react";
 import { t, type MessageKey } from "../i18n";
 
@@ -152,7 +152,7 @@ export function DocSelectionToolbar({
     <div
       role="toolbar"
       aria-label={t("docSelectionToolbar")}
-      className="relative grid gap-1.5 rounded-panel border border-divider bg-surface p-1 shadow-(--shadow-popover)"
+      className={`relative grid gap-1.5 rounded-panel border border-divider bg-surface p-1 shadow-(--shadow-popover) ${popoverEnterClassName({ origin: "origin-bottom", above: true })}`}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.stopPropagation();
@@ -194,7 +194,7 @@ export function DocSelectionToolbar({
                 <div
                   role="listbox"
                   aria-label={t("docFormatBlockType")}
-                  className="absolute top-full left-0 z-20 mt-1 grid min-w-32 rounded-control border border-divider bg-surface p-1 shadow-(--shadow-popover)"
+                  className={`absolute top-full left-0 z-20 mt-1 grid min-w-32 rounded-control border border-divider bg-surface p-1 shadow-(--shadow-popover) ${popoverEnterClassName({ origin: "origin-top-left" })}`}
                 >
                   {BLOCK_TYPE_OPTIONS.map((opt) => {
                     const selected = !(deepHeadingLevel >= 4 && deepHeadingLevel <= 6) && opt.id === currentBlock.id;

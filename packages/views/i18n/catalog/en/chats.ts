@@ -23,7 +23,7 @@ export const chatMessagesEn = {
   chatFilters: "Filter chats",
   chatRowActions: "More actions for {title}",
   chatPinned: "Pinned",
-  chatPin: "Pinned",
+  chatPin: "Pin",
   chatUnpin: "Unpin",
   chatUnread: "Unread replies",
   chatUnreadCountUnit: "unread",

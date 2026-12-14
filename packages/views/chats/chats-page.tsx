@@ -6,7 +6,7 @@ import {
   type Agent, type ChatListItem, type ChatVisibilityFilter, type Member, type Runtime,
 } from "@baton/core";
 import {
-  Avatar, Button, Callout, Checkbox, Input, PlusIcon, SearchIcon, SegmentedControl, StatusDot,
+  Avatar, Button, Callout, Checkbox, Input, PlusIcon, popoverEnterClassName, SearchIcon, SegmentedControl, StatusDot,
 } from "@baton/ui";
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { t, useLanguage } from "../i18n";
@@ -105,7 +105,7 @@ function QuickNewChatPopover({
     <div
       role="dialog"
       aria-label={t("chatQuickPickerLabel")}
-      className="absolute top-full right-0 z-40 mt-1.5 w-64 overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-popover)"
+      className={`absolute top-full right-0 z-40 mt-1.5 w-64 overflow-hidden rounded-panel border border-divider bg-surface shadow-(--shadow-popover) ${popoverEnterClassName({ origin: "origin-top-right" })}`}
     >
       <div className="border-b border-divider p-2">
         <div className="relative">
@@ -277,7 +277,7 @@ function ChatList({ selected }: { selected: boolean }) {
     <section
       ref={sectionRef}
       aria-labelledby={headingId}
-      className={`flex min-h-0 w-full flex-1 flex-col bg-surface md:w-80 md:flex-none md:shrink-0 md:border-r md:border-divider
+      className={`flex min-h-0 w-full flex-1 flex-col bg-surface md:w-60 md:flex-none md:shrink-0 md:border-r md:border-divider lg:w-72 xl:w-80
         ${selected ? "max-md:hidden" : ""}`}
     >
       <h2 id={headingId} className="sr-only">{t("chatListLabel")}</h2>

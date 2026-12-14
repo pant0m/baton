@@ -5,7 +5,7 @@ import {
   type Agent, type Member, type Squad, type SquadMemberInput, type SquadMode,
 } from "@baton/core";
 import { Avatar, Badge, Button, Callout, Dialog, DialogBody, DialogFooter, DialogForm, Field, Input, Select, Textarea, type BadgeTone } from "@baton/ui";
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { agentName } from "../shared/actor-options";
 import { describeError, validationField } from "../shared/error-message";
 import { t } from "../i18n";
@@ -103,18 +103,31 @@ export function SquadForm({ squad, agents, members, membersTruncated, inline = f
   const update = useUpdateSquadMutation(api, workspaceId);
   const modeGroup = useId();
 
+  const activeAgents = agents.filter(agent => agent.archivedAt === null && agent.visibility === "workspace");
+  const soleActiveAgentId = !squad && activeAgents.length === 1 ? activeAgents[0]!.id : "";
   const [name, setName] = useState(squad?.name ?? "");
   const [description, setDescription] = useState(squad?.description ?? "");
   const [instructions, setInstructions] = useState(squad?.instructions ?? "");
   const [mode, setMode] = useState<SquadMode>(() => squad && squad.mode !== "unknown" ? squad.mode : "leader_dispatch");
-  const [leaderAgentId, setLeaderAgentId] = useState(squad?.leaderAgentId ?? "");
-  const [roster, setRoster] = useState<RosterRow[]>(() => initialRoster(squad));
-  const [candidate, setCandidate] = useState("");
+  const [leaderAgentId, setLeaderAgentId] = useState(squad?.leaderAgentId ?? soleActiveAgentId);
+  const [roster, setRoster] = useState<RosterRow[]>(() =>
+    squad ? initialRoster(squad) : soleActiveAgentId ? [{ memberType: "agent", memberId: soleActiveAgentId, role: "" }] : [],
+  );
+  const leaderTouchedRef = useRef(false);
+
+  useEffect(() => {
+    if (squad || leaderTouchedRef.current || leaderAgentId || !soleActiveAgentId) return;
+    setLeaderAgentId(soleActiveAgentId);
+    setRoster(previous => (
+      previous.some(row => row.memberType === "agent" && row.memberId === soleActiveAgentId)
+        ? previous
+        : [{ memberType: "agent", memberId: soleActiveAgentId, role: "" }, ...previous]
+    ));
+  }, [squad, leaderAgentId, soleActiveAgentId]);
   const [error, setError] = useState<string>();
   const [savedNotice, setSavedNotice] = useState(false);
 
   const pending = create.isPending || update.isPending;
-  const activeAgents = agents.filter(agent => agent.archivedAt === null && agent.visibility === "workspace");
   const currentLeader = findById(agents, leaderAgentId);
   const leaderArchived = Boolean(leaderAgentId && currentLeader && currentLeader.archivedAt !== null);
 
@@ -129,6 +142,7 @@ export function SquadForm({ squad, agents, members, membersTruncated, inline = f
   }
 
   function selectLeader(nextLeaderId: string) {
+    leaderTouchedRef.current = true;
     markEdited();
     setLeaderAgentId(nextLeaderId);
     if (!nextLeaderId) return;
@@ -138,14 +152,13 @@ export function SquadForm({ squad, agents, members, membersTruncated, inline = f
     });
   }
 
-  function addMember() {
-    const parsed = parseCandidate(candidate);
+  function addCandidate(raw: string) {
+    const parsed = parseCandidate(raw);
     if (!parsed) return;
     const key = memberKey(parsed.memberType, parsed.memberId);
     if (rosterKeys.has(key)) return;
     markEdited();
     setRoster(previous => [...previous, { ...parsed, role: "" }]);
-    setCandidate("");
   }
 
   function updateRole(target: RosterRow, role: string) {
@@ -321,14 +334,14 @@ export function SquadForm({ squad, agents, members, membersTruncated, inline = f
                         <Badge tone={row.memberType === "agent" ? "info" : "neutral"}>{t(row.memberType === "agent" ? "squadMemberTypeAgent" : "squadMemberTypeMember")}</Badge>
                         {isLeader && <Badge tone="info">{t("squadLeaderBadge")}</Badge>}
                       </div>
-                      <Button variant="ghost" disabled={isLeader}
-                        aria-label={t("squadMemberRemoveNamed", { name: rowName })}
-                        title={isLeader ? t("squadLeaderProtectedHint") : undefined}
-                        onClick={() => removeMember(row)}>
-                        {t("remove")}
-                      </Button>
+                      {!isLeader && (
+                        <Button variant="ghost"
+                          aria-label={t("squadMemberRemoveNamed", { name: rowName })}
+                          onClick={() => removeMember(row)}>
+                          {t("remove")}
+                        </Button>
+                      )}
                     </div>
-                    {isLeader && <p className="text-caption text-muted">{t("squadLeaderProtectedHint")}</p>}
                     <Field label={t("squadMemberRoleNamed", { name: rowName })}>
                       {control => <Input {...control} value={row.role} placeholder={t("squadMemberRolePlaceholder")}
                         onChange={event => updateRole(row, event.target.value)} />}
@@ -338,29 +351,26 @@ export function SquadForm({ squad, agents, members, membersTruncated, inline = f
               })}
             </ul>
           )}
-          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
-            <Field label={t("squadMemberSelect")}>
-              {control => <Select {...control} value={candidate} disabled={!hasCandidates}
-                onChange={event => setCandidate(event.target.value)}>
-                <option value="">{t(hasCandidates ? "squadMemberChoose" : "squadMemberNoneAvailable")}</option>
-                {availableAgents.length > 0 && (
-                  <optgroup label={t("squadMemberTypeAgent")}>
-                    {availableAgents.map(agent => (
-                      <option key={agent.id} value={memberKey("agent", agent.id)}>{agent.name}</option>
-                    ))}
-                  </optgroup>
-                )}
-                {availableMembers.length > 0 && (
-                  <optgroup label={t("squadMemberTypeMember")}>
-                    {availableMembers.map(member => (
-                      <option key={member.userId} value={memberKey("member", member.userId)}>{member.name}</option>
-                    ))}
-                  </optgroup>
-                )}
-              </Select>}
-            </Field>
-            <Button variant="ghost" disabled={!candidate} onClick={addMember}>{t("squadMemberAdd")}</Button>
-          </div>
+          <Field label={t("squadMemberSelect")}>
+            {control => <Select {...control} value="" disabled={!hasCandidates}
+              onChange={event => addCandidate(event.target.value)}>
+              <option value="">{t(hasCandidates ? "squadMemberChoose" : "squadMemberNoneAvailable")}</option>
+              {availableAgents.length > 0 && (
+                <optgroup label={t("squadMemberTypeAgent")}>
+                  {availableAgents.map(agent => (
+                    <option key={agent.id} value={memberKey("agent", agent.id)}>{agent.name}</option>
+                  ))}
+                </optgroup>
+              )}
+              {availableMembers.length > 0 && (
+                <optgroup label={t("squadMemberTypeMember")}>
+                  {availableMembers.map(member => (
+                    <option key={member.userId} value={memberKey("member", member.userId)}>{member.name}</option>
+                  ))}
+                </optgroup>
+              )}
+            </Select>}
+          </Field>
         </fieldset>
       </>
   );

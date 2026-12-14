@@ -7,7 +7,7 @@ import {
   useDeletePinMutation, useMarkAllInboxReadMutation, useSetIssueSubscribedMutation,
   workspaceSearchQueryOptions, type IssueDetail, type Project, type SearchCategory,
 } from "@baton/core";
-import { Badge, Callout, SearchIcon, useCopy, useModalDialog } from "@baton/ui";
+import { Badge, Callout, dialogMotionClassName, SearchIcon, useCopy, useModalDialog } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { t, useLanguage } from "../i18n";
@@ -17,6 +17,7 @@ import { useRecentWorkPages, workPageFromPath } from "../platform/current-work-p
 import { useDesktopBridge, usePublicServerUrl } from "../platform/desktop-bridge";
 import { useNavigation } from "../platform/navigation";
 import { useOnboardingGuide } from "../platform/onboarding-guide";
+import type { QuickChatOpenOptions } from "../platform/quick-chat";
 import { useTheme } from "../platform/theme-provider";
 import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { getSettingsSections } from "../settings/settings-sections";
@@ -61,7 +62,7 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
   onClose: () => void;
   onCreateIssue: () => void;
   /** Present only inside the app shell, which owns the quick-chat drawer. */
-  onOpenQuickChat?: () => void;
+  onOpenQuickChat?: (options?: QuickChatOpenOptions) => void;
   /** Optional subpage to open directly (e.g. from issue detail single-key shortcuts). */
   initialPage?: CommandPaletteSubpage;
 }) {
@@ -416,8 +417,8 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
       onClick={event => {
         if (event.target === event.currentTarget) onClose();
       }}
-      className="mx-auto mt-[12vh] max-h-[min(36rem,78vh)] w-[calc(100%-2rem)] max-w-xl flex-col overflow-hidden rounded-panel border border-divider
-        bg-surface p-0 text-ink shadow-(--shadow-popover) backdrop:bg-scrim backdrop:backdrop-blur-[2px] open:flex">
+      className={`mx-auto mt-[12vh] max-h-[min(36rem,78vh)] w-[calc(100%-2rem)] max-w-xl flex-col overflow-hidden rounded-panel border border-divider
+        bg-surface p-0 text-ink shadow-(--shadow-popover) backdrop:bg-scrim backdrop:backdrop-blur-[2px] open:flex ${dialogMotionClassName}`}>
       {subpage && (
         <div className="flex shrink-0 items-center gap-2 border-b border-divider bg-surface-subtle/40 px-3.5 py-2 text-caption">
           <button
@@ -478,9 +479,9 @@ export function CommandPalette({ onClose, onCreateIssue, onOpenQuickChat, initia
                   setCategory(entry.value);
                   setActiveIndex(0);
                 }}
-                className={`cursor-pointer rounded-full px-2.5 py-0.5 text-caption font-medium transition-colors ${
+                className={`cursor-pointer rounded-full px-2.5 py-0.5 text-caption font-medium transition-colors duration-(--duration-micro) ${
                   selected
-                    ? "bg-action text-white"
+                    ? "bg-action text-on-action"
                     : "border border-divider bg-surface text-muted hover:text-ink"
                 }`}
               >

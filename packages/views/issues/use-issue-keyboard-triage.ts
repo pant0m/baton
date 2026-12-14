@@ -1,5 +1,5 @@
 import { paths, type Issue } from "@baton/core";
-import { createContext, useContext, useEffect, useRef, useState, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useNavigation } from "../platform/navigation";
 import { useWorkspace } from "../platform/workspace-guard";
 import { isGlobalChordPending, shouldIgnorePageShortcut } from "../shared/shortcut-guard";
@@ -7,10 +7,73 @@ import { boardNeighbor } from "./board-cursor";
 
 export type IssueQuickTriageMode = "status" | "assignee" | "priority" | "labels";
 
-export const IssueKeyboardFocusContext = createContext<string | null>(null);
+export interface IssueKeyboardFocusStore {
+  get: () => string | null;
+  set: (nextId: string | null) => void;
+  subscribeIssue: (issueId: string, listener: () => void) => () => void;
+  subscribeAll: (listener: () => void) => () => void;
+}
+
+export function createIssueKeyboardFocusStore(): IssueKeyboardFocusStore {
+  let currentId: string | null = null;
+  const issueListeners = new Map<string, Set<() => void>>();
+  const globalListeners = new Set<() => void>();
+
+  const notifyIssue = (issueId: string | null) => {
+    if (!issueId) return;
+    const listeners = issueListeners.get(issueId);
+    if (!listeners) return;
+    for (const listener of listeners) listener();
+  };
+
+  return {
+    get: () => currentId,
+    set: (nextId: string | null) => {
+      if (Object.is(currentId, nextId)) return;
+      const prevId = currentId;
+      currentId = nextId;
+      notifyIssue(prevId);
+      notifyIssue(nextId);
+      for (const listener of globalListeners) listener();
+    },
+    subscribeIssue: (issueId: string, listener: () => void) => {
+      let listeners = issueListeners.get(issueId);
+      if (!listeners) {
+        listeners = new Set();
+        issueListeners.set(issueId, listeners);
+      }
+      listeners.add(listener);
+      return () => {
+        const existing = issueListeners.get(issueId);
+        if (!existing) return;
+        existing.delete(listener);
+        if (existing.size === 0) issueListeners.delete(issueId);
+      };
+    },
+    subscribeAll: (listener: () => void) => {
+      globalListeners.add(listener);
+      return () => {
+        globalListeners.delete(listener);
+      };
+    },
+  };
+}
+
+const noopUnsubscribe = () => {};
+
+export const IssueKeyboardFocusContext = createContext<IssueKeyboardFocusStore | null>(null);
 
 export function useIsIssueKeyboardFocused(issueId: string): boolean {
-  return useContext(IssueKeyboardFocusContext) === issueId;
+  const store = useContext(IssueKeyboardFocusContext);
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => (store ? store.subscribeIssue(issueId, onStoreChange) : noopUnsubscribe),
+    [store, issueId],
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => (store ? store.get() === issueId : false),
+    () => false,
+  );
 }
 
 const INTERACTIVE_ENTER_SELECTOR = [
@@ -67,11 +130,26 @@ export function useIssueKeyboardTriage({
 }) {
   const { slug } = useWorkspace();
   const navigation = useNavigation();
-  const [focusedIssueId, setFocusedIssueId] = useState<string | null>(null);
+  const [focusStore] = useState(createIssueKeyboardFocusStore);
   const [triageMode, setTriageMode] = useState<IssueQuickTriageMode | null>(null);
 
+  const setFocusedIssueId = useCallback((nextId: string | null) => {
+    focusStore.set(nextId);
+  }, [focusStore]);
+
+  // Only subscribe the page shell when quick triage is open so J/K cursor movement
+  // updates only the outgoing and incoming card instead of re-rendering the whole board.
+  const subscribeForTriage = useCallback(
+    (onStoreChange: () => void) => (triageMode !== null ? focusStore.subscribeAll(onStoreChange) : noopUnsubscribe),
+    [focusStore, triageMode],
+  );
+  const triageFocusedId = useSyncExternalStore(
+    subscribeForTriage,
+    () => (triageMode !== null ? focusStore.get() : null),
+    () => null,
+  );
+
   const latestRef = useRef({
-    focusedIssueId,
     slug,
     navigation,
     findIssueById,
@@ -79,7 +157,6 @@ export function useIssueKeyboardTriage({
     onTogglePeek,
   });
   latestRef.current = {
-    focusedIssueId,
     slug,
     navigation,
     findIssueById,
@@ -93,8 +170,8 @@ export function useIssueKeyboardTriage({
       const surface = rootRef.current;
       if (!surface) return;
 
+      const currentFocusedId = focusStore.get();
       const {
-        focusedIssueId: currentFocusedId,
         slug: currentSlug,
         navigation: currentNav,
         findIssueById: resolveIssue,
@@ -212,12 +289,13 @@ export function useIssueKeyboardTriage({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [rootRef]);
+  }, [focusStore, rootRef, setFocusedIssueId]);
 
-  const focusedIssue = focusedIssueId ? findIssueById(focusedIssueId) : undefined;
+  const focusedIssue = triageFocusedId ? findIssueById(triageFocusedId) : undefined;
 
   return {
-    focusedIssueId,
+    focusStore,
+    setFocusedIssueId,
     focusedIssue,
     triageMode,
     closeTriage: () => setTriageMode(null),

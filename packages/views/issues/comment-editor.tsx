@@ -418,10 +418,13 @@ export function CommentEditor({
                 if (!event.repeat) submitForm();
                 return;
               }
-              if (discussion && event.key === "Escape" && !menu && !pending) {
-                event.preventDefault();
-                onCancel?.();
-                return;
+              if (event.key === "Escape" && !menu && !pending && onCancel) {
+                if (markdown === initial && files.every(f => !f.file)) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onCancel();
+                  return;
+                }
               }
               if (!menu) return;
               if (event.key === "Escape") {

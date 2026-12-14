@@ -17,7 +17,7 @@ import {
   type Run,
   type Status,
 } from "@baton/core";
-import { Avatar, Badge, Button, Icon, type BadgeTone } from "@baton/ui";
+import { Avatar, Badge, Button, DisclosureChevron, type BadgeTone } from "@baton/ui";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useMemo, useState, useSyncExternalStore } from "react";
 import { t, type MessageKey } from "../i18n";
@@ -312,9 +312,7 @@ export function IssueStatusHandoffSwimlane({
             aria-expanded={expanded}
             onClick={() => setManualOpen(!expanded)}
           >
-            <Icon className={`size-3.5 transition-transform ${expanded ? "rotate-180" : ""}`}>
-              <path d="m6 9 6 6 6-6" />
-            </Icon>
+            <DisclosureChevron expanded={expanded} />
             <span>{t(expanded ? "handoffSwimlaneCollapse" : "handoffSwimlaneExpand")}</span>
           </Button>
         </div>
@@ -531,7 +529,7 @@ export function IssueStatusHandoffSwimlane({
                         </span>
                       </span>
                       {visit.isCurrent && (
-                        <span className="inline-block size-2 shrink-0 animate-pulse rounded-full bg-info-ink" aria-hidden="true" />
+                        <span className="inline-block size-2 shrink-0 animate-pulse rounded-full bg-info-ink motion-reduce:animate-none" aria-hidden="true" />
                       )}
                     </div>
 

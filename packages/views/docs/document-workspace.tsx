@@ -21,7 +21,7 @@ import {
   type Agent,
 } from "@baton/core";
 import { authorColor } from "@baton/editor";
-import { Avatar, Badge, Button, Callout, ConfirmDialog, CopyButton, useCopy } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, Checkbox, ConfirmDialog, CopyButton, popoverEnterClassName, useCopy } from "@baton/ui";
 import { useEffect, useId, useReducer, useRef, useState } from "react";
 import { formatDateTimeShort, formatRelativeTime, t } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
@@ -322,6 +322,34 @@ export default function DocumentWorkspace({
   const [info, setInfo] = useState<BodyInfo>({ outline: [] });
   const [quote, setQuote] = useState<SelectionAnchor>();
   const [menu, setMenu] = useState(false);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const menuPanelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    function onPointerDown(event: PointerEvent) {
+      if (
+        event.target instanceof Node &&
+        !menuPanelRef.current?.contains(event.target) &&
+        !moreButtonRef.current?.contains(event.target)
+      ) {
+        setMenu(false);
+      }
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setMenu(false);
+        moreButtonRef.current?.focus();
+      }
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menu]);
   const [move, setMove] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const authorsKey = "baton.doc.authors." + user.id;
@@ -408,14 +436,14 @@ export default function DocumentWorkspace({
             <span
               data-visitors-more={overflowVisitors}
               title={presence.visitors.slice(5).map((visitor) => visitor.name).join(", ")}
-              className="inline-flex size-5 items-center justify-center rounded-full bg-surface-subtle text-dense font-medium text-muted"
+              className="inline-flex size-5 items-center justify-center rounded-full bg-surface-subtle text-dense font-medium tabular-nums text-muted"
             >
               +{overflowVisitors}
             </span>
           )}
-          <span role="status" className="inline-flex items-center gap-1.5 text-muted">
+          <span role="status" className="inline-flex items-center gap-1.5 text-muted transition-opacity duration-(--duration-micro)">
             {isLiveConnected && (
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-online" />
             )}
             {t(
               session.limitedBodyBytes !== undefined
@@ -451,9 +479,10 @@ export default function DocumentWorkspace({
             }}
           >
             {t("docTabComments")}{" "}
-            {comments?.filter((c) => !c.parentId && !c.resolvedAt).length ?? 0}
+            <span className="tabular-nums">{comments?.filter((c) => !c.parentId && !c.resolvedAt).length ?? 0}</span>
           </Button>
           <Button
+            ref={moreButtonRef}
             size="sm"
             variant="ghost"
             aria-label={t("moreActions")}
@@ -464,14 +493,24 @@ export default function DocumentWorkspace({
           </Button>
           {menu && (
             <div
+              ref={menuPanelRef}
               onKeyDown={(e) => {
-                if (e.key === "Escape") setMenu(false);
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  const controls = Array.from(menuPanelRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)") ?? []);
+                  if (!controls.length) return;
+                  e.preventDefault();
+                  const idx = controls.indexOf(e.target as HTMLElement);
+                  const step = e.key === "ArrowDown" ? 1 : -1;
+                  const next = idx < 0 ? (step > 0 ? 0 : controls.length - 1) : (idx + step + controls.length) % controls.length;
+                  controls[next]?.focus();
+                }
               }}
-              className="absolute right-0 top-full z-20 grid min-w-36 rounded-control border border-divider bg-surface p-1 shadow-(--shadow-popover)"
+              className={`absolute right-0 top-full z-20 mt-1 grid min-w-44 gap-px rounded-panel border border-divider bg-surface p-1 shadow-(--shadow-popover) ${popoverEnterClassName({ origin: "origin-top-right" })}`}
             >
               <Button
                 size="sm"
                 variant="ghost"
+                className="justify-start!"
                 onClick={() =>
                   void copy(new URL(paths.doc(slug, doc.id), shareOrigin).href)
                 }
@@ -481,6 +520,7 @@ export default function DocumentWorkspace({
               <Button
                 size="sm"
                 variant="ghost"
+                className="justify-start!"
                 onClick={() => action(() => push(`${paths.doc(slug, doc.id)}/history`))}
               >
                 {t("docTabHistory")}
@@ -489,6 +529,7 @@ export default function DocumentWorkspace({
                 <Button
                   size="sm"
                   variant="ghost"
+                  className="justify-start!"
                   onClick={() => action(() => setMove(true))}
                 >
                   {t("docMoveAction")}
@@ -497,6 +538,7 @@ export default function DocumentWorkspace({
               <Button
                 size="sm"
                 variant="ghost"
+                className="justify-start!"
                 onClick={() =>
                   action(() =>
                     update.mutate({
@@ -514,17 +556,20 @@ export default function DocumentWorkspace({
                 )}
               </Button>
               {canDelete && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => action(() => setDeleting(true))}
-                >
-                  {t("delete")}
-                </Button>
+                <>
+                  <div role="separator" className="my-1 border-t border-divider" />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="justify-start! text-danger-ink! hover:bg-danger-surface!"
+                    onClick={() => action(() => setDeleting(true))}
+                  >
+                    {t("delete")}
+                  </Button>
+                </>
               )}
-              <label className="flex items-center gap-2 border-t border-divider p-2">
-                <input
-                  type="checkbox"
+              <label className="mt-1 flex cursor-pointer items-center gap-2 border-t border-divider px-2.5 pt-2 pb-1.5 text-control text-ink">
+                <Checkbox
                   checked={authors}
                   onChange={(e) => {
                     setAuthors(e.target.checked);
@@ -543,7 +588,7 @@ export default function DocumentWorkspace({
       <div
         className={panel ? `grid gap-4 ${tab === "comments" ? "xl:grid-cols-[minmax(0,1fr)_20rem]" : "xl:grid-cols-[minmax(0,1fr)_17rem]"}` : ""}
       >
-        <article className="min-w-0 py-5 pl-14">
+        <article className="min-w-0 py-5 pl-3 sm:pl-12 md:pl-14">
           {session.status === "conflict" && session.latest && (
             <Callout tone="warning" role="alert">
               <strong>
@@ -608,6 +653,9 @@ export default function DocumentWorkspace({
               }}
               onChange={(nextTitle) => {
                 if (!isArchived) session.edit({ title: nextTitle });
+              }}
+              onEnter={() => {
+                if (!isArchived) bodyHandle.current?.focus();
               }}
             />
             {isArchived && (
@@ -680,10 +728,22 @@ export default function DocumentWorkspace({
         </article>
         {panel && (
           <div
+            onKeyDown={event => {
+              if (tab !== "outline" && event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+                if (
+                  event.target instanceof Element &&
+                  event.target.closest('dialog, [role="menu"], [role="listbox"], input, textarea, select, [contenteditable="true"]')
+                ) {
+                  return;
+                }
+                event.preventDefault();
+                closeInspector();
+              }
+            }}
             className={
               tab === "outline"
                 ? "hidden xl:sticky xl:top-3 xl:block xl:max-h-[calc(100dvh-1.5rem-var(--shell-bottom-inset,0px))] xl:self-start"
-                : `fixed top-0 right-0 bottom-[var(--shell-bottom-inset,0px)] z-30 w-80 max-w-full overflow-auto border-l border-divider bg-surface p-2 shadow-(--shadow-popover) xl:sticky xl:inset-auto xl:top-3 xl:z-auto xl:flex xl:max-h-[calc(100dvh-1.5rem-var(--shell-bottom-inset,0px))] xl:w-auto xl:flex-col xl:self-start xl:border-0 xl:p-0 xl:shadow-none`
+                : "fixed top-0 right-0 bottom-[var(--shell-bottom-inset,0px)] z-30 w-80 max-w-full overflow-auto border-l border-divider bg-surface p-2 shadow-(--shadow-popover) max-xl:transition-transform max-xl:duration-(--duration-sheet) max-xl:ease-(--ease-sheet) max-xl:starting:translate-x-full motion-reduce:transition-none xl:sticky xl:inset-auto xl:top-3 xl:z-auto xl:flex xl:max-h-[calc(100dvh-1.5rem-var(--shell-bottom-inset,0px))] xl:w-auto xl:flex-col xl:self-start xl:border-0 xl:p-0 xl:shadow-none"
             }
           >
             {tab !== "outline" && (
@@ -733,6 +793,7 @@ export default function DocumentWorkspace({
         <ConfirmDialog
           title={t("docDeleteConfirmTitle")}
           cancelLabel={t("cancel")}
+          danger
           pending={remove.isPending}
           error={remove.isError ? errorMessage(remove.error) : undefined}
           onClose={() => setDeleting(false)}

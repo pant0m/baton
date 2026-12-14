@@ -2,12 +2,13 @@
 
 import {
   chatSummaryQueryOptions, inboxCountQueryOptions, matchesSection, myReviewsQuery, paths,
-  pluginText, projectsQueryOptions, publishedPluginPagesQueryOptions,
+  pluginText, projectsQueryOptions, publishedPluginPagesQueryOptions, useCreateChat,
 } from "@baton/core";
 import {
   Avatar, Badge, BarChartIcon, Callout, ChecklistIcon, ChevronsUpDownIcon, CollapseSidebarIcon,
-  CopyIcon, Drawer, ExpandSidebarIcon, FlowchartIcon, Icon, IconButton, LockIcon, Menu, MenuIcon, PlusIcon,
-  ProjectBoardIcon, SearchIcon, SettingsGearIcon, SpeechIcon, StatusDot, TeamIcon, useCopy,
+  CopyIcon, DisclosureChevron, Drawer, ExpandSidebarIcon, FlowchartIcon, Icon, IconButton, LockIcon, Menu, MenuIcon, PlusIcon,
+  popoverEnterClassName, ProjectBoardIcon, SearchIcon, SettingsGearIcon, SpeechIcon, StatusDot, TeamIcon,
+  topBannerEnterClassName, useCopy,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -24,7 +25,7 @@ import { useApi } from "../platform/api-context";
 import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useOnboardingGuide } from "../platform/onboarding-guide";
-import { QuickChatProvider, useQuickChat, type QuickChatValue } from "../platform/quick-chat";
+import { QuickChatProvider, useQuickChat, type QuickChatOpenOptions, type QuickChatValue } from "../platform/quick-chat";
 import { useRecordWorkPageVisit } from "../platform/current-work-page";
 import { useRealtimeDisconnected } from "../platform/realtime";
 import { SettingsDialogProvider } from "../settings/settings-dialog";
@@ -39,6 +40,7 @@ import { useInboxSnoozeWake } from "./use-inbox-snooze-wake";
 import { useSidebar } from "./sidebar-provider";
 import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { useInterfaceLanguage } from "../shared/use-interface-language";
+import { formatModShortcut, useIsApplePlatform } from "../shared/platform-shortcut";
 
 const QuickChatDrawer = lazy(() =>
   import("../chats/quick-chat-drawer").then(({ QuickChatDrawer }) => ({ default: QuickChatDrawer })),
@@ -118,6 +120,7 @@ function QuickActions({ collapsed, onOpenSearch, onOpenCreate }: {
   onOpenSearch: () => void;
   onOpenCreate: () => void;
 }) {
+  const apple = useIsApplePlatform();
   if (collapsed) {
     return (
       <div className="mb-3 grid gap-1">
@@ -140,7 +143,9 @@ function QuickActions({ collapsed, onOpenSearch, onOpenCreate }: {
           focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action">
         <SearchIcon />
         <span className="truncate">{t("quickSearch")}</span>
-        <kbd aria-hidden="true" className="ml-auto rounded border border-divider bg-surface-subtle px-1 py-0.5 font-mono text-[10px] leading-none text-muted">⌘K</kbd>
+        <kbd aria-hidden="true" className="ml-auto rounded border border-divider bg-surface-subtle px-1 py-0.5 font-mono text-[10px] leading-none text-muted">
+          {formatModShortcut("K", apple)}
+        </kbd>
       </button>
       <IconButton variant="secondary" aria-label={t("quickNewIssue")} title={t("quickNewIssue")}
         aria-haspopup="dialog" onClick={onOpenCreate}>
@@ -181,7 +186,9 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
   const projectsQuery = useQuery({ ...projectsQueryOptions(api, workspace.id), enabled: !collapsed && projectsExpanded });
   const inboxUnreadCount = inbox.data?.unreadCount ?? 0;
   const reviewsPendingCount = reviews.data?.reviews.length ?? 0;
-  const sidebarProjects = (projectsQuery.data?.projects ?? []).filter(p => !p.archivedAt && p.status !== "cancelled").slice(0, 8);
+  const activeSidebarProjects = (projectsQuery.data?.projects ?? []).filter(p => !p.archivedAt && p.status !== "cancelled");
+  const sidebarProjects = activeSidebarProjects.slice(0, 8);
+  const hiddenProjectsCount = Math.max(0, activeSidebarProjects.length - sidebarProjects.length);
 
   function renderLink({ key, href, matchPaths, label, icon: Glyph }: NavItem, isSettings = false) {
     const badgeCount = key === "issues" ? inboxUnreadCount + reviewsPendingCount : key === "chats" ? unreadChatCount : 0;
@@ -247,9 +254,7 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
                   onClick={() => setProjectsExpanded(v => !v)}
                   className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-surface-subtle hover:text-ink"
                 >
-                  <Icon className={`size-3 transition-transform ${projectsExpanded ? "" : "-rotate-90"}`}>
-                    <path d="m6 9 6 6 6-6" />
-                  </Icon>
+                  <DisclosureChevron expanded={projectsExpanded} className="size-3" />
                 </button>
                 {!guest && <button
                   type="button"
@@ -264,7 +269,7 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
                   <PlusIcon />
                 </button>}
               </div>
-              {projectsExpanded && <div className="grid gap-0.5 pl-2">
+              {projectsExpanded && <div className="grid gap-0.5 pl-2 transition-opacity duration-(--duration-micro) ease-(--ease-out-quart) starting:opacity-0 motion-reduce:transition-none">
                 {!guest && <NavigationLink href={paths.issuesPreset(workspace.slug, "unassigned_project")} variant="nav" match="exact">
                   <span className="truncate text-caption text-muted">{t("navNoProjectIssues")}</span>
                 </NavigationLink>}
@@ -278,6 +283,13 @@ function ShellNav({ id, collapsed, unreadChatCount, onClick, onCloseDrawer, onOp
                     </span>
                   </NavigationLink>
                 ))}
+                {hiddenProjectsCount > 0 && (
+                  <NavigationLink href={paths.projects(workspace.slug)} variant="nav" match="exact">
+                    <span className="truncate text-caption tabular-nums text-muted">
+                      {t("workflowProjectsOverflow", { count: hiddenProjectsCount })}
+                    </span>
+                  </NavigationLink>
+                )}
               </div>}
             </>
           )}
@@ -377,7 +389,7 @@ function QuickChatLauncher({ quickChat, runningCount, ref, onTrigger }: {
       {runningCount > 0 && <span aria-hidden="true" className="inline-flex items-center gap-1 rounded-full bg-info-surface px-1.5 py-0.5 text-dense text-info-ink tabular-nums">
         <StatusDot tone="busy" className="motion-safe:animate-pulse" />{runningCount}
       </span>}
-      <kbd aria-hidden="true" className="rounded border border-divider bg-surface-subtle px-1 py-0.5 font-mono text-[10px] leading-none text-muted max-sm:hidden">⌘J</kbd>
+      <kbd aria-hidden="true" className="rounded border border-divider bg-surface-subtle px-1 py-0.5 font-mono text-[10px] leading-none text-muted max-sm:hidden">{formatModShortcut("J")}</kbd>
     </button>
   );
 }
@@ -473,7 +485,7 @@ function WorkspaceContextMenu({ state, guest, onClose, onNavigate, onCopyLink }:
       aria-label={t("workspaceManageMenu")}
       onKeyDown={onMenuKeyDown}
       style={{ left: `${position.x}px`, top: `${position.y}px` }}
-      className="fixed z-50 grid w-56 gap-px rounded-panel border border-divider bg-surface p-1 shadow-(--shadow-popover)"
+      className={`fixed z-50 grid w-56 gap-px rounded-panel border border-divider bg-surface p-1 shadow-(--shadow-popover) ${popoverEnterClassName({ origin: "origin-top-left" })}`}
     >
       <div role="presentation" className="truncate px-2.5 pt-1.5 pb-1 text-caption font-medium text-muted">
         {state.workspace.name}
@@ -532,7 +544,9 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const guest = useIsGuest();
   // Leaving a workspace ends its connected live sessions.
   useEffect(() => () => purgeLive(scope => scope.workspaceId === workspace.id), [workspace.id]);
-  const chatSummaryOptions = chatSummaryQueryOptions(useApi(), workspace.id);
+  const api = useApi();
+  const createChatFromShell = useCreateChat(api, workspace.id);
+  const chatSummaryOptions = chatSummaryQueryOptions(api, workspace.id);
   const { data: chatSummary } = useQuery({ ...chatSummaryOptions, enabled: !guest && chatSummaryOptions.enabled !== false });
   const { pathname, push } = useNavigation();
   const quickChat = useQuickChat();
@@ -760,10 +774,39 @@ function AppShellFrame({ children }: { children: ReactNode }) {
     setShortcutsOpen(true);
   }
 
-  function openQuickChat() {
+  function openQuickChat(options?: QuickChatOpenOptions) {
     setPaletteOpen(false);
-    if (onChatsRoute) push(paths.chats(workspace.slug));
-    else quickChat?.openDrawer();
+    if (!onChatsRoute) {
+      quickChat?.openDrawer(options);
+      return;
+    }
+    if (options?.chatId) {
+      push(paths.chat(workspace.slug, options.chatId));
+      return;
+    }
+    if (options?.agentId || options?.chief) {
+      const startForAgent = (agentId: string) => {
+        if (createChatFromShell.isPending) return;
+        void createChatFromShell
+          .mutateAsync({ agent_id: agentId })
+          .then(created => push(paths.chat(workspace.slug, created.id)))
+          .catch(() => push(paths.chats(workspace.slug)));
+      };
+      if (options.agentId) {
+        startForAgent(options.agentId);
+      } else {
+        void api
+          .listAgents({ includeArchived: true }, { workspaceId: workspace.id })
+          .then(res => {
+            const chief = res.agents.find(agent => agent.isChiefOfStaff && agent.archivedAt === null);
+            if (chief) startForAgent(chief.id);
+            else push(paths.chats(workspace.slug));
+          })
+          .catch(() => push(paths.chats(workspace.slug)));
+      }
+      return;
+    }
+    push(paths.chats(workspace.slug));
   }
 
   function copyWorkspaceUrl(targetSlug: string) {
@@ -801,7 +844,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   return (
     // Fixed elements on the pages offset themselves by these insets to stay clear of the chrome: --shell-left-inset for the
     // sidebar, --shell-bottom-inset for the bottom bar, and --shell-launcher-inset for the floating quick chat button.
-    <div className={`${fullHeight ? "flex h-dvh flex-col" : "min-h-dvh"} md:grid ${collapsed
+    <div className={`${fullHeight ? "flex h-dvh flex-col" : "min-h-dvh"} md:grid md:transition-[grid-template-columns] md:duration-(--duration-sheet) md:ease-(--ease-sheet) motion-reduce:transition-none ${collapsed
       ? "md:grid-cols-[3.5rem_minmax(0,1fr)] md:[--shell-left-inset:3.5rem]"
       : "md:grid-cols-[13.75rem_minmax(0,1fr)] md:[--shell-left-inset:13.75rem]"}
       ${quickChat ? "md:[--shell-bottom-inset:2rem]" : ""} ${quickChat && !onChatsRoute ? "max-md:[--shell-launcher-inset:3rem]" : ""}`}>
@@ -913,11 +956,11 @@ function AppShellFrame({ children }: { children: ReactNode }) {
         ? "flex min-h-0 flex-1 flex-col overflow-hidden md:h-[calc(100dvh-var(--shell-bottom-inset,0px))]"
         : "px-5 pt-5 pb-20 md:px-8 md:pt-6"}`}>
         <div aria-live="polite" className="pointer-events-none absolute inset-x-5 top-0 z-30 md:inset-x-8">
-          {disconnected && <p className="rounded-control bg-warning-surface px-3 py-2 text-caption text-warning-ink">
+          {disconnected && <p className={`rounded-control bg-warning-surface px-3 py-2 text-caption text-warning-ink ${topBannerEnterClassName}`}>
             {t("realtimeDisconnected")}
           </p>}
           {copyLinkStatus === "copied" && (
-            <p role="status" className="mt-1 inline-flex rounded-control border border-divider bg-surface px-3 py-1.5 text-caption text-ink shadow-(--shadow-popover)">
+            <p role="status" className={`mt-1 inline-flex rounded-control border border-divider bg-surface px-3 py-1.5 text-caption text-ink shadow-(--shadow-popover) ${topBannerEnterClassName}`}>
               {t("workspaceLinkCopied")}
             </p>
           )}

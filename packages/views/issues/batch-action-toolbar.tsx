@@ -13,7 +13,7 @@ import {
   type ResolvedIssueWorkflow,
   type Status,
 } from "@baton/core";
-import { Badge, Button, Callout, ConfirmDialog, Select } from "@baton/ui";
+import { Badge, Button, Callout, ConfirmDialog, floatingBarEnterClassName, Select } from "@baton/ui";
 import { lazy, Suspense, useState } from "react";
 import { t, type MessageKey } from "../i18n";
 import { useWorkspaceLabels } from "../labels/use-labels";
@@ -166,7 +166,7 @@ export function BatchActionToolbar({
     return (
       <Select
         aria-label={label}
-        className="h-8 w-auto! min-w-28 text-caption"
+        className="h-7 w-auto! max-w-28 px-2! text-caption"
         value=""
         disabled={batch.isPending}
         onChange={event => {
@@ -192,7 +192,7 @@ export function BatchActionToolbar({
         data-batch-toolbar=""
         className={placement === "inline"
           ? "grid w-full gap-2 rounded-control border border-divider bg-surface-subtle/60 px-3 py-2"
-          : "fixed right-0 bottom-[calc(1.25rem+var(--shell-bottom-inset,0px)+var(--shell-launcher-inset,0px))] left-[var(--shell-left-inset,0px)] z-30 mx-auto grid w-fit max-w-[calc(100vw-var(--shell-left-inset,0px)-2rem)] gap-2 rounded-panel border border-divider bg-surface px-3.5 py-2.5 shadow-(--shadow-popover)"}
+          : `fixed right-0 bottom-[calc(1.25rem+var(--shell-bottom-inset,0px)+var(--shell-launcher-inset,0px))] left-[var(--shell-left-inset,0px)] z-30 mx-auto grid w-fit max-w-[calc(100vw-var(--shell-left-inset,0px)-2rem)] gap-2 rounded-panel border border-divider bg-surface px-3 py-2 shadow-(--shadow-popover) ${floatingBarEnterClassName}`}
       >
         {actionError && !confirmDelete && !dialog && (
           <Callout tone="warning" role="alert">
@@ -204,7 +204,7 @@ export function BatchActionToolbar({
 
           <Select
             aria-label={t("batchActionStatus")}
-            className="h-8 w-auto! min-w-28 text-caption"
+            className="h-7 w-auto! max-w-28 px-2! text-caption"
             value=""
             disabled={batch.isPending}
             onChange={event => {
@@ -222,7 +222,7 @@ export function BatchActionToolbar({
 
           <Select
             aria-label={t("batchActionAssignee")}
-            className="h-8 w-auto! min-w-32 text-caption"
+            className="h-7 w-auto! max-w-32 px-2! text-caption"
             value=""
             disabled={batch.isPending}
             onChange={event => {
@@ -252,7 +252,7 @@ export function BatchActionToolbar({
 
           <Select
             aria-label={t("batchActionOwner")}
-            className="h-8 w-auto! min-w-32 text-caption"
+            className="h-7 w-auto! max-w-32 px-2! text-caption"
             value=""
             disabled={batch.isPending}
             onChange={event => {
@@ -276,7 +276,7 @@ export function BatchActionToolbar({
 
           <Select
             aria-label={t("batchActionPriority")}
-            className="h-8 w-auto! min-w-28 text-caption"
+            className="h-7 w-auto! max-w-28 px-2! text-caption"
             value=""
             disabled={batch.isPending}
             onChange={event => {
@@ -295,7 +295,7 @@ export function BatchActionToolbar({
           {labels.length > 0 && (
             <Select
               aria-label={t("batchActionAddLabel")}
-              className="h-8 w-auto! min-w-28 text-caption"
+              className="h-7 w-auto! max-w-28 px-2! text-caption"
               value=""
               disabled={batch.isPending}
               onChange={event => {
@@ -315,7 +315,7 @@ export function BatchActionToolbar({
           {labels.length > 0 && (
             <Select
               aria-label={t("batchActionRemoveLabel")}
-              className="h-8 w-auto! min-w-28 text-caption"
+              className="h-7 w-auto! max-w-28 px-2! text-caption"
               value=""
               disabled={batch.isPending}
               onChange={event => {
@@ -339,7 +339,7 @@ export function BatchActionToolbar({
 
           <Select
             aria-label={t("batchActionParent")}
-            className="h-8 w-auto! min-w-28 text-caption"
+            className="h-7 w-auto! max-w-28 px-2! text-caption"
             value=""
             disabled={batch.isPending}
             onChange={event => {
@@ -356,7 +356,7 @@ export function BatchActionToolbar({
           {projects.length > 0 && (
             <Select
               aria-label={t("batchActionProject")}
-              className="h-8 w-auto! min-w-28 text-caption"
+              className="h-7 w-auto! max-w-32 px-2! text-caption"
               value=""
               disabled={batch.isPending}
               onChange={event => {
@@ -378,6 +378,8 @@ export function BatchActionToolbar({
               ))}
             </Select>
           )}
+
+          <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-divider" />
 
           <Button
             variant="ghost"
@@ -416,6 +418,7 @@ export function BatchActionToolbar({
           title={t("batchDeleteConfirmTitle")}
           confirmLabel={t("batchActionDelete")}
           cancelLabel={t("cancel")}
+          danger
           pending={batch.isPending}
           error={actionError}
           onClose={() => setConfirmDelete(false)}

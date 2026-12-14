@@ -10,7 +10,7 @@ import {
   TableHead, TableHeaderCell, TableRow,
 } from "@baton/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   formatCalendarDate, formatCount, formatDateTimeShort, formatUsd, formatUtcShortDate, t, useLanguage,
 } from "../i18n";
@@ -145,11 +145,8 @@ export function DashboardPage() {
 
   return (
     <section className="grid gap-5">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="grid max-w-prose gap-1">
-          <h1 className="text-title font-semibold tracking-tight text-ink">{t("dashboardTitle")}</h1>
-          <p className="text-[13.5px] text-muted">{t("dashboardSubtitle")}</p>
-        </div>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-title font-semibold tracking-tight text-ink">{t("dashboardTitle")}</h1>
 
         <div className="flex flex-wrap items-center gap-2">
           <SegmentedControl
@@ -274,7 +271,7 @@ function DashboardKpiCard({
 }
 
 function DashboardKpiGrid({ totals }: { totals: DashboardTotals }) {
-  const pctFormatted = `${totals.successRatePct.toFixed(1)}%`;
+  const pctFormatted = totals.runCount === 0 ? "—" : `${totals.successRatePct.toFixed(1)}%`;
   return (
     <dl className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
       <DashboardKpiCard
@@ -313,6 +310,7 @@ function DashboardKpiGrid({ totals }: { totals: DashboardTotals }) {
 function DailyTrendSvgCard({ daily }: { daily: readonly DashboardDaily[] }) {
   const [metric, setMetric] = useState<TrendMetric>("runs");
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const barRefs = useRef<(SVGRectElement | null)[]>([]);
 
   const metricOptions = [
     { value: "runs", label: t("dashboardMetricRuns") },
@@ -368,7 +366,7 @@ function DailyTrendSvgCard({ daily }: { daily: readonly DashboardDaily[] }) {
       ) : (
         <div className="relative grid gap-2">
           <svg
-            role="img"
+            role="group"
             aria-label={t("dashboardChartAria")}
             viewBox={`0 0 ${svgWidth} ${svgHeight}`}
             className="h-52 w-full overflow-visible select-none"
@@ -407,6 +405,12 @@ function DailyTrendSvgCard({ daily }: { daily: readonly DashboardDaily[] }) {
               const y = padTop + plotHeight - barHeight;
               const isActive = hoveredIndex === idx;
               const showXAxis = (daily.length - 1 - idx) % tickStep === 0;
+              const rovingIndex = hoveredIndex ?? (daily.length - 1);
+              const formattedMetric = metric === "tokens"
+                ? formatCount(day.totalTokens)
+                : metric === "spend"
+                  ? formatUsd(day.costUsd)
+                  : formatCount(day.runCount);
 
               return (
                 <g key={day.date}>
@@ -416,7 +420,7 @@ function DailyTrendSvgCard({ daily }: { daily: readonly DashboardDaily[] }) {
                     width={barWidth}
                     height={barHeight}
                     rx={2.5}
-                    className={isActive ? "fill-chart" : "fill-chart/80"}
+                    className={`transition-colors duration-(--duration-micro) ${isActive ? "fill-chart" : "fill-chart/80"}`}
                   />
                   {showXAxis && (
                     <text
@@ -429,20 +433,36 @@ function DailyTrendSvgCard({ daily }: { daily: readonly DashboardDaily[] }) {
                     </text>
                   )}
                   <rect
+                    ref={node => { barRefs.current[idx] = node; }}
                     x={padLeft + slotWidth * idx}
                     y={padTop}
                     width={slotWidth}
                     height={plotHeight}
                     fill="transparent"
-                    tabIndex={0}
+                    tabIndex={idx === rovingIndex ? 0 : -1}
                     role="graphics-symbol"
                     data-trend-date={day.date}
-                    aria-label={`${formatCalendarDate(day.date)}: ${formatCount(day.runCount)}`}
+                    aria-label={`${formatCalendarDate(day.date)}: ${formattedMetric}`}
                     onMouseEnter={() => setHoveredIndex(idx)}
                     onMouseLeave={() => setHoveredIndex(prev => (prev === idx ? null : prev))}
                     onFocus={() => setHoveredIndex(idx)}
                     onBlur={() => setHoveredIndex(prev => (prev === idx ? null : prev))}
-                    className="cursor-pointer focus:outline-none"
+                    onKeyDown={event => {
+                      const next = event.key === "ArrowLeft"
+                        ? Math.max(0, idx - 1)
+                        : event.key === "ArrowRight"
+                          ? Math.min(daily.length - 1, idx + 1)
+                          : event.key === "Home"
+                            ? 0
+                            : event.key === "End"
+                              ? daily.length - 1
+                              : undefined;
+                      if (next === undefined) return;
+                      event.preventDefault();
+                      setHoveredIndex(next);
+                      barRefs.current[next]?.focus();
+                    }}
+                    className="cursor-pointer focus-visible:outline-2 focus-visible:outline-action"
                   />
                 </g>
               );
@@ -602,8 +622,8 @@ function ErrorAttributionPanel({
                   </div>
                   <div className="h-2 w-full overflow-hidden rounded-full bg-surface-subtle">
                     <div
-                      className="h-full rounded-full bg-danger-ink/85 transition-[width]"
-                      style={{ width: `${clampedShare}%`, minWidth: item.count > 0 ? 4 : 0 }}
+                      className="h-full w-full origin-left rounded-full bg-danger-ink/85 transition-transform duration-(--duration-sheet) ease-(--ease-out-quart) motion-reduce:transition-none"
+                      style={{ transform: `scaleX(${item.count > 0 ? Math.max(0.02, clampedShare / 100) : 0})` }}
                     />
                   </div>
                   {item.latestAt && (

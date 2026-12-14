@@ -1,7 +1,7 @@
 "use client";
 
 import { commentsQueryOptions, type Agent, type IssueDetail, type Member } from "@baton/core";
-import { Badge, Button, Icon } from "@baton/ui";
+import { Badge, Button, Icon, popoverEnterClassName, prefersReducedMotion } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../i18n";
@@ -27,7 +27,7 @@ type OutlineItem = {
 
 function scrollToTarget(targetId: string) {
   const el = document.getElementById(targetId);
-  el?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  el?.scrollIntoView?.({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
 }
 
 export function IssueOutlineToggle({
@@ -126,7 +126,7 @@ export function IssueOutlineToggle({
       {open && (
         <nav
           aria-label={t("issueOutlineTitle")}
-          className="absolute end-0 top-full z-40 mt-1.5 w-72 max-w-[calc(100vw-2rem)] rounded-panel border border-divider bg-surface p-2.5 shadow-(--shadow-popover)"
+          className={`absolute end-0 top-full z-40 mt-1.5 w-72 max-w-[calc(100vw-2rem)] rounded-panel border border-divider bg-surface p-2.5 shadow-(--shadow-popover) ${popoverEnterClassName({ origin: "origin-top-right" })}`}
         >
           <div className="mb-1.5 flex items-center justify-between border-b border-divider pb-1.5">
             <span className="text-caption font-semibold text-ink">{t("issueOutlineTitle")}</span>
@@ -146,7 +146,7 @@ export function IssueOutlineToggle({
                   className="grid w-full cursor-pointer gap-0.5 rounded-control px-2 py-1.5 text-start text-caption text-ink transition-colors hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
                 >
                   <span className="truncate font-medium">{item.label}</span>
-                  {item.meta && <span className="truncate text-dense text-muted">{item.meta}</span>}
+                  {item.meta && <span className="truncate text-dense tabular-nums text-muted">{item.meta}</span>}
                 </button>
               </li>
             ))}

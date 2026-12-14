@@ -114,8 +114,9 @@ export function QuickChatDrawer({ quickChat }: { quickChat: QuickChatValue }) {
       onKeyDown={onKeyDown}
       style={quickChat.anchorRight === undefined ? undefined : { "--quick-chat-right": `${quickChat.anchorRight}px` } as CSSProperties}
       className="fixed right-5 bottom-[max(1.25rem,calc(var(--shell-bottom-inset,0px)+0.375rem))] z-40 flex h-[min(38rem,calc(100dvh-5rem))]
-        w-[min(27rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-panel border border-divider bg-surface text-ink shadow-(--shadow-popover)
-        outline-none max-sm:right-4 max-sm:bottom-4 md:right-[var(--quick-chat-right,1.25rem)]"
+        w-[min(27rem,calc(100vw-2rem))] origin-bottom-right flex-col overflow-hidden rounded-panel border border-divider bg-surface text-ink shadow-(--shadow-popover)
+        outline-none transition-[opacity,transform,translate,scale] duration-(--duration-sheet) ease-(--ease-sheet) starting:translate-y-2 starting:scale-[0.97] starting:opacity-0
+        motion-reduce:transition-none max-sm:right-4 max-sm:bottom-4 md:right-[var(--quick-chat-right,1.25rem)]"
     >
       <header className="grid shrink-0 gap-2 border-b border-divider bg-surface px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-1.5">
@@ -360,6 +361,10 @@ function QuickChatConversation({
   const dotTone = executor.runtimeOnline === true ? "online" : executor.runtimeOnline === false ? "offline" : undefined;
   const displayTitle = chat.title.trim() || agentLabel;
   const showAgentSubline = displayTitle !== agentLabel;
+  const moreItems = [
+    ...(detail.messages.length ? [{ id: "synthesis", label: t("chatSynthesisOpen"), onSelect: () => setSynthesisOpen(true) }] : []),
+    ...(!chat.archivedAt ? [{ id: "schedule", label: t("wakeupScheduleButton"), onSelect: conversation.openWakeupSchedule }] : []),
+  ];
   return (
     <>
       <div className="grid shrink-0 gap-2 border-b border-divider bg-surface-subtle/40 px-3 py-2">
@@ -380,10 +385,9 @@ function QuickChatConversation({
               </div>
             )}
           </div>
-          <Menu label={t("moreActions")} icon="⋯" align="end" triggerClassName="size-7 min-h-0! p-0!" items={[
-            ...(detail.messages.length ? [{ id: "synthesis", label: t("chatSynthesisOpen"), onSelect: () => setSynthesisOpen(true) }] : []),
-            ...(!chat.archivedAt ? [{ id: "schedule", label: t("wakeupScheduleButton"), onSelect: conversation.openWakeupSchedule }] : []),
-          ]} />
+          {moreItems.length > 0 && (
+            <Menu label={t("moreActions")} icon="⋯" align="end" triggerClassName="size-7 min-h-0! p-0!" items={moreItems} />
+          )}
         </div>
         <ChatConversationAlerts conversation={conversation} />
       </div>

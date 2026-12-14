@@ -951,3 +951,72 @@ test("an autosave 404 transitions an open document to missing while preserving i
   expect(draftField.value).toContain("Original body");
   localStorage.clear();
 });
+
+test("deleting a root discussion comment with 0 replies and an active run warns about the active run without saying 0 replies will be deleted", async () => {
+  const docId = "doc-delete-zero-replies";
+  const doc = { ...makeDocSummary(docId, "Review Spec"), content: "Important architecture statement.", block_authors: [] };
+  const rootComment = {
+    id: "comment-root-1",
+    doc_id: docId,
+    workspace_id: workspace.id,
+    parent_id: null,
+    author_type: "member",
+    author_id: me.user.id,
+    body: "Please verify this claim",
+    anchor_quote: "Important architecture statement.",
+    anchor_prefix: "",
+    anchor_suffix: "",
+    resolved_at: null,
+    resolved_by: null,
+    chat_id: "chat-carrier-1",
+    run_id: "run-doc-1",
+    created_at: timestamp,
+    updated_at: timestamp,
+  };
+  mountIssues(<DocsPage selectedDocId={docId} />, {
+    respond: (url) => {
+      if (url.pathname === "/api/docs") return Response.json({ docs: [doc] });
+      if (url.pathname === "/api/doc-folders") return Response.json({ folders: [] });
+      if (url.pathname === `/api/docs/${docId}`) return Response.json(doc);
+      if (url.pathname === `/api/docs/${docId}/revisions`) return Response.json({ revisions: [] });
+      if (url.pathname === `/api/docs/${docId}/comments`) return Response.json({ comments: [rootComment] });
+      if (url.pathname === `/api/docs/${docId}/discussion-runs`) {
+        return Response.json({
+          runs: [{
+            thread_id: rootComment.id,
+            run: {
+              id: "run-doc-1",
+              workspace_id: workspace.id,
+              agent_id: activeAgent.id,
+              runtime_id: null,
+              chat_id: "chat-carrier-1",
+              trigger_kind: "chat",
+              triggered_by_type: "member",
+              triggered_by_id: me.user.id,
+              status: "running",
+              attempt: 1,
+              retry_of_run_id: null,
+              failure_kind: "",
+              failure_message: "",
+              claimed_at: timestamp,
+              started_at: timestamp,
+              finished_at: null,
+              last_heartbeat_at: timestamp,
+              created_at: timestamp,
+              updated_at: timestamp,
+            },
+          }],
+        });
+      }
+      return undefined;
+    },
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${t("docTabComments")}`) }));
+  const inspector = await screen.findByRole("complementary", { name: t("docInspectorLabel") });
+  fireEvent.click(await within(inspector).findByText("Please verify this claim"));
+  fireEvent.click(await within(inspector).findByRole("button", { name: t("docCommentDeleteAction") }));
+  const confirm = await screen.findByRole("dialog", { name: t("docCommentDeleteAction") });
+  expect(await within(confirm).findByText(t("docDeleteThreadRuns", { count: 1 }))).toBeTruthy();
+  expect(within(confirm).queryByText(t("docDeleteThreadReplies", { count: 0 }))).toBeNull();
+});

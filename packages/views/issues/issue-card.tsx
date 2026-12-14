@@ -376,7 +376,7 @@ export function IssueCard({ other, blocked, ...props }: CardProps & { other?: bo
     {...menu.events}
     onMouseEnter={familyId ? () => familyCtx?.setHoveredFamilyId(familyId) : undefined}
     onMouseLeave={familyId ? () => familyCtx?.setHoveredFamilyId(null) : undefined}
-    className={`group grid min-w-0 gap-1.5 rounded-control border bg-surface p-3 shadow-(--shadow-card) transition-[border-color,box-shadow,opacity,background-color]
+    className={`group grid min-w-0 gap-1.5 rounded-control border bg-surface p-3 shadow-(--shadow-card) transition-[border-color,box-shadow,opacity,background-color] motion-reduce:transition-none!
       hover:border-border-strong hover:shadow-sm ${isDragging ? "border-divider/90 opacity-50" : isOver ? "border-action" : "border-divider/90"}
       ${keyboardFocused ? "ring-2 ring-action" : ""}
       ${isDimmed && !isDragging ? "opacity-60" : ""}`}

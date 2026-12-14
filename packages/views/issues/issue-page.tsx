@@ -9,7 +9,7 @@ import {
 } from "@baton/core";
 import {
   Badge, Button, Callout, CollapseSidebarIcon, ColorSwatch, CopyButton, Drawer, Textarea,
-  ExpandSidebarIcon, IconButton,
+  ExpandSidebarIcon, IconButton, prefersReducedMotion,
 } from "@baton/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
@@ -94,7 +94,7 @@ function IssueDetailView({ issue, routeRef, apiBase, frame, onDeleting, onDelete
     onFocusComposer: () => {
       const box = rootRef.current?.querySelector<HTMLTextAreaElement>('[data-main-composer="true"] textarea');
       if (!box) return;
-      box.scrollIntoView?.({ behavior: "smooth", block: "center" });
+      box.scrollIntoView?.({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "center" });
       box.focus();
     },
     onToggleSidebar: toggleSidebar,
@@ -244,7 +244,7 @@ function IssueDetailView({ issue, routeRef, apiBase, frame, onDeleting, onDelete
               agents={agents}
             />
             {!sidebarOpen && !frame?.bar && (
-              <div className="hidden @4xl:flex items-center gap-1.5">
+              <div className="hidden @4xl:flex items-center gap-1.5 transition-opacity duration-(--duration-micro) ease-(--ease-out-quart) starting:opacity-0 motion-reduce:transition-none">
                 <IssueWaitingBadge issue={issue} align="end" />
                 {fieldChips}
               </div>
@@ -381,7 +381,7 @@ function IssueDetailView({ issue, routeRef, apiBase, frame, onDeleting, onDelete
               membersReady={!!members.data}
               projectsReady={!!projects.data}
               lookupFeedback={sidebarLookupFeedback}
-              className="hidden @4xl:grid"
+              className="hidden @4xl:grid transition-[opacity,transform,translate] duration-(--duration-sheet) ease-(--ease-sheet) starting:translate-x-2 starting:opacity-0 motion-reduce:transition-none"
             />
           )}
         </div>

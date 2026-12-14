@@ -161,7 +161,7 @@ export function BottomBar({ quickChat, showQuickChat, collapsed, chatSummary, ne
   return (
     <section aria-label={t("shellBarLabel")}
       className={`fixed right-0 bottom-0 z-30 hidden h-8 items-center gap-3 border-t border-divider bg-chrome pr-2 pl-3 text-caption
-        text-muted md:flex ${collapsed ? "md:left-14" : "md:left-[13.75rem]"}`}>
+        text-muted md:flex md:transition-[left] md:duration-(--duration-sheet) md:ease-(--ease-sheet) motion-reduce:transition-none ${collapsed ? "md:left-14" : "md:left-[13.75rem]"}`}>
       <div className="flex min-w-0 shrink items-center gap-3 overflow-hidden whitespace-nowrap">
         {workload.data && (
           <NavigationLink variant="title" href={paths.issuesPreset(workspace.slug, "running")}
@@ -201,7 +201,7 @@ export function BottomBar({ quickChat, showQuickChat, collapsed, chatSummary, ne
                       </button>
                       <IconButton size="sm" aria-label={t("quickChatTabClose", { title: chatTitle(chat, agents) })}
                         onClick={() => closeTab(chat)}
-                        className="absolute top-0.5 right-0.5 size-5! min-h-0! opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
+                        className="absolute top-0.5 right-0.5 size-5! min-h-0! opacity-0 transition-opacity duration-(--duration-micro) group-hover:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none">
                         <CloseIcon />
                       </IconButton>
                     </div>

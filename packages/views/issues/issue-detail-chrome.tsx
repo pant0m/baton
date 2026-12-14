@@ -9,6 +9,7 @@ import { useState } from "react";
 import { t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
+import { usePublicServerUrl } from "../platform/desktop-bridge";
 import { NavigationLink } from "../platform/navigation";
 import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
@@ -48,7 +49,7 @@ export function IssueDuplicateBanner({ issue, statuses }: { issue: IssueDetail; 
                 href={paths.issue(slug, canonical)}
                 className="inline-flex min-w-0 flex-wrap items-baseline gap-1.5 font-medium text-warning-ink!"
               >
-                <span>{t("issueDuplicateBanner", { identifier: canonical })}</span>
+                <span className="font-mono tabular-nums">{t("issueDuplicateBanner", { identifier: canonical })}</span>
                 {canonicalQuery.data?.title && (
                   <span className="truncate font-normal text-ink/85">{canonicalQuery.data.title}</span>
                 )}
@@ -75,7 +76,7 @@ export function IssueDuplicateBanner({ issue, statuses }: { issue: IssueDetail; 
           data-testid="issue-reverse-duplicates-banner"
           className="grid gap-1.5 rounded-control border border-divider bg-surface-subtle/60 px-3 py-2 text-caption"
         >
-          <span className="font-medium text-muted">
+          <span className="font-medium tabular-nums text-muted">
             {t("issueReverseDuplicatesHeading", { count: reverseDuplicates.length })}
           </span>
           <ul className="grid gap-1">
@@ -124,6 +125,7 @@ export function IssueActionsMenu({
   const api = useApi();
   const { id, slug, role } = useWorkspace();
   const { me } = useAuth();
+  const publicUrl = usePublicServerUrl();
   const pins = useQuery(pinsQueryOptions(api, id));
   const createPin = useCreatePinMutation(api, id);
   const deletePin = useDeletePinMutation(api, id);
@@ -143,7 +145,8 @@ export function IssueActionsMenu({
 
   function fullIssueUrl() {
     const href = paths.issue(slug, issue.identifier);
-    return typeof window === "undefined" ? href : `${window.location.origin}${href}`;
+    const base = publicUrl ?? (typeof window !== "undefined" ? window.location.origin : "");
+    return `${base}${href}`;
   }
 
   const items: MenuItem[] = [
@@ -154,7 +157,7 @@ export function IssueActionsMenu({
       label: t("issueActionOpenInNewTab"),
       onSelect: () => {
         if (typeof window !== "undefined") {
-          window.open(paths.issue(slug, issue.identifier), "_blank", "noopener,noreferrer");
+          window.open(publicUrl ? fullIssueUrl() : paths.issue(slug, issue.identifier), "_blank", "noopener,noreferrer");
         }
       },
     },
@@ -179,7 +182,7 @@ export function IssueActionsMenu({
     {
       id: "copy-title-link",
       label: t("issueActionCopyTitleLink"),
-      onSelect: () => copy(`${issue.identifier} ${issue.title}\n${fullIssueUrl()}`, t("issueCardTitleLinkCopied", { identifier: issue.identifier })),
+      onSelect: () => copy(`[${issue.identifier} ${issue.title}](${fullIssueUrl()})`, t("issueCardTitleLinkCopied", { identifier: issue.identifier })),
     },
     {
       id: "copy-id",
@@ -211,6 +214,7 @@ export function IssueActionsMenu({
         <ConfirmDialog
           title={t("issueConfirmDelete")}
           cancelLabel={t("cancel")}
+          danger
           pending={remove.isPending}
           error={remove.isError ? errorMessage(remove.error) : undefined}
           onClose={() => setConfirm(false)}

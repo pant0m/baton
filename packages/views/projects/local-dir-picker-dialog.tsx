@@ -7,9 +7,11 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } f
 import { errorMessage } from "../shared/error-message";
 import { t } from "../i18n";
 import { useWorkspace } from "../platform/workspace-guard";
+import { useAuth } from "../platform/auth-context";
 import { useApi } from "../platform/api-context";
 import { runtimeStatusLabel, useRuntimes } from "../shared/runtime-display";
 import { LoadFeedback, RetryCallout } from "../shared/load-feedback";
+import { deriveProjectResourceLabel } from "./project-form";
 
 type Machine = Pick<Runtime, "id" | "machineId" | "machineName" | "generation" | "capabilities">;
 type DirectoryMode = "in_place" | "worktree" | "docker_worktree";
@@ -34,6 +36,7 @@ function sameRuntime(a: Machine | undefined, b: Machine) {
 
 export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
   const api = useApi();
+  const { me } = useAuth();
   const { id: workspaceId } = useWorkspace();
   const query = useRuntimes();
   const client = useQueryClient();
@@ -62,7 +65,13 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
   const onlineRuntime = machine && machines.get(machine.machineId);
   const online = machine && sameRuntime(onlineRuntime, machine);
   const directory = online ? browser?.directory : undefined;
-  const singleMachine = machines.size === 1 ? [...machines.values()][0] : undefined;
+  const allMachines = [...machines.values()];
+  const ownMachines = allMachines.filter(item => item.ownerUserId === me.user.id);
+  const singleMachine = allMachines.length === 1
+    ? allMachines[0]
+    : ownMachines.length === 1
+      ? ownMachines[0]
+      : undefined;
   const allEntries = directory?.entries ?? [];
   const hiddenCount = allEntries.filter(entry => entry.name.startsWith(".")).length;
   const visibleEntries = showHidden ? allEntries : allEntries.filter(entry => !entry.name.startsWith("."));
@@ -257,7 +266,8 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
         )}
         {directory.truncated && <p role="status" className="text-caption text-muted">{t("projectDirectoryTruncated")}</p>}
         <Field label={t("projectResourceLabel")}>
-          {control => <Input {...control} disabled={add.isPending} value={label} onChange={event => setLabel(event.target.value)} />}
+          {control => <Input {...control} disabled={add.isPending} placeholder={deriveProjectResourceLabel(directory.currentPath)}
+            value={label} onChange={event => setLabel(event.target.value)} />}
         </Field>
         <fieldset className="grid gap-2">
           <legend className="mb-1 text-caption font-medium text-muted">{t("projectDirectoryMode")}</legend>
@@ -317,8 +327,8 @@ export function LocalDirPickerDialog({ projectId, onClose }: { projectId: string
         </div>
       </DialogBody>
       <DialogFooter>
-        <Button type="submit" disabled={!canSave} loading={add.isPending}>{t("projectChooseCurrentDirectory")}</Button>
         <Button variant="ghost" disabled={add.isPending} onClick={onClose}>{t("cancel")}</Button>
+        <Button type="submit" disabled={!canSave} loading={add.isPending}>{t("projectChooseCurrentDirectory")}</Button>
       </DialogFooter>
     </DialogForm>
   </Dialog>;

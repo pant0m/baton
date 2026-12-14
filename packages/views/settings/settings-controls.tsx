@@ -1,4 +1,4 @@
-import type { SortableListLabels } from "@baton/ui";
+import { Switch, type SortableListLabels } from "@baton/ui";
 import type { ReactNode } from "react";
 import { errorMessage, validationField } from "../shared/error-message";
 import { t } from "../i18n";
@@ -59,34 +59,5 @@ export function ToggleSwitch({ checked, disabled, label, onChange }: {
   label: string;
   onChange: (checked: boolean) => void;
 }) {
-  return (
-    <label className={`relative inline-flex shrink-0 items-center ${disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
-      <input
-        type="checkbox"
-        role="switch"
-        aria-label={label}
-        aria-checked={checked}
-        checked={checked}
-        disabled={disabled}
-        onChange={event => onChange(event.currentTarget.checked)}
-        className="peer sr-only"
-      />
-      <span
-        aria-hidden="true"
-        className={`flex h-5 w-9 items-center rounded-full border p-0.5 transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-action ${
-          checked
-            ? "border-action bg-action"
-            : "border-control-border bg-surface-subtle"
-        }`}
-      >
-        <span
-          className={`size-3.5 rounded-full shadow-xs transition-transform ${
-            checked
-              ? "translate-x-4 bg-on-action"
-              : "translate-x-0 bg-ink/50"
-          }`}
-        />
-      </span>
-    </label>
-  );
+  return <Switch checked={checked} disabled={disabled} aria-label={label} onChange={onChange} />;
 }

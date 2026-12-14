@@ -309,6 +309,75 @@ test("opens IssuePeekDrawer via Space shortcut, auto-marks unread issues read, e
   expect(screen.getByText(t("shortcutIssuePeek"))).toBeTruthy();
 });
 
+test("IssuePeekDrawer keeps keyboard triage in sync after stepping, toggles date inputs cleanly, and does not slam shut on Escape while typing a comment", async () => {
+  const rows = [
+    {
+      ...issue(1, "todo", { title: "First issue", priority: "low" }),
+      due_date: "2026-12-15",
+    },
+    {
+      ...issue(2, "todo", { title: "Second issue", priority: "medium" }),
+    },
+  ];
+
+  const { writes } = mountIssues(<IssuesPage />, {
+    issues: rows,
+    respond: (url, method, body) => {
+      if (url.pathname === "/api/issues/id-2" && method === "PATCH") {
+        const patch = body as Record<string, unknown>;
+        Object.assign(rows[1]!, patch);
+        return Response.json(rows[1]);
+      }
+    },
+  });
+
+  await screen.findByRole("link", { name: "First issue" });
+
+  // Focus ACM-1 with J and open Peek with Space.
+  fireEvent.keyDown(window, { key: "j" });
+  fireEvent.keyDown(window, { key: " ", code: "Space" });
+
+  const drawer = await screen.findByRole("complementary", { name: t("issuePeekDrawerLabel") });
+  expect(await within(drawer).findByText("First issue")).toBeTruthy();
+
+  // Even when due_date is set, the date editor starts collapsed and toggles open/closed on click.
+  const dateToggle = within(drawer).getByRole("button", { name: new RegExp(formatCalendarDate("2026-12-15")) });
+  expect(dateToggle.getAttribute("aria-expanded")).toBe("false");
+  expect(within(drawer).queryByLabelText(t("issueDueDate"))).toBeNull();
+  fireEvent.click(dateToggle);
+  expect(dateToggle.getAttribute("aria-expanded")).toBe("true");
+  expect(within(drawer).getByLabelText(t("issueDueDate"))).toBeTruthy();
+  fireEvent.click(dateToggle);
+  expect(within(drawer).queryByLabelText(t("issueDueDate"))).toBeNull();
+
+  // Pressing Escape inside the comment composer blurs the composer instead of slamming the drawer shut.
+  const commentBox = await within(drawer).findByRole("textbox");
+  commentBox.focus();
+  fireEvent.change(commentBox, { target: { value: "Work in progress note" } });
+  fireEvent.keyDown(commentBox, { key: "Escape" });
+  expect(screen.getByRole("complementary", { name: t("issuePeekDrawerLabel") })).toBeTruthy();
+
+  // Step to ACM-2 inside the drawer using J, then trigger quick priority triage with P: must target ACM-2!
+  fireEvent.keyDown(drawer, { key: "j" });
+  expect(await within(drawer).findByText("Second issue")).toBeTruthy();
+
+  fireEvent.keyDown(window, { key: "p" });
+  const triageDialog = await screen.findByRole("dialog", { name: t("triagePriorityTitle", { identifier: "ACM-2" }) });
+  fireEvent.click(within(triageDialog).getByRole("button", { name: new RegExp(t("projectPriorityUrgent")) }));
+
+  await waitFor(() =>
+    expect(writes).toContainEqual({
+      path: "/api/issues/id-2",
+      method: "PATCH",
+      body: { priority: "urgent" },
+    }),
+  );
+
+  // Pressing Space now closes the drawer cleanly rather than switching back to ACM-1.
+  fireEvent.keyDown(window, { key: " ", code: "Space" });
+  await waitFor(() => expect(screen.queryByRole("complementary", { name: t("issuePeekDrawerLabel") })).toBeNull());
+});
+
 test("supports inline comment selection bubble annotations with consolidated feedback, resolved thread collapse/reopen, and emoji reactions", async () => {
   const bot = { ...activeAgent, id: "agent-bot-1", name: "Review Bot" };
   let rootRecord = {

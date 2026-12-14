@@ -198,7 +198,7 @@ export function ActivityHeatmap({
                         onMouseLeave={() => setActiveCell(prev => (prev?.date === cell.date ? null : prev))}
                         onFocus={() => setActiveCell(cell)}
                         onBlur={() => setActiveCell(prev => (prev?.date === cell.date ? null : prev))}
-                        className={`size-3 rounded-[3px] border transition-transform hover:scale-125 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-action disabled:pointer-events-none disabled:opacity-25 ${levelClassNames[cell.level]}`}
+                        className={`size-3 rounded-[3px] border transition-transform enabled:hover:scale-125 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-25 motion-reduce:transition-none motion-reduce:hover:scale-100 ${levelClassNames[cell.level]}`}
                       />
                     );
                   })}

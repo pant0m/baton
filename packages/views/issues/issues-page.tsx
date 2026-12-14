@@ -8,7 +8,7 @@ import {
 } from "@baton/core";
 import { Button, Callout, useCopy } from "@baton/ui";
 import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t, useLanguage } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { usePublicServerUrl } from "../platform/desktop-bridge";
@@ -229,20 +229,25 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     }
     return undefined;
   };
-  const { focusedIssueId, focusedIssue, triageMode, closeTriage } = useIssueKeyboardTriage({
+  const { focusStore, setFocusedIssueId, focusedIssue, triageMode, closeTriage } = useIssueKeyboardTriage({
     rootRef: root,
     findIssueById,
     onOpenCreate: () => { if (!projectArchived) setCreating({}); },
-    onTogglePeek: issue => setPeekIssueId(current => (current === issue.id ? null : issue.id)),
+    onTogglePeek: issue => setPeekIssueId(current => (current !== null ? null : issue.id)),
   });
+  const selectPeekIssue = useCallback((id: string | null) => {
+    setPeekIssueId(id);
+    if (id !== null) setFocusedIssueId(id);
+  }, [setFocusedIssueId]);
   const peekContextValue = useMemo(
     () => ({
       peekIssueId,
-      openPeek: (id: string) => setPeekIssueId(id),
+      openPeek: (id: string) => selectPeekIssue(id),
       closePeek: () => setPeekIssueId(null),
     }),
-    [peekIssueId],
+    [peekIssueId, selectPeekIssue],
   );
+  const triageTarget = (peekIssueId ? findIssueById(peekIssueId) : undefined) ?? focusedIssue;
   const visibleIssueIdsRaw = useSyncExternalStore(
     onChange => cache.subscribe(event => {
       if (event.type === "updated" || event.type === "removed") onChange();
@@ -283,8 +288,9 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       if (event.type === "updated" || event.type === "removed") onChange();
     }),
     () => {
-      if (!focusedIssueId) return "";
-      const current = findIssueById(focusedIssueId);
+      const activeTriageId = peekIssueId ?? (triageMode !== null ? focusStore.get() : null);
+      if (!activeTriageId) return "";
+      const current = findIssueById(activeTriageId);
       if (!current) return "";
       return `${current.id}:${current.revision}:${current.statusKey}:${current.priority}:${current.assignee ? `${current.assignee.type}:${current.assignee.id}` : ""}:${current.labels.map(l => l.id).join(",")}`;
     },
@@ -707,7 +713,7 @@ function IssueSurface({ projectId }: { projectId?: string }) {
     {steps && (
       <IssueMenuContext.Provider value={issueMenuContext}>
       <IssuePeekContext.Provider value={peekContextValue}>
-        <IssueKeyboardFocusContext.Provider value={focusedIssueId}>
+        <IssueKeyboardFocusContext.Provider value={focusStore}>
           <IssueFamilyProvider statusKeys={keys} columnQueryKey={columnKey}>
             {gantt ? (
               <Suspense fallback={<LoadFeedback queries={[]} pending />}>
@@ -823,12 +829,12 @@ function IssueSurface({ projectId }: { projectId?: string }) {
       onRefusal={setRefusal}
       onRunQuickAction={onRunQuickAction}
       peekIssueId={peekIssueId}
-      onSelectPeekIssue={setPeekIssueId}
+      onSelectPeekIssue={selectPeekIssue}
       onClosePeek={() => setPeekIssueId(null)}
       issueStartDialog={issueStart.dialog}
       quickActionDialog={quickActionRunner.dialog}
       triageMode={triageMode}
-      focusedIssue={focusedIssue}
+      focusedIssue={triageTarget}
       onCloseTriage={closeTriage}
       creating={creating}
       onCloseCreate={() => setCreating(null)}

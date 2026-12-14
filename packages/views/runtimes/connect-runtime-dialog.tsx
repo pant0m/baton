@@ -40,7 +40,8 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
   // Realtime events refresh the list right away; the faster poll covers a dropped connection.
   const runtimes = useRuntimes({ refetchInterval: 5_000 }).data?.runtimes ?? [];
   const connected = newOnlineRuntime(runtimes, knownOnline);
-  const [target, setTarget] = useState<ConnectTarget>("this");
+  const [targetOverride, setTargetOverride] = useState<ConnectTarget>();
+  const target: ConnectTarget = targetOverride ?? (inDesktop && desktopDaemonStatus === "running" ? "other" : "this");
   const [osOverride, setOsOverride] = useState<ConnectOS>();
   const os = osOverride ?? detectConnectOS(desktopState?.platform);
   const copy = useCopy(null);
@@ -148,7 +149,7 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
               <div role="group" aria-label={t("runtimeConnectTarget")} className="flex flex-wrap gap-1.5">
                 {targets.map(([value, label]) => (
                   <Button key={value} variant={target === value ? "primary" : "ghost"} aria-pressed={target === value}
-                    onClick={() => { setTarget(value); setCopiedIndex(undefined); copy.reset(); }}>{t(label)}</Button>
+                    onClick={() => { setTargetOverride(value); setCopiedIndex(undefined); copy.reset(); }}>{t(label)}</Button>
                 ))}
               </div>
               <div role="group" aria-label={t("runtimeConnectOs")} className="flex flex-wrap gap-1 rounded-control border border-divider bg-canvas p-0.5">
@@ -177,12 +178,16 @@ export function ConnectRuntimeDialog({ knownOnline, onClose }: {
                   <code className="min-w-0 flex-1 rounded-control border border-divider bg-canvas p-3 wrap-anywhere select-all">
                     {step.command}
                   </code>
-                  <Button variant="ghost" aria-label={t("runtimeCopyCommand", { number: index + 1 })}
-                    onClick={() => copyCommand(index, step.command)}>{t("copy")}</Button>
+                  <Button variant="secondary" size="sm" aria-label={t("runtimeCopyCommand", { number: index + 1 })}
+                    onClick={() => copyCommand(index, step.command)}>
+                    <span role={copiedIndex === index && copy.status === "copied" ? "status" : undefined}>
+                      {copiedIndex === index && copy.status === "copied" ? t("runtimeCommandCopied") : t("copy")}
+                    </span>
+                  </Button>
                 </div>
-                {copiedIndex === index && copy.status !== "idle" && (copy.status === "copied"
-                  ? <p role="status" className="text-caption text-muted">{t("runtimeCommandCopied")}</p>
-                  : <Callout tone="warning" role="alert">{t("runtimeCopyFailed")}</Callout>)}
+                {copiedIndex === index && copy.status === "failed" && (
+                  <Callout tone="warning" role="alert">{t("runtimeCopyFailed")}</Callout>
+                )}
               </li>
             ))}
           </ol>

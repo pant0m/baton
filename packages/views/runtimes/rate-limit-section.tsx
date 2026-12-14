@@ -119,8 +119,8 @@ export function RateLimitSection({
                   className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle"
                 >
                   <div
-                    className={`h-full rounded-full transition-[width] ${barClass}`}
-                    style={{ width: `${pct}%`, minWidth: pct > 0 ? 4 : 0 }}
+                    className={`h-full w-full origin-left rounded-full transition-transform duration-(--duration-sheet) ease-(--ease-out-quart) motion-reduce:transition-none ${barClass}`}
+                    style={{ transform: `scaleX(${pct > 0 ? Math.max(0.02, Math.min(1, pct / 100)) : 0})` }}
                   />
                 </div>
 

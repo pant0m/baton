@@ -136,7 +136,7 @@ test("run-only autopilot runs in a dedicated chat, queues overlapping fires, not
   const queueRegion = page.getByRole("region", { name: t("chatQueuedCount", { count: 1 }) });
   await expect(queueRegion).toBeVisible({ timeout: 10_000 });
   await expect(queueRegion.getByText(t("chatQueuedAutopilot"), { exact: true })).toBeVisible();
-  await expect(queueRegion.getByRole("button", { name: t("chatQueuedEditLabel") })).toBeDisabled();
+  await expect(queueRegion.getByRole("button", { name: t("chatQueuedEditLabel") })).toHaveCount(0);
 
   // Finish turn 1 and verify assistant reply appears in the dedicated chat.
   const finish1Res = await page.request.post(`/api/daemon/runs/${claim1.run.id}/finish`, {

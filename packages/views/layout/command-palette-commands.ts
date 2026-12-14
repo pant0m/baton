@@ -109,7 +109,7 @@ export function appendContextAndNavigationCommands(commands: Command[], input: {
   theme: ThemePreference;
   pageEntries: readonly PageEntry[];
   onCreateIssue: () => void;
-  onOpenQuickChat?: () => void;
+  onOpenQuickChat?: (options?: { agentId?: string; chief?: boolean }) => void;
   onClose: () => void;
   push: (href: string) => void;
   go: (href: string) => () => void;
@@ -441,7 +441,7 @@ export function appendWorkspaceEntityCommands(commands: Command[], input: {
   autopilots: readonly Autopilot[];
   skills: readonly SkillSummary[];
   issueView: ReturnType<typeof useOptionalIssueView>;
-  onOpenQuickChat?: () => void;
+  onOpenQuickChat?: (options?: { agentId?: string; chief?: boolean }) => void;
   onClose: () => void;
   push: (href: string) => void;
   go: (href: string) => () => void;
@@ -468,7 +468,7 @@ export function appendWorkspaceEntityCommands(commands: Command[], input: {
       .slice(0, ENTITY_LIMIT);
 
     for (const { member } of memberHits) {
-      const href = paths.members(workspace.slug);
+      const href = paths.member(workspace.slug, member.userId);
       commands.push({
         id: `members-${member.userId}`,
         group: "members",
@@ -528,8 +528,11 @@ export function appendWorkspaceEntityCommands(commands: Command[], input: {
         href: chatHref,
         run: () => {
           onClose();
-          if (onOpenQuickChat) onOpenQuickChat();
-          else push(chatHref);
+          if (onOpenQuickChat) {
+            onOpenQuickChat(topAgent.isChiefOfStaff ? { chief: true, agentId: topAgent.id } : { agentId: topAgent.id });
+          } else {
+            push(chatHref);
+          }
         },
       });
     }

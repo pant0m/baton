@@ -462,6 +462,7 @@ export const agentMessages = {
   mcpConfirmDelete: "确认删除 MCP 服务",
   mcpDeleteWarning: "服务 {name} 及其配置将被删除。使用它的智能体将失去此配置。",
   mcpName: "服务名称",
+  mcpNameHint: "1–64 位英文字母、数字、连字符或下划线。",
   mcpTransport: "传输方式",
   mcpTransportUnknown: "未知传输方式",
   mcpTransportWarning: "保存后将清除原传输方式的连接配置和密钥。",

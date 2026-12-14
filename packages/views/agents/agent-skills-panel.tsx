@@ -3,7 +3,7 @@ import {
   useBindAgentSkillMutation, useImportSkillRuntimeMutation, useUnbindAgentSkillMutation,
   type LocalSkillCandidate, type Runtime,
 } from "@baton/core";
-import { Badge, BadgeRibbonIcon, Button, Callout, Checkbox } from "@baton/ui";
+import { Badge, BadgeRibbonIcon, Button, Callout, Switch } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { errorMessage } from "../shared/error-message";
@@ -143,14 +143,14 @@ export function AgentSkillsPanel({ agentId, canManage, runtime }: {
                 {!skill.enabled && <Badge tone="neutral">{t("bindingDisabled")}</Badge>}
                 {canManage && managing && (
                   <span className="ml-0.5 inline-flex items-center gap-1.5 border-l border-divider pl-2">
-                    <Checkbox
-                      role="switch"
+                    <Switch
+                      size="sm"
                       aria-label={t("bindingToggleNamed", { name: skill.name })}
                       checked={skill.enabled}
                       disabled={pending}
-                      onChange={event => {
+                      onChange={checked => {
                         unbind.reset();
-                        bind.mutate({ agentId, skillId: skill.skillId, enabled: event.target.checked });
+                        bind.mutate({ agentId, skillId: skill.skillId, enabled: checked });
                       }}
                     />
                     <Button

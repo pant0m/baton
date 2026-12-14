@@ -101,6 +101,22 @@ export function IssueList({
   );
 
   const hasSelection = activeSelectedIds.length > 0;
+
+  useEffect(() => {
+    if (!hasSelection) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (document.querySelector('dialog[open], [role="dialog"], [role="menu"], [data-issue-peek-drawer]')) return;
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active.matches("input:not([type='checkbox']), textarea, select, [contenteditable='true']")) return;
+      event.preventDefault();
+      setSelectedSet(new Set());
+      setLastClickedId(null);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hasSelection]);
+
   const contextValue = useMemo<IssueBatchSelectionContextValue>(
     () => ({ isSelected, toggleIssue, hasSelection }),
     [hasSelection, isSelected, toggleIssue],

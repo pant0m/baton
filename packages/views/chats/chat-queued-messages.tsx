@@ -62,7 +62,7 @@ export function ChatQueuedMessages({
                   ? [wakeupDescription(wakeup), parseMentionText(wakeup.prompt).text.replace(/\s+/gu, " ").trim()].filter(Boolean).join(" · ")
                   : t("wakeupDescriptionCondition"))
                 : message && (parseMentionText(message.body).text.replace(/\s+/gu, " ").trim()
-                  || message.attachments.map(file => file.filename).join("、"));
+                  || message.attachments.map(file => file.filename).join(t("listSeparator")));
               return (
                 <li key={run.id} className="flex min-w-0 flex-wrap items-center gap-x-2 px-2 py-0.5">
                   {isWakeup && <Badge tone="info">{t("chatQueuedWakeup")}</Badge>}
@@ -70,15 +70,17 @@ export function ChatQueuedMessages({
                   {run.waitReason === "runtime_offline" && <Badge tone="warning">{t("runWaitRuntimeOffline")}</Badge>}
                   <span className="min-w-0 flex-1 truncate text-caption text-ink" title={preview}>{preview || (!isWakeup && t("chatQueuedMessage"))}</span>
                   <div className="ml-auto flex flex-wrap items-center">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={t("chatQueuedEditLabel")}
-                      disabled={isStopping || isWakeup || isAutopilot}
-                      onClick={() => void edit(run.id)}
-                    >
-                      {t("edit")}
-                    </Button>
+                    {!isWakeup && !isAutopilot && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={t("chatQueuedEditLabel")}
+                        disabled={isStopping}
+                        onClick={() => void edit(run.id)}
+                      >
+                        {t("edit")}
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="ghost"

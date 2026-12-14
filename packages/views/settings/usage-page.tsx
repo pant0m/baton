@@ -350,8 +350,8 @@ function ShareBar({ share }: { share: number }) {
   return (
     <div aria-hidden="true" data-share-percent={Math.round(clamped * 100)}
       className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
-      <div className="h-full rounded-full bg-chart/80 transition-[width]"
-        style={{ width: `${clamped * 100}%`, minWidth: clamped > 0 ? 4 : 0 }} />
+      <div className="h-full w-full origin-left rounded-full bg-chart/80 transition-transform duration-(--duration-sheet) ease-(--ease-out-quart) motion-reduce:transition-none"
+        style={{ transform: `scaleX(${clamped > 0 ? Math.max(0.025, clamped) : 0})` }} />
     </div>
   );
 }

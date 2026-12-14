@@ -128,6 +128,18 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
     setActiveTab(parseProjectTab(search) ?? "tasks");
   }, [search]);
 
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return;
+      if (!(event.metaKey || event.ctrlKey) || event.key !== "/") return;
+      if (document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      setDetailsOpen(open => !open);
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
   function selectTab(next: ProjectTab) {
     setActiveTab(next);
     const params = new URLSearchParams(search);
@@ -266,8 +278,6 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
             {t("projectManageAccess")}
           </Button>
           {canEdit && <Button variant="secondary" disabled={!members.data} onClick={() => setDialog("edit")}>{t("projectEdit")}</Button>}
-          {canDelete && <Button variant="ghost" className="text-danger-ink! hover:bg-danger-surface!"
-            onClick={() => setDialog("delete")}>{t("projectDelete")}</Button>}
           <Button variant="secondary" className="aria-expanded:border-border-strong aria-expanded:bg-surface-subtle" aria-expanded={detailsOpen}
             aria-controls={detailsOpen ? detailsId : undefined} onClick={() => setDetailsOpen(open => !open)}>
             {t("projectDetails")}
@@ -299,7 +309,9 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
                 label: t("openInNewTab"),
                 separatorBefore: true,
                 onSelect: () => {
-                  window.open(paths.project(workspace.slug, project.id), "_blank", "noopener,noreferrer");
+                  const path = paths.project(workspace.slug, project.id);
+                  const base = publicUrl || (typeof window !== "undefined" ? window.location.origin : "");
+                  window.open(base ? `${base}${path}` : path, "_blank", "noopener,noreferrer");
                 },
               },
               ...(canArchive ? [project.archivedAt ? {
@@ -312,6 +324,13 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
                 label: t("projectArchive"),
                 separatorBefore: true,
                 onSelect: handleArchive,
+              }] : []),
+              ...(canDelete ? [{
+                id: "delete",
+                label: t("projectDelete"),
+                danger: true,
+                separatorBefore: true,
+                onSelect: () => setDialog("delete"),
               }] : []),
             ]}
           />
@@ -408,7 +427,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
         </div>
 
         {detailsOpen && (
-          <aside id={detailsId} aria-label={t("projectDetails")} className="grid min-w-0 gap-4">
+          <aside id={detailsId} aria-label={t("projectDetails")} className="grid min-w-0 gap-4 transition-[opacity,transform,translate] duration-(--duration-sheet) ease-(--ease-sheet) starting:translate-x-2 starting:opacity-0 motion-reduce:transition-none">
             <ProjectPropertiesPanel
               project={project}
               workspaceSlug={workspace.slug}
@@ -457,7 +476,7 @@ function ProjectContent({ project, board, remove, deleting, onConfirmDelete }: {
           onClose={close}
         />
       )}
-      {dialog === "delete" && canDelete && <ConfirmDialog title={t("projectConfirmDelete")} cancelLabel={t("cancel")}
+      {dialog === "delete" && canDelete && <ConfirmDialog title={t("projectConfirmDelete")} cancelLabel={t("cancel")} danger
         pending={deleting} error={remove.isError && !retained ? errorMessage(remove.error) : undefined}
         onClose={() => { remove.reset(); close(); }} onConfirm={() => onConfirmDelete(retained)}>
         <p className="text-muted">{retained ? t("projectDeleteVisibilityWarning", retained) : t("projectDeleteWarning")}</p>

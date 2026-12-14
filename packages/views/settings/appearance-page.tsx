@@ -7,13 +7,12 @@ import { t, type MessageKey } from "../i18n";
 import { useTheme } from "../platform/theme-provider";
 
 export const themeOptions = [
-  { value: "light", label: "themeLight", hint: "themeLightHint", icon: SunIcon },
-  { value: "dark", label: "themeDark", hint: "themeDarkHint", icon: MoonIcon },
-  { value: "system", label: "themeSystem", hint: "themeSystemHint", icon: MonitorIcon },
+  { value: "light", label: "themeLight", icon: SunIcon },
+  { value: "dark", label: "themeDark", icon: MoonIcon },
+  { value: "system", label: "themeSystem", icon: MonitorIcon },
 ] as const satisfies readonly {
   value: ThemePreference;
   label: MessageKey;
-  hint: MessageKey;
   icon: () => ReactNode;
 }[];
 
@@ -86,29 +85,22 @@ export function AppearancePage() {
         <p className="text-[13.5px] text-muted">{t("appearanceIntro")}</p>
       </header>
       <div className="grid gap-4 rounded-panel border border-divider bg-surface p-4 shadow-(--shadow-card) sm:p-5">
-        <div className="grid gap-0.5">
-          <h2 className="text-[14.5px] font-semibold">{t("appearanceTheme")}</h2>
-          <p className="text-caption text-muted">{t("appearanceThemeHint")}</p>
-        </div>
+        <h2 className="text-[14.5px] font-semibold">{t("appearanceTheme")}</h2>
         <div role="radiogroup" aria-label={t("appearanceTheme")} onKeyDown={onKeyDown} className="grid gap-3 sm:grid-cols-3">
-          {themeOptions.map(({ value, label, hint, icon: Glyph }, index) => {
+          {themeOptions.map(({ value, label, icon: Glyph }, index) => {
             const selected = value === theme;
             return (
               <button key={value} ref={node => { optionRefs.current[index] = node; }}
                 type="button" role="radio" aria-checked={selected} tabIndex={selected ? 0 : -1}
-                aria-describedby={`theme-hint-${value}`}
                 onClick={() => setTheme(value)}
-                className={`grid gap-3 rounded-panel border bg-surface p-2.5 text-left transition-[border-color,box-shadow] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action ${
-                  selected ? "border-action ring-1 ring-action" : "border-divider hover:border-border-strong"
+                className={`grid gap-3 rounded-control border p-2.5 text-left transition-[border-color,background-color,box-shadow] duration-(--duration-micro) ease-(--ease-out-quart) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action ${
+                  selected ? "border-action bg-info-surface/20 ring-1 ring-action" : "border-divider bg-surface-subtle/35 hover:border-border-strong hover:bg-surface-subtle/60"
                 }`}>
                 <ThemePreview value={value} />
-                <span className="grid gap-1 px-1 pb-0.5">
-                  <span className="flex items-center gap-2">
-                    <span className={selected ? "text-ink" : "text-muted"}><Glyph /></span>
-                    <span className="text-[13.5px] font-medium">{t(label)}</span>
-                    {selected && <Badge tone="neutral" className="ml-auto">{t("appearanceActive")}</Badge>}
-                  </span>
-                  <span id={`theme-hint-${value}`} className="text-caption text-muted">{t(hint)}</span>
+                <span className="flex items-center gap-2 px-1 pb-0.5">
+                  <span className={selected ? "text-ink" : "text-muted"}><Glyph /></span>
+                  <span className="text-[13.5px] font-medium">{t(label)}</span>
+                  {selected && <Badge tone="neutral" className="ml-auto">{t("appearanceActive")}</Badge>}
                 </span>
               </button>
             );

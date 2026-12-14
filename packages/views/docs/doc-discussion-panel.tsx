@@ -280,7 +280,7 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
           </li>;
         })}
       </ul>}
-      {deleting && <ConfirmDialog title={t("docCommentDeleteAction")} cancelLabel={t("cancel")}
+      {deleting && <ConfirmDialog title={t("docCommentDeleteAction")} cancelLabel={t("cancel")} danger
         pending={deleteComment.isPending} error={deleteComment.isError ? errorMessage(deleteComment.error) : undefined}
         onClose={() => setDeleting(undefined)}
         onConfirm={() => {
@@ -290,7 +290,7 @@ export default function DocDiscussionPanel({ docId, slug, members, membersTrunca
           }).catch(() => undefined);
         }}>
         <p className="line-clamp-3 whitespace-pre-wrap wrap-anywhere">{deleting.body}</p>
-        {(deletedReplies > 0 || cancelledRuns > 0) && <p>{t("docDeleteThreadReplies", { count: deletedReplies })}</p>}
+        {deletedReplies > 0 && <p>{t("docDeleteThreadReplies", { count: deletedReplies })}</p>}
         {cancelledRuns > 0 && <p>{t("docDeleteThreadRuns", { count: cancelledRuns })}</p>}
       </ConfirmDialog>}
     </div>

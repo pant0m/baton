@@ -412,11 +412,10 @@ export function ProjectForm(props: FormProps) {
 
           {errors.general && <Callout tone="warning" role="alert">{errors.general}</Callout>}
           <DialogFooter>
-            <div className="flex w-full justify-end">
-              <Button type="submit" loading={pending} disabled={!draft.name.trim() || !workflowId}>
-                {t("projectCreateSubmit")}
-              </Button>
-            </div>
+            <Button variant="ghost" disabled={pending} onClick={onClose}>{t("cancel")}</Button>
+            <Button type="submit" loading={pending} disabled={!draft.name.trim() || !workflowId}>
+              {t("projectCreateSubmit")}
+            </Button>
           </DialogFooter>
         </DialogForm>
       </Dialog>
@@ -431,68 +430,94 @@ export function ProjectForm(props: FormProps) {
 
   return (
     <Dialog title={t("projectEdit")} busy={pending} onClose={onClose}>
-      <form className="grid gap-4" noValidate onSubmit={handleSubmit}>
-        <Field label={t("projectName")} error={errors.name}>
-          {control => <Input {...control} autoFocus required disabled={pending} value={draft.name}
-            onChange={event => change("name", event.target.value)} />}
-        </Field>
-        <Field label={t("workflowDescription")} error={errors.description}>
-          {control => <Textarea {...control} disabled={pending} value={draft.description}
-            onChange={event => change("description", event.target.value)} />}
-        </Field>
-        <Field label={t("projectIcon")} error={errors.icon}>
-          {control => <Input {...control} disabled={pending} value={draft.icon} onChange={event => change("icon", event.target.value)} />}
-        </Field>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={t("projectStatus")} error={errors.status}>
-            {control => <Select {...control} {...selectProps("status")}>
-              {project.status === "unknown" && <option value="" disabled>{t("projectUnknownStatus")}</option>}
-              {Object.entries(projectStatuses).map(([value, label]) => (
-                <option key={value} value={value}>{t(label)}</option>
-              ))}
-            </Select>}
-          </Field>
-          <Field label={t("projectPriority")} error={errors.priority}>
-            {control => <Select {...control} {...selectProps("priority")}>
-              {project.priority === "unknown" && <option value="" disabled>{t("projectUnknownPriority")}</option>}
-              {Object.entries(projectPriorities).map(([value, label]) => (
-                <option key={value} value={value}>{t(label)}</option>
-              ))}
-            </Select>}
-          </Field>
-        </div>
-        {canChangeLead && <Field label={t("projectLead")} error={errors.lead}>
-          {control => <Select {...control} {...selectProps("lead")}>
-            <option value="">{t("projectUnset")}</option>
-            {initial.lead === storedLead && <option value={storedLead}>{projectLeadLabel(project.lead, members, props.membersTruncated)}</option>}
-            {members.map(member => <option key={member.userId} value={member.userId}>{member.name}</option>)}
-          </Select>}
-        </Field>}
-        {canChangeVisibility && (
-          <Field label={t("projectVisibilityLabel")} error={errors.visibility}>
-            {control => (
-              <Select {...control} {...selectProps("visibility")}>
-                <option value="workspace">{t("projectVisibilityWorkspaceOption")}</option>
-                <option value="private">{t("projectVisibilityPrivateOption")}</option>
-              </Select>
-            )}
-          </Field>
-        )}
-        <div className="grid gap-4 sm:grid-cols-2">
-          {(["start_date", "target_date"] as const).map(field => (
-            <Field key={field} label={t(field === "start_date" ? "projectStartDate" : "projectTargetDate")} error={errors[field]}>
-              {control => <Input {...control} type="date" disabled={pending} value={draft[field]}
-                onChange={event => change(field, event.target.value)} />}
+      <DialogForm
+        noValidate
+        onSubmit={handleSubmit}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+            event.preventDefault();
+            if (!pending) void submitForm();
+          }
+        }}
+      >
+        <DialogBody>
+          <div className="grid gap-4">
+            <div className="grid grid-cols-[auto_minmax(0,1fr)] items-end gap-2.5">
+              <div className="pb-0.5">
+                <IconPicker
+                  label={t("projectIcon")}
+                  value={draft.icon}
+                  customLabel={t("projectIconCustom")}
+                  clearLabel={t("projectIconNone")}
+                  error={errors.icon}
+                  disabled={pending}
+                  open={iconOpen}
+                  onOpenChange={setIconOpen}
+                  onChange={value => change("icon", value)}
+                />
+              </div>
+              <Field label={t("projectName")} error={errors.name}>
+                {control => <Input {...control} autoFocus required disabled={pending} value={draft.name}
+                  onChange={event => change("name", event.target.value)} />}
+              </Field>
+            </div>
+            <Field label={t("workflowDescription")} error={errors.description}>
+              {control => <Textarea {...control} disabled={pending} value={draft.description}
+                onChange={event => change("description", event.target.value)} />}
             </Field>
-          ))}
-        </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label={t("projectStatus")} error={errors.status}>
+                {control => <Select {...control} {...selectProps("status")}>
+                  {project.status === "unknown" && <option value="" disabled>{t("projectUnknownStatus")}</option>}
+                  {Object.entries(projectStatuses).map(([value, label]) => (
+                    <option key={value} value={value}>{t(label)}</option>
+                  ))}
+                </Select>}
+              </Field>
+              <Field label={t("projectPriority")} error={errors.priority}>
+                {control => <Select {...control} {...selectProps("priority")}>
+                  {project.priority === "unknown" && <option value="" disabled>{t("projectUnknownPriority")}</option>}
+                  {Object.entries(projectPriorities).map(([value, label]) => (
+                    <option key={value} value={value}>{t(label)}</option>
+                  ))}
+                </Select>}
+              </Field>
+            </div>
+            {canChangeLead && <Field label={t("projectLead")} error={errors.lead}>
+              {control => <Select {...control} {...selectProps("lead")}>
+                <option value="">{t("projectUnset")}</option>
+                {initial.lead === storedLead && <option value={storedLead}>{projectLeadLabel(project.lead, members, props.membersTruncated)}</option>}
+                {members.map(member => <option key={member.userId} value={member.userId}>{member.name}</option>)}
+              </Select>}
+            </Field>}
+            {canChangeVisibility && (
+              <Field label={t("projectVisibilityLabel")} error={errors.visibility}>
+                {control => (
+                  <Select {...control} {...selectProps("visibility")}>
+                    <option value="workspace">{t("projectVisibilityWorkspaceOption")}</option>
+                    <option value="private">{t("projectVisibilityPrivateOption")}</option>
+                  </Select>
+                )}
+              </Field>
+            )}
+            <div className="grid gap-4 sm:grid-cols-2">
+              {(["start_date", "target_date"] as const).map(field => (
+                <Field key={field} label={t(field === "start_date" ? "projectStartDate" : "projectTargetDate")} error={errors[field]}>
+                  {control => <Input {...control} type="date" disabled={pending} value={draft[field]}
+                    onChange={event => change(field, event.target.value)} />}
+                </Field>
+              ))}
+            </div>
+          </div>
+        </DialogBody>
 
         {errors.general && <Callout tone="warning" role="alert">{errors.general}</Callout>}
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" loading={pending}>{t("save")}</Button>
+        <DialogFooter>
           <Button variant="ghost" disabled={pending} onClick={onClose}>{t("cancel")}</Button>
-        </div>
-      </form>
+          <Button type="submit" loading={pending}>{t("save")}</Button>
+        </DialogFooter>
+      </DialogForm>
     </Dialog>
   );
 }

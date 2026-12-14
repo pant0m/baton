@@ -55,11 +55,8 @@ export function WorkflowsPage() {
   return (
     <section className="grid gap-6">
       <div className="grid gap-5">
-        <header className="flex flex-wrap items-start justify-between gap-3">
-          <div className="grid gap-1">
-            <h1 className="text-title font-semibold tracking-tight">{t("workflows")}</h1>
-            <p className="text-[13.5px] text-muted">{t("workflowsIntro")}</p>
-          </div>
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-title font-semibold tracking-tight">{t("workflows")}</h1>
           {canWrite && (
             <NavigationLink href={paths.settingsWorkflowNew(slug)} variant="button">
               {t("workflowNew")}
@@ -140,10 +137,11 @@ export function WorkflowsPage() {
                           <Button
                             variant="ghost"
                             size="sm"
+                            aria-label={t("deleteWorkflow", { name: workflow.name })}
                             className="text-danger-ink! hover:bg-danger-surface!"
                             onClick={() => setDeleting(workflow)}
                           >
-                            {t("deleteWorkflow", { name: workflow.name })}
+                            {t("delete")}
                           </Button>
                         </>
                       )}
@@ -161,9 +159,8 @@ export function WorkflowsPage() {
 
       {statuses.data && (
         <div className="grid gap-4 border-t border-divider pt-6">
-          <header className="grid gap-1">
+          <header>
             <h2 className="text-heading font-semibold tracking-tight">{t("statuses")}</h2>
-            <p className="text-caption text-muted">{t("statusesIntro")}</p>
           </header>
           <StatusLibraryPanel
             statuses={statuses.data.statuses}
@@ -185,10 +182,11 @@ function DeleteWorkflow({ workflow, onClose }: { workflow: Workflow; onClose: ()
     <ConfirmDialog
       title={t("confirmDeleteWorkflow")}
       cancelLabel={t("cancel")}
+      danger
       onClose={onClose}
       pending={remove.isPending}
       error={remove.isError ? errorMessage(remove.error) : undefined}
-      onConfirm={() => remove.mutate(workflow.id, { onSuccess: onClose })}
+      onConfirm={() => { void remove.mutateAsync(workflow.id).then(onClose, () => {}); }}
     >
       <p className="font-medium wrap-anywhere">{workflow.name}</p>
       <p className="text-muted">{t("deleteWorkflowWarning")}</p>

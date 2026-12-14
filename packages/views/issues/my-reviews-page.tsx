@@ -153,7 +153,8 @@ export function MyReviewsPage({ embedded = false }: { embedded?: boolean } = {})
       label: t("openInNewTab"),
       icon: <ExternalLinkIcon />,
       onSelect: () => {
-        window.open(paths.issue(workspace.slug, menuRequest.review.identifier), "_blank", "noopener,noreferrer");
+        const href = paths.issue(workspace.slug, menuRequest.review.identifier);
+        window.open(publicUrl ? `${publicUrl}${href}` : href, "_blank", "noopener,noreferrer");
       },
     },
     ...(!guest ? [{

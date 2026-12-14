@@ -8,7 +8,7 @@ import {
   type WeixinQRPollStatus,
   type WeixinQRSession,
 } from "@baton/core";
-import { Button, Callout, CheckIcon, CloseIcon, IconButton, useModalDialog } from "@baton/ui";
+import { Button, Callout, CheckIcon, CloseIcon, dialogMotionClassName, IconButton, useModalDialog } from "@baton/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { t } from "../i18n";
@@ -176,7 +176,7 @@ function WeixinConnectDialogBody({
     <dialog
       {...modal}
       aria-labelledby={headingId}
-      className="m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-md flex-col overflow-hidden rounded-panel border border-divider bg-surface p-0 text-ink shadow-(--shadow-popover) backdrop:bg-scrim backdrop:backdrop-blur-[2px] open:flex"
+      className={`m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-md flex-col overflow-hidden rounded-panel border border-divider bg-surface p-0 text-ink shadow-(--shadow-popover) backdrop:bg-scrim backdrop:backdrop-blur-[2px] open:flex ${dialogMotionClassName}`}
     >
       <header className="flex items-start justify-between gap-3 px-6 pt-5 pb-3">
         <div className="min-w-0">
@@ -193,11 +193,11 @@ function WeixinConnectDialogBody({
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col items-center gap-4 overflow-y-auto px-6 py-4 text-center">
-        <div className="relative flex h-60 w-60 shrink-0 items-center justify-center rounded-2xl border border-divider bg-white p-4 shadow-xs">
+        <div className={`relative flex h-60 w-60 shrink-0 items-center justify-center rounded-2xl border border-divider p-4 shadow-xs ${phase === "ready" ? "bg-white" : "bg-surface-subtle/50"}`}>
           {phase === "loading" && (
             <div
               aria-hidden="true"
-              className="h-52 w-52 animate-pulse rounded-xl bg-surface-subtle"
+              className="h-52 w-52 animate-pulse rounded-xl bg-surface-subtle motion-reduce:animate-none"
             />
           )}
 
@@ -253,7 +253,7 @@ function WeixinConnectDialogBody({
           )}
           {phase === "ready" && pollStatus === "scanned" && (
             <p className="inline-flex items-center justify-center gap-2 text-control font-medium text-warning-ink">
-              <span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-warning-ink" />
+              <span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-warning-ink motion-reduce:animate-none" />
               <span>{t("weixinStatusScanned")}</span>
             </p>
           )}

@@ -5,7 +5,7 @@ import {
   useRuntimeMetrics, useRuntimeProfiles, type Runtime, type RuntimeProfile,
 } from "@baton/core";
 import {
-  Avatar, Badge, Button, Checkbox, ConfirmDialog, DataTable, EmptyState, Menu, MonitorIcon, MoreHorizontalIcon, StatusDot,
+  Avatar, Badge, Button, Checkbox, ConfirmDialog, DataTable, DisclosureChevron, EmptyState, Menu, MonitorIcon, MoreHorizontalIcon, StatusDot,
   TableBody, TableCell, TableHead, TableHeaderCell, TableRow, TerminalIcon,
 } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -104,20 +104,7 @@ export function groupRuntimesByMachine(runtimes: readonly Runtime[]): MachineGro
 }
 
 function ChevronRightIcon({ expanded }: { expanded: boolean }) {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.75"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={`size-3.5 shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`}
-    >
-      <path d="m6 4 4 4-4 4" />
-    </svg>
-  );
+  return <DisclosureChevron expanded={expanded} />;
 }
 
 const maxStackedClis = 4;

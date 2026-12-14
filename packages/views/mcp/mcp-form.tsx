@@ -173,7 +173,7 @@ export function MCPForm({ server: initialServer, isPrivate = false, remoteOnly =
     <Dialog title={t(server ? "mcpEdit" : remoteOnly ? "appCustom" : "mcpCreate")} busy={pending} onClose={onClose}>
       <form onSubmit={event => { void submit(event); }}>
         <fieldset disabled={pending} className="grid min-w-0 gap-4">
-          <Field label={t("mcpName")}>
+          <Field label={t("mcpName")} hint={t("mcpNameHint")}>
             {control => <Input {...control} name="name" required autoFocus defaultValue={server?.name} pattern="[A-Za-z0-9_\-]{1,64}" />}
           </Field>
           <Field label={t("agentDescription")}>

@@ -53,7 +53,7 @@ export function ProjectProgressTrend({
   );
 
   if (query.isPending) {
-    return <div className="h-24 animate-pulse rounded-control bg-surface-subtle/60" aria-hidden="true" />;
+    return <div className="h-24 animate-pulse rounded-control bg-surface-subtle/60 motion-reduce:animate-none" aria-hidden="true" />;
   }
   if (query.isError || !query.data || series.length === 0) return null;
 

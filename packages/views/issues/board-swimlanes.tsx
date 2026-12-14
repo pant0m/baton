@@ -15,7 +15,7 @@ import {
   type ParentSwimlaneGroup,
   type ProjectListItem,
 } from "@baton/core";
-import { Avatar, Badge, Button, Icon, PlusIcon, type BadgeTone } from "@baton/ui";
+import { Avatar, Badge, Button, DisclosureChevron, PlusIcon, type BadgeTone } from "@baton/ui";
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
@@ -312,9 +312,7 @@ function SwimlaneRowSection({
             onClick={onToggleCollapse}
             className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
           >
-            <Icon className={`size-3.5 transition-transform ${collapsed ? "-rotate-90" : ""}`}>
-              <path d="m6 9 6 6 6-6" />
-            </Icon>
+            <DisclosureChevron expanded={!collapsed} />
           </button>
 
           {lane.kind === "parent" ? (
@@ -743,9 +741,7 @@ export function BoardSwimlanes({
                       onClick={() => toggleLane(lane.id)}
                       className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-surface-subtle hover:text-ink"
                     >
-                      <Icon className={`size-3.5 transition-transform ${collapsed ? "-rotate-90" : ""}`}>
-                        <path d="m6 9 6 6 6-6" />
-                      </Icon>
+                      <DisclosureChevron expanded={!collapsed} />
                     </button>
                     {lane.badgeTone ? (
                       <Badge tone={lane.badgeTone}>{lane.title}</Badge>

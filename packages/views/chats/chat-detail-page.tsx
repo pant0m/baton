@@ -8,7 +8,7 @@ import {
   useUpdateChat,
 } from "@baton/core";
 import { ArrowLeftIcon, Avatar, Badge, Button, Callout, ConfirmDialog, Input, Menu, StatusDot } from "@baton/ui";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { t, useLanguage } from "../i18n";
 import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
@@ -36,6 +36,7 @@ export function ChatDetailPage({ id }: { id: string }) {
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const [titleError, setTitleError] = useState<string>();
+  const titleButtonRef = useRef<HTMLButtonElement>(null);
 
   const deleting = deletingId === id;
   const deleted = deleteChat.variables === id && deleteChat.isSuccess;
@@ -54,6 +55,13 @@ export function ChatDetailPage({ id }: { id: string }) {
     setEditingTitle(true);
   }
 
+  function cancelTitleEdit() {
+    setEditingTitle(false);
+    setTitleError(undefined);
+    updateChat.reset();
+    requestAnimationFrame(() => titleButtonRef.current?.focus());
+  }
+
   function submitTitle() {
     const trimmed = titleDraft.trim();
     if (!trimmed) {
@@ -61,13 +69,12 @@ export function ChatDetailPage({ id }: { id: string }) {
       return;
     }
     setTitleError(undefined);
-    updateChat.mutate(
-      { id, input: { title: trimmed } },
-      {
-        onSuccess: () => {
-          setEditingTitle(false);
-        },
+    void updateChat.mutateAsync({ id, input: { title: trimmed } }).then(
+      () => {
+        setEditingTitle(false);
+        requestAnimationFrame(() => titleButtonRef.current?.focus());
       },
+      () => {},
     );
   }
 
@@ -153,17 +160,21 @@ export function ChatDetailPage({ id }: { id: string }) {
                         setTitleDraft(event.target.value);
                         if (titleError) setTitleError(undefined);
                       }}
+                      onKeyDown={event => {
+                        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          cancelTitleEdit();
+                        }
+                      }}
                     />
                   </div>
-                  <Button type="submit" loading={updateChat.isPending}>{t("save")}</Button>
+                  <Button type="submit" size="sm" loading={updateChat.isPending} disabled={!titleDraft.trim()}>{t("save")}</Button>
                   <Button
                     variant="ghost"
+                    size="sm"
                     disabled={updateChat.isPending}
-                    onClick={() => {
-                      setEditingTitle(false);
-                      setTitleError(undefined);
-                      updateChat.reset();
-                    }}
+                    onClick={cancelTitleEdit}
                   >
                     {t("cancel")}
                   </Button>
@@ -171,7 +182,7 @@ export function ChatDetailPage({ id }: { id: string }) {
               ) : (
                 <div className="flex min-w-0 items-center gap-2">
                   <h2 className="min-w-0 truncate text-control font-semibold text-ink">{canManageChat
-                    ? <button className="block max-w-full cursor-pointer truncate" onClick={openTitleEdit}>{title}</button>
+                    ? <button ref={titleButtonRef} type="button" className="block max-w-full cursor-pointer truncate rounded-control px-1 -mx-1 transition-colors hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action" onClick={openTitleEdit}>{title}</button>
                     : title}</h2>
                   {chat.visibility === "workspace" && (
                     <Badge tone="info">{t("chatVisibilityWorkspaceBadge")}</Badge>
@@ -215,6 +226,7 @@ export function ChatDetailPage({ id }: { id: string }) {
         <ConfirmDialog
           title={t("chatConfirmDelete")}
           cancelLabel={t("cancel")}
+          danger
           pending={deleteChat.isPending}
           error={deleteChat.isError ? chatErrorMessage(deleteChat.error) : undefined}
           onClose={() => {
