@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from "react";
+import { inlineRevealClassName } from "./motion";
 
 type ControlProps = {
   id: string;
@@ -26,7 +27,7 @@ export function Field({ label, hideLabel = false, error, hint, children }: {
         "aria-invalid": error ? true : undefined,
       })}
       {error
-        ? <p id={errorId} role="alert" className="text-caption text-error">{error}</p>
+        ? <p id={errorId} role="alert" className={`text-caption text-error ${inlineRevealClassName}`}>{error}</p>
         : hint && <p id={hintId} className="text-caption text-muted">{hint}</p>}
     </div>
   );

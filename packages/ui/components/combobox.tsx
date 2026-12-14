@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { inputClassName } from "./input";
+import { popoverEnterClassName } from "./motion";
 
 /** A disabled option is shown, with its description as the reason, but cannot be chosen. */
 export type ComboboxOption = { value: string; label: string; description?: string; disabled?: boolean };
@@ -179,7 +180,7 @@ export function Combobox({
     const isActive = index === active;
     return <li key={`${row.kind}:${row.option.value}`} id={rowId(index)} role="option" aria-selected={isActive}
       ref={node => { if (isActive) node?.scrollIntoView?.({ block: "nearest" }); }}
-      className="flex cursor-pointer items-baseline gap-2 rounded-control px-2.5 py-1.5 text-control aria-selected:bg-surface-subtle hover:bg-surface-subtle"
+      className="flex cursor-pointer items-baseline gap-2 rounded-control px-2.5 py-1.5 text-control transition-colors duration-(--duration-micro) aria-selected:bg-surface-subtle hover:bg-surface-subtle"
       onMouseDown={event => event.preventDefault()} onClick={() => choose(row)}>
       <span aria-hidden="true" className="inline-block w-4 shrink-0">{row.kind !== "custom" && row.option.value === value ? "✓" : ""}</span>
       <span className="min-w-0 flex-1 wrap-anywhere">{row.kind === "custom" ? labels.custom(row.option.value) : row.option.label}</span>
@@ -211,7 +212,7 @@ export function Combobox({
         onKeyDown={keyDown} />
       {trailing}
     </div>
-    {expanded && <div ref={panel} className={`max-h-64 overflow-auto rounded-panel border border-divider bg-surface p-1 shadow-(--shadow-popover) ${
+    {expanded && <div ref={panel} className={`max-h-64 overflow-auto rounded-panel border border-divider bg-surface p-1 shadow-(--shadow-popover) ${popoverEnterClassName({ origin: "origin-top" })} ${
       floating ? "absolute inset-x-0 top-full z-30 mt-1" : ""}`}>
       <ul id={listId} role="listbox" aria-label={labels.list} className="grid gap-0.5">
         {rows.pinned.map(renderRow)}

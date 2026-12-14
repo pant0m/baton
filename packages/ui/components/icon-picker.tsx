@@ -3,6 +3,7 @@ import { Button } from "./button";
 import { Field } from "./field";
 import { FolderIcon } from "./icons";
 import { Input } from "./input";
+import { popoverEnterClassName } from "./motion";
 
 const VIEWPORT_PADDING = 8;
 const TRIGGER_GAP = 4;
@@ -47,7 +48,7 @@ export function IconPicker({
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
-  const [position, setPosition] = useState({ top: VIEWPORT_PADDING, left: VIEWPORT_PADDING });
+  const [position, setPosition] = useState({ top: VIEWPORT_PADDING, left: VIEWPORT_PADDING, above: false });
   const isOpen = (controlledOpen ?? uncontrolledOpen) && !disabled;
 
   const setOpen = useCallback((next: boolean) => {
@@ -68,12 +69,14 @@ export function IconPicker({
 
     const left = Math.min(Math.max(VIEWPORT_PADDING, rect.left), Math.max(VIEWPORT_PADDING, viewportWidth - width - VIEWPORT_PADDING));
     let top = rect.bottom + TRIGGER_GAP;
+    let above = false;
     if (top + height > viewportHeight - VIEWPORT_PADDING && rect.top - TRIGGER_GAP - height >= VIEWPORT_PADDING) {
       top = rect.top - TRIGGER_GAP - height;
+      above = true;
     } else {
       top = Math.min(Math.max(VIEWPORT_PADDING, top), Math.max(VIEWPORT_PADDING, viewportHeight - height - VIEWPORT_PADDING));
     }
-    setPosition({ top, left });
+    setPosition({ top, left, above });
   }, []);
 
   useLayoutEffect(() => {
@@ -124,7 +127,7 @@ export function IconPicker({
         aria-expanded={isOpen}
         aria-controls={isOpen ? panelId : undefined}
         onClick={() => setOpen(!isOpen)}
-        className={`inline-flex size-9 cursor-pointer items-center justify-center rounded-control border bg-surface-subtle/60 text-muted transition-colors hover:border-border-strong hover:bg-surface-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-50 ${
+        className={`inline-flex size-9 cursor-pointer items-center justify-center rounded-control border bg-surface-subtle/60 text-muted transition-[background-color,border-color,color,transform,scale] duration-(--duration-micro) ease-(--ease-out-quart) enabled:active:scale-95 motion-reduce:transition-none hover:border-border-strong hover:bg-surface-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-50 ${
           error ? "border-error" : "border-divider"
         }`}
       >
@@ -138,8 +141,12 @@ export function IconPicker({
         <div
           ref={panel}
           id={panelId}
-          style={{ top: `${position.top}px`, left: `${position.left}px` }}
-          className="fixed z-50 grid w-60 max-w-[calc(100vw-1rem)] gap-2.5 rounded-panel border border-divider bg-surface p-2.5 shadow-(--shadow-popover)"
+          style={{
+            top: `${position.top}px`,
+            left: `${position.left}px`,
+            transformOrigin: `${position.above ? "bottom" : "top"} left`,
+          }}
+          className={`fixed z-50 grid w-60 max-w-[calc(100vw-1rem)] gap-2.5 rounded-panel border border-divider bg-surface p-2.5 shadow-(--shadow-popover) ${popoverEnterClassName({ above: position.above })}`}
         >
           <div className="grid grid-cols-6 gap-1">
             {presets.map(preset => (
@@ -153,7 +160,7 @@ export function IconPicker({
                   setOpen(false);
                   trigger.current?.focus();
                 }}
-                className={`inline-flex size-8 cursor-pointer items-center justify-center rounded-control text-base leading-none transition-colors hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action ${
+                className={`inline-flex size-8 cursor-pointer items-center justify-center rounded-control text-base leading-none transition-[background-color,transform,scale] duration-(--duration-micro) ease-(--ease-out-quart) active:scale-90 motion-reduce:transition-none hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action ${
                   value === preset ? "bg-surface-subtle ring-1 ring-border-strong" : ""
                 }`}
               >

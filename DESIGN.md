@@ -33,6 +33,13 @@ radii:
 shadows:
   card: var(--shadow-card)
   popover: var(--shadow-popover)
+motion:
+  ease_out_quart: var(--ease-out-quart)
+  ease_out_expo: var(--ease-out-expo)
+  ease_sheet: var(--ease-sheet)
+  duration_micro: var(--duration-micro)
+  duration_overlay: var(--duration-overlay)
+  duration_sheet: var(--duration-sheet)
 ---
 
 # 界面与设计规范
@@ -79,11 +86,14 @@ shadows:
 - **浮层与容器边界**：
   - 单字段属性（状态、优先级、负责人、文件夹）优先用行内菜单或 `Combobox` 直接修改，不弹整页表单。
   - 聚焦短表单与危险确认用 `Dialog` / `ConfirmDialog`；带侧栏分区的复杂设置或运行详情用 `PanelDialog`；窄屏导航与文档侧边检视面板用 `Drawer`。
-  - 原生 `<dialog>` 根节点上不加 `transform`、`filter` 或 `contain`，保证内部浮层仍以视口定位；滚动条只出现在 `DialogBody` 内。
+  - 原生 `<dialog>` 根节点上不加 `transform`、`translate`、`scale`、`rotate`、`filter` 或 `contain`，保证内部 `fixed` 浮层仍以视口定位；滚动条只出现在 `DialogBody` 内。
 - **键盘流与可访问性硬约束**：
   - 禁用态按钮保持可命中（`disabled:cursor-not-allowed disabled:opacity-50`，不加 `pointer-events-none`），方便指针反馈与自动化定位。
   - 纯图标控件（`IconButton`）必须带明确的 `aria-label`；自定义列表与组合面板保留清晰的角色（`dialog`、`listbox`、`option`、`region`、`tablist`）并支持 `Escape` 关闭后焦点归位。
   - 保留全局 `:focus-visible` 的 `outline-action` 焦点环（滚动容器内预留 `p-1` 防止裁切），位移动画与脉冲效果补齐 `motion-reduce:transition-none` / `motion-reduce:animate-none`。
+- **统一状态动效语言**：
+  - 全站只使用 `tokens.css` 定义的三条减速曲线与三档时长：微交互与按压回弹（`--duration-micro` 120ms + `--ease-out-quart`）、菜单/组合框/气泡入场（`--duration-overlay` 150ms + `--ease-out-expo`，锚定触发方向 `transform-origin`）、抽屉/侧滑面板/滑动指示器/开关滑块（`--duration-sheet` 220ms + `--ease-sheet`）。
+  - 优先驱动合成层属性（`transform`、`translate`、`scale`、`opacity`），使用 Tailwind v4 独立变换类时在 `transition-[...]` 中显式包含 `translate` / `scale`，禁用 `transition-all`；拖拽与跟手操作期间不叠加过渡延迟；快速查询与懒加载提示延迟 150ms 渐显以避免单帧闪烁。
 
 ## 窄分屏与响应式约束
 

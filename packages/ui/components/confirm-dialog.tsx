@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 import { Button } from "./button";
 import { Callout } from "./callout";
-import { Dialog } from "./dialog";
+import { Dialog, DialogFooter } from "./dialog";
 
 export function ConfirmDialog({
-  title, confirmLabel = title, cancelLabel, children, pending, confirmDisabled, error, onConfirm, onClose,
+  title, confirmLabel = title, cancelLabel, children, pending, confirmDisabled, danger = false, error, onConfirm, onClose,
 }: {
   title: string;
   /** Text of the confirm button; defaults to the title. */
@@ -13,6 +13,8 @@ export function ConfirmDialog({
   children: ReactNode;
   pending: boolean;
   confirmDisabled?: boolean;
+  /** Styles the confirm button as a destructive action. */
+  danger?: boolean;
   error?: string;
   onConfirm: () => void;
   onClose: () => void;
@@ -22,10 +24,10 @@ export function ConfirmDialog({
       <div className="grid gap-4">
         {children}
         {error && <Callout tone="warning" role="alert">{error}</Callout>}
-        <div className="flex flex-wrap gap-2">
+        <DialogFooter>
           <Button variant="ghost" autoFocus disabled={pending} onClick={onClose}>{cancelLabel}</Button>
-          <Button loading={pending} disabled={confirmDisabled || pending} onClick={onConfirm}>{confirmLabel}</Button>
-        </div>
+          <Button variant={danger ? "danger" : "primary"} loading={pending} disabled={confirmDisabled || pending} onClick={onConfirm}>{confirmLabel}</Button>
+        </DialogFooter>
       </div>
     </Dialog>
   );

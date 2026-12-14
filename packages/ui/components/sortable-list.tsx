@@ -30,13 +30,16 @@ function SortableRow({ item, index, last, pending, compact, labels, move, childr
   children: ReactNode;
 }) {
   const dragUnavailable = pending || last < 1;
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition } =
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
     useSortable({ id: item.id, disabled: dragUnavailable });
 
   const controlSize = compact ? "size-6 min-h-6! px-0! py-0! text-caption" : "";
 
   return (
-    <li ref={setNodeRef} data-sortable-id={item.id} className={compact ? "grid py-0.5" : "flex flex-wrap items-start justify-between gap-2 py-3"}
+    <li ref={setNodeRef} data-sortable-id={item.id}
+      className={`relative motion-reduce:transition-none! ${
+        compact ? "grid py-0.5" : "flex flex-wrap items-start justify-between gap-2 py-3"
+      } ${isDragging ? "z-10 rounded-control bg-surface/95 opacity-95 shadow-(--shadow-popover) ring-1 ring-divider" : ""}`}
       style={{ transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined, transition }}>
       <div className={compact ? "min-w-0" : "min-w-0 flex-1 basis-64"}>{children}</div>
       {!(compact && last < 1) && (

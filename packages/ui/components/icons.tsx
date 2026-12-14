@@ -347,3 +347,26 @@ export function SwitchModeIcon({ className = "size-3.5 shrink-0" }: { className?
     <path d="M4.5 8.5h15m-3.5-3.5 3.5 3.5-3.5 3.5M19.5 15.5h-15m3.5-3.5-3.5 3.5 3.5 3.5" />
   </Icon>;
 }
+
+/**
+ * Unified disclosure chevron that points right when collapsed and smoothly rotates
+ * down (or 180° when `from="down"`) when expanded.
+ */
+export function DisclosureChevron({
+  expanded,
+  from = "right",
+  className = "size-3 shrink-0",
+}: {
+  expanded: boolean;
+  from?: "right" | "down";
+  className?: string;
+}) {
+  const rotation = from === "down"
+    ? (expanded ? "rotate-180" : "")
+    : (expanded ? "" : "-rotate-90");
+  return (
+    <Icon className={`transition-transform duration-(--duration-micro) ease-(--ease-out-quart) motion-reduce:transition-none ${rotation} ${className}`}>
+      <path d="m6 9 6 6 6-6" />
+    </Icon>
+  );
+}

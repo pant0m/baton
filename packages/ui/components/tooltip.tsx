@@ -61,7 +61,7 @@ export function Tooltip({ content, children, align = "center", delayMs = 500 }: 
       {cloneElement(children, { "aria-describedby": describedBy })}
       {open && (
         <span role="tooltip" id={id}
-          className={`pointer-events-none absolute bottom-full z-30 mb-1.5 w-max max-w-64 rounded-control border border-divider bg-surface px-2 py-1 text-caption font-normal text-ink shadow-(--shadow-popover) ${alignClassNames[align]}`}>
+          className={`pointer-events-none absolute bottom-full z-30 mb-1.5 w-max max-w-64 origin-bottom rounded-control border border-divider bg-surface px-2 py-1 text-caption font-normal text-ink shadow-(--shadow-popover) transition-[opacity,transform,translate,scale] duration-(--duration-micro) ease-(--ease-out-quart) starting:translate-y-0.5 starting:scale-[0.98] starting:opacity-0 motion-reduce:transition-none ${alignClassNames[align]}`}>
           {content}
         </span>
       )}

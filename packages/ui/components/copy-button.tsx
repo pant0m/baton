@@ -91,7 +91,14 @@ export function CopyButton({
         onClick={() => {
           void copy(typeof value === "function" ? value() : value).then(copied => { if (copied) onCopied?.(); });
         }}>
-        {status === "copied" ? <CheckIcon /> : <CopyIcon />}
+        <span
+          key={status === "copied" ? "copied" : "copy"}
+          className={`inline-flex shrink-0 items-center justify-center transition-[transform,scale,opacity] duration-(--duration-micro) ease-(--ease-out-quart) starting:scale-75 starting:opacity-0 motion-reduce:transition-none ${
+            status === "copied" ? "text-success-ink" : ""
+          }`}
+        >
+          {status === "copied" ? <CheckIcon /> : <CopyIcon />}
+        </span>
         {!iconOnly && <span>{label}</span>}
       </Button>
       {/* An icon-only button changes only its accessible name, which screen readers do not announce. */}

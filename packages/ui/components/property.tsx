@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { ChevronsUpDownIcon } from "./icons";
 import { Menu, type MenuItem } from "./menu";
+import { inlineRevealClassName } from "./motion";
 
 export function PropertyRow({ label, children, details }: {
   label: string; children: ReactNode; details?: ReactNode;
@@ -32,7 +33,7 @@ export function PropertyPicker({ label, value, display, decoration, options, onS
   initialOpen?: boolean;
   onDismiss?: (restoreFocus: boolean) => void;
 }) {
-  return <PropertyRow label={label} details={error && <p role="alert" className="text-caption text-error">{error}</p>}>
+  return <PropertyRow label={label} details={error && <p role="alert" className={`text-caption text-error ${inlineRevealClassName}`}>{error}</p>}>
     <Menu label={label} description={hint ? `${display}. ${hint}` : display} search={search} align="end"
       loading={loading} disabled={disabled} initialFocus={initialOpen ? "first" : undefined} onDismiss={onDismiss}
       triggerClassName="max-w-full shrink min-h-7 px-1.5 py-0.5 text-caption text-ink"

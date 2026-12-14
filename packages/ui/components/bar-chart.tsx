@@ -135,10 +135,10 @@ export function BarChart({ items, ariaLabel, emptyLabel, height = 176, formatTic
                     </span>
                   )}
                   <span aria-hidden="true"
-                    className="block w-full max-w-10 rounded-t-[0.3125rem] bg-chart/85 transition-all group-hover:bg-chart"
+                    className="block w-full max-w-10 rounded-t-[0.3125rem] bg-chart/85 transition-colors duration-(--duration-micro) group-hover:bg-chart"
                     style={{ height: `${share * 100}%`, minHeight: item.value > 0 ? 3 : 0 }} />
                   <span aria-hidden="true"
-                    className={`pointer-events-none absolute bottom-full z-20 mb-2 hidden w-max max-w-64 wrap-anywhere border border-divider bg-surface text-caption text-ink shadow-(--shadow-popover) group-hover:block ${
+                    className={`pointer-events-none absolute bottom-full z-20 mb-2 w-max max-w-64 wrap-anywhere border border-divider bg-surface text-caption text-ink opacity-0 shadow-(--shadow-popover) transition-opacity duration-(--duration-micro) ease-(--ease-out-quart) group-hover:opacity-100 group-focus-within:opacity-100 motion-reduce:transition-none ${
                       hasRichTooltip ? "min-w-44 rounded-panel px-3 py-2.5" : "rounded-control px-2.5 py-1.5"
                     } ${tooltipAlignment(index, items.length)}`}>
                     <TooltipContent item={item} />

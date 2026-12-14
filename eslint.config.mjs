@@ -18,7 +18,7 @@ function stringValue(node) {
   }
 }
 
-const isParentPath = (path) => path === ".." || path.startsWith(`..${sep}`);
+const isParentPath = (path) => path === ".." || path.startsWith("../") || path.startsWith(`..${sep}`);
 
 const packageImports = {
   meta: { schema: [{ enum: Object.keys(packageRestrictions) }] },

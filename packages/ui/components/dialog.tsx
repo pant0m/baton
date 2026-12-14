@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode, type SyntheticEvent } from "react";
 import { Button } from "./button";
 import { CloseIcon } from "./icons";
+import { dialogMotionClassName } from "./motion";
 
 const widths = {
   md: "max-w-md",
@@ -58,7 +59,7 @@ export function Dialog({ title, header, headerActions, children, onClose, busy, 
   const modal = useModalDialog({ onClose, busy });
 
   return (
-    <dialog {...modal} aria-labelledby={heading} className={`m-auto max-h-[85vh] w-[calc(100%-2rem)] flex-col rounded-panel border border-divider bg-surface p-5 text-ink shadow-(--shadow-popover) backdrop:bg-scrim backdrop:backdrop-blur-[2px] open:flex ${widths[size]}`}>
+    <dialog {...modal} aria-labelledby={heading} className={`m-auto max-h-[85vh] w-[calc(100%-2rem)] flex-col rounded-panel border border-divider bg-surface p-5 text-ink shadow-(--shadow-popover) backdrop:bg-scrim backdrop:backdrop-blur-[2px] open:flex ${dialogMotionClassName} ${widths[size]}`}>
       <div className="mb-4 flex shrink-0 items-center justify-between gap-2">
         {header ? (
           <>
@@ -90,7 +91,7 @@ export function PanelDialog({ label, children, onClose }: {
   const modal = useModalDialog({ onClose });
 
   return (
-    <dialog {...modal} aria-label={label} className="m-auto h-[min(52rem,calc(100dvh-3rem))] max-h-none w-[min(72rem,calc(100vw-3rem))] max-w-none overflow-hidden rounded-panel border border-divider bg-surface p-0 text-ink shadow-(--shadow-popover) backdrop:bg-scrim backdrop:backdrop-blur-[2px] open:flex max-md:h-dvh max-md:w-screen max-md:rounded-none max-md:border-0">
+    <dialog {...modal} aria-label={label} className={`m-auto h-[min(52rem,calc(100dvh-3rem))] max-h-none w-[min(72rem,calc(100vw-3rem))] max-w-none overflow-hidden rounded-panel border border-divider bg-surface p-0 text-ink shadow-(--shadow-popover) backdrop:bg-scrim backdrop:backdrop-blur-[2px] open:flex max-md:h-dvh max-md:w-screen max-md:rounded-none max-md:border-0 ${dialogMotionClassName}`}>
       {children}
     </dialog>
   );
@@ -107,5 +108,5 @@ export function DialogBody({ children }: { children: ReactNode }) {
 }
 
 export function DialogFooter({ children }: { children: ReactNode }) {
-  return <div data-dialog-footer="" className="flex shrink-0 flex-wrap gap-2 border-t border-divider pt-4">{children}</div>;
+  return <div data-dialog-footer="" className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-divider pt-4">{children}</div>;
 }

@@ -17,7 +17,7 @@ export function Badge({ children, tone = "info", className = "" }: {
   className?: string;
 }) {
   return (
-    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] leading-4 font-medium ring-1 ring-inset ${toneClassNames[tone]} ${className}`}>
+    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] leading-4 font-medium tabular-nums ring-1 ring-inset ${toneClassNames[tone]} ${className}`}>
       {children}
     </span>
   );

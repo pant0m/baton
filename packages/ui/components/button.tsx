@@ -22,14 +22,16 @@ export function buttonVariantClassName(variant: ButtonVariant = "primary") {
 
 // Shared by Button and IconButton. Disabled buttons stay hit-testable (no pointer-events-none) so the
 // not-allowed cursor shows and tooling can still inspect them.
-export const buttonBaseClassName = "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-control transition-colors "
+export const buttonBaseClassName = "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-control "
+  + "transition-[background-color,border-color,color,box-shadow,transform,scale] duration-(--duration-micro) ease-(--ease-out-quart) "
+  + "enabled:active:scale-[0.98] motion-reduce:transition-none "
   + "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action disabled:cursor-not-allowed disabled:opacity-50";
 
 /**
  * Hides a secondary control until its `group` ancestor is hovered or holds focus. It stays focusable and named
  * for keyboards and screen readers, and stays visible where there is no hover, as on touch screens.
  */
-export const hoverRevealClassName = "transition-opacity motion-reduce:transition-none [@media(hover:hover)]:opacity-0 "
+export const hoverRevealClassName = "transition-opacity duration-(--duration-micro) ease-(--ease-out-quart) motion-reduce:transition-none [@media(hover:hover)]:opacity-0 "
   + "group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100";
 
 // min-height (not a fixed height) keeps multi-line labels and caller size overrides working.

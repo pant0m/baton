@@ -70,11 +70,11 @@ export function SortableTableHeaderCell({ direction, onSort, align = "start", cl
 }) {
   return (
     <TableHeaderCell aria-sort={direction} align={align} className={className}>
-      <button type="button" onClick={onSort} className={`-mx-1 inline-flex cursor-pointer items-center gap-1 rounded-control px-1 font-medium
+      <button type="button" onClick={onSort} className={`-mx-1 inline-flex cursor-pointer items-center gap-1 rounded-control px-1 font-medium transition-colors duration-(--duration-micro)
         hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action ${direction ? "text-ink" : ""}`}>
         {children}
         {direction
-          ? <span aria-hidden="true" className={`inline-flex ${direction === "ascending" ? "rotate-180" : ""}`}><ArrowDownIcon /></span>
+          ? <span aria-hidden="true" className={`inline-flex transition-transform duration-(--duration-micro) ease-(--ease-out-quart) motion-reduce:transition-none ${direction === "ascending" ? "rotate-180" : ""}`}><ArrowDownIcon /></span>
           : <span aria-hidden="true" className="inline-flex opacity-60"><ChevronsUpDownIcon /></span>}
       </button>
     </TableHeaderCell>
@@ -86,7 +86,7 @@ export function TableBody({ className = "", ...props }: ComponentProps<"tbody">)
 }
 
 export function TableRow({ className = "", ...props }: ComponentProps<"tr">) {
-  return <tr {...props} className={`transition-colors hover:bg-surface-subtle/50 ${className}`} />;
+  return <tr {...props} className={`transition-colors duration-(--duration-micro) hover:bg-surface-subtle/50 ${className}`} />;
 }
 
 /** A data cell; `numeric` right-aligns figures in tabular digits so columns line up. */
