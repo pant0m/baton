@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ApiClient, WriteScope } from "../api/client";
 import { refreshInbox } from "../workspace/invalidation";
-import type { ArchiveAllInboxInput, SnoozeInboxItemInput } from "./schema";
+import type { ArchiveAllInboxInput, IssueSnoozeResult, SnoozeInboxItemInput, SnoozeIssueInput } from "./schema";
 
 export function markInboxRead(client: ApiClient, id: string, scope?: WriteScope) {
   return client.markInboxRead(id, scope);
@@ -33,6 +33,14 @@ export function snoozeInboxItem(client: ApiClient, id: string, snoozedUntil: str
 
 export function unsnoozeInboxItem(client: ApiClient, id: string, scope?: WriteScope) {
   return client.unsnoozeInboxItem(id, scope);
+}
+
+export function snoozeIssue(client: ApiClient, issueRef: string, snoozedUntil: string, scope?: WriteScope) {
+  return client.snoozeIssue(issueRef, snoozedUntil, scope);
+}
+
+export function unsnoozeIssue(client: ApiClient, issueRef: string, scope?: WriteScope) {
+  return client.unsnoozeIssue(issueRef, scope);
 }
 
 function useInboxMutation<TInput, TResult = void>(wsId: string, mutationFn: (input: TInput) => Promise<TResult>) {
@@ -75,4 +83,14 @@ export function useSnoozeInboxItemMutation(api: ApiClient, wsId: string) {
 
 export function useUnsnoozeInboxItemMutation(api: ApiClient, wsId: string) {
   return useInboxMutation(wsId, (id: string) => unsnoozeInboxItem(api, id, { workspaceId: wsId }));
+}
+
+export function useSnoozeIssueMutation(api: ApiClient, wsId: string) {
+  return useInboxMutation<SnoozeIssueInput, IssueSnoozeResult>(wsId, ({ issueRef, snoozedUntil }) =>
+    snoozeIssue(api, issueRef, snoozedUntil, { workspaceId: wsId }));
+}
+
+export function useUnsnoozeIssueMutation(api: ApiClient, wsId: string) {
+  return useInboxMutation<string, IssueSnoozeResult>(wsId, (issueRef) =>
+    unsnoozeIssue(api, issueRef, { workspaceId: wsId }));
 }

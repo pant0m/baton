@@ -1,11 +1,13 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,6 +42,7 @@ func (h *Handler) docTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	epoch := head.Epoch
+	scope := head.Scope
 	if epoch == uuid.Nil {
 		s, err := h.docs.CollabSnapshot(r.Context(), ws.ID, id)
 		if err != nil {
@@ -47,8 +50,13 @@ func (h *Handler) docTicket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		epoch = s.Epoch
+		sScope := s.Scope
+		scope = &sScope
 	}
 	claims := map[string]any{"doc": id, "workspace": ws.ID, "type": "member", "id": user.ID, "name": user.Name, "avatar": user.Avatar, "epoch": epoch, "exp": exp}
+	if scope != nil {
+		claims["scope"] = scope
+	}
 	if sid, ok := middleware.SessionIDFrom(r.Context()); ok && sid != uuid.Nil {
 		claims["sid"] = sid
 	}
@@ -64,7 +72,16 @@ func (h *Handler) writeCollabTicket(w http.ResponseWriter, claims map[string]any
 	encoded := base64.RawURLEncoding.EncodeToString(payload)
 	mac := hmac.New(sha256.New, []byte(h.deps.Config.CollabSecret))
 	mac.Write([]byte(encoded))
-	writeJSON(w, 200, map[string]any{"enabled": true, "ticket": encoded + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), "expires_at": claims["exp"], "epoch": claims["epoch"]})
+	out := map[string]any{
+		"enabled":    true,
+		"ticket":     encoded + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)),
+		"expires_at": claims["exp"],
+		"epoch":      claims["epoch"],
+	}
+	if scope, ok := claims["scope"]; ok && scope != nil {
+		out["scope"] = scope
+	}
+	writeJSON(w, 200, out)
 }
 
 func (h *Handler) recoveredDraft(w http.ResponseWriter, r *http.Request) {
@@ -120,22 +137,101 @@ func (h *Handler) recoveredDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The private request may overlap a membership or visibility change.
+	// Both the document's current readable scope and each recovery archive's
+	// formation scope must authorize the viewer.
 	viewer, err := h.docs.CollabViewer(r.Context(), ws.ID, user.ID)
-	if err == nil {
-		_, err = h.docs.CollabHead(viewer, ws.ID, id)
-	}
 	if err != nil {
 		h.writeDocError(w, "authorize recovery", err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	if epoch == "" {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write(body)
-	} else {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		io.WriteString(w, service.NeutralDocMentions(string(body)))
+	parseDraftContributors := func(raw []string) []uuid.UUID {
+		if len(raw) == 0 {
+			return nil
+		}
+		ids := make([]uuid.UUID, 0, len(raw))
+		for _, item := range raw {
+			if parsedID, parseErr := uuid.Parse(strings.TrimSpace(item)); parseErr == nil && parsedID != uuid.Nil {
+				ids = append(ids, parsedID)
+			}
+		}
+		return ids
 	}
+	if epoch == "" {
+		type sidecarRecoveredDraftItem struct {
+			ID           string                    `json:"id"`
+			Epoch        string                    `json:"epoch"`
+			UpdatedAt    string                    `json:"updated_at,omitempty"`
+			Scope        *service.CollabDraftScope `json:"scope,omitempty"`
+			Contributors []string                  `json:"contributors,omitempty"`
+		}
+		var items []sidecarRecoveredDraftItem
+		if jsonErr := json.Unmarshal(body, &items); jsonErr != nil {
+			http.Error(w, "recovery unavailable", 503)
+			return
+		}
+		entries := make([]service.RecoveredDraftAuthEntry, len(items))
+		for i := range items {
+			entries[i] = service.RecoveredDraftAuthEntry{
+				Scope:        items[i].Scope,
+				Contributors: parseDraftContributors(items[i].Contributors),
+			}
+		}
+		allowed, authErr := h.docs.AuthorizeRecoveredDraftEntries(viewer, ws.ID, id, entries)
+		if authErr != nil {
+			h.writeDocError(w, "authorize recovery", authErr)
+			return
+		}
+		filtered := make([]sidecarRecoveredDraftItem, 0, len(items))
+		for i, item := range items {
+			if i < len(allowed) && allowed[i] {
+				item.Scope = nil
+				item.Contributors = nil
+				filtered = append(filtered, item)
+			}
+		}
+		encoded, marshalErr := json.Marshal(filtered)
+		if marshalErr != nil {
+			h.internalError(w, "encode recovered drafts", marshalErr)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(encoded)
+		return
+	}
+	var draftScope *service.CollabDraftScope
+	if rawScope := strings.TrimSpace(resp.Header.Get("X-Baton-Draft-Scope")); rawScope != "" {
+		var parsed service.CollabDraftScope
+		if jsonErr := json.Unmarshal([]byte(rawScope), &parsed); jsonErr != nil {
+			writeError(w, http.StatusNotFound, "not_found", "not found")
+			return
+		}
+		draftScope = &parsed
+	}
+	var draftContributors []uuid.UUID
+	if rawContributors := strings.TrimSpace(resp.Header.Get("X-Baton-Draft-Contributors")); rawContributors != "" {
+		var parsed []string
+		if jsonErr := json.Unmarshal([]byte(rawContributors), &parsed); jsonErr != nil {
+			writeError(w, http.StatusNotFound, "not_found", "not found")
+			return
+		}
+		draftContributors = parseDraftContributors(parsed)
+	}
+	allowed, authErr := h.docs.AuthorizeRecoveredDraftEntries(viewer, ws.ID, id, []service.RecoveredDraftAuthEntry{{
+		Scope:        draftScope,
+		Contributors: draftContributors,
+	}})
+	if authErr != nil {
+		h.writeDocError(w, "authorize recovery", authErr)
+		return
+	}
+	if len(allowed) == 0 || !allowed[0] {
+		writeError(w, http.StatusNotFound, "not_found", "not found")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(w, service.NeutralDocMentions(string(body)))
 }
 
 func (h *Handler) collabSocket(w http.ResponseWriter, r *http.Request) {
@@ -225,6 +321,7 @@ func (h *Handler) CollabInternal() http.Handler {
 	router.Post("/internal/docs/{id}/{action}", h.collabDocument)
 	router.Post("/internal/issues/{id}/{action}", h.collabIssue)
 	router.Post("/internal/commits/{id}", h.commitLiveWrite)
+	router.Post("/internal/commits/{id}/settle", h.settleLiveWrite)
 	return router
 }
 
@@ -263,6 +360,8 @@ func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
 			h.writeDocError(w, "authorize collaboration", err)
 			return
 		}
+	} else {
+		ctx = service.WithCollabInternalUser(ctx, user)
 	}
 	switch action {
 	case "load", "recover":
@@ -298,6 +397,9 @@ func (h *Handler) collabDocument(w http.ResponseWriter, r *http.Request) {
 			if !ok || t.kind() != collabKindDoc || t.Workspace != ws || t.Doc != id || t.Epoch != in.Epoch || proof.AcceptedAt <= 0 || proof.AcceptedAt/1000 >= t.Exp || !h.collabSessionActive(ctx, t) {
 				http.Error(w, "invalid ticket", 403)
 				return
+			}
+			if t.Scope != nil {
+				in.ProofScopes = append(in.ProofScopes, *t.Scope)
 			}
 			verified[t.ID] = true
 		}
@@ -393,6 +495,187 @@ func (h *Handler) flushVisible(w http.ResponseWriter, r *http.Request, ws, id uu
 		return false
 	}
 	return true
+}
+
+func (h *Handler) liveProjectWrite(ctx context.Context, ws, id uuid.UUID, actor service.Actor, requestedProject *uuid.UUID, write docWrite) (service.DocDetail, error) {
+	if !h.deps.Config.CollabEnabled() {
+		return write()
+	}
+	head, err := h.docs.CollabHead(ctx, ws, id)
+	if err != nil {
+		return service.DocDetail{}, err
+	}
+	sameProject := head.Scope != nil && ((head.Scope.ProjectID == nil && requestedProject == nil) ||
+		(head.Scope.ProjectID != nil && requestedProject != nil && *head.Scope.ProjectID == *requestedProject))
+	if sameProject {
+		return h.dispatchLiveWrite(ctx, ws, id, head.Epoch, actor, write)
+	}
+	if head.Epoch != uuid.Nil {
+		_ = h.collabControl(ctx, "flush", ws, id, head.Epoch, actor)
+	}
+	updated, err := write()
+	if err != nil {
+		return service.DocDetail{}, err
+	}
+	if head.Epoch != uuid.Nil {
+		h.notifyCollabScope(ctx, ws, updated, head.Epoch)
+	}
+	return updated, nil
+}
+
+func (h *Handler) notifyCollabScope(ctx context.Context, ws uuid.UUID, doc service.DocDetail, epoch uuid.UUID) {
+	if !h.deps.Config.CollabEnabled() || epoch == uuid.Nil {
+		return
+	}
+	scope := service.CollabDraftScope{Visibility: doc.Visibility}
+	if doc.CreatedByType == service.ActorMember && doc.CreatedByID != uuid.Nil {
+		owner := doc.CreatedByID
+		scope.OwnerUserID = &owner
+	}
+	if doc.ProjectID != nil && *doc.ProjectID != uuid.Nil {
+		pid := *doc.ProjectID
+		scope.ProjectID = &pid
+	}
+	h.notifyCollabScopeRaw(ctx, ws, doc.ID, epoch, doc.Revision, service.NeutralDocMentions(doc.Content), scope)
+}
+
+func (h *Handler) notifyCollabScopeRaw(ctx context.Context, ws, docID, epoch uuid.UUID, revision int32, content string, scope service.CollabDraftScope) {
+	if !h.deps.Config.CollabEnabled() || epoch == uuid.Nil {
+		return
+	}
+	payload, err := json.Marshal(struct {
+		Revision int32                    `json:"revision"`
+		Content  string                   `json:"content"`
+		Scope    service.CollabDraftScope `json:"scope"`
+	}{
+		Revision: revision,
+		Content:  content,
+		Scope:    scope,
+	})
+	if err != nil {
+		return
+	}
+	query := url.Values{
+		"workspace": {ws.String()},
+		"id":        {docID.String()},
+		"epoch":     {epoch.String()},
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := h.collabRequest(reqCtx, "scope", query)
+	if err != nil {
+		return
+	}
+	req.Body = io.NopCloser(bytes.NewReader(payload))
+	req.ContentLength = int64(len(payload))
+	req.Header.Set("Content-Type", "application/json")
+	client := http.Client{CheckRedirect: refuseCollabRedirect}
+	resp, _ := client.Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+}
+
+type docVisibilityWrite func(ctx context.Context, checkEpoch bool, expectedEpoch uuid.UUID) (service.DocDetail, bool, error)
+
+// liveVisibilityWrite coordinates a visibility transition (and epoch rotation)
+// atomically with the collaboration sidecar (`sealAndApply`) and verifies the
+// collaborative epoch inside the PostgreSQL transaction so concurrent room
+// initialization, loading, or callback timeouts cannot leak or drop edits.
+func (h *Handler) liveVisibilityWrite(w http.ResponseWriter, r *http.Request, ws, id uuid.UUID, write docVisibilityWrite) (service.DocDetail, bool) {
+	if !h.deps.Config.CollabEnabled() {
+		updated, _, err := write(r.Context(), false, uuid.Nil)
+		if err != nil {
+			h.writeDocError(w, "set doc visibility", err)
+			return service.DocDetail{}, false
+		}
+		return updated, true
+	}
+	head, err := h.docs.CollabHead(r.Context(), ws, id)
+	if err != nil {
+		h.writeDocError(w, "read collaborative document", err)
+		return service.DocDetail{}, false
+	}
+	activeEpoch := head.Epoch
+	if activeEpoch == uuid.Nil {
+		updated, _, writeErr := write(r.Context(), true, uuid.Nil)
+		if writeErr == nil {
+			return updated, true
+		}
+		var mismatch *service.CollabEpochMismatchError
+		if !errors.As(writeErr, &mismatch) || mismatch.CurrentEpoch == uuid.Nil {
+			h.writeDocError(w, "set doc visibility", writeErr)
+			return service.DocDetail{}, false
+		}
+		activeEpoch = mismatch.CurrentEpoch
+	}
+
+	key := uuid.New()
+	var (
+		resMu    sync.Mutex
+		didRun   bool
+		updated  service.DocDetail
+		writeErr error
+	)
+	entry := &liveWriteEntry{
+		run: func(commitCtx context.Context) (bool, error) {
+			writeCtx, cancelWrite := context.WithCancel(r.Context())
+			stopCancel := context.AfterFunc(commitCtx, cancelWrite)
+			defer func() {
+				stopCancel()
+				cancelWrite()
+			}()
+			u, rotated, cErr := write(writeCtx, true, activeEpoch)
+			resMu.Lock()
+			didRun = true
+			updated = u
+			writeErr = cErr
+			resMu.Unlock()
+			return rotated, cErr
+		},
+	}
+	h.liveWrites.Store(key, entry)
+	defer h.liveWrites.Delete(key)
+	defer entry.cancelOrWait()
+
+	query := url.Values{
+		"workspace": {ws.String()},
+		"id":        {id.String()},
+		"epoch":     {activeEpoch.String()},
+		"strict":    {"1"},
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	req, err := h.collabRequest(ctx, "apply/"+key.String(), query)
+	if err != nil {
+		h.internalError(w, "build collaborative apply request", err)
+		return service.DocDetail{}, false
+	}
+	client := http.Client{CheckRedirect: refuseCollabRedirect}
+	resp, err := client.Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	entry.cancelOrWait()
+
+	resMu.Lock()
+	ran, finalDoc, finalErr := didRun, updated, writeErr
+	resMu.Unlock()
+
+	if !ran {
+		writeError(w, http.StatusServiceUnavailable, "collab_flush_failed", "live document edits could not be saved before changing visibility; retry in a moment")
+		return service.DocDetail{}, false
+	}
+	if finalErr != nil {
+		var mismatch *service.CollabEpochMismatchError
+		if errors.As(finalErr, &mismatch) || (err != nil && errors.Is(finalErr, context.Canceled)) {
+			writeError(w, http.StatusServiceUnavailable, "collab_flush_failed", "live document edits could not be saved before changing visibility; retry in a moment")
+			return service.DocDetail{}, false
+		}
+		h.writeDocError(w, "set doc visibility", finalErr)
+		return service.DocDetail{}, false
+	}
+	return finalDoc, true
 }
 
 type collabAccessPublisher struct {
@@ -527,6 +810,20 @@ func (h *Handler) checkLiveRoom(socket *liveSocket, name string, t *liveTicket) 
 			case t.Exp <= h.deps.Now().Unix():
 				reason = "ticket_expired"
 			default:
+				if t.kind() == collabKindDoc && t.Scope != nil && head.Scope != nil && !service.SameCollabDraftScope(*t.Scope, *head.Scope) {
+					targetScope := *head.Scope
+					if socket.shouldNotifyScope(name, targetScope) {
+						if snap, sErr := h.docs.CollabSnapshot(viewer, t.Workspace, t.Doc); sErr == nil && snap.Epoch == head.Epoch {
+							go func(ws, docID, epoch uuid.UUID, rev int32, content string, scope service.CollabDraftScope) {
+								bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+								defer cancel()
+								h.notifyCollabScopeRaw(bgCtx, ws, docID, epoch, rev, content, scope)
+							}(t.Workspace, t.Doc, head.Epoch, snap.Revision, snap.Content, snap.Scope)
+						} else {
+							socket.clearNotifiedScope(name, targetScope)
+						}
+					}
+				}
 				return true
 			}
 		}
@@ -543,7 +840,8 @@ const (
 // Doc tickets carry no kind, as before issue descriptions joined.
 type liveTicket struct {
 	Workspace, Doc, Epoch, ID uuid.UUID
-	SessionID                 uuid.UUID `json:"sid,omitempty"`
+	SessionID                 uuid.UUID                 `json:"sid,omitempty"`
+	Scope                     *service.CollabDraftScope `json:"scope,omitempty"`
 	Type                      string
 	Kind                      string
 	Exp                       int64
@@ -607,18 +905,58 @@ func (h *Handler) dispatchLiveWrite(ctx context.Context, ws, id, epoch uuid.UUID
 	return dispatchLive(h, ctx, collabKindDoc, ws, id, epoch, actor, write)
 }
 
-// liveCommit runs a pending write when the sidecar calls back.
-type liveCommit func() error
+type liveWriteEntry struct {
+	run       func(context.Context) (rotated bool, err error)
+	mu        sync.Mutex
+	started   bool
+	cancelled bool
+	done      chan struct{}
+}
+
+func (e *liveWriteEntry) execute(ctx context.Context) (rotated bool, err error, claimed bool) {
+	e.mu.Lock()
+	if e.started || e.cancelled {
+		e.mu.Unlock()
+		return false, nil, false
+	}
+	e.started = true
+	done := make(chan struct{})
+	e.done = done
+	e.mu.Unlock()
+	defer close(done)
+	rotated, err = e.run(ctx)
+	return rotated, err, true
+}
+
+func (e *liveWriteEntry) cancelOrWait() {
+	e.mu.Lock()
+	if !e.started {
+		e.cancelled = true
+		e.mu.Unlock()
+		return
+	}
+	done := e.done
+	e.mu.Unlock()
+	<-done
+}
 
 func dispatchLive[T any](h *Handler, ctx context.Context, kind string, ws, id, epoch uuid.UUID, actor service.Actor, write func() (T, error)) (T, error) {
 	key := uuid.New()
 	once := sync.OnceValues(write)
-	h.liveWrites.Store(key, liveCommit(func() error { _, err := once(); return err }))
+	entry := &liveWriteEntry{
+		run: func(context.Context) (bool, error) {
+			_, err := once()
+			return false, err
+		},
+	}
+	h.liveWrites.Store(key, entry)
 	defer h.liveWrites.Delete(key)
+	defer entry.cancelOrWait()
 	if err := h.collabKindControl(ctx, kind, "apply/"+key.String(), ws, id, epoch, actor); err != nil {
 		var zero T
 		return zero, err
 	}
+	entry.cancelOrWait()
 	// If the service committed and its response was lost, this returns the
 	// original result. If it never called back, this performs the solo write.
 	return once()
@@ -629,15 +967,64 @@ func (h *Handler) commitLiveWrite(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	entry, ok := h.liveWrites.LoadAndDelete(key)
+	raw, ok := h.liveWrites.Load(key)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	err := entry.(liveCommit)()
+	rotated, err, claimed := raw.(*liveWriteEntry).execute(r.Context())
+	if !claimed {
+		http.NotFound(w, r)
+		return
+	}
 	if err != nil {
 		w.WriteHeader(http.StatusConflict)
 		return
 	}
+	if rotated {
+		w.Header().Set("X-Baton-Epoch-Rotated", "1")
+	} else {
+		w.Header().Set("X-Baton-Epoch-Rotated", "0")
+	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) settleLiveWrite(w http.ResponseWriter, r *http.Request) {
+	key, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	if raw, found := h.liveWrites.Load(key); found {
+		raw.(*liveWriteEntry).cancelOrWait()
+	}
+	ws, err := uuid.Parse(r.URL.Query().Get("workspace"))
+	if err != nil || ws == uuid.Nil {
+		http.Error(w, "workspace required", http.StatusBadRequest)
+		return
+	}
+	resourceID, err := uuid.Parse(r.URL.Query().Get("id"))
+	if err != nil || resourceID == uuid.Nil {
+		http.Error(w, "id required", http.StatusBadRequest)
+		return
+	}
+	var currentEpoch uuid.UUID
+	if r.URL.Query().Get("kind") == collabKindIssue {
+		_, head, hErr := h.issues.CollabHead(r.Context(), ws, resourceID.String())
+		if hErr != nil && !errors.Is(hErr, service.ErrIssueNotFound) {
+			h.internalError(w, "settle issue collab epoch", hErr)
+			return
+		}
+		currentEpoch = head.Epoch
+	} else {
+		currentEpoch, err = h.docs.CurrentCollabEpoch(r.Context(), ws, resourceID)
+		if err != nil {
+			h.internalError(w, "settle doc collab epoch", err)
+			return
+		}
+	}
+	epochStr := ""
+	if currentEpoch != uuid.Nil {
+		epochStr = currentEpoch.String()
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"epoch": epochStr})
 }

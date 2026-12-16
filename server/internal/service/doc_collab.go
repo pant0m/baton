@@ -8,16 +8,65 @@ import (
 	"fmt"
 
 	db "baton/server/pkg/db/generated"
+	"baton/server/pkg/db/pgconv"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type CollabDraftScope struct {
+	Visibility  string     `json:"visibility"`
+	OwnerUserID *uuid.UUID `json:"owner_user_id,omitempty"`
+	ProjectID   *uuid.UUID `json:"project_id,omitempty"`
+}
+
+func BuildCollabDraftScope(visibility, createdByType string, createdByID uuid.UUID, project pgtype.UUID) CollabDraftScope {
+	scope := CollabDraftScope{Visibility: visibility}
+	if createdByType == ActorMember && createdByID != uuid.Nil {
+		owner := createdByID
+		scope.OwnerUserID = &owner
+	}
+	if project.Valid {
+		pid := uuid.UUID(project.Bytes)
+		scope.ProjectID = &pid
+	}
+	return scope
+}
+
+func SameCollabDraftScope(a, b CollabDraftScope) bool {
+	if a.Visibility != b.Visibility {
+		return false
+	}
+	aOwner := uuid.Nil
+	if a.OwnerUserID != nil {
+		aOwner = *a.OwnerUserID
+	}
+	bOwner := uuid.Nil
+	if b.OwnerUserID != nil {
+		bOwner = *b.OwnerUserID
+	}
+	if aOwner != bOwner {
+		return false
+	}
+	aProj := uuid.Nil
+	if a.ProjectID != nil {
+		aProj = *a.ProjectID
+	}
+	bProj := uuid.Nil
+	if b.ProjectID != nil {
+		bProj = *b.ProjectID
+	}
+	return aProj == bProj
+}
+
 type CollabSnapshot struct {
-	Content       string    `json:"content"`
-	Revision      int32     `json:"revision"`
-	StateRevision int32     `json:"state_revision"`
-	State         []byte    `json:"state"`
-	Epoch         uuid.UUID `json:"epoch"`
+	Content              string           `json:"content"`
+	Revision             int32            `json:"revision"`
+	StateRevision        int32            `json:"state_revision"`
+	ScopeChangedRevision int32            `json:"scope_changed_revision"`
+	State                []byte           `json:"state"`
+	Epoch                uuid.UUID        `json:"epoch"`
+	Scope                CollabDraftScope `json:"scope"`
 }
 
 func (s *DocService) CollabSnapshot(ctx context.Context, ws, id uuid.UUID) (CollabSnapshot, error) {
@@ -56,7 +105,16 @@ func (s *DocService) collabSnapshot(ctx context.Context, ws, id uuid.UUID, allow
 			return err
 		}
 		row, err := q.GetDocCollab(ctx, db.GetDocCollabParams{WorkspaceID: ws, DocID: id})
-		snapshot = CollabSnapshot{Content: NeutralDocMentions(d.Content), Revision: d.Revision, Epoch: row.Epoch, StateRevision: row.Revision, State: row.State}
+		scope := BuildCollabDraftScope(d.Visibility, d.CreatedByType, d.CreatedByID, d.ProjectID)
+		snapshot = CollabSnapshot{
+			Content:              NeutralDocMentions(d.Content),
+			Revision:             d.Revision,
+			Epoch:                row.Epoch,
+			StateRevision:        row.Revision,
+			ScopeChangedRevision: d.ScopeChangedRevision,
+			State:                row.State,
+			Scope:                scope,
+		}
 		return err
 	})
 	return snapshot, err
@@ -74,12 +132,13 @@ type LiveSave struct {
 		Token      string
 		AcceptedAt int64
 	} `json:"proofs"`
-	Epoch        uuid.UUID     `json:"epoch"`
-	Revision     int32         `json:"revision"`
-	Content      string        `json:"content"`
-	State        []byte        `json:"state"`
-	Contributors []Actor       `json:"contributors"`
-	Writers      []WriterRange `json:"writers"`
+	ProofScopes  []CollabDraftScope `json:"-"`
+	Epoch        uuid.UUID          `json:"epoch"`
+	Revision     int32              `json:"revision"`
+	Content      string             `json:"content"`
+	State        []byte             `json:"state"`
+	Contributors []Actor            `json:"contributors"`
+	Writers      []WriterRange      `json:"writers"`
 }
 
 func (s *DocService) SaveLive(ctx context.Context, ws, id uuid.UUID, actor Actor, in LiveSave) (DocDetail, error) {
@@ -149,6 +208,17 @@ func (in *LiveSave) persist(ctx context.Context, q *db.Queries, d DocDetail) err
 	return nil
 }
 
+type collabInternalUserKey struct{}
+
+func WithCollabInternalUser(ctx context.Context, user uuid.UUID) context.Context {
+	return context.WithValue(ctx, collabInternalUserKey{}, user)
+}
+
+func collabInternalUserFrom(ctx context.Context) (uuid.UUID, bool) {
+	user, ok := ctx.Value(collabInternalUserKey{}).(uuid.UUID)
+	return user, ok && user != uuid.Nil
+}
+
 func (s *DocService) CollabViewer(ctx context.Context, ws, user uuid.UUID) (context.Context, error) {
 	m, err := s.queries.GetMember(ctx, db.GetMemberParams{WorkspaceID: ws, UserID: user})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -158,10 +228,11 @@ func (s *DocService) CollabViewer(ctx context.Context, ws, user uuid.UUID) (cont
 }
 
 type CollabHead struct {
-	Archived     bool      `json:"archived"`
-	Epoch        uuid.UUID `json:"epoch"`
-	Revision     int32     `json:"revision"`
-	ContentBytes int32     `json:"content_bytes"`
+	Archived     bool              `json:"archived"`
+	Epoch        uuid.UUID         `json:"epoch"`
+	Revision     int32             `json:"revision"`
+	ContentBytes int32             `json:"content_bytes"`
+	Scope        *CollabDraftScope `json:"scope,omitempty"`
 }
 
 func (s *DocService) CollabHead(ctx context.Context, ws, id uuid.UUID) (CollabHead, error) {
@@ -175,11 +246,117 @@ func (s *DocService) CollabHead(ctx context.Context, ws, id uuid.UUID) (CollabHe
 		if e != nil {
 			return e
 		}
-		if e = visibleDocProject(ctx, q, ws, row.ProjectID); e != nil {
+		if e = visibleDocAccess(ctx, q, ws, id, row.Visibility, row.CreatedByType, row.CreatedByID, row.ProjectID); e != nil {
 			return e
 		}
-		head = CollabHead{Archived: row.Archived, Epoch: row.Epoch, Revision: row.Revision, ContentBytes: row.ContentBytes}
+		scope := BuildCollabDraftScope(row.Visibility, row.CreatedByType, row.CreatedByID, row.ProjectID)
+		head = CollabHead{
+			Archived:     row.Archived,
+			Epoch:        row.Epoch,
+			Revision:     row.Revision,
+			ContentBytes: row.ContentBytes,
+			Scope:        &scope,
+		}
 		return nil
 	})
 	return head, err
+}
+
+func (s *DocService) CurrentCollabEpoch(ctx context.Context, ws, id uuid.UUID) (uuid.UUID, error) {
+	row, err := s.queries.DocCollabHead(ctx, db.DocCollabHeadParams{WorkspaceID: ws, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, nil
+	}
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return row.Epoch, nil
+}
+
+func (s *DocService) ProjectCollabHeads(ctx context.Context, ws, projectID uuid.UUID) ([]db.ListProjectDocCollabHeadsRow, error) {
+	return s.queries.ListProjectDocCollabHeads(ctx, db.ListProjectDocCollabHeadsParams{
+		WorkspaceID: ws,
+		ProjectID:   pgconv.UUID(projectID),
+	})
+}
+
+type RecoveredDraftAuthEntry struct {
+	Scope        *CollabDraftScope
+	Contributors []uuid.UUID
+}
+
+// AuthorizeRecoveredDrafts verifies in one snapshot that the viewer can read
+// both the document's current state and each recovery archive's formation scope.
+func (s *DocService) AuthorizeRecoveredDrafts(ctx context.Context, ws, id uuid.UUID, scopes []*CollabDraftScope) ([]bool, error) {
+	entries := make([]RecoveredDraftAuthEntry, len(scopes))
+	for i, scope := range scopes {
+		entries[i] = RecoveredDraftAuthEntry{Scope: scope}
+	}
+	return s.AuthorizeRecoveredDraftEntries(ctx, ws, id, entries)
+}
+
+func (s *DocService) AuthorizeRecoveredDraftEntries(ctx context.Context, ws, id uuid.UUID, entries []RecoveredDraftAuthEntry) ([]bool, error) {
+	var allowed []bool
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		doc, e := visibleDoc(ctx, q, ws, id, false)
+		if e != nil {
+			return e
+		}
+		_, viewerID := docViewer(ctx)
+		if viewerID == uuid.Nil {
+			if collabUser, ok := collabInternalUserFrom(ctx); ok {
+				viewerID = collabUser
+			}
+		}
+		allowed = make([]bool, len(entries))
+		for i, entry := range entries {
+			scope := entry.Scope
+			var accessErr error
+			switch {
+			case scope == nil:
+				accessErr = visibleDocAccess(ctx, q, ws, id, DocVisibilityPrivate, doc.CreatedByType, doc.CreatedByID, pgtype.UUID{})
+			case scope.Visibility == DocVisibilityPrivate:
+				if scope.OwnerUserID == nil || *scope.OwnerUserID == uuid.Nil {
+					accessErr = ErrDocNotFound
+				} else {
+					accessErr = visibleDocAccess(ctx, q, ws, id, DocVisibilityPrivate, ActorMember, *scope.OwnerUserID, pgtype.UUID{})
+				}
+			case scope.Visibility == DocVisibilityWorkspace:
+				if scope.ProjectID != nil && *scope.ProjectID != uuid.Nil {
+					_, projErr := q.GetProject(ctx, db.GetProjectParams{WorkspaceID: ws, ID: *scope.ProjectID})
+					switch {
+					case projErr == nil:
+						accessErr = visibleDocAccess(ctx, q, ws, id, DocVisibilityWorkspace, ActorMember, uuid.Nil, pgconv.UUIDPtr(scope.ProjectID))
+					case errors.Is(projErr, pgx.ErrNoRows):
+						// The project was physically deleted while retaining its documents.
+						// Only active non-guest workspace members who were authenticated
+						// contributors to the draft or created the document may recover it.
+						role, roleErr := memberRole(ctx, q, ws, viewerID)
+						if roleErr != nil {
+							return roleErr
+						}
+						isContributor := viewerID != uuid.Nil && slices.Contains(entry.Contributors, viewerID)
+						isOwner := viewerID != uuid.Nil && ((scope.OwnerUserID != nil && *scope.OwnerUserID == viewerID) ||
+							(doc.CreatedByType == ActorMember && doc.CreatedByID == viewerID))
+						if role == "" || role == RoleGuest || (!isContributor && !isOwner) {
+							accessErr = ErrDocNotFound
+						}
+					default:
+						return projErr
+					}
+				} else {
+					accessErr = visibleDocAccess(ctx, q, ws, id, DocVisibilityWorkspace, ActorMember, uuid.Nil, pgtype.UUID{})
+				}
+			default:
+				accessErr = ErrDocNotFound
+			}
+			if accessErr != nil && !errors.Is(accessErr, ErrDocNotFound) {
+				return accessErr
+			}
+			allowed[i] = accessErr == nil
+		}
+		return nil
+	})
+	return allowed, err
 }

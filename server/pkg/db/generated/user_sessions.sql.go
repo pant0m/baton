@@ -167,6 +167,40 @@ func (q *Queries) ListActiveUserSessions(ctx context.Context, arg ListActiveUser
 	return items, nil
 }
 
+const lockActiveUserSession = `-- name: LockActiveUserSession :one
+SELECT s.id, s.user_id, s.auth_method, s.user_agent, s.ip_address, s.created_at, s.last_seen_at, s.expires_at, s.revoked_at, s.oidc_id_token FROM user_sessions s
+JOIN users u ON u.id = s.user_id AND u.deleted_at IS NULL
+WHERE s.id = $1
+  AND s.user_id = $2
+  AND s.revoked_at IS NULL
+  AND s.expires_at > $3
+FOR UPDATE OF s
+`
+
+type LockActiveUserSessionParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+	Now    time.Time `json:"now"`
+}
+
+func (q *Queries) LockActiveUserSession(ctx context.Context, arg LockActiveUserSessionParams) (UserSession, error) {
+	row := q.db.QueryRow(ctx, lockActiveUserSession, arg.ID, arg.UserID, arg.Now)
+	var i UserSession
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.AuthMethod,
+		&i.UserAgent,
+		&i.IpAddress,
+		&i.CreatedAt,
+		&i.LastSeenAt,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+		&i.OidcIDToken,
+	)
+	return i, err
+}
+
 const revokeAllUserSessions = `-- name: RevokeAllUserSessions :execrows
 UPDATE user_sessions
 SET revoked_at = $1, oidc_id_token = NULL

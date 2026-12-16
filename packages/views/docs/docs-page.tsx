@@ -7,6 +7,7 @@ import {
   paths,
   projectsQueryOptions,
   useCreateDocMutation,
+  useCreatePrivateDocMutation,
   useDoc,
   useDocFolders,
   useDocs,
@@ -38,6 +39,7 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
   const workspace = useWorkspace();
   const { push, search } = useNavigation();
   const createDoc = useCreateDocMutation(api, workspace.id);
+  const createPrivateDoc = useCreatePrivateDocMutation(api, workspace.id);
 
   const [includeArchived, setIncludeArchived] = useState(false);
   const [localSelectedId, setLocalSelectedId] = useState<string | undefined>(selectedDocId);
@@ -110,6 +112,18 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
     }).catch(() => undefined);
   }
 
+  function handleCreatePrivateDoc() {
+    if (createPrivateDoc.isPending || createDoc.isPending || guest) return;
+    createPrivateDoc.reset();
+    void createPrivateDoc.mutateAsync({
+      title: t("docUntitled"),
+      content: "",
+    }).then(created => {
+      setJustCreatedDocId(created.id);
+      navigateToDoc(created.id);
+    }).catch(() => undefined);
+  }
+
   const clearAutoFocusTitle = useCallback(() => {
     setJustCreatedDocId(null);
   }, []);
@@ -139,7 +153,9 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
         activeDocId={effectiveDocId}
         archivedCount={archivedCount}
         includeArchived={includeArchived}
-        creatingDoc={createDoc.isPending}
+        creatingDoc={createDoc.isPending || createPrivateDoc.isPending}
+        canCreatePrivate={!guest}
+        onCreatePrivateDoc={handleCreatePrivateDoc}
         onChangeIncludeArchived={setIncludeArchived}
         onSelectDoc={navigateToDoc}
         onCreateRootDoc={() => handleCreateDoc()}
@@ -158,10 +174,10 @@ export function DocsPage({ selectedDocId }: { selectedDocId?: string }) {
       />
 
       <div className="min-w-0">
-        {createDoc.isError && (
+        {(createDoc.isError || createPrivateDoc.isError) && (
           <div className="mb-3">
             <Callout tone="warning" role="alert">
-              {errorMessage(createDoc.error)}
+              {errorMessage(createDoc.error ?? createPrivateDoc.error)}
             </Callout>
           </div>
         )}

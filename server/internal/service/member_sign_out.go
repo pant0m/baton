@@ -82,6 +82,12 @@ func revokeAccountAccessTx(ctx context.Context, q *db.Queries, userID uuid.UUID,
 	if _, err := q.RevokeAllUserSessions(ctx, db.RevokeAllUserSessionsParams{UserID: userID, RevokedAt: pgconv.Timestamptz(now)}); err != nil {
 		return fmt.Errorf("revoke account sessions: %w", err)
 	}
+	if err := q.CancelApprovedCLIRemoteLoginsForUser(ctx, db.CancelApprovedCLIRemoteLoginsForUserParams{
+		UserID: pgconv.UUID(userID),
+		Now:    pgconv.Timestamptz(now),
+	}); err != nil {
+		return fmt.Errorf("cancel approved remote logins: %w", err)
+	}
 	if _, err := q.RevokeAllAccessTokensForUser(ctx, userID); err != nil {
 		return fmt.Errorf("revoke account tokens: %w", err)
 	}

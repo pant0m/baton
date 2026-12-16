@@ -224,7 +224,7 @@ func New(deps Deps) *Handler {
 	h.mcp.SetOAuthConfig(deps.Config.JWTSecret, deps.Config.Env, deps.Config.AllowPrivateWebhookURLs, deps.OAuthHTTPClient)
 	h.runs.MCP = h.mcp
 	h.mcp.OnAppAccessChanged = h.runs.CloseAgentSessions
-	publisher := realtimePublisher{runs: runs, hub: h.deps.Realtime, webhooks: h.webhooks, docs: h.docs, issues: h.issues, projects: h.projects, logger: deps.Logger}
+	publisher := realtimePublisher{runs: runs, hub: h.deps.Realtime, webhooks: h.webhooks, docs: h.docs, issues: h.issues, projects: h.projects, comments: h.comments, logger: deps.Logger}
 	h.realtimeDispatcher = newRealtimeDispatcher(publisher.publishSync, deps.Logger)
 	publisher.dispatcher = h.realtimeDispatcher
 	h.weixin.SetPublisher(publisher)
@@ -306,6 +306,7 @@ func New(deps Deps) *Handler {
 		h.deps.Realtime.DisconnectWorkspaceUser(wsID, userID)
 		h.DaemonHub.DisconnectWorkspaceUser(wsID, userID)
 		h.closeLiveSocketsForWorkspace(wsID, userID)
+		h.docs.NudgePurgeWorker()
 	}
 	h.workspaces.OnAccountSignedOut = func(userID uuid.UUID) {
 		h.deps.Realtime.DisconnectUser(userID)
@@ -367,6 +368,7 @@ func (h *Handler) StartWorkers(ctx context.Context) <-chan struct{} {
 	attachmentsDone := h.attachments.StartWorker(ctx)
 	sweeperDone := h.runSweeper.Start(ctx)
 	workspacePurgeDone := h.workspaces.StartPurgeWorker(ctx, h.deps.Logger)
+	docsPurgeDone := h.docs.StartPurgeWorker(ctx, h.deps.Logger)
 	weixinDone := h.weixin.Start(ctx)
 	autopilotsDone := h.autopilots.Start(ctx)
 	wakeupsDone := h.wakeups.Start(ctx)
@@ -376,6 +378,7 @@ func (h *Handler) StartWorkers(ctx context.Context) <-chan struct{} {
 		<-attachmentsDone
 		<-sweeperDone
 		<-workspacePurgeDone
+		<-docsPurgeDone
 		<-weixinDone
 		<-autopilotsDone
 		<-wakeupsDone
@@ -427,6 +430,8 @@ func (h *Handler) Routes() http.Handler {
 	router.With(rejectRun).Get("/api/auth/oauth/{provider}/callback", h.callbackOAuth)
 	router.With(rejectRun).Post("/api/auth/send-code", h.sendCode)
 	router.With(rejectRun).Post("/api/auth/verify-code", h.verifyCode)
+	router.With(rejectRun).Post("/api/auth/cli-remote", h.createCLIRemoteLogin)
+	router.With(rejectRun).Post("/api/auth/cli-remote/exchange", h.exchangeCLIRemoteLogin)
 	router.With(rejectRun, allowUnknownJSONFields).Post("/api/hooks/inbound/{token}", h.handleInboundWebhook)
 	router.With(rejectRun).Post("/api/vcs/webhooks/{slug}", h.handleVCSWebhook)
 	router.With(rejectRun, allowUnknownJSONFields).Post("/api/webhooks/autopilots/{token}", h.handleAutopilotWebhook)
@@ -577,6 +582,10 @@ func (h *Handler) Routes() http.Handler {
 		deletion.Get("/api/me/deletion/preflight", h.getAccountDeletionPreflight)
 		deletion.Post("/api/me/deletion/code", h.sendAccountDeletionCode)
 		deletion.Post("/api/me/deletion", h.deleteAccount)
+		remoteLogin := protected.With(requireRemoteLoginSession)
+		remoteLogin.Get("/api/auth/cli-remote/{code}", h.getCLIRemoteLogin)
+		remoteLogin.Post("/api/auth/cli-remote/{code}/approve", h.approveCLIRemoteLogin)
+		remoteLogin.Post("/api/auth/cli-remote/{code}/cancel", h.cancelCLIRemoteLogin)
 		protected.Post("/api/workspaces", h.createWorkspace)
 		invites := protected.With(rejectRun)
 		invites.Post("/api/invites/{token}/accept", h.acceptWorkspaceInvite)
@@ -625,6 +634,8 @@ func (h *Handler) Routes() http.Handler {
 			scoped.Delete("/api/projects/{id}/members/{user_id}", h.removeProjectMember)
 			scoped.Post("/api/issues/{issue}/subscribe", h.subscribeIssue)
 			scoped.Post("/api/issues/{issue}/read", h.markIssueRead)
+			scoped.With(rejectRun).Post("/api/issues/{issue}/snooze", h.snoozeIssue)
+			scoped.With(rejectRun).Post("/api/issues/{issue}/unsnooze", h.unsnoozeIssue)
 			scoped.With(allowUnknownJSONFields).Post("/api/issues/{issue}/ci-status", h.reportIssueCIStatus)
 			scoped.Post("/api/issues/{issue}/pull-requests", h.linkIssuePullRequest)
 			scoped.Delete("/api/issues/{issue}/pull-requests/{prId}", h.deleteIssuePullRequest)

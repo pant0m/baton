@@ -34,17 +34,25 @@ type loginToken struct {
 
 func loginCommand(deps Deps) *cobra.Command {
 	var fromToken bool
+	var remote bool
 	command := &cobra.Command{
 		Use:   "login",
 		Short: "Sign in to Baton",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if fromToken && remote {
+				return usageError("cannot combine --token and --remote")
+			}
+			if remote && hasRunTokenContext() {
+				return authError("baton login requires a personal access token")
+			}
 			cfg, err := loadConfig()
 			if err != nil {
 				return err
 			}
 			var me profile
-			if fromToken {
+			switch {
+			case fromToken:
 				value := envToken()
 				persist := value == ""
 				if persist {
@@ -54,7 +62,9 @@ func loginCommand(deps Deps) *cobra.Command {
 					}
 				}
 				me, err = finishLogin(cmd.Context(), cfg, loginToken{value: value}, persist)
-			} else {
+			case remote:
+				me, err = remoteLogin(cmd, deps, cfg, "")
+			default:
 				me, err = browserLogin(cmd, deps, cfg)
 			}
 			if err != nil {
@@ -65,6 +75,7 @@ func loginCommand(deps Deps) *cobra.Command {
 		},
 	}
 	command.Flags().BoolVar(&fromToken, "token", false, "Read a token from BATON_TOKEN or standard input")
+	command.Flags().BoolVar(&remote, "remote", false, "Authorize login from a browser on another device")
 	return command
 }
 

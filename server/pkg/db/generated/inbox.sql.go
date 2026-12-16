@@ -264,6 +264,56 @@ func (q *Queries) CreateInboxItem(ctx context.Context, arg CreateInboxItemParams
 	return i, err
 }
 
+const createSnoozedIssueReminder = `-- name: CreateSnoozedIssueReminder :one
+INSERT INTO inbox_items (
+    workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details,
+    read_at, snoozed_until, returned_at, created_at
+) VALUES (
+    $1, $2, $3, 'issue_reminder', $4, '', 'member', $2, '{}'::jsonb,
+    NULL, $5, $5, $6
+)
+RETURNING id, workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details, read_at, archived_at, snoozed_until, returned_at, created_at
+`
+
+type CreateSnoozedIssueReminderParams struct {
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	UserID      uuid.UUID          `json:"user_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	Title       string             `json:"title"`
+	Until       pgtype.Timestamptz `json:"until"`
+	Now         time.Time          `json:"now"`
+}
+
+func (q *Queries) CreateSnoozedIssueReminder(ctx context.Context, arg CreateSnoozedIssueReminderParams) (InboxItem, error) {
+	row := q.db.QueryRow(ctx, createSnoozedIssueReminder,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.IssueID,
+		arg.Title,
+		arg.Until,
+		arg.Now,
+	)
+	var i InboxItem
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.UserID,
+		&i.IssueID,
+		&i.Kind,
+		&i.Title,
+		&i.Body,
+		&i.ActorType,
+		&i.ActorID,
+		&i.Details,
+		&i.ReadAt,
+		&i.ArchivedAt,
+		&i.SnoozedUntil,
+		&i.ReturnedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const deleteInboxItemsByIssue = `-- name: DeleteInboxItemsByIssue :exec
 DELETE FROM inbox_items WHERE workspace_id = $1 AND issue_id = $2
 `
@@ -880,6 +930,53 @@ func (q *Queries) MarkInboxGroupUnread(ctx context.Context, arg MarkInboxGroupUn
 	return result.RowsAffected(), nil
 }
 
+const reuseArchivedIssueReminder = `-- name: ReuseArchivedIssueReminder :execrows
+WITH target AS (
+    SELECT t.id
+    FROM inbox_items t
+    WHERE t.workspace_id = $3
+      AND t.user_id = $4
+      AND t.issue_id = $5
+      AND t.kind = 'issue_reminder'
+      AND t.archived_at IS NOT NULL
+    ORDER BY t.archived_at DESC, t.id DESC
+    LIMIT 1
+    FOR UPDATE OF t
+)
+UPDATE inbox_items i
+SET title = $1,
+    snoozed_until = $2,
+    returned_at = $2,
+    archived_at = NULL,
+    read_at = NULL,
+    details = '{}'::jsonb
+FROM target
+WHERE i.workspace_id = $3
+  AND i.id = target.id
+`
+
+type ReuseArchivedIssueReminderParams struct {
+	Title       string             `json:"title"`
+	Until       pgtype.Timestamptz `json:"until"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	UserID      uuid.UUID          `json:"user_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+}
+
+func (q *Queries) ReuseArchivedIssueReminder(ctx context.Context, arg ReuseArchivedIssueReminderParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reuseArchivedIssueReminder,
+		arg.Title,
+		arg.Until,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.IssueID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const snoozeInboxGroup = `-- name: SnoozeInboxGroup :execrows
 WITH anchor AS (
     SELECT a.issue_id, CASE WHEN a.archived_at IS NOT NULL THEN 'archived'
@@ -916,6 +1013,54 @@ func (q *Queries) SnoozeInboxGroup(ctx context.Context, arg SnoozeInboxGroupPara
 		arg.Now,
 		arg.UserID,
 		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const snoozeIssueInboxItems = `-- name: SnoozeIssueInboxItems :execrows
+WITH target AS (
+    SELECT t.id
+    FROM inbox_items t
+    WHERE t.workspace_id = $2
+      AND t.user_id = $3
+      AND t.issue_id = $4
+      AND t.archived_at IS NULL
+      AND EXISTS (
+          SELECT 1 FROM visible_inbox_items v
+          WHERE v.workspace_id = t.workspace_id
+            AND v.user_id = t.user_id
+            AND v.id = t.id
+      )
+    ORDER BY t.id
+    FOR UPDATE OF t
+)
+UPDATE inbox_items i
+SET snoozed_until = $1,
+    returned_at = $1,
+    archived_at = NULL,
+    read_at = NULL,
+    details = i.details - 'snooze_arrival'
+FROM target
+WHERE i.workspace_id = $2
+  AND i.id = target.id
+`
+
+type SnoozeIssueInboxItemsParams struct {
+	Until       pgtype.Timestamptz `json:"until"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	UserID      uuid.UUID          `json:"user_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+}
+
+func (q *Queries) SnoozeIssueInboxItems(ctx context.Context, arg SnoozeIssueInboxItemsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, snoozeIssueInboxItems,
+		arg.Until,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.IssueID,
 	)
 	if err != nil {
 		return 0, err
@@ -998,6 +1143,52 @@ func (q *Queries) UnsnoozeInboxGroup(ctx context.Context, arg UnsnoozeInboxGroup
 		arg.WorkspaceID,
 		arg.UserID,
 		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const unsnoozeIssueInboxItems = `-- name: UnsnoozeIssueInboxItems :execrows
+WITH target AS (
+    SELECT t.id
+    FROM inbox_items t
+    WHERE t.workspace_id = $2
+      AND t.user_id = $3
+      AND t.issue_id = $4
+      AND t.archived_at IS NULL
+      AND t.snoozed_until > $1
+      AND EXISTS (
+          SELECT 1 FROM visible_inbox_items v
+          WHERE v.workspace_id = t.workspace_id
+            AND v.user_id = t.user_id
+            AND v.id = t.id
+      )
+    ORDER BY t.id
+    FOR UPDATE OF t
+)
+UPDATE inbox_items i
+SET snoozed_until = NULL,
+    returned_at = $1
+FROM target
+WHERE i.workspace_id = $2
+  AND i.id = target.id
+`
+
+type UnsnoozeIssueInboxItemsParams struct {
+	Now         pgtype.Timestamptz `json:"now"`
+	WorkspaceID uuid.UUID          `json:"workspace_id"`
+	UserID      uuid.UUID          `json:"user_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+}
+
+func (q *Queries) UnsnoozeIssueInboxItems(ctx context.Context, arg UnsnoozeIssueInboxItemsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, unsnoozeIssueInboxItems,
+		arg.Now,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.IssueID,
 	)
 	if err != nil {
 		return 0, err

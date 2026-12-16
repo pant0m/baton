@@ -13,6 +13,15 @@ WHERE id = @id
   AND revoked_at IS NULL
   AND expires_at > @now;
 
+-- name: LockActiveUserSession :one
+SELECT s.* FROM user_sessions s
+JOIN users u ON u.id = s.user_id AND u.deleted_at IS NULL
+WHERE s.id = @id
+  AND s.user_id = @user_id
+  AND s.revoked_at IS NULL
+  AND s.expires_at > @now
+FOR UPDATE OF s;
+
 -- name: TouchUserSession :exec
 UPDATE user_sessions
 SET last_seen_at = @last_seen_at,

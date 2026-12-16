@@ -20,17 +20,36 @@ import { validateBody, markdown, patch, recover, writerRanges } from "./body";
 import type { Actor, Ticket } from "./ticket";
 import { kindOf, reject, resourceKey } from "./ticket";
 
+export type DraftScope = {
+  visibility: "workspace" | "private";
+  owner_user_id?: string;
+  project_id?: string;
+};
+
+export function sameDraftScope(a?: DraftScope, b?: DraftScope): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    a.visibility === b.visibility &&
+    (a.owner_user_id ?? "") === (b.owner_user_id ?? "") &&
+    (a.project_id ?? "") === (b.project_id ?? "")
+  );
+}
+
 export type Snapshot = {
   content: string;
   revision: number;
   state: string | null;
   state_revision: number;
+  scope_changed_revision?: number;
   epoch: string;
+  scope?: DraftScope;
 };
 type Change = { actor: Actor; order: number };
 type Journal = {
   proofs?: Record<string, { acceptedAt: number }>;
   limitHead?: { epoch: string; revision: number };
+  scope?: DraftScope;
   base: string;
   revision: number;
   state: string;
@@ -160,6 +179,69 @@ function journalMarkdown(path: string) {
     doc.destroy();
   }
 }
+function readJournalHeader(path: string): {
+  revision?: number;
+  scope?: DraftScope;
+} {
+  try {
+    const raw = readFileSync(path, "utf8");
+    const nl = raw.indexOf("\n");
+    const header = nl >= 0 ? raw.slice(0, nl) : raw;
+    const parsed = JSON.parse(header) as {
+      revision?: number;
+      scope?: DraftScope;
+    };
+    return { revision: parsed.revision, scope: parsed.scope };
+  } catch {
+    return {};
+  }
+}
+function readJournalScope(path: string): DraftScope | undefined {
+  return readJournalHeader(path).scope;
+}
+function readJournalContributors(path: string): string[] {
+  try {
+    const raw = readFileSync(path, "utf8");
+    const [header, ...rows] = raw.split("\n");
+    const parsedHeader = JSON.parse(header!) as {
+      contributors?: Array<{ type?: string; id?: string }>;
+    };
+    const ids = new Set<string>();
+    for (const c of parsedHeader.contributors ?? []) {
+      if (c && c.type === "member" && typeof c.id === "string" && c.id) {
+        ids.add(c.id);
+      }
+    }
+    for (const row of rows) {
+      if (!row) continue;
+      try {
+        const parsedRow = JSON.parse(row) as {
+          ticket?: { type?: string; id?: string };
+        };
+        if (
+          parsedRow.ticket?.type === "member" &&
+          typeof parsedRow.ticket.id === "string" &&
+          parsedRow.ticket.id
+        ) {
+          ids.add(parsedRow.ticket.id);
+        }
+      } catch {
+        // Ignore an incomplete trailing row, matching readJournal().
+      }
+    }
+    return [...ids];
+  } catch {
+    return [];
+  }
+}
+function isJournalScopeCompatible(
+  logScope: DraftScope | undefined,
+  snapshot: Snapshot,
+): boolean {
+  if (!snapshot.scope) return true;
+  if (!logScope) return false;
+  return sameDraftScope(logScope, snapshot.scope);
+}
 function archivedDrafts(prefix: string) {
   return existsSync(recoveryDirectory)
     ? readdirSync(recoveryDirectory).filter(
@@ -167,17 +249,53 @@ function archivedDrafts(prefix: string) {
       )
     : [];
 }
+export function recoverDraftDetail(
+  workspace: string,
+  doc: string,
+  id: string,
+): { content: string; scope?: DraftScope; contributors: string[] } | null {
+  const prefix = workspace + "_" + doc + "_";
+  const active = join(directory, prefix + id + ".json");
+  if (existsSync(active)) {
+    return {
+      content: journalMarkdown(active),
+      scope: readJournalScope(active),
+      contributors: readJournalContributors(active),
+    };
+  }
+  const archived = archivedDrafts(prefix).map((file) => {
+    const [epoch, key] = file.slice(prefix.length, -5).split("_");
+    return { id: key ?? epoch, epoch, file };
+  });
+  const entry =
+    archived.find((d) => d.id === id) ?? archived.find((d) => d.epoch === id);
+  if (!entry) return null;
+  const archivedJson = join(recoveryDirectory, entry.file);
+  return {
+    content: readFileSync(archivedJson + ".md", "utf8"),
+    scope: readJournalScope(archivedJson),
+    contributors: readJournalContributors(archivedJson),
+  };
+}
+export function recoverDraftEntry(
+  workspace: string,
+  doc: string,
+  id: string,
+): { content: string; scope?: DraftScope } | null {
+  const detail = recoverDraftDetail(workspace, doc, id);
+  return detail ? { content: detail.content, scope: detail.scope } : null;
+}
 export function recoverDraft(
   workspace: string,
   doc: string,
   id: string | null,
 ) {
   const prefix = workspace + "_" + doc + "_";
-  const archived = archivedDrafts(prefix).map((file) => {
-    const [epoch, key] = file.slice(prefix.length, -5).split("_");
-    return { id: key ?? epoch, epoch, file };
-  });
   if (!id) {
+    const archived = archivedDrafts(prefix).map((file) => {
+      const [epoch, key] = file.slice(prefix.length, -5).split("_");
+      return { id: key ?? epoch, epoch, file };
+    });
     const stamp = (path: string) => {
       try {
         return statSync(path).mtime.toISOString();
@@ -187,37 +305,74 @@ export function recoverDraft(
     };
     return JSON.stringify([
       ...journalFiles(prefix).flatMap((file) => {
-        const updated_at = stamp(join(directory, file));
+        const full = join(directory, file);
+        const updated_at = stamp(full);
         const epoch = file.slice(prefix.length, -5);
-        return updated_at ? [{ id: epoch, epoch, updated_at }] : [];
+        const scope = readJournalScope(full);
+        const contributors = readJournalContributors(full);
+        return updated_at
+          ? [
+              {
+                id: epoch,
+                epoch,
+                updated_at,
+                ...(scope ? { scope } : {}),
+                ...(contributors.length ? { contributors } : {}),
+              },
+            ]
+          : [];
       }),
       ...archived.flatMap(({ id, epoch, file }) => {
-        const updated_at = stamp(join(recoveryDirectory, file));
-        return updated_at ? [{ id, epoch, updated_at }] : [];
+        const full = join(recoveryDirectory, file);
+        const updated_at = stamp(full);
+        const scope = readJournalScope(full);
+        const contributors = readJournalContributors(full);
+        return updated_at
+          ? [
+              {
+                id,
+                epoch,
+                updated_at,
+                ...(scope ? { scope } : {}),
+                ...(contributors.length ? { contributors } : {}),
+              },
+            ]
+          : [];
       }),
     ]);
   }
-  const active = join(directory, prefix + id + ".json");
-  if (existsSync(active)) return journalMarkdown(active);
-  const entry =
-    archived.find((d) => d.id === id) ?? archived.find((d) => d.epoch === id);
-  return entry
-    ? readFileSync(join(recoveryDirectory, entry.file + ".md"), "utf8")
-    : null;
+  return recoverDraftDetail(workspace, doc, id)?.content ?? null;
 }
-type Pending = { blocked?: boolean; ticket: Ticket; attempt?: Promise<void> };
+type RetryOutcome =
+  | { ok: true; skippedBlocked?: boolean }
+  | { ok: false; error: unknown };
+type Pending = {
+  blocked?: boolean;
+  ticket: Ticket;
+  attempt?: Promise<RetryOutcome>;
+};
 const pending = new Map<string, Pending>();
+
+export function hasActiveEpochJournal(
+  workspace: string,
+  resource: string,
+  epoch: string,
+) {
+  return existsSync(join(directory, workspace + "_" + resource + "_" + epoch + ".json"));
+}
 
 export async function retryPending(
   workspace: string,
   resource: string,
   background = false,
-) {
+  strict = false,
+): Promise<boolean> {
   const key = workspace + "/" + resource;
   const entry = pending.get(key);
   if (!entry) return false;
   if (!entry.attempt) {
-    entry.attempt = (async () => {
+    const initiatedInBackground = background;
+    entry.attempt = (async (): Promise<RetryOutcome> => {
       const t = entry.ticket;
       let snapshot: Snapshot;
       try {
@@ -227,9 +382,27 @@ export async function retryPending(
         for (const file of journalFiles(workspace + "_" + resource + "_"))
           archiveJournal(file);
         pending.delete(key);
-        return;
+        return { ok: false, error };
       }
-      if (background && entry.blocked && snapshot.epoch === t.epoch) return;
+      if (initiatedInBackground && entry.blocked && snapshot.epoch === t.epoch) {
+        return { ok: true, skippedBlocked: true };
+      }
+      const prefix = workspace + "_" + resource + "_";
+      for (const file of journalFiles(prefix)) {
+        const full = join(directory, file);
+        const fileEpoch = file.slice(prefix.length, -5);
+        const meta = readJournalHeader(full);
+        if (
+          fileEpoch !== snapshot.epoch ||
+          !isJournalScopeCompatible(meta.scope, snapshot)
+        ) {
+          archiveJournal(file);
+        }
+      }
+      if (!hasActiveEpochJournal(workspace, resource, snapshot.epoch)) {
+        pending.delete(key);
+        return { ok: true };
+      }
       const doc = new Y.Doc();
       try {
         try {
@@ -237,13 +410,16 @@ export async function retryPending(
             doc,
             { ...t, epoch: snapshot.epoch },
             snapshot,
-          ).flush();
+          ).flush(false, true);
         } catch (error) {
           if (!(error instanceof Error && "permanent" in error)) throw error;
           for (const file of journalFiles(workspace + "_" + resource + "_"))
             archiveJournal(file);
+          pending.delete(key);
+          return { ok: false, error };
         }
         pending.delete(key);
+        return { ok: true };
       } finally {
         doc.destroy();
       }
@@ -251,7 +427,13 @@ export async function retryPending(
       delete entry.attempt;
     });
   }
-  await entry.attempt;
+  const outcome = await entry.attempt;
+  if (outcome.ok && outcome.skippedBlocked && !background) {
+    return retryPending(workspace, resource, false, strict);
+  }
+  if (!outcome.ok && strict) {
+    throw outcome.error;
+  }
   return true;
 }
 
@@ -354,6 +536,19 @@ export class Live {
     this.refused = false;
   }
   private retired = false;
+  private sealing = false;
+  private sealingPromise?: Promise<void>;
+  get isRetired() {
+    return this.retired;
+  }
+  get currentScope(): DraftScope | undefined {
+    return this.scope;
+  }
+  async waitWhileSealing() {
+    while (this.sealingPromise) {
+      await this.sealingPromise;
+    }
+  }
   async retire() {
     this.retired = true;
     await this.sequence;
@@ -365,6 +560,8 @@ export class Live {
   }
   private revision: number;
   private base: string;
+  private scope?: DraftScope;
+  private readonly ticketScopes = new WeakMap<Ticket, DraftScope>();
   private writers = new Map<Y.XmlElement | Y.XmlText | Y.XmlHook, Change>();
   private contributors = new Map<string, Change>();
   private sequence: Promise<void> = Promise.resolve();
@@ -378,6 +575,7 @@ export class Live {
     private ticket: Ticket,
     snapshot: Snapshot,
     private readonly notify?: (reason: string, code: number) => void,
+    private readonly onScopeChanged?: (scope: DraftScope) => void,
   ) {
     this.fragment = doc.getXmlFragment("body");
     this.path = join(
@@ -386,6 +584,7 @@ export class Live {
     );
     this.revision = snapshot.revision;
     this.base = snapshot.content;
+    this.scope = snapshot.scope;
     this.needsSnapshot = snapshot.state_revision !== snapshot.revision;
     if (mkdirSync(directory, { recursive: true, mode: 0o700 }))
       syncDirectory(dirname(directory));
@@ -406,43 +605,59 @@ export class Live {
     };
     if (existsSync(this.path)) {
       const log = readJournal(this.path);
-      Object.assign(this.proofs, log.proofs);
-      checkRejectedHead(log, snapshot);
-      let base = log.base;
-      if (snapshot.state) {
-        // If an acknowledgement was lost, the database may already include
-        // some journaled operations. Yjs recognizes their original item IDs.
-        Y.applyUpdate(doc, Buffer.from(snapshot.state, "base64"));
-        if (snapshot.state_revision > log.revision) base = markdown(doc);
-      }
-      Y.applyUpdate(doc, Buffer.from(log.state, "base64"));
+      if (!isJournalScopeCompatible(log.scope, snapshot)) {
+        archiveJournal(basename(this.path));
+      } else {
+        if (log.scope) this.scope = log.scope;
+        Object.assign(this.proofs, log.proofs);
+        checkRejectedHead(log, snapshot);
+        let base = log.base;
+        if (snapshot.state) {
+          // If an acknowledgement was lost, the database may already include
+          // some journaled operations. Yjs recognizes their original item IDs.
+          Y.applyUpdate(doc, Buffer.from(snapshot.state, "base64"));
+          if (snapshot.state_revision > log.revision) base = markdown(doc);
+        }
+        Y.applyUpdate(doc, Buffer.from(log.state, "base64"));
 
-      for (const actor of log.contributors)
-        this.contributors.set(actor.id, { actor, order: 0 });
-      for (const [key, actor] of Object.entries(log.writers)) {
-        const node = this.fragment.get(Number(key));
-        const order = log.order?.[Number(key)] ?? 0;
-        this.version = Math.max(this.version, order);
-        if (node) this.writers.set(node, { actor, order });
-      }
-      this.dropWriters(
-        patch(
-          doc,
-          recoverJournal(log, this.path, base, snapshot.content, markdown(doc)),
-        ),
-      );
-      this.needsSnapshot = true;
-    } else if (snapshot.state) {
-      Y.applyUpdate(doc, Buffer.from(snapshot.state, "base64"));
-      // Legacy checkpoints can contain a spurious leading paragraph. At the
-      // same revision the stored Markdown is authoritative for rebuilding it.
-      if (
-        snapshot.content.startsWith("\uFEFF") &&
-        !doc.getMap("markdown").has("bom")
-      )
+        for (const actor of log.contributors)
+          this.contributors.set(actor.id, { actor, order: 0 });
+        for (const [key, actor] of Object.entries(log.writers)) {
+          const node = this.fragment.get(Number(key));
+          const order = log.order?.[Number(key)] ?? 0;
+          this.version = Math.max(this.version, order);
+          if (node) this.writers.set(node, { actor, order });
+        }
+        this.dropWriters(
+          patch(
+            doc,
+            recoverJournal(
+              log,
+              this.path,
+              base,
+              snapshot.content,
+              markdown(doc),
+            ),
+          ),
+        );
         this.needsSnapshot = true;
-      if (this.needsSnapshot) patch(doc, snapshot.content);
-    } else patch(doc, snapshot.content);
+      }
+    }
+    if (!existsSync(this.path)) {
+      if (snapshot.state) {
+        Y.applyUpdate(doc, Buffer.from(snapshot.state, "base64"));
+        // Legacy checkpoints can contain a spurious leading paragraph. At the
+        // same revision the stored Markdown is authoritative for rebuilding it.
+        if (
+          snapshot.content.startsWith("\uFEFF") &&
+          !doc.getMap("markdown").has("bom")
+        )
+          this.needsSnapshot = true;
+        if (this.needsSnapshot) patch(doc, snapshot.content);
+      } else {
+        patch(doc, snapshot.content);
+      }
+    }
     // A retired grant cannot authorize a save in the new epoch. Keep the
     // original journal and expose its exact Markdown for deliberate recovery.
     for (const file of journalFiles(
@@ -451,6 +666,9 @@ export class Live {
       if (join(directory, file) !== this.path) archiveJournal(file);
     }
     this.checkSize(doc, this.base, ticket);
+    if (this.scope && !ticket.scope) {
+      this.ticketScopes.set(ticket, this.scope);
+    }
     this.fragment.observeDeep((events, tr) => {
       if (!isTransactionOrigin(tr.origin) || tr.origin.source !== "connection")
         return;
@@ -467,7 +685,20 @@ export class Live {
       recordWriters(this.fragment, events, this.writers, change);
     });
   }
+  private resolveTicketScope(ticket: Ticket): DraftScope | undefined {
+    return ticket.scope ?? this.ticketScopes.get(ticket);
+  }
   acceptUpdate(update: Uint8Array, connection: Connection) {
+    if (this.sealing || this.retired) reject("stale_epoch", 4409);
+    const ticket: Ticket = connection.context.socket.ticket;
+    const ticketScope = this.resolveTicketScope(ticket);
+    if (
+      this.scope &&
+      ticketScope &&
+      !sameDraftScope(ticketScope, this.scope)
+    ) {
+      reject("stale_epoch", 4409);
+    }
     const version = this.version;
     const candidate = new Y.Doc();
     try {
@@ -482,9 +713,11 @@ export class Live {
       if (candidate.store.pendingStructs || candidate.store.pendingDs)
         reject("rejected");
       if (!changed) return false;
-      const ticket: Ticket = connection.context.socket.ticket;
       this.checkSize(candidate, this.base, ticket);
       this.journalInput(update, ticket);
+      if (this.scope && !ticketScope) {
+        this.ticketScopes.set(ticket, this.scope);
+      }
       // Commit synchronously with validation. The protocol's subsequent apply
       // recognizes the same Yjs item IDs and only acknowledges the update.
       Y.applyUpdate(this.doc, update, { source: "connection", connection });
@@ -591,6 +824,7 @@ export class Live {
     return {
       proofs: { ...this.proofs },
       limitHead: this.limitHead,
+      ...(this.scope ? { scope: this.scope } : {}),
       base,
       revision,
       ticket: this.ticket,
@@ -626,8 +860,40 @@ export class Live {
       await internal(this.ticket, "recover")
     ).json();
     if (snapshot.epoch !== this.ticket.epoch) reject("stale_epoch", 4409);
+    if (
+      this.scope &&
+      snapshot.scope &&
+      !sameDraftScope(this.scope, snapshot.scope)
+    ) {
+      if (this.contributors.size > 0 || existsSync(this.path)) {
+        if (!existsSync(this.path)) this.checkpoint();
+        archiveJournal(basename(this.path));
+        this.contributors.clear();
+        this.writers.clear();
+        this.proofs = {};
+        const replaced = patch(this.doc, snapshot.content);
+        this.dropWriters(replaced);
+        this.base = snapshot.content;
+        this.revision = snapshot.revision;
+        this.scope = snapshot.scope;
+        this.needsSnapshot = false;
+        this.onScopeChanged?.(snapshot.scope);
+        return;
+      }
+      this.scope = snapshot.scope;
+      this.onScopeChanged?.(snapshot.scope);
+    } else if (snapshot.scope && this.contributors.size === 0 && !existsSync(this.path)) {
+      this.scope = snapshot.scope;
+    }
     if (snapshot.revision === this.revision) return;
-    const content = recover(this.base, snapshot.content, markdown(this.doc));
+    this.mergeRemoteSnapshot(snapshot.content, snapshot.revision, snapshot.epoch);
+  }
+  private mergeRemoteSnapshot(
+    remoteContent: string,
+    remoteRevision: number,
+    remoteEpoch = this.ticket.epoch,
+  ) {
+    const content = recover(this.base, remoteContent, markdown(this.doc));
     // A direct API write can race offline typing. Validate the merged snapshot
     // before publishing its diff, keeping the original checkpoint on failure.
     const candidate = new Y.Doc();
@@ -638,16 +904,16 @@ export class Live {
       if (Buffer.byteLength(content) > maxMarkdownBytes)
         reject("document_limit", 4429);
       replaced = patch(candidate, content);
-      this.checkSize(candidate, snapshot.content, this.ticket);
+      this.checkSize(candidate, remoteContent, this.ticket);
       this.writeCheckpoint(
         JSON.stringify(
-          this.image(candidate, snapshot.content, snapshot.revision, replaced),
+          this.image(candidate, remoteContent, remoteRevision, replaced),
         ),
       );
       Y.applyUpdate(this.doc, Y.encodeStateAsUpdate(candidate, vector));
     } catch (error) {
       if (error instanceof Error && error.message === "document_limit") {
-        this.limitHead = { epoch: snapshot.epoch, revision: snapshot.revision };
+        this.limitHead = { epoch: remoteEpoch, revision: remoteRevision };
         this.checkpoint();
         this.notify?.("document_limit", 4429);
       }
@@ -656,12 +922,22 @@ export class Live {
       candidate.destroy();
     }
     this.dropWriters(replaced);
-    this.base = snapshot.content;
-    this.revision = snapshot.revision;
+    this.base = remoteContent;
+    this.revision = remoteRevision;
     this.needsSnapshot = true;
   }
-  private async persist(refresh: boolean): Promise<void> {
-    if (this.retired || this.refused) return;
+  private async persist(refresh: boolean, strict = false): Promise<void> {
+    if (this.retired || this.refused) {
+      if (
+        strict &&
+        (this.contributors.size > 0 ||
+          this.needsSnapshot ||
+          existsSync(this.path))
+      ) {
+        throw new Error(this.refused ? "refused" : "unpersisted");
+      }
+      return;
+    }
     if (refresh) await this.reconcile();
     if (this.limitHead) reject("document_limit", 4429);
     while (this.contributors.size || this.needsSnapshot) {
@@ -715,7 +991,15 @@ export class Live {
         if (this.writers.get(key) === v) this.writers.delete(key);
       if (changed !== this.version) this.checkpoint();
       else if (existsSync(this.path)) unlinkSync(this.path);
-      return;
+      if (!strict || changed === this.version) break;
+    }
+    if (
+      strict &&
+      (this.contributors.size > 0 ||
+        this.needsSnapshot ||
+        existsSync(this.path))
+    ) {
+      throw new Error(this.refused ? "refused" : "unpersisted");
     }
   }
   checkRemote() {
@@ -725,14 +1009,79 @@ export class Live {
       if (this.needsSnapshot || this.retrySave) await this.persist(false);
     });
   }
-  flush(refresh = false) {
-    return this.enqueue(() => this.persist(refresh));
+  flush(refresh = false, strict = false) {
+    return this.enqueue(() => this.persist(refresh, strict));
   }
   apply(commit: () => Promise<boolean>) {
     return this.enqueue(async () => {
       await this.persist(true);
       if (await commit()) await this.persist(true);
     });
+  }
+  adoptScope(
+    scope: DraftScope,
+    revision: number,
+    content: string,
+  ): Promise<boolean> {
+    let applied = false;
+    return this.enqueue(async () => {
+      if (this.retired) return;
+      // Reject stale or duplicate out-of-order notifications before any side effect!
+      if (revision < this.revision) return;
+      const scopeChanged = this.scope ? !sameDraftScope(this.scope, scope) : true;
+      if (revision === this.revision && !scopeChanged) return;
+      if (scopeChanged && (this.contributors.size > 0 || existsSync(this.path))) {
+        if (!existsSync(this.path)) this.checkpoint();
+        archiveJournal(basename(this.path));
+        this.contributors.clear();
+        this.writers.clear();
+        this.proofs = {};
+      }
+      if (!scopeChanged && (this.contributors.size > 0 || existsSync(this.path))) {
+        this.scope = scope;
+        if (revision > this.revision) {
+          this.mergeRemoteSnapshot(content, revision);
+        }
+        return;
+      }
+      const replaced = patch(this.doc, content);
+      this.dropWriters(replaced);
+      this.needsSnapshot = false;
+      this.base = content;
+      this.revision = revision;
+      this.scope = scope;
+      applied = scopeChanged;
+    }).then(() => applied);
+  }
+  sealAndApply<T extends "rotated" | "no_change" | "conflict">(
+    commit: () => Promise<T>,
+    canUnsealOnError: () => Promise<boolean>,
+  ): Promise<T> {
+    let outcome!: T;
+    return this.enqueue(async () => {
+      let releaseSealing!: () => void;
+      this.sealingPromise = new Promise<void>((r) => {
+        releaseSealing = r;
+      });
+      this.sealing = true;
+      let commitStarted = false;
+      try {
+        await this.persist(true, true);
+        commitStarted = true;
+        outcome = await commit();
+        if (outcome === "rotated") this.retired = true;
+      } catch (err) {
+        if (commitStarted) {
+          const safeToUnseal = await canUnsealOnError();
+          if (!safeToUnseal) this.retired = true;
+        }
+        throw err;
+      } finally {
+        this.sealing = false;
+        this.sealingPromise = undefined;
+        releaseSealing();
+      }
+    }).then(() => outcome);
   }
   private enqueue(work: () => Promise<void>) {
     const run = this.sequence.then(work);

@@ -20,3 +20,36 @@ test("a collaboration grant is a workspace-scoped CSRF protected write", async (
     api.docCollabTicket("document", { workspaceId: "workspace" }),
   ).resolves.toEqual({ enabled: false });
 });
+
+test("CollabTicketSchema parses formation scope and falls back safely on unknown visibility values", async () => {
+  const { CollabTicketSchema } = await import("../api/collab-ticket");
+  const valid = CollabTicketSchema.parse({
+    enabled: true,
+    ticket: "payload.sig",
+    epoch: "11111111-1111-4111-8111-111111111111",
+    expires_at: 1900000000,
+    scope: {
+      visibility: "workspace",
+      project_id: "22222222-2222-4222-8222-222222222222",
+    },
+  });
+  expect(valid).toMatchObject({
+    enabled: true,
+    scope: {
+      visibility: "workspace",
+      project_id: "22222222-2222-4222-8222-222222222222",
+    },
+  });
+
+  const malformedScope = CollabTicketSchema.parse({
+    enabled: true,
+    ticket: "payload.sig",
+    epoch: "11111111-1111-4111-8111-111111111111",
+    expires_at: 1900000000,
+    scope: { visibility: "future_unknown_enum" },
+  });
+  expect(malformedScope).toMatchObject({
+    enabled: true,
+    scope: { visibility: "workspace" },
+  });
+});

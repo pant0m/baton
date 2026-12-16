@@ -134,6 +134,7 @@ export function applyRealtimeEvents(client: QueryClient, wsId: string | null, ev
     include(workPrefixes.issueReviews(wsId), false);
     include(workPrefixes.issueDeliverables(wsId), false);
     include(workPrefixes.inbox(wsId), false);
+    include(workPrefixes.workspaceSearch(wsId), false);
   };
   const includeProjects = () => {
     include(workKeys.projects(wsId));

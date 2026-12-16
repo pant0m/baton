@@ -65,6 +65,8 @@ type AccountService struct {
 	// Workspaces settles the workspaces an account leaves or deletes when the
 	// account is deleted.
 	Workspaces *WorkspaceService
+
+	remoteLoginLimiter ipRateWindow
 }
 
 func NewAccountService(pool *pgxpool.Pool, queries *db.Queries, cfg config.Config, now func() time.Time, logger *slog.Logger) *AccountService {

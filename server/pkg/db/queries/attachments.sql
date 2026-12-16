@@ -27,10 +27,12 @@ WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[]);
 
 -- name: GetDownloadableAttachment :one
 WITH document_refs AS (
-    SELECT g.workspace_id,g.doc_id FROM doc_attachment_grants g WHERE g.attachment_id = @id
-      AND (EXISTS (SELECT FROM docs d WHERE d.workspace_id=g.workspace_id AND d.id=g.doc_id
-                   AND doc_attachment_ids(d.content) @> ARRAY[g.attachment_id::text])
-        OR EXISTS (SELECT FROM doc_revisions r WHERE r.workspace_id=g.workspace_id AND r.doc_id=g.doc_id
+    SELECT g.workspace_id, g.doc_id, d.visibility
+    FROM doc_attachment_grants g
+    JOIN docs d ON d.workspace_id = g.workspace_id AND d.id = g.doc_id AND d.purge_pending_at IS NULL
+    WHERE g.attachment_id = @id
+      AND (doc_attachment_ids(d.content) @> ARRAY[g.attachment_id::text]
+        OR EXISTS (SELECT FROM doc_revisions r WHERE r.workspace_id = g.workspace_id AND r.doc_id = g.doc_id
                    AND doc_attachment_ids(r.content) @> ARRAY[g.attachment_id::text]))
 
 )
@@ -47,7 +49,13 @@ WHERE a.id = @id AND a.size > 0 AND a.chat_id IS NULL
       AND NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
       AND NOT EXISTS (SELECT 1 FROM issue_deliverable_versions v WHERE v.workspace_id = a.workspace_id AND v.attachment_id = a.id)
     OR EXISTS (
-        SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id AND doc_readable_by(r.workspace_id,r.doc_id,@user_id::uuid)
+        SELECT 1 FROM document_refs r
+        WHERE r.workspace_id = a.workspace_id
+          AND (r.visibility = 'workspace'
+               OR sqlc.narg(run_workspace_id)::uuid IS NULL
+               OR r.doc_id = sqlc.narg(run_private_doc_id)::uuid
+               OR @run_allow_private_docs::boolean)
+          AND doc_readable_by(r.workspace_id, r.doc_id, @user_id::uuid)
     )
     OR EXISTS (
         SELECT 1 FROM issues i LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id

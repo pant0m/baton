@@ -91,6 +91,102 @@ func LoadComment(ctx context.Context, q *db.Queries, wsID, id uuid.UUID) (Commen
 	return commentWithMentions(row)
 }
 
+func projectCommentsForViewer(ctx context.Context, q *db.Queries, wsID uuid.UUID, comments []Comment) error {
+	if len(comments) == 0 {
+		return nil
+	}
+	guest := viewerIsGuest(ctx)
+	var runIDs []uuid.UUID
+	seenRunID := make(map[uuid.UUID]struct{})
+	for i := range comments {
+		c := &comments[i]
+		if !c.SourceRunID.Valid {
+			continue
+		}
+		if guest || c.DeletedAt.Valid || c.AuthorType != ActorAgent {
+			c.SourceRunID = pgconv.UUID(uuid.Nil)
+			c.SourceRunID.Valid = false
+			continue
+		}
+		runID := c.SourceRunID.Bytes
+		if _, dup := seenRunID[runID]; !dup {
+			seenRunID[runID] = struct{}{}
+			runIDs = append(runIDs, runID)
+		}
+	}
+	if len(runIDs) == 0 {
+		return nil
+	}
+	runRows, err := q.ListCommentSourceRunIssues(ctx, db.ListCommentSourceRunIssuesParams{
+		WorkspaceID: wsID,
+		RunIds:      runIDs,
+	})
+	if err != nil {
+		return fmt.Errorf("load comment source runs: %w", err)
+	}
+	runIssueByID := make(map[uuid.UUID]uuid.UUID, len(runRows))
+	for _, row := range runRows {
+		if row.IssueID.Valid {
+			runIssueByID[row.ID] = row.IssueID.Bytes
+		}
+	}
+	var crossIssueIDs []uuid.UUID
+	seenCrossIssue := make(map[uuid.UUID]struct{})
+	for i := range comments {
+		c := &comments[i]
+		if !c.SourceRunID.Valid {
+			continue
+		}
+		sourceIssueID := runIssueByID[c.SourceRunID.Bytes]
+		if sourceIssueID == uuid.Nil {
+			c.SourceRunID.Valid = false
+			continue
+		}
+		if sourceIssueID == c.IssueID {
+			continue
+		}
+		if _, dup := seenCrossIssue[sourceIssueID]; !dup {
+			seenCrossIssue[sourceIssueID] = struct{}{}
+			crossIssueIDs = append(crossIssueIDs, sourceIssueID)
+		}
+	}
+	if len(crossIssueIDs) == 0 {
+		return nil
+	}
+	visibleSet, err := visibleIssueFilter(ctx, q, wsID, crossIssueIDs)
+	if err != nil {
+		return err
+	}
+	if visibleSet == nil {
+		return nil
+	}
+	for i := range comments {
+		c := &comments[i]
+		if !c.SourceRunID.Valid {
+			continue
+		}
+		sourceIssueID := runIssueByID[c.SourceRunID.Bytes]
+		if sourceIssueID != c.IssueID && !visibleSet[sourceIssueID] {
+			c.SourceRunID.Valid = false
+		}
+	}
+	return nil
+}
+
+// ResolveCommentSourceRunIssue reports the task issue ID of a comment's source
+// run when the comment is an undeleted agent comment backed by an issue-scoped
+// task run.
+func (s *CommentService) ResolveCommentSourceRunIssue(ctx context.Context, wsID uuid.UUID, c Comment) (uuid.UUID, bool) {
+	if s == nil || s.queries == nil || c.DeletedAt.Valid || c.AuthorType != ActorAgent || !c.SourceRunID.Valid {
+		return uuid.Nil, false
+	}
+	run, err := s.queries.GetRunInternal(ctx, db.GetRunInternalParams{WorkspaceID: wsID, ID: c.SourceRunID.Bytes})
+	if err != nil || run.ChatID.Valid || !run.IssueID.Valid {
+		return uuid.Nil, false
+	}
+	return run.IssueID.Bytes, true
+}
+
 func (s *CommentService) List(ctx context.Context, wsID uuid.UUID, ref string) ([]Comment, bool, error) {
 	var out []Comment
 	var truncated bool
@@ -161,7 +257,7 @@ func (s *CommentService) List(ctx context.Context, wsID uuid.UUID, ref string) (
 			}
 			out = append(out, comment)
 		}
-		return nil
+		return projectCommentsForViewer(ctx, q, wsID, out)
 	})
 	return out, truncated, err
 }
@@ -524,6 +620,11 @@ func (s *CommentService) CreateWithRouting(ctx context.Context, wsID uuid.UUID, 
 			}
 		}
 	}
+	projected := []Comment{out.Comment}
+	if err := projectCommentsForViewer(ctx, s.queries, wsID, projected); err != nil {
+		return CreateCommentResult{}, err
+	}
+	out.Comment = projected[0]
 	return out, nil
 }
 
@@ -720,6 +821,13 @@ func (s *CommentService) Edit(ctx context.Context, wsID, id uuid.UUID, actor Act
 	})
 	if err == nil && changed {
 		s.publish(wsID, actor, EventCommentUpdated, out)
+	}
+	if err == nil {
+		projected := []Comment{out}
+		if projErr := projectCommentsForViewer(ctx, s.queries, wsID, projected); projErr != nil {
+			return Comment{}, projErr
+		}
+		out = projected[0]
 	}
 	return out, err
 }

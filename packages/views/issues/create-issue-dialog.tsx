@@ -55,7 +55,7 @@ function StatusSwatch({ status }: { status?: Status }) {
 }
 
 export function CreateIssueDialog({
-  initialProjectId, defaultProjectId, fixedProject, defaultProject, initialStatusKey, initialPriority, initialParent, initialAssignee, initialTitle, initialDescription, projects, workflows, members, membersTruncated, statusName, lookupFeedback, onClose, chatDraft, messageDraft,
+  initialProjectId, defaultProjectId, fixedProject, defaultProject, initialStatusKey, initialPriority, initialParent, initialAssignee, initialTitle, initialDescription, fromPrivateDoc, projects, workflows, members, membersTruncated, statusName, lookupFeedback, onClose, chatDraft, messageDraft,
 }: {
   chatDraft?: ChatIssueDraft;
   messageDraft?: MessageDraftDialogInput;
@@ -69,6 +69,7 @@ export function CreateIssueDialog({
   initialAssignee?: NonNullable<CreateIssueInput["assignee"]>;
   initialTitle?: string;
   initialDescription?: string;
+  fromPrivateDoc?: boolean;
   projects: readonly ProjectListItem[];
   workflows?: readonly Workflow[];
   members?: readonly Member[];
@@ -645,6 +646,9 @@ export function CreateIssueDialog({
                 <p className="wrap-anywhere text-caption text-muted">
                   {t("chatIssuePublishAttachments", { names: attachmentNames })}
                 </p>
+              )}
+              {fromPrivateDoc && (
+                <Callout tone="info">{t("docCreateIssuePrivateNotice")}</Callout>
               )}
               <div className="grid gap-1">
                 <input

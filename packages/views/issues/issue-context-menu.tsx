@@ -12,6 +12,8 @@ import {
   useDeletePinMutation,
   useIssueDependencyMutation,
   useMarkIssueDuplicateMutation,
+  useSnoozeIssueMutation,
+  useUnsnoozeIssueMutation,
   useUpdateIssueMutation,
   type ActorInput,
   type Agent,
@@ -27,6 +29,7 @@ import {
   Button,
   CalendarIcon,
   CircleDashedIcon,
+  ClockIcon,
   CopyIcon,
   Dialog,
   DialogBody,
@@ -61,6 +64,7 @@ import type { IssueMenuRequest } from "./issue-context-menu-trigger";
 import { actorLabel } from "./issue-display";
 import { issuePriorityLabel } from "../shared/issue-priority";
 import { localDateOnly } from "../shared/local-date";
+import { SnoozeDialog, snoozeMenuItems } from "../shared/snooze-dialog";
 import { quickActionMenuItems } from "./use-quick-action-runner";
 
 export type IssueMenuDialog =
@@ -68,7 +72,8 @@ export type IssueMenuDialog =
   | { kind: "parent"; issue: Issue }
   | { kind: "wait"; issue: Issue }
   | { kind: "block"; issue: Issue }
-  | { kind: "duplicate"; issue: Issue };
+  | { kind: "duplicate"; issue: Issue }
+  | { kind: "snooze"; issue: Issue };
 
 export type IssueContextMenuHostProps = {
   request: (IssueMenuRequest & { seq: number }) | null;
@@ -128,6 +133,8 @@ function IssueContextMenuPanel({
   const pins = useQuery(pinsQueryOptions(api, wsId));
   const createPin = useCreatePinMutation(api, wsId);
   const deletePin = useDeletePinMutation(api, wsId);
+  const snooze = useSnoozeIssueMutation(api, wsId);
+  const unsnooze = useUnsnoozeIssueMutation(api, wsId);
 
   const isPinned = Boolean(pins.data?.pins.some(pin => pin.itemType === "issue" && pin.itemId === issue.id));
   const pinPending = createPin.isPending || deletePin.isPending;
@@ -385,6 +392,28 @@ function IssueContextMenuPanel({
       icon: <PinIcon filled={isPinned} />,
       disabled: !pins.data || pinPending,
       onSelect: togglePin,
+    },
+    {
+      id: "snooze",
+      label: t("inboxSnooze"),
+      icon: <ClockIcon />,
+      submenu: snoozeMenuItems(
+        {
+          busy: snooze.isPending || unsnooze.isPending,
+          onSnooze: (until) => {
+            void snooze
+              .mutateAsync({ issueRef: issue.identifier, snoozedUntil: until })
+              .catch((cause) => onRefusal(errorMessage(cause)));
+          },
+          onPickSnooze: () => onOpenDialog({ kind: "snooze", issue }),
+          onUnsnooze: () => {
+            void unsnooze
+              .mutateAsync(issue.identifier)
+              .catch((cause) => onRefusal(errorMessage(cause)));
+          },
+        },
+        "snooze:",
+      ),
     },
     {
       id: "copy-link",
@@ -653,6 +682,26 @@ function MarkDuplicateDialog({ issue, onClose }: { issue: Issue; onClose: () => 
   );
 }
 
+function SnoozeIssueDialog({ issue, onClose }: { issue: Issue; onClose: () => void }) {
+  const api = useApi();
+  const { id: wsId } = useWorkspace();
+  const snooze = useSnoozeIssueMutation(api, wsId);
+
+  return (
+    <SnoozeDialog
+      busy={snooze.isPending}
+      error={snooze.isError ? errorMessage(snooze.error) : undefined}
+      onClose={onClose}
+      onSnooze={(until) => {
+        void snooze
+          .mutateAsync({ issueRef: issue.identifier, snoozedUntil: until })
+          .then(() => onClose())
+          .catch(() => undefined);
+      }}
+    />
+  );
+}
+
 export function IssueContextMenuHost(props: IssueContextMenuHostProps) {
   const { request, issue, dialog, onCloseDialog } = props;
   return (
@@ -675,6 +724,7 @@ export function IssueContextMenuHost(props: IssueContextMenuHostProps) {
         />
       )}
       {dialog?.kind === "duplicate" && <MarkDuplicateDialog key={dialog.issue.id} issue={dialog.issue} onClose={onCloseDialog} />}
+      {dialog?.kind === "snooze" && <SnoozeIssueDialog key={dialog.issue.id} issue={dialog.issue} onClose={onCloseDialog} />}
     </>
   );
 }

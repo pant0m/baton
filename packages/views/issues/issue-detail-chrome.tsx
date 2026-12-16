@@ -1,12 +1,12 @@
 import {
   issueQueryOptions, paths, pinsQueryOptions, useCreatePinMutation, useDeleteIssueMutation,
-  useDeletePinMutation, useMarkIssueDuplicateMutation,
+  useDeletePinMutation, useMarkIssueDuplicateMutation, useSnoozeIssueMutation, useUnsnoozeIssueMutation,
   type IssueDetail, type Status,
 } from "@baton/core";
 import { Badge, Button, ConfirmDialog, Menu, MoreHorizontalIcon, useCopy, type MenuItem } from "@baton/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { t } from "../i18n";
+import { formatDateTimeShort, t } from "../i18n";
 import { useApi } from "../platform/api-context";
 import { useAuth } from "../platform/auth-context";
 import { usePublicServerUrl } from "../platform/desktop-bridge";
@@ -15,6 +15,7 @@ import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
 import { errorMessage } from "../shared/error-message";
 import { purgeLive } from "../shared/live-tickets";
 import { IssueHoverCard } from "../shared/issue-hover-card";
+import { SnoozeDialog, snoozeMenuItems } from "../shared/snooze-dialog";
 import { statusLabel } from "../shared/status-label";
 
 export function IssueDuplicateBanner({ issue, statuses }: { issue: IssueDetail; statuses: readonly Status[] }) {
@@ -129,9 +130,12 @@ export function IssueActionsMenu({
   const pins = useQuery(pinsQueryOptions(api, id));
   const createPin = useCreatePinMutation(api, id);
   const deletePin = useDeletePinMutation(api, id);
+  const snooze = useSnoozeIssueMutation(api, id);
+  const unsnooze = useUnsnoozeIssueMutation(api, id);
   const remove = useDeleteIssueMutation(api, id);
   const { copy: writeClipboard } = useCopy();
   const [confirm, setConfirm] = useState(false);
+  const [snoozeOpen, setSnoozeOpen] = useState(false);
   const pinned = pins.data?.pins.some(pin => pin.itemType === "issue" && pin.itemId === issue.id);
   const guest = useIsGuest();
   const canDelete = role === "owner" || role === "admin" ||
@@ -175,6 +179,42 @@ export function IssueActionsMenu({
       },
     },
     {
+      id: "snooze",
+      label: t("inboxSnooze"),
+      submenu: snoozeMenuItems(
+        {
+          busy: snooze.isPending || unsnooze.isPending,
+          onSnooze: (until) => {
+            onPinError(undefined);
+            snooze.reset();
+            void snooze
+              .mutateAsync({ issueRef: issue.identifier, snoozedUntil: until })
+              .then(() =>
+                onCopied(t("issueSnoozedNotice", { identifier: issue.identifier, time: formatDateTimeShort(until) })),
+              )
+              .catch((cause) => onPinError(cause));
+          },
+          onPickSnooze: () => {
+            snooze.reset();
+            setSnoozeOpen(true);
+          },
+          onUnsnooze: () => {
+            onPinError(undefined);
+            unsnooze.reset();
+            void unsnooze
+              .mutateAsync(issue.identifier)
+              .then((result) => {
+                if (result.changed > 0) {
+                  onCopied(t("issueUnsnoozedNotice", { identifier: issue.identifier }));
+                }
+              })
+              .catch((cause) => onPinError(cause));
+          },
+        },
+        "snooze:",
+      ),
+    },
+    {
       id: "copy-link",
       label: t("issueActionCopyLink"),
       onSelect: () => copy(fullIssueUrl(), t("issueCardLinkCopied", { identifier: issue.identifier })),
@@ -210,6 +250,22 @@ export function IssueActionsMenu({
         triggerClassName="min-h-8 px-2"
         icon={<MoreHorizontalIcon />}
       />
+      {snoozeOpen && (
+        <SnoozeDialog
+          busy={snooze.isPending}
+          error={snooze.isError ? errorMessage(snooze.error) : undefined}
+          onClose={() => setSnoozeOpen(false)}
+          onSnooze={(until) => {
+            void snooze
+              .mutateAsync({ issueRef: issue.identifier, snoozedUntil: until })
+              .then(() => {
+                setSnoozeOpen(false);
+                onCopied(t("issueSnoozedNotice", { identifier: issue.identifier, time: formatDateTimeShort(until) }));
+              })
+              .catch(() => undefined);
+          }}
+        />
+      )}
       {canDelete && confirm && (
         <ConfirmDialog
           title={t("issueConfirmDelete")}

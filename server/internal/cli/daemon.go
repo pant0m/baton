@@ -305,7 +305,29 @@ func runDaemonForeground(cmd *cobra.Command, deps Deps, cfg daemon.Config, autoU
 	return runErr
 }
 
+func environWithout(env []string, dropKeys ...string) []string {
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		drop := false
+		for _, k := range dropKeys {
+			if strings.EqualFold(name, k) {
+				drop = true
+				break
+			}
+		}
+		if !drop {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
 func startDaemonBackground(cmd *cobra.Command, deps Deps, cfg daemon.Config, engines []agent.EngineSpec, autoUpdate *bool) error {
+	return startDaemonBackgroundWithEnv(cmd, deps, cfg, engines, autoUpdate, os.Environ())
+}
+
+func startDaemonBackgroundWithEnv(cmd *cobra.Command, deps Deps, cfg daemon.Config, engines []agent.EngineSpec, autoUpdate *bool, childEnv []string) error {
 	statePath := daemonStatePath(cfg.DataDir)
 	if err := checkDaemonNotRunning(statePath, false); err != nil {
 		return err
@@ -332,7 +354,7 @@ func startDaemonBackground(cmd *cobra.Command, deps Deps, cfg daemon.Config, eng
 	child.Stdin = nil
 	child.Stdout = logFile
 	child.Stderr = logFile
-	child.Env = os.Environ()
+	child.Env = childEnv
 	configureDetachedProcess(child)
 
 	if err := child.Start(); err != nil {

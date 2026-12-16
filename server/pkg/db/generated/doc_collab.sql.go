@@ -12,6 +12,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const bumpDocCollabEpoch = `-- name: BumpDocCollabEpoch :exec
+UPDATE doc_collab_states
+SET epoch = gen_random_uuid()
+WHERE workspace_id = $1 AND doc_id = $2
+`
+
+type BumpDocCollabEpochParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DocID       uuid.UUID `json:"doc_id"`
+}
+
+func (q *Queries) BumpDocCollabEpoch(ctx context.Context, arg BumpDocCollabEpochParams) error {
+	_, err := q.db.Exec(ctx, bumpDocCollabEpoch, arg.WorkspaceID, arg.DocID)
+	return err
+}
+
 const deleteDocCollab = `-- name: DeleteDocCollab :exec
 DELETE FROM doc_collab_states WHERE workspace_id = $1 AND doc_id = $2
 `
@@ -27,13 +43,14 @@ func (q *Queries) DeleteDocCollab(ctx context.Context, arg DeleteDocCollabParams
 }
 
 const docCollabHead = `-- name: DocCollabHead :one
-SELECT d.project_id, (d.archived_at IS NOT NULL)::boolean AS archived, d.revision, octet_length(d.content)::integer AS content_bytes,
+SELECT d.project_id, d.visibility, d.created_by_type, d.created_by_id,
+       (d.archived_at IS NOT NULL)::boolean AS archived, d.revision, octet_length(d.content)::integer AS content_bytes,
        COALESCE(CASE WHEN s.state IS NULL AND s.revision > 0 THEN NULL ELSE s.epoch END,
                 '00000000-0000-0000-0000-000000000000'::uuid)::uuid AS epoch
 FROM docs d
 LEFT JOIN doc_collab_states s ON s.workspace_id = d.workspace_id AND s.doc_id = d.id
 JOIN workspaces w ON w.id = d.workspace_id AND w.deleted_at IS NULL
-WHERE d.workspace_id = $1 AND d.id = $2
+WHERE d.workspace_id = $1 AND d.id = $2 AND d.purge_pending_at IS NULL
 `
 
 type DocCollabHeadParams struct {
@@ -42,11 +59,14 @@ type DocCollabHeadParams struct {
 }
 
 type DocCollabHeadRow struct {
-	ProjectID    pgtype.UUID `json:"project_id"`
-	Archived     bool        `json:"archived"`
-	Revision     int32       `json:"revision"`
-	ContentBytes int32       `json:"content_bytes"`
-	Epoch        uuid.UUID   `json:"epoch"`
+	ProjectID     pgtype.UUID `json:"project_id"`
+	Visibility    string      `json:"visibility"`
+	CreatedByType string      `json:"created_by_type"`
+	CreatedByID   uuid.UUID   `json:"created_by_id"`
+	Archived      bool        `json:"archived"`
+	Revision      int32       `json:"revision"`
+	ContentBytes  int32       `json:"content_bytes"`
+	Epoch         uuid.UUID   `json:"epoch"`
 }
 
 func (q *Queries) DocCollabHead(ctx context.Context, arg DocCollabHeadParams) (DocCollabHeadRow, error) {
@@ -54,6 +74,9 @@ func (q *Queries) DocCollabHead(ctx context.Context, arg DocCollabHeadParams) (D
 	var i DocCollabHeadRow
 	err := row.Scan(
 		&i.ProjectID,
+		&i.Visibility,
+		&i.CreatedByType,
+		&i.CreatedByID,
 		&i.Archived,
 		&i.Revision,
 		&i.ContentBytes,
@@ -99,6 +122,47 @@ type InitDocCollabParams struct {
 func (q *Queries) InitDocCollab(ctx context.Context, arg InitDocCollabParams) error {
 	_, err := q.db.Exec(ctx, initDocCollab, arg.WorkspaceID, arg.DocID)
 	return err
+}
+
+const listProjectDocCollabHeads = `-- name: ListProjectDocCollabHeads :many
+SELECT d.id AS doc_id, s.epoch
+FROM docs d
+JOIN doc_collab_states s ON s.workspace_id = d.workspace_id AND s.doc_id = d.id
+WHERE d.workspace_id = $1
+  AND d.project_id = $2
+  AND d.purge_pending_at IS NULL
+  AND NOT (s.state IS NULL AND s.revision > 0)
+ORDER BY d.id
+`
+
+type ListProjectDocCollabHeadsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+}
+
+type ListProjectDocCollabHeadsRow struct {
+	DocID uuid.UUID `json:"doc_id"`
+	Epoch uuid.UUID `json:"epoch"`
+}
+
+func (q *Queries) ListProjectDocCollabHeads(ctx context.Context, arg ListProjectDocCollabHeadsParams) ([]ListProjectDocCollabHeadsRow, error) {
+	rows, err := q.db.Query(ctx, listProjectDocCollabHeads, arg.WorkspaceID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProjectDocCollabHeadsRow{}
+	for rows.Next() {
+		var i ListProjectDocCollabHeadsRow
+		if err := rows.Scan(&i.DocID, &i.Epoch); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const saveDocCollab = `-- name: SaveDocCollab :execrows

@@ -17,14 +17,15 @@ const docsPath = "/api/docs"
 var docColumns = []string{"ID", "REV", "TITLE", "PROJECT", "PARENT", "FOLDER"}
 
 type docRow struct {
-	ID        string  `json:"id"`
-	Title     string  `json:"title"`
-	Content   string  `json:"content"`
-	Icon      string  `json:"icon"`
-	Revision  int32   `json:"revision"`
-	ProjectID *string `json:"project_id"`
-	ParentID  *string `json:"parent_id"`
-	FolderID  *string `json:"folder_id"`
+	ID         string  `json:"id"`
+	Title      string  `json:"title"`
+	Content    string  `json:"content"`
+	Icon       string  `json:"icon"`
+	Visibility string  `json:"visibility"`
+	Revision   int32   `json:"revision"`
+	ProjectID  *string `json:"project_id"`
+	ParentID   *string `json:"parent_id"`
+	FolderID   *string `json:"folder_id"`
 }
 
 func (row docRow) cells() []string {
@@ -61,6 +62,7 @@ func docCommand(deps Deps) *cobra.Command {
 		docGetCommand(deps),
 		docCreateCommand(deps),
 		docUpdateCommand(deps),
+		docVisibilityCommand(deps),
 		docMoveCommand(deps),
 		docRestoreCommand(deps),
 		docFolderCommand(deps),
@@ -157,13 +159,17 @@ func docGetCommand(deps Deps) *cobra.Command {
 
 func docCreateCommand(deps Deps) *cobra.Command {
 	var title, icon, parentID, folderID, projectID string
+	var private bool
 	cmd := &cobra.Command{
-		Use:   "create --title <title> [--content <text>|--content-file <path>|-]",
-		Short: "Create a workspace document",
+		Use:   "create --title <title> [--private] [--content <text>|--content-file <path>|-]",
+		Short: "Create a workspace or private document",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(title) == "" {
 				return usageError("--title is required")
+			}
+			if private && (strings.TrimSpace(parentID) != "" || strings.TrimSpace(folderID) != "" || strings.TrimSpace(projectID) != "") {
+				return usageError("--private cannot be combined with --parent-id, --folder-id, or --project-id")
 			}
 			content, err := readTextSource(cmd, "content", args, false)
 			if err != nil {
@@ -207,8 +213,12 @@ func docCreateCommand(deps Deps) *cobra.Command {
 			if err := publishMarkdown(cmd.Context(), client, "document", content, nil, nil, uploadLocalFilesHint); err != nil {
 				return err
 			}
+			endpoint := docsPath
+			if private {
+				endpoint = docsPath + "/private"
+			}
 			var raw json.RawMessage
-			if err := client.Do(cmd.Context(), http.MethodPost, docsPath, payload, &raw); err != nil {
+			if err := client.Do(cmd.Context(), http.MethodPost, endpoint, payload, &raw); err != nil {
 				return err
 			}
 			return printDocResource(cmd, client, raw, false)
@@ -221,6 +231,68 @@ func docCreateCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&parentID, "parent-id", "", "Optional parent document UUID")
 	cmd.Flags().StringVar(&folderID, "folder-id", "", "Optional folder UUID")
 	cmd.Flags().StringVar(&projectID, "project-id", "", "Optional project UUID")
+	cmd.Flags().BoolVar(&private, "private", false, "Create a private document visible only to you")
+	return cmd
+}
+
+func docVisibilityCommand(deps Deps) *cobra.Command {
+	var visibility, projectID, folderID string
+	var expectedRevision int
+	cmd := &cobra.Command{
+		Use:   "visibility <id> --visibility <workspace|private> --expected-revision <n>",
+		Short: "Publish a private document to the workspace or make an owned document private",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := uuid.Parse(strings.TrimSpace(args[0]))
+			if err != nil || id == uuid.Nil {
+				return usageError("document id must be a valid UUID")
+			}
+			vis := strings.TrimSpace(visibility)
+			if vis != "workspace" && vis != "private" {
+				return usageError("--visibility must be workspace or private")
+			}
+			revisionSet := cmd.Flags().Changed("expected-revision") || cmd.Flags().Changed("revision")
+			if !revisionSet || expectedRevision < 1 {
+				return usageError("--expected-revision must be a positive integer")
+			}
+			if vis == "private" && (strings.TrimSpace(projectID) != "" || strings.TrimSpace(folderID) != "") {
+				return usageError("--project-id and --folder-id cannot be used with --visibility private")
+			}
+			payload := map[string]any{
+				"visibility":        vis,
+				"expected_revision": expectedRevision,
+			}
+			if trimmed := strings.TrimSpace(projectID); trimmed != "" {
+				parsed, parseErr := uuid.Parse(trimmed)
+				if parseErr != nil || parsed == uuid.Nil {
+					return usageError("--project-id must be a valid UUID")
+				}
+				payload["project_id"] = parsed.String()
+			}
+			if trimmed := strings.TrimSpace(folderID); trimmed != "" {
+				parsed, parseErr := uuid.Parse(trimmed)
+				if parseErr != nil || parsed == uuid.Nil {
+					return usageError("--folder-id must be a valid UUID")
+				}
+				payload["folder_id"] = parsed.String()
+			}
+			client, err := workspaceClient(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var raw json.RawMessage
+			if err := client.Do(cmd.Context(), http.MethodPost, docPath(id.String())+"/visibility", payload, &raw); err != nil {
+				return err
+			}
+			return printDocResource(cmd, client, raw, false)
+		},
+	}
+	cmd.Flags().StringVar(&visibility, "visibility", "", "Target visibility: workspace or private")
+	cmd.Flags().IntVar(&expectedRevision, "expected-revision", 0, "Expected current revision number")
+	cmd.Flags().IntVar(&expectedRevision, "revision", 0, "Alias for --expected-revision")
+	_ = cmd.Flags().MarkHidden("revision")
+	cmd.Flags().StringVar(&projectID, "project-id", "", "Optional project UUID when publishing to workspace")
+	cmd.Flags().StringVar(&folderID, "folder-id", "", "Optional folder UUID when publishing to workspace")
 	return cmd
 }
 
@@ -237,7 +309,8 @@ func docUpdateCommand(deps Deps) *cobra.Command {
 			if err != nil || id == uuid.Nil {
 				return usageError("document id must be a valid UUID")
 			}
-			if !cmd.Flags().Changed("expected-revision") || expectedRevision < 1 {
+			revisionSet := cmd.Flags().Changed("expected-revision") || cmd.Flags().Changed("revision")
+			if !revisionSet || expectedRevision < 1 {
 				return usageError("--expected-revision must be a positive integer")
 			}
 			content, err := readDocumentWriteSource(cmd, "content", args[1:], false)

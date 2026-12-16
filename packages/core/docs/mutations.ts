@@ -6,10 +6,12 @@ import type {
   CreateDocCommentInput,
   CreateDocFolderInput,
   CreateDocInput,
+  CreatePrivateDocInput,
   DocDetail,
   MoveDocFolderInput,
   MoveDocInput,
   RollbackDocInput,
+  SetDocVisibilityInput,
   UpdateDocCommentInput,
   UpdateDocFolderInput,
   UpdateDocInput,
@@ -31,6 +33,34 @@ export function useCreateDocMutation(api: ApiClient, wsId: string) {
     mutationKey: [...workPrefixes.docs(wsId), "create"],
     mutationFn: (input: CreateDocInput) => api.createDoc(input, { workspaceId: wsId }),
     onSuccess: (created) => syncSavedDoc(client, wsId, created),
+  });
+}
+
+export function useCreatePrivateDocMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...workPrefixes.docs(wsId), "create-private"],
+    mutationFn: (input: CreatePrivateDocInput) => api.createPrivateDoc(input, { workspaceId: wsId }),
+    onSuccess: (created) => syncSavedDoc(client, wsId, created),
+  });
+}
+
+export function useSetDocVisibilityMutation(api: ApiClient, wsId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: [...workPrefixes.docs(wsId), "visibility"],
+    mutationFn: ({ id, input }: { id: string; input: SetDocVisibilityInput }) =>
+      api.setDocVisibility(id, input, { workspaceId: wsId }),
+    onSuccess: async (saved) => {
+      await syncSavedDoc(client, wsId, saved);
+      await Promise.all([
+        invalidateWithFreshRead(client, { queryKey: workKeys.docComments(wsId, saved.id), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workKeys.docDiscussionRuns(wsId, saved.id), exact: true }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.workspaceSearch(wsId), exact: false }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.inbox(wsId), exact: false }),
+        invalidateWithFreshRead(client, { queryKey: workPrefixes.chats(wsId), exact: false }),
+      ]);
+    },
   });
 }
 

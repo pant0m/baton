@@ -377,6 +377,9 @@ func resolveDeliverableSource(ctx context.Context, q *db.Queries, wsID, userID u
 		if err != nil {
 			return resolvedDeliverableSource{}, fmt.Errorf("load deliverable doc: %w", err)
 		}
+		if doc.Visibility == DocVisibilityPrivate {
+			return resolvedDeliverableSource{}, ErrValidation{Field: "doc_id", Message: "private documents cannot be attached as issue deliverables; publish the document first"}
+		}
 		if err := q.PinDocRevisionForDeliverable(ctx, db.PinDocRevisionForDeliverableParams{
 			WorkspaceID: wsID, DocID: doc.ID, Revision: doc.Revision,
 		}); err != nil {

@@ -24,6 +24,9 @@ import (
 )
 
 const (
+	DocVisibilityWorkspace = "workspace"
+	DocVisibilityPrivate   = "private"
+
 	maxDocTreeDepth   = 32
 	maxDocTitleRunes  = 300
 	maxDocIconRunes   = 64
@@ -33,12 +36,14 @@ const (
 )
 
 var (
-	ErrDocNotFound         = errors.New("document not found")
-	ErrDocArchived         = errors.New("document is archived")
-	ErrDocInUse            = errors.New("document is referenced by an issue deliverable")
-	ErrDocDeleteForbidden  = errors.New("only the creator, creator of the authoring agent, or a workspace admin can delete this item")
-	ErrDocCommentNotFound  = errors.New("document comment not found")
-	ErrDocCommentForbidden = errors.New("only the comment author or a workspace admin can modify this comment")
+	ErrDocNotFound            = errors.New("document not found")
+	ErrDocArchived            = errors.New("document is archived")
+	ErrDocInUse               = errors.New("document is referenced by an issue deliverable")
+	ErrDocDeleteForbidden     = errors.New("only the creator, creator of the authoring agent, or a workspace admin can delete this item")
+	ErrDocCommentNotFound     = errors.New("document comment not found")
+	ErrDocCommentForbidden    = errors.New("only the comment author or a workspace admin can modify this comment")
+	ErrDocVisibilityForbidden = errors.New("only the document creator can change private visibility")
+	ErrDocPrivateHasChildren  = errors.New("cannot make a document with sub-documents private")
 )
 
 type DocRevisionConflictError struct {
@@ -59,6 +64,7 @@ type DocSummary struct {
 	FolderID      *uuid.UUID `json:"folder_id"`
 	Title         string     `json:"title"`
 	Icon          string     `json:"icon"`
+	Visibility    string     `json:"visibility"`
 	Position      float64    `json:"position"`
 	Revision      int32      `json:"revision"`
 	CreatedByType string     `json:"created_by_type"`
@@ -170,11 +176,12 @@ type UpdateDocCommentInput struct {
 
 type DocService struct {
 	eventSource
-	pool    *pgxpool.Pool
-	queries *db.Queries
-	now     func() time.Time
-	Chats   *ChatService
-	Inbox   *InboxService
+	pool       *pgxpool.Pool
+	queries    *db.Queries
+	now        func() time.Time
+	Chats      *ChatService
+	Inbox      *InboxService
+	purgeNudge chan struct{}
 }
 
 func NewDocService(pool *pgxpool.Pool, queries *db.Queries, chats *ChatService, inbox *InboxService, now func() time.Time) *DocService {
@@ -185,12 +192,20 @@ func NewDocService(pool *pgxpool.Pool, queries *db.Queries, chats *ChatService, 
 		chats = NewChatService(pool, queries, now, NewRunService(pool, queries, now))
 	}
 	return &DocService{
-		pool:    pool,
-		queries: queries,
-		now:     now,
-		Chats:   chats,
-		Inbox:   inbox,
+		pool:       pool,
+		queries:    queries,
+		now:        now,
+		Chats:      chats,
+		Inbox:      inbox,
+		purgeNudge: make(chan struct{}, 1),
 	}
+}
+
+func normalizeDocVisibilityValue(raw string) string {
+	if raw == DocVisibilityPrivate {
+		return DocVisibilityPrivate
+	}
+	return DocVisibilityWorkspace
 }
 
 func toDocSummaryFromRow(row db.ListDocsRow) DocSummary {
@@ -202,6 +217,7 @@ func toDocSummaryFromRow(row db.ListDocsRow) DocSummary {
 		FolderID:      pgconv.PtrUUID(row.FolderID),
 		Title:         row.Title,
 		Icon:          row.Icon,
+		Visibility:    normalizeDocVisibilityValue(row.Visibility),
 		Position:      row.Position,
 		Revision:      row.Revision,
 		CreatedByType: row.CreatedByType,
@@ -224,6 +240,7 @@ func toDocDetail(row db.Doc) DocDetail {
 			FolderID:      pgconv.PtrUUID(row.FolderID),
 			Title:         row.Title,
 			Icon:          row.Icon,
+			Visibility:    normalizeDocVisibilityValue(row.Visibility),
 			Position:      row.Position,
 			Revision:      row.Revision,
 			CreatedByType: row.CreatedByType,
@@ -329,9 +346,11 @@ func checkDocWorkspaceActor(ctx context.Context, wsID uuid.UUID, actor Actor) er
 
 func validateDocTreePlacement(rows []db.ListWorkspaceDocParentsRow, movingID uuid.UUID, newParentID *uuid.UUID) error {
 	parentOf := make(map[uuid.UUID]pgtype.UUID, len(rows))
+	visibilityOf := make(map[uuid.UUID]string, len(rows))
 	childrenOf := make(map[uuid.UUID][]uuid.UUID, len(rows))
 	for _, r := range rows {
 		parentOf[r.ID] = r.ParentID
+		visibilityOf[r.ID] = r.Visibility
 		if r.ParentID.Valid && r.ID != movingID {
 			childrenOf[r.ParentID.Bytes] = append(childrenOf[r.ParentID.Bytes], r.ID)
 		}
@@ -347,6 +366,9 @@ func validateDocTreePlacement(rows []db.ListWorkspaceDocParentsRow, movingID uui
 		}
 		if _, exists := parentOf[*newParentID]; !exists {
 			return ErrValidation{Field: "parent_id", Message: "parent document must belong to this workspace"}
+		}
+		if visibilityOf[*newParentID] == DocVisibilityPrivate {
+			return ErrValidation{Field: "parent_id", Message: "private documents cannot have sub-documents"}
 		}
 		visited := make(map[uuid.UUID]struct{}, maxDocTreeDepth+2)
 		cur := *newParentID
@@ -525,6 +547,51 @@ func visibleDocProject(ctx context.Context, q *db.Queries, ws uuid.UUID, project
 	return nil
 }
 
+func docAllowPrivate(ctx context.Context) bool {
+	if run, ok := RunPrincipalFrom(ctx); ok {
+		return run.CanListPrivateDocs()
+	}
+	filter, user := docViewer(ctx)
+	return filter && user != uuid.Nil && !viewerIsGuest(ctx)
+}
+
+func visibleDocAccess(ctx context.Context, q *db.Queries, ws, docID uuid.UUID, visibility, createdByType string, createdByID uuid.UUID, project pgtype.UUID) error {
+	if visibility == DocVisibilityPrivate {
+		if run, ok := RunPrincipalFrom(ctx); ok {
+			if !run.CanAccessPrivateDoc(docID, createdByType, createdByID) {
+				return ErrDocNotFound
+			}
+			role, err := memberRole(ctx, q, ws, createdByID)
+			if err != nil {
+				return err
+			}
+			if role == "" || role == RoleGuest {
+				return ErrDocNotFound
+			}
+			return nil
+		}
+		filter, user := docViewer(ctx)
+		if !filter {
+			if collabUser, ok := collabInternalUserFrom(ctx); ok {
+				filter = true
+				user = collabUser
+			}
+		}
+		if !filter || user == uuid.Nil || createdByType != ActorMember || createdByID != user {
+			return ErrDocNotFound
+		}
+		role, err := memberRole(ctx, q, ws, user)
+		if err != nil {
+			return err
+		}
+		if role == "" || role == RoleGuest {
+			return ErrDocNotFound
+		}
+		return nil
+	}
+	return visibleDocProject(ctx, q, ws, project)
+}
+
 func visibleDoc(ctx context.Context, q *db.Queries, ws, id uuid.UUID, lock bool) (db.Doc, error) {
 	var row db.Doc
 	var err error
@@ -540,7 +607,7 @@ func visibleDoc(ctx context.Context, q *db.Queries, ws, id uuid.UUID, lock bool)
 		return row, err
 	}
 	row.Content = NeutralDocMentions(row.Content)
-	if err := visibleDocProject(ctx, q, ws, row.ProjectID); err != nil {
+	if err := visibleDocAccess(ctx, q, ws, row.ID, row.Visibility, row.CreatedByType, row.CreatedByID, row.ProjectID); err != nil {
 		return row, err
 	}
 	if lock {
@@ -560,6 +627,7 @@ func (s *DocService) List(ctx context.Context, wsID uuid.UUID, in ListDocsInput)
 	params := db.ListDocsParams{
 		WorkspaceID:     wsID,
 		IncludeArchived: in.IncludeArchived,
+		AllowPrivate:    docAllowPrivate(ctx),
 		FilterViewer:    filterViewer,
 		ViewerUserID:    viewerUserID,
 	}
@@ -695,6 +763,7 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 		folderParam := pgconv.UUIDPtr(in.FolderID)
 		pos, err := q.NextDocPosition(ctx, db.NextDocPositionParams{
 			WorkspaceID: wsID,
+			Visibility:  DocVisibilityWorkspace,
 			ParentID:    parentParam,
 			FolderID:    folderParam,
 		})
@@ -710,6 +779,7 @@ func (s *DocService) Create(ctx context.Context, wsID uuid.UUID, actor Actor, in
 			Title:       title,
 			Content:     content,
 			Icon:        icon,
+			Visibility:  DocVisibilityWorkspace,
 			Position:    pos,
 			ActorType:   actor.Type,
 			ActorID:     actor.ID,
@@ -828,6 +898,18 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		if err != nil {
 			return fmt.Errorf("load doc for update: %w", err)
 		}
+		if current.Visibility == DocVisibilityPrivate {
+			if in.SetProject && in.ProjectID != nil {
+				return ErrValidation{Field: "project_id", Message: "private documents cannot belong to a project; publish the document first"}
+			}
+			if in.live != nil {
+				for _, contributor := range in.live.Contributors {
+					if contributor.Type != ActorMember || contributor.ID != current.CreatedByID {
+						return ErrDocNotFound
+					}
+				}
+			}
+		}
 		if current.ArchivedAt.Valid && in.live == nil {
 			// Sidecar flushes (in.live != nil) persist edits accepted before archiving;
 			// all direct edits are refused until the document is restored alone.
@@ -838,6 +920,12 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 			}
 		}
 		if in.live != nil {
+			currentScope := BuildCollabDraftScope(current.Visibility, current.CreatedByType, current.CreatedByID, current.ProjectID)
+			for _, ps := range in.live.ProofScopes {
+				if !SameCollabDraftScope(ps, currentScope) {
+					return &DocRevisionConflictError{Code: "stale_epoch", CurrentDoc: toDocDetail(current)}
+				}
+			}
 			if current.Revision != in.ExpectedRevision {
 				return &DocRevisionConflictError{CurrentDoc: toDocDetail(current)}
 			}
@@ -871,7 +959,7 @@ func (s *DocService) Update(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		} else if current.Revision != in.ExpectedRevision {
 			conflict := &DocRevisionConflictError{CurrentDoc: toDocDetail(current)}
 			titleOnly := newTitle != nil && newIcon == nil && !in.SetProject && in.Archived == nil
-			if newContent == nil && !titleOnly || newIcon != nil && *newIcon != current.Icon || in.SetProject && current.ProjectID != pgconv.UUIDPtr(in.ProjectID) || in.Archived != nil {
+			if current.ScopeChangedRevision > in.ExpectedRevision || newContent == nil && !titleOnly || newIcon != nil && *newIcon != current.Icon || in.SetProject && current.ProjectID != pgconv.UUIDPtr(in.ProjectID) || in.Archived != nil {
 				return conflict
 			}
 			base, err := q.GetDocRevision(ctx, db.GetDocRevisionParams{WorkspaceID: wsID, DocID: id, Revision: in.ExpectedRevision})
@@ -1032,6 +1120,14 @@ func (s *DocService) Move(ctx context.Context, wsID, id uuid.UUID, actor Actor, 
 		if doc.ArchivedAt.Valid {
 			return ErrDocArchived
 		}
+		if doc.Visibility == DocVisibilityPrivate {
+			if in.ParentID != nil {
+				return ErrValidation{Field: "parent_id", Message: "private documents cannot be nested under another document"}
+			}
+			if in.FolderID != nil {
+				return ErrValidation{Field: "folder_id", Message: "private documents cannot be placed in workspace folders"}
+			}
+		}
 		parents, err := q.ListWorkspaceDocParents(ctx, wsID)
 		if err != nil {
 			return fmt.Errorf("list doc hierarchy: %w", err)
@@ -1052,6 +1148,7 @@ func (s *DocService) Move(ctx context.Context, wsID, id uuid.UUID, actor Actor, 
 		} else {
 			pos, err = q.NextDocPosition(ctx, db.NextDocPositionParams{
 				WorkspaceID: wsID,
+				Visibility:  doc.Visibility,
 				ParentID:    parentParam,
 				FolderID:    folderParam,
 			})
@@ -1184,6 +1281,9 @@ func (s *DocService) Delete(ctx context.Context, wsID, id uuid.UUID, actor Actor
 		}
 		if err := q.DeleteDocumentAttachmentGrants(ctx, db.DeleteDocumentAttachmentGrantsParams{WorkspaceID: wsID, DocID: id}); err != nil {
 			return err
+		}
+		if err := q.DeleteDocInboxItems(ctx, db.DeleteDocInboxItemsParams{WorkspaceID: wsID, DocIDText: id.String()}); err != nil {
+			return fmt.Errorf("delete doc inbox items: %w", err)
 		}
 		if err := q.DeleteDoc(ctx, db.DeleteDocParams{
 			WorkspaceID: wsID,
@@ -1626,12 +1726,39 @@ func (s *DocService) DeleteComment(ctx context.Context, wsID, docID, commentID u
 }
 
 func (s *DocService) OnProjectDeleted(ctx context.Context, tx pgx.Tx, wsID, projectID uuid.UUID) error {
-	if err := s.queries.WithTx(tx).ClearDocsProject(ctx, db.ClearDocsProjectParams{
-		UpdatedAt:   s.now(),
+	q := s.queries.WithTx(tx)
+	now := s.now()
+	detached, err := q.ClearDocsProject(ctx, db.ClearDocsProjectParams{
+		UpdatedAt:   now,
 		WorkspaceID: wsID,
 		ProjectID:   projectID,
-	}); err != nil {
+	})
+	if err != nil {
 		return fmt.Errorf("clear docs project on delete: %w", err)
+	}
+	actor, actorErr := ActorFromContext(ctx)
+	for _, updated := range detached {
+		author := actor
+		if actorErr != nil || author.Type == "" || author.ID == uuid.Nil {
+			author = Actor{Type: updated.UpdatedByType, ID: updated.UpdatedByID}
+		}
+		rev, err := q.CreateDocRevision(ctx, db.CreateDocRevisionParams{
+			WorkspaceID: wsID,
+			DocID:       updated.ID,
+			Revision:    updated.Revision,
+			Title:       updated.Title,
+			Content:     updated.Content,
+			Summary:     "",
+			AuthorType:  author.Type,
+			AuthorID:    author.ID,
+			CreatedAt:   now,
+		})
+		if err != nil {
+			return fmt.Errorf("create doc revision on project delete: %w", err)
+		}
+		if _, err := finishDocRevision(ctx, q, updated, rev, nil, nil); err != nil {
+			return fmt.Errorf("finish doc revision on project delete: %w", err)
+		}
 	}
 	return nil
 }
@@ -1649,7 +1776,7 @@ func (s *DocService) Reference(ctx context.Context, ws, id uuid.UUID) (DocRefere
 	if err != nil {
 		return DocReference{}, err
 	}
-	if err := visibleDocProject(ctx, s.queries, ws, row.ProjectID); err != nil {
+	if err := visibleDocAccess(ctx, s.queries, ws, row.ID, row.Visibility, row.CreatedByType, row.CreatedByID, row.ProjectID); err != nil {
 		if errors.Is(err, ErrDocNotFound) {
 			return DocReference{Status: "forbidden"}, nil
 		}

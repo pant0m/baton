@@ -222,6 +222,13 @@ SELECT r.id, r.workspace_id, r.issue_id, r.agent_id, r.runtime_id, r.trigger_kin
         SELECT 1 FROM agents a WHERE a.workspace_id = r.workspace_id AND a.id = r.agent_id AND a.visibility = 'members'
     ))
     OR r.agent_id = ANY($3::uuid[])
+    OR (r.chat_id IS NOT NULL AND EXISTS (
+        SELECT 1 FROM chats c
+        JOIN docs d ON d.workspace_id = c.workspace_id AND d.id = c.doc_id
+        WHERE c.workspace_id = r.workspace_id
+          AND c.id = r.chat_id
+          AND d.purge_pending_at IS NOT NULL
+    ))
     OR (r.status = 'queued' AND (r.runtime_id = ANY($4::uuid[]) OR
         (r.agent_id = ANY($5::uuid[]) AND (r.route_index = 0 OR NOT EXISTS (
             SELECT 1 FROM runtimes rt WHERE rt.workspace_id = r.workspace_id AND rt.id = r.runtime_id AND rt.last_heartbeat_at >= $6
@@ -315,6 +322,58 @@ func (q *Queries) LockDepartureRuns(ctx context.Context, arg LockDepartureRunsPa
 			&i.PendingCompletionStatusKey,
 			&i.OriginUserID,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markDepartingPrivateDocsPurgePending = `-- name: MarkDepartingPrivateDocsPurgePending :many
+WITH locked AS MATERIALIZED (
+    SELECT d.workspace_id, d.id
+    FROM docs d
+    WHERE d.workspace_id = ANY($2::uuid[])
+      AND d.visibility = 'private'
+      AND d.created_by_type = 'member'
+      AND d.created_by_id = $3
+      AND d.purge_pending_at IS NULL
+    ORDER BY d.id
+    FOR UPDATE
+)
+UPDATE docs d
+SET purge_pending_at = $1,
+    updated_at = $1
+FROM locked l
+WHERE d.workspace_id = l.workspace_id
+  AND d.id = l.id
+RETURNING d.workspace_id, d.id
+`
+
+type MarkDepartingPrivateDocsPurgePendingParams struct {
+	Now          pgtype.Timestamptz `json:"now"`
+	WorkspaceIds []uuid.UUID        `json:"workspace_ids"`
+	UserID       uuid.UUID          `json:"user_id"`
+}
+
+type MarkDepartingPrivateDocsPurgePendingRow struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) MarkDepartingPrivateDocsPurgePending(ctx context.Context, arg MarkDepartingPrivateDocsPurgePendingParams) ([]MarkDepartingPrivateDocsPurgePendingRow, error) {
+	rows, err := q.db.Query(ctx, markDepartingPrivateDocsPurgePending, arg.Now, arg.WorkspaceIds, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MarkDepartingPrivateDocsPurgePendingRow{}
+	for rows.Next() {
+		var i MarkDepartingPrivateDocsPurgePendingRow
+		if err := rows.Scan(&i.WorkspaceID, &i.ID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

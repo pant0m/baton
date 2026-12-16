@@ -130,6 +130,23 @@ export interface SnoozeInboxItemInput {
   snoozedUntil: string;
 }
 
+export const IssueSnoozeResultSchema = z.object({
+  issue_id: z.string(),
+  snoozed_until: timestamp.nullish().transform((value) => value ?? null),
+  changed: z.number().int().nonnegative().optional().default(0),
+}).transform(({ issue_id, snoozed_until, changed }) => ({
+  issueId: issue_id,
+  snoozedUntil: snoozed_until,
+  changed,
+}));
+
+export type IssueSnoozeResult = z.infer<typeof IssueSnoozeResultSchema>;
+
+export interface SnoozeIssueInput {
+  issueRef: string;
+  snoozedUntil: string;
+}
+
 export interface ArchiveAllInboxInput {
   tab: Exclude<InboxTab, "archived">;
   ids: string[];

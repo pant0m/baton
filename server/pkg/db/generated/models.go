@@ -314,6 +314,20 @@ type ChatUserState struct {
 	PinnedAt        pgtype.Timestamptz `json:"pinned_at"`
 }
 
+type CliRemoteLogin struct {
+	ID                uuid.UUID          `json:"id"`
+	CodeSha256        []byte             `json:"code_sha256"`
+	PollSecretSha256  []byte             `json:"poll_secret_sha256"`
+	DeviceName        string             `json:"device_name"`
+	Status            string             `json:"status"`
+	ApprovedByUserID  pgtype.UUID        `json:"approved_by_user_id"`
+	ApprovedSessionID pgtype.UUID        `json:"approved_session_id"`
+	ExpiresAt         time.Time          `json:"expires_at"`
+	ApprovedAt        pgtype.Timestamptz `json:"approved_at"`
+	ResolvedAt        pgtype.Timestamptz `json:"resolved_at"`
+	CreatedAt         time.Time          `json:"created_at"`
+}
+
 type Comment struct {
 	ID            uuid.UUID          `json:"id"`
 	WorkspaceID   uuid.UUID          `json:"workspace_id"`
@@ -373,23 +387,26 @@ type DataEncryptionKey struct {
 }
 
 type Doc struct {
-	ID            uuid.UUID          `json:"id"`
-	WorkspaceID   uuid.UUID          `json:"workspace_id"`
-	ProjectID     pgtype.UUID        `json:"project_id"`
-	ParentID      pgtype.UUID        `json:"parent_id"`
-	Title         string             `json:"title"`
-	Content       string             `json:"content"`
-	Icon          string             `json:"icon"`
-	Position      float64            `json:"position"`
-	Revision      int32              `json:"revision"`
-	CreatedByType string             `json:"created_by_type"`
-	CreatedByID   uuid.UUID          `json:"created_by_id"`
-	UpdatedByType string             `json:"updated_by_type"`
-	UpdatedByID   uuid.UUID          `json:"updated_by_id"`
-	ArchivedAt    pgtype.Timestamptz `json:"archived_at"`
-	CreatedAt     time.Time          `json:"created_at"`
-	UpdatedAt     time.Time          `json:"updated_at"`
-	FolderID      pgtype.UUID        `json:"folder_id"`
+	ID                   uuid.UUID          `json:"id"`
+	WorkspaceID          uuid.UUID          `json:"workspace_id"`
+	ProjectID            pgtype.UUID        `json:"project_id"`
+	ParentID             pgtype.UUID        `json:"parent_id"`
+	Title                string             `json:"title"`
+	Content              string             `json:"content"`
+	Icon                 string             `json:"icon"`
+	Position             float64            `json:"position"`
+	Revision             int32              `json:"revision"`
+	CreatedByType        string             `json:"created_by_type"`
+	CreatedByID          uuid.UUID          `json:"created_by_id"`
+	UpdatedByType        string             `json:"updated_by_type"`
+	UpdatedByID          uuid.UUID          `json:"updated_by_id"`
+	ArchivedAt           pgtype.Timestamptz `json:"archived_at"`
+	CreatedAt            time.Time          `json:"created_at"`
+	UpdatedAt            time.Time          `json:"updated_at"`
+	FolderID             pgtype.UUID        `json:"folder_id"`
+	Visibility           string             `json:"visibility"`
+	PurgePendingAt       pgtype.Timestamptz `json:"purge_pending_at"`
+	ScopeChangedRevision int32              `json:"scope_changed_revision"`
 }
 
 type DocAttachmentGrant struct {

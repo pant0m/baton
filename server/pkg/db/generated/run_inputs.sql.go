@@ -738,6 +738,76 @@ func (q *Queries) MarkRunInputFallbackQueued(ctx context.Context, arg MarkRunInp
 	return i, err
 }
 
+const terminalizeCancelledRunInputs = `-- name: TerminalizeCancelledRunInputs :many
+WITH locked AS MATERIALIZED (
+    SELECT i.id FROM run_inputs i
+    WHERE i.workspace_id = $4 AND i.run_id = ANY($5::uuid[]) AND i.status = 'pending'
+    ORDER BY i.id ASC FOR UPDATE
+)
+UPDATE run_inputs i
+SET status = CASE WHEN i.run_id = ANY($1::uuid[]) THEN 'uncertain' ELSE 'failed' END,
+    failure_reason = $2,
+    updated_at = $3
+WHERE i.workspace_id = $4 AND i.id IN (SELECT id FROM locked)
+RETURNING id, workspace_id, run_id, kind, source_comment_id, source_chat_message_id, source_run_id, root_id, squad_id, squad_role, is_guest, author_type, author_id, body, status, failure_reason, fallback_run_id, bundled_at, delivered_at, created_at, updated_at
+`
+
+type TerminalizeCancelledRunInputsParams struct {
+	UncertainRunIds []uuid.UUID `json:"uncertain_run_ids"`
+	FailureReason   string      `json:"failure_reason"`
+	UpdatedAt       time.Time   `json:"updated_at"`
+	WorkspaceID     uuid.UUID   `json:"workspace_id"`
+	RunIds          []uuid.UUID `json:"run_ids"`
+}
+
+func (q *Queries) TerminalizeCancelledRunInputs(ctx context.Context, arg TerminalizeCancelledRunInputsParams) ([]RunInput, error) {
+	rows, err := q.db.Query(ctx, terminalizeCancelledRunInputs,
+		arg.UncertainRunIds,
+		arg.FailureReason,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.RunIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RunInput{}
+	for rows.Next() {
+		var i RunInput
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.RunID,
+			&i.Kind,
+			&i.SourceCommentID,
+			&i.SourceChatMessageID,
+			&i.SourceRunID,
+			&i.RootID,
+			&i.SquadID,
+			&i.SquadRole,
+			&i.IsGuest,
+			&i.AuthorType,
+			&i.AuthorID,
+			&i.Body,
+			&i.Status,
+			&i.FailureReason,
+			&i.FallbackRunID,
+			&i.BundledAt,
+			&i.DeliveredAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const terminalizePendingRunInputs = `-- name: TerminalizePendingRunInputs :many
 WITH locked AS MATERIALIZED (
     SELECT i.id FROM run_inputs i

@@ -195,3 +195,109 @@ test("an ended session's frames queued on a down socket are not sent later", asy
   a.destroy();
   expect(socket.messageQueue).toEqual([frame("b/epoch-1"), "other"]);
 });
+
+test("reconnecting or holding unsynced edits across a same-epoch scope change refuses with stale_epoch, while a clean synced online session refreshes in place", async () => {
+  const { openLiveSession } = await import("./live-sessions");
+
+  // 1) Offline reconnect (`isAuthenticated = false, synced = false`) across project move -> refuses with `stale_epoch`.
+  const reconnectRefused: string[] = [];
+  const initialGrant = {
+    ...grant("epoch-1"),
+    scope: { visibility: "workspace" as const, project_id: "proj-1" },
+  };
+  const reconnectSession = openLiveSession({
+    url,
+    scope: scope("a"),
+    grant: initialGrant,
+    renew: async () => ({
+      ...grant("epoch-1"),
+      ticket: "e30.renewed",
+      scope: { visibility: "workspace" as const },
+    }),
+  });
+  reconnectSession.setHandlers({
+    onRefused: (reason) => {
+      reconnectRefused.push(reason);
+    },
+  });
+  const reconnectProvider = created.providers[0]!;
+  await expect(reconnectProvider.options.token()).resolves.toBe(initialGrant.ticket);
+  reconnectProvider.isAuthenticated = false;
+  reconnectProvider.synced = false;
+  await expect(reconnectProvider.options.token()).rejects.toThrow("stale_epoch");
+  await Promise.resolve();
+  expect(reconnectRefused).toEqual(["stale_epoch"]);
+
+  // 2) Online token sync with `unsyncedChanges > 0` across project move -> refuses with `stale_epoch`.
+  const dirtyRefused: string[] = [];
+  const dirtySession = openLiveSession({
+    url,
+    scope: scope("b"),
+    grant: initialGrant,
+    renew: async () => ({
+      ...grant("epoch-1"),
+      ticket: "e30.renewed-b",
+      scope: { visibility: "workspace" as const },
+    }),
+  });
+  dirtySession.setHandlers({
+    onRefused: (reason) => {
+      dirtyRefused.push(reason);
+    },
+  });
+  const dirtyProvider = created.providers[1]!;
+  await expect(dirtyProvider.options.token()).resolves.toBe(initialGrant.ticket);
+  dirtyProvider.isAuthenticated = true;
+  dirtyProvider.synced = true;
+  dirtyProvider.unsyncedChanges = 1;
+  await expect(dirtyProvider.options.token()).rejects.toThrow("stale_epoch");
+  await Promise.resolve();
+  expect(dirtyRefused).toEqual(["stale_epoch"]);
+
+  // 3) Clean online token sync (`isAuthenticated = true, synced = true, unsyncedChanges = 0`) refreshes scope seamlessly
+  // and notifies `onScopeRenewed`; leaving warm and reopening with a different scope destroys the stale warm session!
+  const cleanRefused: string[] = [];
+  const renewedScopes: Array<{ visibility: string; project_id?: string }> = [];
+  const { releaseLiveSession } = await import("./live-sessions");
+  const cleanSession = openLiveSession({
+    url,
+    scope: scope("c"),
+    grant: initialGrant,
+    renew: async () => ({
+      ...grant("epoch-1"),
+      ticket: "e30.renewed-c",
+      scope: { visibility: "workspace" as const },
+    }),
+  });
+  cleanSession.setHandlers({
+    onRefused: (reason) => {
+      cleanRefused.push(reason);
+    },
+    onScopeRenewed: (next) => {
+      renewedScopes.push(next);
+    },
+  });
+  const cleanProvider = created.providers[2]!;
+  await expect(cleanProvider.options.token()).resolves.toBe(initialGrant.ticket);
+  cleanProvider.isAuthenticated = true;
+  cleanProvider.synced = true;
+  cleanProvider.unsyncedChanges = 0;
+  await expect(cleanProvider.options.token()).resolves.toBe("e30.renewed-c");
+  await Promise.resolve();
+  expect(cleanRefused).toEqual([]);
+  expect(renewedScopes).toEqual([{ visibility: "workspace" }]);
+
+  releaseLiveSession(cleanSession, true);
+  expect(cleanSession.ended).toBe(false);
+  const reopenedDifferentScope = openLiveSession({
+    url,
+    scope: scope("c"),
+    grant: {
+      ...grant("epoch-1"),
+      scope: { visibility: "workspace" as const, project_id: "proj-2" },
+    },
+    renew,
+  });
+  expect(cleanSession.ended).toBe(true);
+  expect(reopenedDifferentScope).not.toBe(cleanSession);
+});

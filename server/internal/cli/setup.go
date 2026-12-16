@@ -20,6 +20,7 @@ func setupCommand(deps Deps) *cobra.Command {
 		appURL         string
 		fromToken      bool
 		fromSetupToken bool
+		remote         bool
 		workspaceSlug  string
 		foreground     bool
 		noStart        bool
@@ -33,6 +34,12 @@ func setupCommand(deps Deps) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if fromToken && fromSetupToken {
 				return usageError("cannot combine --token and --setup-token")
+			}
+			if fromToken && remote {
+				return usageError("cannot combine --token and --remote")
+			}
+			if fromSetupToken && remote {
+				return usageError("cannot combine --setup-token and --remote")
 			}
 			if hasRunTokenContext() {
 				return authError("baton setup requires a personal access token")
@@ -84,7 +91,15 @@ func setupCommand(deps Deps) *cobra.Command {
 			}
 
 			var me profile
-			if fromSetupToken || (!fromToken && os.Getenv("BATON_SETUP_TOKEN") != "") {
+			if remote {
+				me, err = remoteLogin(cmd, deps, cfg, df.machineName)
+				if err != nil {
+					return err
+				}
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Logged in as %s <%s>\n", terminalText(me.User.Name), terminalText(me.User.Email)); err != nil {
+					return err
+				}
+			} else if fromSetupToken || (!fromToken && os.Getenv("BATON_SETUP_TOKEN") != "") {
 				value := strings.TrimSpace(os.Getenv("BATON_SETUP_TOKEN"))
 				if value == "" {
 					value, err = readToken(cmd)
@@ -300,10 +315,14 @@ func setupCommand(deps Deps) *cobra.Command {
 			if foreground {
 				return runDaemonForeground(cmd, deps, dcfg, latest.autoUpdateEnabled())
 			}
-			if err := stopDaemonByDataDir(cmd.Context(), cmd.OutOrStdout(), dcfg.DataDir, true); err != nil {
-				return err
+			if stopErr := stopDaemonByDataDir(cmd.Context(), cmd.OutOrStdout(), dcfg.DataDir, true); stopErr != nil {
+				return stopErr
 			}
-			return startDaemonBackground(cmd, deps, dcfg, engines, nil)
+			childEnv := os.Environ()
+			if remote || fromSetupToken || (!fromToken && os.Getenv("BATON_SETUP_TOKEN") != "") || latest.Token != envToken() {
+				childEnv = environWithout(childEnv, "BATON_TOKEN", "BATON_SETUP_TOKEN")
+			}
+			return startDaemonBackgroundWithEnv(cmd, deps, dcfg, engines, nil, childEnv)
 		},
 	}
 
@@ -311,6 +330,7 @@ func setupCommand(deps Deps) *cobra.Command {
 	cmd.Flags().StringVar(&appURL, "app-url", "", "Baton web application URL")
 	cmd.Flags().BoolVar(&fromToken, "token", false, "Sign in with a personal access token from BATON_TOKEN or stdin")
 	cmd.Flags().BoolVar(&fromSetupToken, "setup-token", false, "Sign in using a short-lived setup token from BATON_SETUP_TOKEN or stdin")
+	cmd.Flags().BoolVar(&remote, "remote", false, "Authorize login from a browser on another device")
 	cmd.Flags().StringVar(&workspaceSlug, "workspace", "", "Workspace slug to select")
 	cmd.Flags().BoolVar(&foreground, "foreground", false, "Run the daemon in the foreground")
 	cmd.Flags().BoolVar(&noStart, "no-start", false, "Configure and authenticate without starting the daemon")

@@ -1941,6 +1941,45 @@ func (q *Queries) ListClaimCandidates(ctx context.Context, arg ListClaimCandidat
 	return items, nil
 }
 
+const listCommentSourceRunIssues = `-- name: ListCommentSourceRunIssues :many
+SELECT id, issue_id
+FROM runs
+WHERE workspace_id = $1
+  AND id = ANY($2::uuid[])
+  AND chat_id IS NULL
+  AND issue_id IS NOT NULL
+`
+
+type ListCommentSourceRunIssuesParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	RunIds      []uuid.UUID `json:"run_ids"`
+}
+
+type ListCommentSourceRunIssuesRow struct {
+	ID      uuid.UUID   `json:"id"`
+	IssueID pgtype.UUID `json:"issue_id"`
+}
+
+func (q *Queries) ListCommentSourceRunIssues(ctx context.Context, arg ListCommentSourceRunIssuesParams) ([]ListCommentSourceRunIssuesRow, error) {
+	rows, err := q.db.Query(ctx, listCommentSourceRunIssues, arg.WorkspaceID, arg.RunIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCommentSourceRunIssuesRow{}
+	for rows.Next() {
+		var i ListCommentSourceRunIssuesRow
+		if err := rows.Scan(&i.ID, &i.IssueID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssueDescendants = `-- name: ListIssueDescendants :many
 WITH RECURSIVE tree AS (
     SELECT i.id, i.number, i.title, 0 AS depth, ARRAY[i.id] AS path

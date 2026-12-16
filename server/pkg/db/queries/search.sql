@@ -107,26 +107,35 @@ ORDER BY c.updated_at DESC, c.id DESC
 LIMIT @page_size;
 
 -- name: SearchWorkspaceDocs :many
-SELECT d.id, d.title, d.content, d.project_id, d.updated_at
+SELECT d.id, d.title, d.content, d.project_id, d.visibility, d.updated_at
 FROM docs d
 WHERE d.workspace_id = @workspace_id
+    AND d.purge_pending_at IS NULL
     AND d.archived_at IS NULL
     AND (
-        NOT @filter_viewer::boolean
-        OR (d.project_id IS NULL AND NOT @viewer_is_guest::boolean)
-        OR EXISTS (
-            SELECT 1 FROM projects p
-            WHERE p.workspace_id = d.workspace_id AND p.id = d.project_id
-                AND (
-                    (NOT @viewer_is_guest::boolean AND (p.visibility = 'workspace'
-                    OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
-                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
-                    OR EXISTS (
-                        SELECT 1 FROM project_members pm
-                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+        (d.visibility = 'private'
+            AND @allow_private::boolean
+            AND NOT @viewer_is_guest::boolean
+            AND @viewer_user_id::uuid <> '00000000-0000-0000-0000-000000000000'::uuid
+            AND d.created_by_type = 'member'
+            AND d.created_by_id = @viewer_user_id::uuid)
+        OR (d.visibility = 'workspace' AND (
+            NOT @filter_viewer::boolean
+            OR (d.project_id IS NULL AND NOT @viewer_is_guest::boolean)
+            OR EXISTS (
+                SELECT 1 FROM projects p
+                WHERE p.workspace_id = d.workspace_id AND p.id = d.project_id
+                    AND (
+                        (NOT @viewer_is_guest::boolean AND (p.visibility = 'workspace'
+                        OR (p.creator_type = 'member' AND p.creator_id = @viewer_user_id::uuid)
+                        OR COALESCE(p.lead_type = 'member' AND p.lead_id = @viewer_user_id::uuid, FALSE)))
+                        OR EXISTS (
+                            SELECT 1 FROM project_members pm
+                            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = @viewer_user_id::uuid
+                        )
                     )
-                )
-        )
+            )
+        ))
     )
     AND (
         (plainto_tsquery('simple', @q::text) <> ''::tsquery AND to_tsvector('simple', coalesce(d.title, '') || ' ' || coalesce(d.content, '')) @@ plainto_tsquery('simple', @q::text))

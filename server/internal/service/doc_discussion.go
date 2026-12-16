@@ -14,17 +14,13 @@ import (
 )
 
 func (s *DocService) ListDiscussionRuns(ctx context.Context, ws, doc uuid.UUID) ([]db.ListDocDiscussionRunsRow, error) {
-	_, user := docViewer(ctx)
 	var runs []db.ListDocDiscussionRunsRow
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		q := s.queries.WithTx(tx)
-		readers, err := q.ConnectedDocReaders(ctx, db.ConnectedDocReadersParams{WorkspaceID: ws, DocID: doc, UserIds: []uuid.UUID{user}})
-		if err != nil {
-			return fmt.Errorf("check document discussion visibility: %w", err)
+		if _, err := visibleDoc(ctx, q, ws, doc, false); err != nil {
+			return err
 		}
-		if len(readers) == 0 {
-			return ErrDocNotFound
-		}
+		var err error
 		runs, err = q.ListDocDiscussionRuns(ctx, db.ListDocDiscussionRunsParams{WorkspaceID: ws, DocID: doc})
 		if err != nil {
 			return fmt.Errorf("list document discussion runs: %w", err)
@@ -254,18 +250,43 @@ func cancelDocThreadRunsTx(ctx context.Context, q *db.Queries, wsID, docID uuid.
 			audience: audiences[saved.ChatID.Bytes],
 		})
 	}
-	for i := range cancelled {
-		status := "failed"
-		if cancelled[i].run.Steerable {
-			status = "uncertain"
-		}
-		inputs, err := terminalizeRunInputs(ctx, q, cancelled[i].run, status, "run_cancelled", now)
-		if err != nil {
-			return nil, err
-		}
-		cancelled[i].inputs = inputs
+	if err := terminalizeCancelledDiscussionInputsTx(ctx, q, wsID, cancelled, now); err != nil {
+		return nil, err
 	}
 	return cancelled, nil
+}
+
+func terminalizeCancelledDiscussionInputsTx(ctx context.Context, q *db.Queries, wsID uuid.UUID, cancelled []cancelledDiscussionRun, now time.Time) error {
+	if len(cancelled) == 0 {
+		return nil
+	}
+	runIDs := make([]uuid.UUID, 0, len(cancelled))
+	uncertainIDs := make([]uuid.UUID, 0, len(cancelled))
+	indexByRun := make(map[uuid.UUID]int, len(cancelled))
+	for i := range cancelled {
+		id := cancelled[i].run.ID
+		runIDs = append(runIDs, id)
+		indexByRun[id] = i
+		if cancelled[i].run.Steerable {
+			uncertainIDs = append(uncertainIDs, id)
+		}
+	}
+	inputs, err := q.TerminalizeCancelledRunInputs(ctx, db.TerminalizeCancelledRunInputsParams{
+		WorkspaceID:     wsID,
+		RunIds:          runIDs,
+		UncertainRunIds: uncertainIDs,
+		FailureReason:   "run_cancelled",
+		UpdatedAt:       now,
+	})
+	if err != nil {
+		return fmt.Errorf("terminalize cancelled discussion run inputs: %w", err)
+	}
+	for _, input := range inputs {
+		if idx, ok := indexByRun[input.RunID]; ok {
+			cancelled[idx].inputs = append(cancelled[idx].inputs, input)
+		}
+	}
+	return nil
 }
 
 func (s *DocService) publishCancelledDiscussionRuns(actor Actor, cancelled []cancelledDiscussionRun) {

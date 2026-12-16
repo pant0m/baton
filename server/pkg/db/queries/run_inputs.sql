@@ -94,6 +94,19 @@ WHERE i.workspace_id = @workspace_id AND i.id IN (SELECT id FROM locked)
     AND @status IN ('failed', 'uncertain', 'superseded')
 RETURNING *;
 
+-- name: TerminalizeCancelledRunInputs :many
+WITH locked AS MATERIALIZED (
+    SELECT i.id FROM run_inputs i
+    WHERE i.workspace_id = @workspace_id AND i.run_id = ANY(@run_ids::uuid[]) AND i.status = 'pending'
+    ORDER BY i.id ASC FOR UPDATE
+)
+UPDATE run_inputs i
+SET status = CASE WHEN i.run_id = ANY(@uncertain_run_ids::uuid[]) THEN 'uncertain' ELSE 'failed' END,
+    failure_reason = @failure_reason,
+    updated_at = @updated_at
+WHERE i.workspace_id = @workspace_id AND i.id IN (SELECT id FROM locked)
+RETURNING *;
+
 -- name: MarkRunInputFallbackQueued :one
 UPDATE run_inputs SET status = 'fallback_queued', fallback_run_id = @fallback_run_id, updated_at = @updated_at
 WHERE workspace_id = @workspace_id AND run_id = @run_id AND id = @id AND status IN ('failed', 'uncertain')

@@ -325,6 +325,12 @@ func tombstoneAccount(ctx context.Context, q *db.Queries, userID uuid.UUID, now 
 	if err := q.DeleteUserSessionsForUser(ctx, userID); err != nil {
 		return fmt.Errorf("delete account sessions: %w", err)
 	}
+	if err := q.CancelApprovedCLIRemoteLoginsForUser(ctx, db.CancelApprovedCLIRemoteLoginsForUserParams{
+		UserID: pgconv.UUID(userID),
+		Now:    pgconv.Timestamptz(now),
+	}); err != nil {
+		return fmt.Errorf("cancel approved remote logins: %w", err)
+	}
 	if err := q.DeleteAccessTokensForUser(ctx, userID); err != nil {
 		return fmt.Errorf("delete account access tokens: %w", err)
 	}

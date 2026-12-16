@@ -948,3 +948,11 @@ WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND claimed_at IS NO
   AND verification_results @> '[{"baseline":true}]'::jsonb
 ORDER BY claimed_at, id
 LIMIT 1;
+
+-- name: ListCommentSourceRunIssues :many
+SELECT id, issue_id
+FROM runs
+WHERE workspace_id = @workspace_id
+  AND id = ANY(@run_ids::uuid[])
+  AND chat_id IS NULL
+  AND issue_id IS NOT NULL;

@@ -8,7 +8,7 @@ import {
   parseAutopilotRunResponse,
   updateAutopilotBody,
 } from "../../autopilots/schema";
-import { InboxArchiveAllResultSchema, InboxCountSchema, InboxListSchema } from "../../inbox/schema";
+import { InboxArchiveAllResultSchema, InboxCountSchema, InboxListSchema, IssueSnoozeResultSchema } from "../../inbox/schema";
 import {
   AgentPluginListSchema,
   createPluginBody,
@@ -45,6 +45,8 @@ import {
   inboxItemPath,
   inboxPath,
   issuePullRequestsPath,
+  issueSnoozePath,
+  issueUnsnoozePath,
   pluginCatalogPath,
   pluginInstallGitPath,
   pluginInstallTemplatePath,
@@ -98,6 +100,20 @@ export function automationAndInboxEndpoints({ request }: RequestContext) {
     },
     unsnoozeInboxItem(id, scope = {}) {
       return request(() => `${inboxItemPath(id)}/unsnooze`, { ...scope, method: "POST" });
+    },
+    snoozeIssue(idOrIdentifier, snoozedUntil, scope = {}) {
+      return request(
+        () => issueSnoozePath(idOrIdentifier),
+        { ...scope, method: "POST", body: { until: snoozedUntil } },
+        (data) => IssueSnoozeResultSchema.parse(data),
+      );
+    },
+    unsnoozeIssue(idOrIdentifier, scope = {}) {
+      return request(
+        () => issueUnsnoozePath(idOrIdentifier),
+        { ...scope, method: "POST", body: {} },
+        (data) => IssueSnoozeResultSchema.parse(data),
+      );
     },
     listPluginPages(scope = {}) {
       return request(`${pluginsPath}/pages`, scope, data => PublishedPluginPagesSchema.parse(data));

@@ -292,6 +292,18 @@ export function convertListItemType(
   return true;
 }
 
+export function extractListItemText(
+  editor: Editor,
+  listPos: number,
+  itemIndex: number,
+): string {
+  const listNode = editor.state.doc.nodeAt(listPos);
+  if (!listNode || !isListKind(listNode.type.name)) return "";
+  const target = listItemOffset(listNode, listPos, itemIndex);
+  if (!target) return "";
+  return target.node.textBetween(0, target.node.content.size, "\n").trim();
+}
+
 export function DocListItemHandle({
   listPos,
   itemIndex,
@@ -302,6 +314,7 @@ export function DocListItemHandle({
   onToggleMenu,
   onCloseMenu,
   onConvert,
+  onCreateIssue,
   onDuplicate,
   onDelete,
   onDragStart,
@@ -316,6 +329,7 @@ export function DocListItemHandle({
   onToggleMenu: () => void;
   onCloseMenu: () => void;
   onConvert: (target: ListKind) => void;
+  onCreateIssue?: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
   onDragStart: (listPos: number, itemIndex: number) => void;
@@ -393,6 +407,17 @@ export function DocListItemHandle({
               </button>
             ))}
             <div className="my-1 border-t border-divider" />
+            {onCreateIssue && (
+              <button
+                type="button"
+                role="menuitem"
+                className="cursor-pointer rounded-control px-2 py-1 text-left text-caption text-ink hover:bg-surface-subtle"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onCreateIssue}
+              >
+                {t("docSelectionCreateIssue")}
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"

@@ -81,3 +81,23 @@ export function useRevokeSessionMutation(api: ApiClient) {
 export function useRevokeOtherSessionsMutation(api: ApiClient) {
   return useSessionInvalidatingMutation(() => api.revokeOtherSessions());
 }
+
+export function useApproveCliRemoteLoginMutation(api: ApiClient) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) => api.approveCliRemoteLogin(code),
+    onSuccess: (result, code) => {
+      queryClient.setQueryData(authKeys.cliRemote(code), result);
+    },
+  });
+}
+
+export function useCancelCliRemoteLoginMutation(api: ApiClient) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) => api.cancelCliRemoteLogin(code),
+    onSuccess: (result, code) => {
+      queryClient.setQueryData(authKeys.cliRemote(code), result);
+    },
+  });
+}

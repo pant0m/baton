@@ -445,3 +445,89 @@ WHERE s.workspace_id = @workspace_id AND s.issue_id = @issue_id
             AND i.details->>'comment_id' = sqlc.arg(comment_id)::uuid::text
     )
 ORDER BY s.user_id;
+
+-- name: SnoozeIssueInboxItems :execrows
+WITH target AS (
+    SELECT t.id
+    FROM inbox_items t
+    WHERE t.workspace_id = @workspace_id
+      AND t.user_id = @user_id
+      AND t.issue_id = @issue_id
+      AND t.archived_at IS NULL
+      AND EXISTS (
+          SELECT 1 FROM visible_inbox_items v
+          WHERE v.workspace_id = t.workspace_id
+            AND v.user_id = t.user_id
+            AND v.id = t.id
+      )
+    ORDER BY t.id
+    FOR UPDATE OF t
+)
+UPDATE inbox_items i
+SET snoozed_until = @until,
+    returned_at = @until,
+    archived_at = NULL,
+    read_at = NULL,
+    details = i.details - 'snooze_arrival'
+FROM target
+WHERE i.workspace_id = @workspace_id
+  AND i.id = target.id;
+
+-- name: ReuseArchivedIssueReminder :execrows
+WITH target AS (
+    SELECT t.id
+    FROM inbox_items t
+    WHERE t.workspace_id = @workspace_id
+      AND t.user_id = @user_id
+      AND t.issue_id = @issue_id
+      AND t.kind = 'issue_reminder'
+      AND t.archived_at IS NOT NULL
+    ORDER BY t.archived_at DESC, t.id DESC
+    LIMIT 1
+    FOR UPDATE OF t
+)
+UPDATE inbox_items i
+SET title = @title,
+    snoozed_until = @until,
+    returned_at = @until,
+    archived_at = NULL,
+    read_at = NULL,
+    details = '{}'::jsonb
+FROM target
+WHERE i.workspace_id = @workspace_id
+  AND i.id = target.id;
+
+-- name: CreateSnoozedIssueReminder :one
+INSERT INTO inbox_items (
+    workspace_id, user_id, issue_id, kind, title, body, actor_type, actor_id, details,
+    read_at, snoozed_until, returned_at, created_at
+) VALUES (
+    @workspace_id, @user_id, @issue_id, 'issue_reminder', @title, '', 'member', @user_id, '{}'::jsonb,
+    NULL, @until, @until, @now
+)
+RETURNING *;
+
+-- name: UnsnoozeIssueInboxItems :execrows
+WITH target AS (
+    SELECT t.id
+    FROM inbox_items t
+    WHERE t.workspace_id = @workspace_id
+      AND t.user_id = @user_id
+      AND t.issue_id = @issue_id
+      AND t.archived_at IS NULL
+      AND t.snoozed_until > @now
+      AND EXISTS (
+          SELECT 1 FROM visible_inbox_items v
+          WHERE v.workspace_id = t.workspace_id
+            AND v.user_id = t.user_id
+            AND v.id = t.id
+      )
+    ORDER BY t.id
+    FOR UPDATE OF t
+)
+UPDATE inbox_items i
+SET snoozed_until = NULL,
+    returned_at = @now
+FROM target
+WHERE i.workspace_id = @workspace_id
+  AND i.id = target.id;

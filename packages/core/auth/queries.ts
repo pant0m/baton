@@ -8,6 +8,7 @@ export const authKeys = {
   providers: ["auth-providers"] as const,
   sessions: ["sessions"] as const,
   accountDeletion: ["account-deletion"] as const,
+  cliRemote: (code: string) => ["cli-remote-login", code] as const,
 };
 
 export const defaultAuthProviders: AuthProviders = {
@@ -60,6 +61,15 @@ export function sessionsQueryOptions(api: ApiClient) {
   return queryOptions({
     queryKey: authKeys.sessions,
     queryFn: ({ signal }) => api.listSessions({ signal }),
+    retry: shouldRetryRequest,
+  });
+}
+
+export function cliRemoteLoginQueryOptions(api: ApiClient, code: string) {
+  return queryOptions({
+    queryKey: authKeys.cliRemote(code),
+    queryFn: ({ signal }) => api.getCliRemoteLogin(code, { signal }),
+    staleTime: 0,
     retry: shouldRetryRequest,
   });
 }

@@ -196,6 +196,17 @@ func departWorkspacesTx(ctx context.Context, q *db.Queries, userID uuid.UUID, ws
 	for _, row := range paused {
 		byWorkspace[row.WorkspaceID].changed(EventAutopilotChanged, row.ID, nil)
 	}
+	purgedDocs, err := q.MarkDepartingPrivateDocsPurgePending(ctx, db.MarkDepartingPrivateDocsPurgePendingParams{
+		WorkspaceIds: wsIDs,
+		UserID:       userID,
+		Now:          pgconv.Timestamptz(now),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("mark departing member's private docs for purge: %w", err)
+	}
+	for _, row := range purgedDocs {
+		byWorkspace[row.WorkspaceID].changed(EventDocDeleted, row.ID, &userID)
+	}
 	issues, err := q.SettleDepartingIssueOwnersAndReviewers(ctx, db.SettleDepartingIssueOwnersAndReviewersParams{WorkspaceIds: wsIDs, Departed: pgconv.UUID(userID), UpdatedAt: now})
 	if err != nil {
 		return nil, fmt.Errorf("settle issue owners and reviewers: %w", err)

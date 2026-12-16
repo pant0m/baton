@@ -13,12 +13,18 @@ export type DocDiscussionRuns = z.infer<typeof DocDiscussionRunsSchema>;
 export const DocActorTypeSchema = withUnknown(["member", "agent", "squad"]);
 export type DocActorType = z.infer<typeof DocActorTypeSchema>;
 
+export type DocVisibility = "workspace" | "private";
+export const DocVisibilitySchema = z.unknown().optional().transform(
+  (value): DocVisibility => (value === "private" ? "private" : "workspace"),
+);
+
 const docSummaryFields = {
   id: z.string(),
   workspace_id: z.string(),
   project_id: z.string().nullish().transform((value) => value ?? null),
   parent_id: z.string().nullish().transform((value) => value ?? null),
   folder_id: z.string().nullish().transform((value) => value ?? null),
+  visibility: DocVisibilitySchema,
   title: z.string(),
   icon: z.string().nullish().transform((value) => value ?? ""),
   position: z.number().nullish().transform((value) => value ?? 0),
@@ -230,6 +236,36 @@ export function createDocBody(input: CreateDocInput) {
     ...(input.parentId !== undefined ? { parent_id: input.parentId } : {}),
     ...(input.folderId !== undefined ? { folder_id: input.folderId } : {}),
     ...(input.projectId !== undefined ? { project_id: input.projectId } : {}),
+  };
+}
+
+export interface CreatePrivateDocInput {
+  title: string;
+  content?: string;
+  icon?: string;
+}
+
+export function createPrivateDocBody(input: CreatePrivateDocInput) {
+  return {
+    title: input.title,
+    ...(input.content !== undefined ? { content: input.content } : {}),
+    ...(input.icon !== undefined ? { icon: input.icon } : {}),
+  };
+}
+
+export interface SetDocVisibilityInput {
+  visibility: DocVisibility;
+  expectedRevision: number;
+  projectId?: string | null;
+  folderId?: string | null;
+}
+
+export function setDocVisibilityBody(input: SetDocVisibilityInput) {
+  return {
+    visibility: input.visibility,
+    expected_revision: input.expectedRevision,
+    ...(input.projectId !== undefined ? { project_id: input.projectId } : {}),
+    ...(input.folderId !== undefined ? { folder_id: input.folderId } : {}),
   };
 }
 

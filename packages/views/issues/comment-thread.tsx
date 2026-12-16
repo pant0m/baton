@@ -13,7 +13,7 @@ import { useAuth } from "../platform/auth-context";
 import { useWorkspace } from "../platform/workspace-guard";
 import { useApi } from "../platform/api-context";
 import { usePublicServerUrl } from "../platform/desktop-bridge";
-import { NavigationLink } from "../platform/navigation";
+import { NavigationLink, useNavigation } from "../platform/navigation";
 import { runWaitLabel } from "../runs/run-display";
 import { useCommentDraft } from "../shared/issue-view-provider";
 import { CommentAttachments } from "./attachment-list";
@@ -47,6 +47,7 @@ export type CommentContext = {
   /** Pinned comments on the issue; the pin action is offered only when it is known. */
   pinnedCount?: number;
   onCreateSubtaskFromComment?: (comment: Comment) => void;
+  onOpenRunId?: (runId: string) => void;
 };
 type Context = CommentContext;
 type ThreadProps = Context & { root?: Comment; replies: readonly Comment[]; afterComment?: (comment: Comment) => ReactNode; footer?: ReactNode };
@@ -211,6 +212,7 @@ function LiveComment({
   const api = useApi();
   const publicServerUrl = usePublicServerUrl();
   const { id, slug, role } = useWorkspace();
+  const { push } = useNavigation();
   const { me } = useAuth();
   const remove = useDeleteCommentMutation(api, id);
   const pin = usePinCommentMutation(api, id);
@@ -266,8 +268,17 @@ function LiveComment({
   const pinnedBy = comment.pinnedBy
     ? actorLabel(comment.pinnedBy, context.membersReady ? context.members : undefined, context.membersTruncated, context.agents)
     : undefined;
+  const sourceRunId = !comment.deleted && role !== "guest" ? comment.sourceRunId : undefined;
 
   const menuItems: MenuItem[] = [
+    ...(sourceRunId ? [{
+      id: "view-run",
+      label: t("commentViewRun"),
+      onSelect: () => {
+        if (context.onOpenRunId) context.onOpenRunId(sourceRunId);
+        else push(paths.run(slug, sourceRunId));
+      },
+    }] : []),
     ...(context.pinnedCount !== undefined ? [{
       id: "pin",
       label: t(comment.pinnedAt ? "commentActionUnpin" : "commentActionPin"),
@@ -363,6 +374,27 @@ function LiveComment({
       {pinError && <span role="alert" className="text-dense text-danger-ink">{pinError}</span>}
       {!action && (
         <div className="ms-auto flex items-center gap-0.5">
+          {sourceRunId && (
+            context.onOpenRunId ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="min-h-6 gap-1 px-2 text-caption text-muted hover:text-ink"
+                onClick={() => context.onOpenRunId?.(sourceRunId)}
+              >
+                <span aria-hidden="true" className="font-mono text-dense">&gt;_</span>
+                <span>{t("commentViewRun")}</span>
+              </Button>
+            ) : (
+              <NavigationLink
+                href={paths.run(slug, sourceRunId)}
+                className="inline-flex min-h-6 items-center gap-1 rounded-control px-2 text-caption text-muted no-underline! hover:bg-surface-subtle hover:text-ink"
+              >
+                <span aria-hidden="true" className="font-mono text-dense">&gt;_</span>
+                <span>{t("commentViewRun")}</span>
+              </NavigationLink>
+            )
+          )}
           <Button variant="ghost" size="sm" className="min-h-6 px-2 text-caption" onClick={() => setAction("reply")}>
             {t("issueReply")}
           </Button>

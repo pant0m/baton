@@ -27,6 +27,8 @@ type RunPrincipal struct {
 	IsGuest                                                         bool
 	IsChiefOfStaff                                                  bool
 	IsDocDiscussion                                                 bool
+	IsPrivateChat                                                   bool
+	ChatOwnerUserID                                                 uuid.UUID
 	IsSquadLeader                                                   bool
 	IssueCreation                                                   bool
 	IssueCreationProjectID                                          uuid.UUID
@@ -69,6 +71,25 @@ func (p RunPrincipal) ActiveOriginUserID() uuid.UUID {
 func (p RunPrincipal) ActiveOriginUserRole() string {
 	_, _, role := p.OriginViewer()
 	return role
+}
+
+func (p RunPrincipal) CanAccessPrivateDoc(docID uuid.UUID, createdByType string, createdByID uuid.UUID) bool {
+	if createdByType != ActorMember || createdByID == uuid.Nil {
+		return false
+	}
+	if p.IsDocDiscussion && p.DocID == docID {
+		return p.TriggerUserID != uuid.Nil && p.TriggerUserRole != RoleGuest && p.TriggerUserID == createdByID
+	}
+	if p.IsChiefOfStaff {
+		origin := p.ActiveOriginUserID()
+		return origin != uuid.Nil && p.ActiveOriginUserRole() != RoleGuest && origin == createdByID
+	}
+	return false
+}
+
+func (p RunPrincipal) CanListPrivateDocs() bool {
+	origin := p.ActiveOriginUserID()
+	return p.IsChiefOfStaff && origin != uuid.Nil && p.ActiveOriginUserRole() != RoleGuest
 }
 
 type actorContextKey struct{}

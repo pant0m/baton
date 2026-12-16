@@ -138,46 +138,112 @@ func (s *AccountService) ListSessions(ctx context.Context, userID uuid.UUID) ([]
 
 func (s *AccountService) RevokeSession(ctx context.Context, userID, sessionID uuid.UUID) error {
 	now := s.now()
-	rows, err := s.queries.RevokeUserSession(ctx, db.RevokeUserSessionParams{
-		ID:        sessionID,
-		UserID:    userID,
-		RevokedAt: pgconv.Timestamptz(now),
+	run := func(q *db.Queries) error {
+		rows, err := q.RevokeUserSession(ctx, db.RevokeUserSessionParams{
+			ID:        sessionID,
+			UserID:    userID,
+			RevokedAt: pgconv.Timestamptz(now),
+		})
+		if err != nil {
+			return fmt.Errorf("revoke user session: %w", err)
+		}
+		if rows == 0 {
+			return ErrSessionNotFound
+		}
+		if err := q.CancelApprovedCLIRemoteLoginsForSession(ctx, db.CancelApprovedCLIRemoteLoginsForSessionParams{
+			SessionID: pgconv.UUID(sessionID),
+			Now:       pgconv.Timestamptz(now),
+		}); err != nil {
+			return fmt.Errorf("cancel session remote logins: %w", err)
+		}
+		return nil
+	}
+	if s.pool == nil {
+		return run(s.queries)
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return run(s.queries.WithTx(tx))
 	})
-	if err != nil {
-		return fmt.Errorf("revoke user session: %w", err)
-	}
-	if rows == 0 {
-		return ErrSessionNotFound
-	}
-	return nil
 }
 
 func (s *AccountService) RevokeOtherSessions(ctx context.Context, userID, keepSessionID uuid.UUID) (int, error) {
 	now := s.now()
-	rows, err := s.queries.RevokeOtherUserSessions(ctx, db.RevokeOtherUserSessionsParams{
-		UserID:    userID,
-		KeepID:    keepSessionID,
-		RevokedAt: pgconv.Timestamptz(now),
-		Now:       now,
-	})
-	if err != nil {
-		return 0, fmt.Errorf("revoke other user sessions: %w", err)
+	var revoked int
+	run := func(q *db.Queries) error {
+		rows, err := q.RevokeOtherUserSessions(ctx, db.RevokeOtherUserSessionsParams{
+			UserID:    userID,
+			KeepID:    keepSessionID,
+			RevokedAt: pgconv.Timestamptz(now),
+			Now:       now,
+		})
+		if err != nil {
+			return fmt.Errorf("revoke other user sessions: %w", err)
+		}
+		if keepSessionID == uuid.Nil {
+			if err := q.CancelApprovedCLIRemoteLoginsForUser(ctx, db.CancelApprovedCLIRemoteLoginsForUserParams{
+				UserID: pgconv.UUID(userID),
+				Now:    pgconv.Timestamptz(now),
+			}); err != nil {
+				return fmt.Errorf("cancel user remote logins: %w", err)
+			}
+		} else {
+			if err := q.CancelApprovedCLIRemoteLoginsForOtherSessions(ctx, db.CancelApprovedCLIRemoteLoginsForOtherSessionsParams{
+				UserID:        pgconv.UUID(userID),
+				KeepSessionID: pgconv.UUID(keepSessionID),
+				Now:           pgconv.Timestamptz(now),
+			}); err != nil {
+				return fmt.Errorf("cancel other sessions remote logins: %w", err)
+			}
+		}
+		revoked = int(rows)
+		return nil
 	}
-	return int(rows), nil
+	if s.pool == nil {
+		return revoked, run(s.queries)
+	}
+	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		return run(s.queries.WithTx(tx))
+	}); err != nil {
+		return 0, err
+	}
+	return revoked, nil
 }
 
 // SignOut revokes the session. For a session created through OIDC whose
 // provider advertises an end_session_endpoint, it returns the URL that signs
 // the person out of the provider too; otherwise it returns "".
 func (s *AccountService) SignOut(ctx context.Context, userID, sessionID uuid.UUID) (string, error) {
-	ended, err := s.queries.EndUserSession(ctx, db.EndUserSessionParams{
-		ID: sessionID, UserID: userID, RevokedAt: pgconv.Timestamptz(s.now()),
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrSessionNotFound
+	now := s.now()
+	var ended db.EndUserSessionRow
+	run := func(q *db.Queries) error {
+		var err error
+		ended, err = q.EndUserSession(ctx, db.EndUserSessionParams{
+			ID: sessionID, UserID: userID, RevokedAt: pgconv.Timestamptz(now),
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrSessionNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("end user session: %w", err)
+		}
+		if err := q.CancelApprovedCLIRemoteLoginsForSession(ctx, db.CancelApprovedCLIRemoteLoginsForSessionParams{
+			SessionID: pgconv.UUID(sessionID),
+			Now:       pgconv.Timestamptz(now),
+		}); err != nil {
+			return fmt.Errorf("cancel session remote logins: %w", err)
+		}
+		return nil
+	}
+	var err error
+	if s.pool == nil {
+		err = run(s.queries)
+	} else {
+		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			return run(s.queries.WithTx(tx))
+		})
 	}
 	if err != nil {
-		return "", fmt.Errorf("end user session: %w", err)
+		return "", err
 	}
 	if ended.AuthMethod != "oidc" || !ended.OidcIDToken.Valid || !s.oidcConfigured() {
 		return "", nil

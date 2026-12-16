@@ -216,6 +216,7 @@ type realtimePublisher struct {
 	docs       *service.DocService
 	issues     *service.IssueService
 	projects   *service.ProjectService
+	comments   *service.CommentService
 	logger     *slog.Logger
 	dispatcher *realtimeDispatcher
 }
@@ -231,6 +232,13 @@ func personalizeCommentForUser(row service.Comment, userID uuid.UUID) service.Co
 	}
 	row.Reactions = cloned
 	return row
+}
+
+func neutralizeCommentForWebhook(row service.Comment) service.Comment {
+	cleaned := personalizeCommentForUser(row, uuid.Nil)
+	cleaned.SourceRunID.Bytes = [16]byte{}
+	cleaned.SourceRunID.Valid = false
+	return cleaned
 }
 
 func (p realtimePublisher) Publish(event service.Event) {
@@ -310,7 +318,7 @@ func (p realtimePublisher) publishSync(event service.Event, maxSeq uint64) {
 				issue.Duplicates = service.FilterPublicIssueDuplicates(issue.Duplicates)
 				neutral.Value = issue
 			} else if comment, ok := neutral.Value.(service.Comment); ok {
-				neutral.Value = personalizeCommentForUser(comment, uuid.Nil)
+				neutral.Value = neutralizeCommentForWebhook(comment)
 			}
 			p.webhooks.Enqueue(neutral)
 		}
@@ -332,6 +340,34 @@ func (p realtimePublisher) publishSync(event service.Event, maxSeq uint64) {
 			p.logger.Error("resolve realtime issue readers", "error", err)
 			return
 		}
+		restrictedSet := make(map[uuid.UUID]struct{})
+		if _, isComment := event.Value.(service.Comment); isComment {
+			for _, uid := range p.hub.RestrictedUserIDsUpTo(event.WorkspaceID, maxSeq) {
+				restrictedSet[uid] = struct{}{}
+			}
+		}
+		var commentSourceRunReaders map[uuid.UUID]bool
+		if commentVal, ok := event.Value.(service.Comment); ok && commentVal.SourceRunID.Valid {
+			srcIssueID, srcOK := p.comments.ResolveCommentSourceRunIssue(ctx, event.WorkspaceID, commentVal)
+			commentSourceRunReaders = make(map[uuid.UUID]bool, len(recipients))
+			if srcOK {
+				if srcIssueID == commentVal.IssueID {
+					for _, uid := range recipients {
+						if _, guest := restrictedSet[uid]; !guest {
+							commentSourceRunReaders[uid] = true
+						}
+					}
+				} else if p.issues != nil {
+					if allowed, rErr := p.issues.ConnectedReaders(ctx, event.WorkspaceID, srcIssueID, recipients); rErr == nil {
+						for _, uid := range allowed {
+							if _, guest := restrictedSet[uid]; !guest {
+								commentSourceRunReaders[uid] = true
+							}
+						}
+					}
+				}
+			}
+		}
 		var personalizedIssues map[uuid.UUID]service.Issue
 		if issueVal, ok := event.Value.(service.Issue); ok && p.issues != nil && len(recipients) > 0 {
 			personalizedIssues = p.issues.PersonalizeIssueForUsers(ctx, event.WorkspaceID, recipients, issueVal)
@@ -348,7 +384,11 @@ func (p realtimePublisher) publishSync(event service.Event, maxSeq uint64) {
 					userEvent.Value = val
 				}
 			case service.Comment:
-				userEvent.Value = personalizeCommentForUser(val, recipientID)
+				personalized := personalizeCommentForUser(val, recipientID)
+				if personalized.SourceRunID.Valid && !commentSourceRunReaders[recipientID] {
+					personalized.SourceRunID.Valid = false
+				}
+				userEvent.Value = personalized
 			}
 			payload, err := realtimePayload(userEvent)
 			if err != nil {

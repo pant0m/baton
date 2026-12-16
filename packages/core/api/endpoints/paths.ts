@@ -89,7 +89,9 @@ export const issueDeliverablePath = (issueId: string, id: string) =>
 export const issueDeliverableVersionsPath = (issueId: string, id: string) =>
   `${issueDeliverablePath(issueId, id)}/versions`;
 export const docsPath = "/api/docs";
+export const docsPrivatePath = `${docsPath}/private`;
 export const docPath = (id: string) => `${docsPath}/${encodeURIComponent(id)}`;
+export const docVisibilityPath = (id: string) => `${docPath(id)}/visibility`;
 export const docMovePath = (id: string) => `${docPath(id)}/move`;
 export const docRevisionsPath = (id: string) => `${docPath(id)}/revisions`;
 export const docRollbackPath = (id: string) => `${docPath(id)}/rollback`;
@@ -113,6 +115,9 @@ export const issueSubscribePath = (id: string) => `${issuePath(id)}/subscribe`;
 export const issueSubscriberPath = (id: string, userId: string) =>
   `${issuePath(id)}/subscribers/${encodeURIComponent(userId)}`;
 export const issueReadPath = (id: string) => `${issuePath(id)}/read`;
+export const issueSnoozePath = (id: string) => `${issuePath(id)}/snooze`;
+export const issueUnsnoozePath = (id: string) => `${issuePath(id)}/unsnooze`;
+export const cliRemoteLoginPath = (code: string) => `/api/auth/cli-remote/${encodeURIComponent(code)}`;
 export const issueCommentResolvePath = (issueId: string, commentId: string) =>
   `${issuePath(issueId)}/comments/${encodeURIComponent(commentId)}/resolve`;
 export const issueCommentPinPath = (issueId: string, commentId: string) =>

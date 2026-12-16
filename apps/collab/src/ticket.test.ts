@@ -47,3 +47,34 @@ test("a ticket admits only the room of its own kind", () => {
     verify(issue, "issue/" + ids.doc + "/" + crypto.randomUUID(), secret),
   ).toThrow("stale_epoch");
 });
+
+test("verify validates optional formation scope claims on doc tickets", () => {
+  const projectId = crypto.randomUUID();
+  const scoped = sign({
+    ...base,
+    scope: {
+      visibility: "workspace",
+      owner_user_id: ids.id,
+      project_id: projectId,
+    },
+  });
+  expect(verify(scoped, ids.doc + "/" + ids.epoch, secret).scope).toEqual({
+    visibility: "workspace",
+    owner_user_id: ids.id,
+    project_id: projectId,
+  });
+  expect(() =>
+    verify(
+      sign({ ...base, scope: { visibility: "unknown" } }),
+      ids.doc + "/" + ids.epoch,
+      secret,
+    ),
+  ).toThrow("rejected");
+  expect(() =>
+    verify(
+      sign({ ...base, scope: { visibility: "workspace", project_id: "not-a-uuid" } }),
+      ids.doc + "/" + ids.epoch,
+      secret,
+    ),
+  ).toThrow("rejected");
+});

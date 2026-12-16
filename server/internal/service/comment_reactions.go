@@ -157,6 +157,13 @@ func (s *CommentService) Resolve(ctx context.Context, wsID uuid.UUID, ref string
 	if err == nil && changed {
 		s.publish(wsID, actor, EventCommentUpdated, out)
 	}
+	if err == nil {
+		projected := []Comment{out}
+		if projErr := projectCommentsForViewer(ctx, s.queries, wsID, projected); projErr != nil {
+			return Comment{}, projErr
+		}
+		out = projected[0]
+	}
 	return out, err
 }
 

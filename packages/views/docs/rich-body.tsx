@@ -54,6 +54,7 @@ import {
   deleteListItem,
   directListItemElements,
   duplicateListItem,
+  extractListItemText,
   moveListItem,
   resolveListItemFromElement,
   type ListKind,
@@ -66,7 +67,11 @@ import type { connectEditor, Presence } from "./live-binding";
 import { mentionTermAtCaret } from "@baton/editor/markdown-source";
 import { takeLiveTicket } from "../shared/live-tickets";
 
-export type RichBodyHandle = { restoreDraft: (index: number) => void; focus: () => void };
+export type RichBodyHandle = {
+  restoreDraft: (index: number) => void;
+  focus: () => void;
+  drainLive: () => Promise<boolean>;
+};
 
 type Props = {
   ref?: Ref<RichBodyHandle>;
@@ -86,6 +91,7 @@ type Props = {
   onThread: (id: string) => void;
   onClearThread?: () => void;
   onComment: (quote: SelectionAnchor) => void;
+  onCreateIssue?: (snippet: string) => void;
 };
 type Trigger = {
   from: number;
@@ -116,6 +122,7 @@ export function RichBody(props: Props) {
     fileAttachmentInput = useRef<HTMLInputElement>(null);
   const editor = useRef<Editor>(undefined);
   const bound = useRef(false);
+  const liveDrain = useRef<(() => Promise<boolean>) | undefined>(undefined);
   useImperativeHandle(props.ref, () => ({
     restoreDraft(index) {
       const { session, readOnly } = latest.current;
@@ -136,6 +143,11 @@ export function RichBody(props: Props) {
       if (ed && !ed.isDestroyed) {
         ed.commands.focus("start");
       }
+    },
+    drainLive() {
+      return liveDrain.current
+        ? liveDrain.current()
+        : Promise.resolve(!latest.current.session.livePending);
     },
   }), []);
   const rejoin = useRef<(() => void) | undefined>(undefined);
@@ -745,6 +757,10 @@ export function RichBody(props: Props) {
             retry = setTimeout(join, reason === "stale_epoch" ? 0 : retrySoon ? 300 : 5000);
           },
         });
+        liveDrain.current = () =>
+          connection
+            ? connection.waitForOutboundSync()
+            : Promise.resolve(!latest.current.session.livePending);
       } catch (err) {
         if (abort.signal.aborted) return;
         if (err instanceof ApiError && [401, 403, 404].includes(err.status))
@@ -758,6 +774,7 @@ export function RichBody(props: Props) {
     else rejoin.current = () => void join();
     return () => {
       rejoin.current = undefined;
+      liveDrain.current = undefined;
       abort.abort();
       clearTimeout(retry);
       connection?.destroy();
@@ -1097,6 +1114,16 @@ export function RichBody(props: Props) {
             setListItemMenuOpen(false);
             setHoveredListItem(null);
           }}
+          onCreateIssue={
+            props.onCreateIssue
+              ? () => {
+                  const text = extractListItemText(ed, hoveredListItem.listPos, hoveredListItem.itemIndex);
+                  setListItemMenuOpen(false);
+                  setHoveredListItem(null);
+                  if (text) props.onCreateIssue?.(text);
+                }
+              : undefined
+          }
           onDuplicate={() => {
             duplicateListItem(ed, hoveredListItem.listPos, hoveredListItem.itemIndex);
             setListItemMenuOpen(false);
@@ -1186,6 +1213,15 @@ export function RichBody(props: Props) {
                 ed.commands.setTextSelection(trigger.to);
                 setTrigger(undefined);
               }}
+              onCreateIssue={
+                props.onCreateIssue
+                  ? () => {
+                      const snippet = ed.state.doc.textBetween(trigger.from, trigger.to, "\n\n").trim();
+                      setTrigger(undefined);
+                      if (snippet) props.onCreateIssue?.(snippet);
+                    }
+                  : undefined
+              }
             />
           ) : trigger.kind === "mention" ? (
             <>

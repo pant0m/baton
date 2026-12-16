@@ -1424,11 +1424,36 @@ func loadChatExecution(ctx context.Context, q *db.Queries, run db.Run, out *prot
 }
 
 func docRunViewer(ctx context.Context, q *db.Queries, run db.Run) (context.Context, error) {
-	principal := RunPrincipal{WorkspaceID: run.WorkspaceID, IssueID: run.IssueID.Bytes}
+	principal := RunPrincipal{
+		RunID:       run.ID,
+		AgentID:     run.AgentID,
+		WorkspaceID: run.WorkspaceID,
+		IssueID:     run.IssueID.Bytes,
+		ChatID:      run.ChatID.Bytes,
+		Scope:       runScope(run),
+		IsGuest:     run.IsGuest,
+	}
 	if run.IssueID.Valid {
 		if bound, err := q.GetIssue(ctx, db.GetIssueParams{WorkspaceID: run.WorkspaceID, ID: run.IssueID.Bytes}); err == nil && bound.ProjectID.Valid {
 			principal.BoundProjectID = bound.ProjectID.Bytes
 		}
+	}
+	var delegatedChat bool
+	if run.ChatID.Valid {
+		if chat, err := q.GetChatInternal(ctx, db.GetChatInternalParams{WorkspaceID: run.WorkspaceID, ID: run.ChatID.Bytes}); err == nil {
+			principal.ChatOwnerUserID = chat.OwnerUserID
+			delegatedChat = chat.IssueCreation && !chat.DocID.Valid
+			if chat.DocID.Valid && chat.DocThreadID.Valid {
+				principal.IsDocDiscussion = true
+				principal.DocID = chat.DocID.Bytes
+				principal.DocThreadID = chat.DocThreadID.Bytes
+			} else if !chat.DocID.Valid && chat.Visibility == "private" && chat.OwnerUserID != uuid.Nil {
+				principal.IsPrivateChat = true
+			}
+		}
+	}
+	if ag, err := q.GetAgent(ctx, db.GetAgentParams{WorkspaceID: run.WorkspaceID, ID: run.AgentID}); err == nil {
+		principal.IsChiefOfStaff = ag.IsChiefOfStaff && !delegatedChat && !principal.IsDocDiscussion
 	}
 	if run.TriggeredByType == ActorMember {
 		member, err := q.GetMember(ctx, db.GetMemberParams{WorkspaceID: run.WorkspaceID, UserID: run.TriggeredByID})

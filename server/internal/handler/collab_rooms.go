@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"baton/server/internal/service"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 )
@@ -53,8 +54,9 @@ func collabCloseFrame(room, reason string) []byte {
 // own ticket and is authorized, re-validated and closed independently; all
 // rooms on a connection belong to the member who opened the first one.
 type liveRoom struct {
-	ticket atomic.Pointer[liveTicket]
-	closed bool // guarded by liveSocket.mu
+	ticket        atomic.Pointer[liveTicket]
+	notifiedScope *service.CollabDraftScope // guarded by liveSocket.mu
+	closed        bool                      // guarded by liveSocket.mu
 }
 
 type liveSocket struct {
@@ -122,8 +124,38 @@ func (s *liveSocket) bind(t liveTicket, open bool) bool {
 		return false
 	}
 	r.ticket.Store(&t)
+	if t.Scope != nil {
+		copied := *t.Scope
+		r.notifiedScope = &copied
+	} else {
+		r.notifiedScope = nil
+	}
 	s.member = t.ID
 	return true
+}
+
+func (s *liveSocket) shouldNotifyScope(name string, target service.CollabDraftScope) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.rooms[name]
+	if r == nil || r.closed {
+		return false
+	}
+	if r.notifiedScope != nil && service.SameCollabDraftScope(*r.notifiedScope, target) {
+		return false
+	}
+	copied := target
+	r.notifiedScope = &copied
+	return true
+}
+
+func (s *liveSocket) clearNotifiedScope(name string, target service.CollabDraftScope) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.rooms[name]
+	if r != nil && r.notifiedScope != nil && service.SameCollabDraftScope(*r.notifiedScope, target) {
+		r.notifiedScope = nil
+	}
 }
 
 // A fresh authentication for a room closed by the relay starts it over.

@@ -65,6 +65,12 @@ type InboxActionResult struct {
 	Changed int64 `json:"changed"`
 }
 
+type IssueSnoozeResult struct {
+	IssueID      uuid.UUID  `json:"issue_id"`
+	SnoozedUntil *time.Time `json:"snoozed_until"`
+	Changed      int64      `json:"changed"`
+}
+
 type InboxListResult struct {
 	Items       []InboxItemView `json:"items"`
 	UnreadCount int64           `json:"unread_count"`
@@ -556,4 +562,161 @@ func (s *InboxService) ArchiveAll(ctx context.Context, wsID, userID uuid.UUID, t
 		s.publishInboxChanged(wsID, userID, Actor{Type: ActorMember, ID: userID})
 	}
 	return archived, nil
+}
+
+func (s *InboxService) SnoozeIssue(ctx context.Context, wsID, userID uuid.UUID, issueRef string, until time.Time) (IssueSnoozeResult, error) {
+	if _, ok := RunPrincipalFrom(ctx); ok {
+		return IssueSnoozeResult{}, ErrRunForbidden
+	}
+	now := s.now()
+	if !until.After(now) {
+		return IssueSnoozeResult{}, ErrValidation{Field: "until", Message: "until must be a future timestamp"}
+	}
+	if until.Sub(now) > MaxInboxSnooze {
+		return IssueSnoozeResult{}, ErrValidation{Field: "until", Message: "until must be within one year"}
+	}
+
+	untilUTC := until.UTC()
+	untilTS := pgconv.Timestamptz(untilUTC)
+	var out IssueSnoozeResult
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		if _, err := q.LockPinMember(ctx, db.LockPinMemberParams{WorkspaceID: wsID, UserID: userID}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrIssueNotFound
+			}
+			return fmt.Errorf("lock member for issue snooze: %w", err)
+		}
+		if err := lockIssueWorkspaceShare(ctx, q, wsID); err != nil {
+			return err
+		}
+		ws, err := issueWorkspace(ctx, q, wsID)
+		if err != nil {
+			return err
+		}
+		issue, err := LoadIssue(ctx, q, ws, issueRef)
+		if err != nil {
+			return err
+		}
+		lockedIssue, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: issue.ID})
+		if err != nil {
+			return issueLookupError("lock issue for snooze", err)
+		}
+		if _, err := LoadIssue(ctx, q, ws, lockedIssue.ID.String()); err != nil {
+			return err
+		}
+
+		changed, err := q.SnoozeIssueInboxItems(ctx, db.SnoozeIssueInboxItemsParams{
+			WorkspaceID: wsID,
+			UserID:      userID,
+			IssueID:     pgconv.UUID(lockedIssue.ID),
+			Until:       untilTS,
+		})
+		if err != nil {
+			return fmt.Errorf("snooze issue inbox items: %w", err)
+		}
+		if changed == 0 {
+			pref, err := memberInterfaceLanguage(ctx, q, wsID, userID)
+			if err != nil {
+				return err
+			}
+			ident := FormatIssueIdentifier(ws.IssuePrefix, lockedIssue.Number)
+			title := truncateInboxText(inboxIssueTitle(pref, "issue_reminder", ident, lockedIssue.Title), 200)
+			if title == "" {
+				title = "issue_reminder"
+			}
+			reused, err := q.ReuseArchivedIssueReminder(ctx, db.ReuseArchivedIssueReminderParams{
+				WorkspaceID: wsID,
+				UserID:      userID,
+				IssueID:     pgconv.UUID(lockedIssue.ID),
+				Title:       title,
+				Until:       untilTS,
+			})
+			if err != nil {
+				return fmt.Errorf("reuse archived issue reminder: %w", err)
+			}
+			if reused > 0 {
+				changed = reused
+			} else {
+				if _, err := q.CreateSnoozedIssueReminder(ctx, db.CreateSnoozedIssueReminderParams{
+					WorkspaceID: wsID,
+					UserID:      userID,
+					IssueID:     pgconv.UUID(lockedIssue.ID),
+					Title:       title,
+					Until:       untilTS,
+					Now:         s.now(),
+				}); err != nil {
+					return fmt.Errorf("create snoozed issue reminder: %w", err)
+				}
+				changed = 1
+			}
+		}
+		out = IssueSnoozeResult{
+			IssueID:      lockedIssue.ID,
+			SnoozedUntil: &untilUTC,
+			Changed:      changed,
+		}
+		return nil
+	})
+	if err != nil {
+		return IssueSnoozeResult{}, err
+	}
+	s.publishInboxChanged(wsID, userID, Actor{Type: ActorMember, ID: userID})
+	return out, nil
+}
+
+func (s *InboxService) UnsnoozeIssue(ctx context.Context, wsID, userID uuid.UUID, issueRef string) (IssueSnoozeResult, error) {
+	if _, ok := RunPrincipalFrom(ctx); ok {
+		return IssueSnoozeResult{}, ErrRunForbidden
+	}
+	var out IssueSnoozeResult
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		if _, err := q.LockPinMember(ctx, db.LockPinMemberParams{WorkspaceID: wsID, UserID: userID}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrIssueNotFound
+			}
+			return fmt.Errorf("lock member for issue unsnooze: %w", err)
+		}
+		if err := lockIssueWorkspaceShare(ctx, q, wsID); err != nil {
+			return err
+		}
+		ws, err := issueWorkspace(ctx, q, wsID)
+		if err != nil {
+			return err
+		}
+		issue, err := LoadIssue(ctx, q, ws, issueRef)
+		if err != nil {
+			return err
+		}
+		lockedIssue, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{WorkspaceID: wsID, ID: issue.ID})
+		if err != nil {
+			return issueLookupError("lock issue for unsnooze", err)
+		}
+		if _, err := LoadIssue(ctx, q, ws, lockedIssue.ID.String()); err != nil {
+			return err
+		}
+		changed, err := q.UnsnoozeIssueInboxItems(ctx, db.UnsnoozeIssueInboxItemsParams{
+			WorkspaceID: wsID,
+			UserID:      userID,
+			IssueID:     pgconv.UUID(lockedIssue.ID),
+			Now:         pgconv.Timestamptz(s.now()),
+		})
+		if err != nil {
+			return fmt.Errorf("unsnooze issue inbox items: %w", err)
+		}
+		out = IssueSnoozeResult{
+			IssueID:      lockedIssue.ID,
+			SnoozedUntil: nil,
+			Changed:      changed,
+		}
+		return nil
+	})
+	if err != nil {
+		return IssueSnoozeResult{}, err
+	}
+	if out.Changed > 0 {
+		s.publishInboxChanged(wsID, userID, Actor{Type: ActorMember, ID: userID})
+	}
+	return out, nil
 }

@@ -83,12 +83,14 @@ export function DocSelectionToolbar({
   from,
   to,
   onComment,
+  onCreateIssue,
   onClose,
 }: {
   editor: Editor;
   from: number;
   to: number;
   onComment: () => void;
+  onCreateIssue?: () => void;
   onClose: () => void;
 }) {
   const [blockMenuOpen, setBlockMenuOpen] = useState(false);
@@ -300,6 +302,16 @@ export function DocSelectionToolbar({
         >
           {t("docSelectionComment")}
         </button>
+        {!inCodeBlock && onCreateIssue && (
+          <button
+            type="button"
+            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-control px-2 text-caption font-medium text-ink hover:bg-surface-subtle"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onCreateIssue}
+          >
+            {t("docSelectionCreateIssue")}
+          </button>
+        )}
       </div>
 
       {!inCodeBlock && linkOpen && (

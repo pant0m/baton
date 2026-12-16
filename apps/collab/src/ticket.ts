@@ -1,6 +1,11 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 export type Actor = { type: "member" | "agent"; id: string };
 export type Kind = "doc" | "issue";
+export type TicketScope = {
+  visibility: "workspace" | "private";
+  owner_user_id?: string;
+  project_id?: string;
+};
 export type Ticket = Actor & {
   token?: string;
   /** Absent on doc tickets. */
@@ -12,6 +17,7 @@ export type Ticket = Actor & {
   name: string;
   avatar: string;
   exp: number;
+  scope?: TicketScope;
 };
 
 export const kindOf = (t: { kind?: Kind }): Kind => t.kind ?? "doc";
@@ -42,6 +48,15 @@ export function verify(token: string, name: string, secret: string): Ticket {
     t.id === "00000000-0000-0000-0000-000000000000" ||
     t.type !== "member" ||
     (t.kind !== undefined && t.kind !== "issue")
+  )
+    reject("rejected");
+  if (
+    t.scope !== undefined &&
+    (typeof t.scope !== "object" ||
+      t.scope === null ||
+      (t.scope.visibility !== "workspace" && t.scope.visibility !== "private") ||
+      (t.scope.owner_user_id !== undefined && !uuid.test(t.scope.owner_user_id)) ||
+      (t.scope.project_id !== undefined && !uuid.test(t.scope.project_id)))
   )
     reject("rejected");
   if (!Number.isFinite(t.exp) || t.exp * 1000 <= Date.now())

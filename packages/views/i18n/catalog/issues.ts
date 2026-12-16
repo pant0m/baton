@@ -923,4 +923,7 @@ export const issueMessages = {
   issueFilterFacetSelfCompleted: "完成方式",
   issueSelfCompletedOnly: "智能体自行完成",
   issueNotSelfCompletedOnly: "经成员完成或验收",
+  commentViewRun: "查看运行",
+  issueSnoozedNotice: "将在 {time} 提醒 {identifier}",
+  issueUnsnoozedNotice: "已取消 {identifier} 的延后提醒",
 } as const;

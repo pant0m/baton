@@ -70,11 +70,24 @@ func (q *Queries) ClearDocCommentsChat(ctx context.Context, arg ClearDocComments
 	return err
 }
 
-const clearDocsProject = `-- name: ClearDocsProject :exec
-UPDATE docs
+const clearDocsProject = `-- name: ClearDocsProject :many
+WITH target AS (
+    SELECT t.id
+    FROM docs t
+    WHERE t.workspace_id = $2
+      AND t.project_id = $3::uuid
+    ORDER BY t.id
+    FOR UPDATE
+)
+UPDATE docs d
 SET project_id = NULL,
+    revision = d.revision + 1,
+    scope_changed_revision = d.revision + 1,
     updated_at = $1
-WHERE workspace_id = $2 AND project_id = $3::uuid
+FROM target
+WHERE d.workspace_id = $2
+  AND d.id = target.id
+RETURNING d.id, d.workspace_id, d.project_id, d.parent_id, d.title, d.content, d.icon, d.position, d.revision, d.created_by_type, d.created_by_id, d.updated_by_type, d.updated_by_id, d.archived_at, d.created_at, d.updated_at, d.folder_id, d.visibility, d.purge_pending_at, d.scope_changed_revision
 `
 
 type ClearDocsProjectParams struct {
@@ -83,9 +96,45 @@ type ClearDocsProjectParams struct {
 	ProjectID   uuid.UUID `json:"project_id"`
 }
 
-func (q *Queries) ClearDocsProject(ctx context.Context, arg ClearDocsProjectParams) error {
-	_, err := q.db.Exec(ctx, clearDocsProject, arg.UpdatedAt, arg.WorkspaceID, arg.ProjectID)
-	return err
+func (q *Queries) ClearDocsProject(ctx context.Context, arg ClearDocsProjectParams) ([]Doc, error) {
+	rows, err := q.db.Query(ctx, clearDocsProject, arg.UpdatedAt, arg.WorkspaceID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Doc{}
+	for rows.Next() {
+		var i Doc
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.ProjectID,
+			&i.ParentID,
+			&i.Title,
+			&i.Content,
+			&i.Icon,
+			&i.Position,
+			&i.Revision,
+			&i.CreatedByType,
+			&i.CreatedByID,
+			&i.UpdatedByType,
+			&i.UpdatedByID,
+			&i.ArchivedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FolderID,
+			&i.Visibility,
+			&i.PurgePendingAt,
+			&i.ScopeChangedRevision,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const connectedDocReaders = `-- name: ConnectedDocReaders :many
@@ -131,13 +180,13 @@ func (q *Queries) CountPendingHistoryDocs(ctx context.Context) (int64, error) {
 
 const createDoc = `-- name: CreateDoc :one
 INSERT INTO docs (
-    workspace_id, project_id, parent_id, folder_id, title, content, icon, position, revision,
+    workspace_id, project_id, parent_id, folder_id, title, content, icon, visibility, position, revision,
     created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, 1,
-    $9, $10, $9, $10, $11, $11
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, 1,
+    $10, $11, $10, $11, $12, $12
 )
-RETURNING id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at, folder_id
+RETURNING id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at, folder_id, visibility, purge_pending_at, scope_changed_revision
 `
 
 type CreateDocParams struct {
@@ -148,6 +197,7 @@ type CreateDocParams struct {
 	Title       string      `json:"title"`
 	Content     string      `json:"content"`
 	Icon        string      `json:"icon"`
+	Visibility  string      `json:"visibility"`
 	Position    float64     `json:"position"`
 	ActorType   string      `json:"actor_type"`
 	ActorID     uuid.UUID   `json:"actor_id"`
@@ -163,6 +213,7 @@ func (q *Queries) CreateDoc(ctx context.Context, arg CreateDocParams) (Doc, erro
 		arg.Title,
 		arg.Content,
 		arg.Icon,
+		arg.Visibility,
 		arg.Position,
 		arg.ActorType,
 		arg.ActorID,
@@ -187,6 +238,9 @@ func (q *Queries) CreateDoc(ctx context.Context, arg CreateDocParams) (Doc, erro
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FolderID,
+		&i.Visibility,
+		&i.PurgePendingAt,
+		&i.ScopeChangedRevision,
 	)
 	return i, err
 }
@@ -407,6 +461,32 @@ func (q *Queries) DeleteDocCommentsByDoc(ctx context.Context, arg DeleteDocComme
 	return err
 }
 
+const deleteDocInboxItems = `-- name: DeleteDocInboxItems :exec
+WITH target AS (
+    SELECT t.id
+    FROM inbox_items t
+    WHERE t.workspace_id = $1
+      AND t.kind IN ('doc_comment', 'doc_mentioned', 'doc_agent_wakeup')
+      AND t.details->>'doc_id' = $2::text
+    ORDER BY t.id ASC
+    FOR UPDATE
+)
+DELETE FROM inbox_items i
+USING target
+WHERE i.workspace_id = $1
+  AND i.id = target.id
+`
+
+type DeleteDocInboxItemsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DocIDText   string    `json:"doc_id_text"`
+}
+
+func (q *Queries) DeleteDocInboxItems(ctx context.Context, arg DeleteDocInboxItemsParams) error {
+	_, err := q.db.Exec(ctx, deleteDocInboxItems, arg.WorkspaceID, arg.DocIDText)
+	return err
+}
+
 const deleteDocRevisionsByDoc = `-- name: DeleteDocRevisionsByDoc :exec
 DELETE FROM doc_revisions
 WHERE workspace_id = $1 AND doc_id = $2
@@ -435,6 +515,58 @@ type DeleteDocThreadRepliesParams struct {
 func (q *Queries) DeleteDocThreadReplies(ctx context.Context, arg DeleteDocThreadRepliesParams) error {
 	_, err := q.db.Exec(ctx, deleteDocThreadReplies, arg.WorkspaceID, arg.DocID, arg.RootID)
 	return err
+}
+
+const deleteNonCreatorDocInboxItems = `-- name: DeleteNonCreatorDocInboxItems :execrows
+WITH target AS (
+    SELECT t.id
+    FROM inbox_items t
+    WHERE t.workspace_id = $1
+      AND t.kind IN ('doc_comment', 'doc_mentioned', 'doc_agent_wakeup')
+      AND t.details->>'doc_id' = $2::text
+      AND t.user_id <> $3
+    ORDER BY t.id ASC
+    FOR UPDATE
+)
+DELETE FROM inbox_items i
+USING target
+WHERE i.workspace_id = $1
+  AND i.id = target.id
+`
+
+type DeleteNonCreatorDocInboxItemsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DocIDText   string    `json:"doc_id_text"`
+	CreatorID   uuid.UUID `json:"creator_id"`
+}
+
+func (q *Queries) DeleteNonCreatorDocInboxItems(ctx context.Context, arg DeleteNonCreatorDocInboxItemsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteNonCreatorDocInboxItems, arg.WorkspaceID, arg.DocIDText, arg.CreatorID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const docHasChildren = `-- name: DocHasChildren :one
+SELECT EXISTS (
+    SELECT 1 FROM docs
+    WHERE workspace_id = $1
+      AND parent_id = $2::uuid
+      AND purge_pending_at IS NULL
+)
+`
+
+type DocHasChildrenParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DocID       uuid.UUID `json:"doc_id"`
+}
+
+func (q *Queries) DocHasChildren(ctx context.Context, arg DocHasChildrenParams) (bool, error) {
+	row := q.db.QueryRow(ctx, docHasChildren, arg.WorkspaceID, arg.DocID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const docHistoryBatch = `-- name: DocHistoryBatch :many
@@ -503,8 +635,8 @@ func (q *Queries) DocHistoryPending(ctx context.Context, arg DocHistoryPendingPa
 }
 
 const getDoc = `-- name: GetDoc :one
-SELECT id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at, folder_id FROM docs
-WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at, folder_id, visibility, purge_pending_at, scope_changed_revision FROM docs
+WHERE workspace_id = $1 AND id = $2 AND purge_pending_at IS NULL
 `
 
 type GetDocParams struct {
@@ -533,6 +665,9 @@ func (q *Queries) GetDoc(ctx context.Context, arg GetDocParams) (Doc, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FolderID,
+		&i.Visibility,
+		&i.PurgePendingAt,
+		&i.ScopeChangedRevision,
 	)
 	return i, err
 }
@@ -895,37 +1030,51 @@ func (q *Queries) ListDocHistoryGroups(ctx context.Context, arg ListDocHistoryGr
 }
 
 const listDocs = `-- name: ListDocs :many
-SELECT d.id, d.workspace_id, d.project_id, d.parent_id, d.folder_id, d.title, d.icon, d.position, d.revision,
+SELECT d.id, d.workspace_id, d.project_id, d.parent_id, d.folder_id, d.title, d.icon, d.visibility, d.position, d.revision,
     d.created_by_type, d.created_by_id, d.updated_by_type, d.updated_by_id, d.archived_at, d.created_at, d.updated_at
 FROM docs d
 WHERE d.workspace_id = $1
+    AND d.purge_pending_at IS NULL
     AND ($2::boolean OR d.archived_at IS NULL)
     AND (
-        NOT $3::boolean
-        OR (d.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $4::uuid AND gm.role = 'guest'))
-        OR EXISTS (
-            SELECT 1 FROM projects p
-            WHERE p.workspace_id = d.workspace_id AND p.id = d.project_id
-                AND (
-                    (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $4::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
-                    OR (p.creator_type = 'member' AND p.creator_id = $4::uuid)
-                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $4::uuid, FALSE)))
-                    OR EXISTS (
-                        SELECT 1 FROM project_members pm
-                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $4::uuid
+        (d.visibility = 'private'
+            AND $3::boolean
+            AND $4::uuid <> '00000000-0000-0000-0000-000000000000'::uuid
+            AND d.created_by_type = 'member'
+            AND d.created_by_id = $4::uuid
+            AND EXISTS (
+                SELECT 1 FROM members pm_self
+                WHERE pm_self.workspace_id = $1
+                  AND pm_self.user_id = $4::uuid
+                  AND pm_self.role <> 'guest'
+            ))
+        OR (d.visibility = 'workspace' AND (
+            NOT $5::boolean
+            OR (d.project_id IS NULL AND NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $4::uuid AND gm.role = 'guest'))
+            OR EXISTS (
+                SELECT 1 FROM projects p
+                WHERE p.workspace_id = d.workspace_id AND p.id = d.project_id
+                    AND (
+                        (NOT EXISTS (SELECT 1 FROM members gm WHERE gm.workspace_id = $1 AND gm.user_id = $4::uuid AND gm.role = 'guest') AND (p.visibility = 'workspace'
+                        OR (p.creator_type = 'member' AND p.creator_id = $4::uuid)
+                        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $4::uuid, FALSE)))
+                        OR EXISTS (
+                            SELECT 1 FROM project_members pm
+                            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $4::uuid
+                        )
                     )
-                )
-        )
+            )
+        ))
     )
     AND (
-        NOT $5::boolean
-        OR ($6::boolean AND d.project_id IS NULL)
-        OR (NOT $6::boolean AND d.project_id = $7::uuid)
+        NOT $6::boolean
+        OR ($7::boolean AND d.project_id IS NULL)
+        OR (NOT $7::boolean AND d.project_id = $8::uuid)
     )
     AND (
-        NOT $8::boolean
-        OR ($9::boolean AND d.folder_id IS NULL)
-        OR (NOT $9::boolean AND d.folder_id = $10::uuid)
+        NOT $9::boolean
+        OR ($10::boolean AND d.folder_id IS NULL)
+        OR (NOT $10::boolean AND d.folder_id = $11::uuid)
     )
 ORDER BY d.position ASC, d.created_at ASC, d.id ASC
 `
@@ -933,8 +1082,9 @@ ORDER BY d.position ASC, d.created_at ASC, d.id ASC
 type ListDocsParams struct {
 	WorkspaceID       uuid.UUID   `json:"workspace_id"`
 	IncludeArchived   bool        `json:"include_archived"`
-	FilterViewer      bool        `json:"filter_viewer"`
+	AllowPrivate      bool        `json:"allow_private"`
 	ViewerUserID      uuid.UUID   `json:"viewer_user_id"`
+	FilterViewer      bool        `json:"filter_viewer"`
 	FilterProject     bool        `json:"filter_project"`
 	ProjectUnassigned bool        `json:"project_unassigned"`
 	ProjectID         pgtype.UUID `json:"project_id"`
@@ -951,6 +1101,7 @@ type ListDocsRow struct {
 	FolderID      pgtype.UUID        `json:"folder_id"`
 	Title         string             `json:"title"`
 	Icon          string             `json:"icon"`
+	Visibility    string             `json:"visibility"`
 	Position      float64            `json:"position"`
 	Revision      int32              `json:"revision"`
 	CreatedByType string             `json:"created_by_type"`
@@ -966,8 +1117,9 @@ func (q *Queries) ListDocs(ctx context.Context, arg ListDocsParams) ([]ListDocsR
 	rows, err := q.db.Query(ctx, listDocs,
 		arg.WorkspaceID,
 		arg.IncludeArchived,
-		arg.FilterViewer,
+		arg.AllowPrivate,
 		arg.ViewerUserID,
+		arg.FilterViewer,
 		arg.FilterProject,
 		arg.ProjectUnassigned,
 		arg.ProjectID,
@@ -990,6 +1142,7 @@ func (q *Queries) ListDocs(ctx context.Context, arg ListDocsParams) ([]ListDocsR
 			&i.FolderID,
 			&i.Title,
 			&i.Icon,
+			&i.Visibility,
 			&i.Position,
 			&i.Revision,
 			&i.CreatedByType,
@@ -1010,15 +1163,50 @@ func (q *Queries) ListDocs(ctx context.Context, arg ListDocsParams) ([]ListDocsR
 	return items, nil
 }
 
+const listPurgePendingDocs = `-- name: ListPurgePendingDocs :many
+SELECT d.workspace_id, d.id
+FROM docs d
+JOIN workspaces w ON w.id = d.workspace_id AND w.deleted_at IS NULL
+WHERE d.purge_pending_at IS NOT NULL
+ORDER BY d.purge_pending_at ASC, d.id ASC
+LIMIT $1
+`
+
+type ListPurgePendingDocsRow struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) ListPurgePendingDocs(ctx context.Context, batchLimit int32) ([]ListPurgePendingDocsRow, error) {
+	rows, err := q.db.Query(ctx, listPurgePendingDocs, batchLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPurgePendingDocsRow{}
+	for rows.Next() {
+		var i ListPurgePendingDocsRow
+		if err := rows.Scan(&i.WorkspaceID, &i.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkspaceDocParents = `-- name: ListWorkspaceDocParents :many
-SELECT id, parent_id
+SELECT id, parent_id, visibility
 FROM docs
-WHERE workspace_id = $1
+WHERE workspace_id = $1 AND purge_pending_at IS NULL
 `
 
 type ListWorkspaceDocParentsRow struct {
-	ID       uuid.UUID   `json:"id"`
-	ParentID pgtype.UUID `json:"parent_id"`
+	ID         uuid.UUID   `json:"id"`
+	ParentID   pgtype.UUID `json:"parent_id"`
+	Visibility string      `json:"visibility"`
 }
 
 func (q *Queries) ListWorkspaceDocParents(ctx context.Context, workspaceID uuid.UUID) ([]ListWorkspaceDocParentsRow, error) {
@@ -1030,7 +1218,7 @@ func (q *Queries) ListWorkspaceDocParents(ctx context.Context, workspaceID uuid.
 	items := []ListWorkspaceDocParentsRow{}
 	for rows.Next() {
 		var i ListWorkspaceDocParentsRow
-		if err := rows.Scan(&i.ID, &i.ParentID); err != nil {
+		if err := rows.Scan(&i.ID, &i.ParentID, &i.Visibility); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1135,8 +1323,8 @@ func (q *Queries) LockActiveRunsByChats(ctx context.Context, arg LockActiveRunsB
 }
 
 const lockDocForWrite = `-- name: LockDocForWrite :one
-SELECT id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at, folder_id FROM docs
-WHERE workspace_id = $1 AND id = $2
+SELECT id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at, folder_id, visibility, purge_pending_at, scope_changed_revision FROM docs
+WHERE workspace_id = $1 AND id = $2 AND purge_pending_at IS NULL
 FOR UPDATE
 `
 
@@ -1166,6 +1354,9 @@ func (q *Queries) LockDocForWrite(ctx context.Context, arg LockDocForWriteParams
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FolderID,
+		&i.Visibility,
+		&i.PurgePendingAt,
+		&i.ScopeChangedRevision,
 	)
 	return i, err
 }
@@ -1222,6 +1413,47 @@ func (q *Queries) LockDocThreadChats(ctx context.Context, arg LockDocThreadChats
 	return items, nil
 }
 
+const lockPurgePendingDoc = `-- name: LockPurgePendingDoc :one
+SELECT id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at, folder_id, visibility, purge_pending_at, scope_changed_revision FROM docs
+WHERE workspace_id = $1
+  AND id = $2
+  AND purge_pending_at IS NOT NULL
+FOR UPDATE
+`
+
+type LockPurgePendingDocParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ID          uuid.UUID `json:"id"`
+}
+
+func (q *Queries) LockPurgePendingDoc(ctx context.Context, arg LockPurgePendingDocParams) (Doc, error) {
+	row := q.db.QueryRow(ctx, lockPurgePendingDoc, arg.WorkspaceID, arg.ID)
+	var i Doc
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ProjectID,
+		&i.ParentID,
+		&i.Title,
+		&i.Content,
+		&i.Icon,
+		&i.Position,
+		&i.Revision,
+		&i.CreatedByType,
+		&i.CreatedByID,
+		&i.UpdatedByType,
+		&i.UpdatedByID,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FolderID,
+		&i.Visibility,
+		&i.PurgePendingAt,
+		&i.ScopeChangedRevision,
+	)
+	return i, err
+}
+
 const moveDoc = `-- name: MoveDoc :one
 UPDATE docs
 SET parent_id = $1,
@@ -1231,7 +1463,7 @@ SET parent_id = $1,
     updated_by_id = $5,
     updated_at = $6
 WHERE workspace_id = $7 AND id = $8
-RETURNING id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at, folder_id
+RETURNING id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at, folder_id, visibility, purge_pending_at, scope_changed_revision
 `
 
 type MoveDocParams struct {
@@ -1275,6 +1507,9 @@ func (q *Queries) MoveDoc(ctx context.Context, arg MoveDocParams) (Doc, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FolderID,
+		&i.Visibility,
+		&i.PurgePendingAt,
+		&i.ScopeChangedRevision,
 	)
 	return i, err
 }
@@ -1283,18 +1518,26 @@ const nextDocPosition = `-- name: NextDocPosition :one
 SELECT COALESCE(MAX(position) + 1000, 1000)::float8
 FROM docs
 WHERE workspace_id = $1
-    AND parent_id IS NOT DISTINCT FROM $2::uuid
-    AND folder_id IS NOT DISTINCT FROM $3::uuid
+    AND purge_pending_at IS NULL
+    AND visibility = $2
+    AND parent_id IS NOT DISTINCT FROM $3::uuid
+    AND folder_id IS NOT DISTINCT FROM $4::uuid
 `
 
 type NextDocPositionParams struct {
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	Visibility  string      `json:"visibility"`
 	ParentID    pgtype.UUID `json:"parent_id"`
 	FolderID    pgtype.UUID `json:"folder_id"`
 }
 
 func (q *Queries) NextDocPosition(ctx context.Context, arg NextDocPositionParams) (float64, error) {
-	row := q.db.QueryRow(ctx, nextDocPosition, arg.WorkspaceID, arg.ParentID, arg.FolderID)
+	row := q.db.QueryRow(ctx, nextDocPosition,
+		arg.WorkspaceID,
+		arg.Visibility,
+		arg.ParentID,
+		arg.FolderID,
+	)
 	var column_1 float64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -1514,6 +1757,77 @@ func (q *Queries) SetDocRevisionMetadata(ctx context.Context, arg SetDocRevision
 	return err
 }
 
+const setDocVisibility = `-- name: SetDocVisibility :one
+UPDATE docs
+SET visibility = $1,
+    project_id = $2,
+    folder_id = $3,
+    parent_id = NULL,
+    position = $4,
+    revision = revision + 1,
+    scope_changed_revision = revision + 1,
+    updated_by_type = $5,
+    updated_by_id = $6,
+    updated_at = $7
+WHERE workspace_id = $8
+  AND id = $9
+  AND purge_pending_at IS NULL
+  AND revision = $10
+RETURNING id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at, folder_id, visibility, purge_pending_at, scope_changed_revision
+`
+
+type SetDocVisibilityParams struct {
+	Visibility       string      `json:"visibility"`
+	ProjectID        pgtype.UUID `json:"project_id"`
+	FolderID         pgtype.UUID `json:"folder_id"`
+	Position         float64     `json:"position"`
+	UpdatedByType    string      `json:"updated_by_type"`
+	UpdatedByID      uuid.UUID   `json:"updated_by_id"`
+	UpdatedAt        time.Time   `json:"updated_at"`
+	WorkspaceID      uuid.UUID   `json:"workspace_id"`
+	ID               uuid.UUID   `json:"id"`
+	ExpectedRevision int32       `json:"expected_revision"`
+}
+
+func (q *Queries) SetDocVisibility(ctx context.Context, arg SetDocVisibilityParams) (Doc, error) {
+	row := q.db.QueryRow(ctx, setDocVisibility,
+		arg.Visibility,
+		arg.ProjectID,
+		arg.FolderID,
+		arg.Position,
+		arg.UpdatedByType,
+		arg.UpdatedByID,
+		arg.UpdatedAt,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.ExpectedRevision,
+	)
+	var i Doc
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ProjectID,
+		&i.ParentID,
+		&i.Title,
+		&i.Content,
+		&i.Icon,
+		&i.Position,
+		&i.Revision,
+		&i.CreatedByType,
+		&i.CreatedByID,
+		&i.UpdatedByType,
+		&i.UpdatedByID,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FolderID,
+		&i.Visibility,
+		&i.PurgePendingAt,
+		&i.ScopeChangedRevision,
+	)
+	return i, err
+}
+
 const unlinkDocThreadChats = `-- name: UnlinkDocThreadChats :exec
 UPDATE chats SET doc_thread_id=NULL WHERE workspace_id = $1 AND doc_id = $2 AND doc_thread_id IS NOT NULL
 AND ($3::uuid IS NULL OR doc_thread_id=$3::uuid)
@@ -1527,6 +1841,26 @@ type UnlinkDocThreadChatsParams struct {
 
 func (q *Queries) UnlinkDocThreadChats(ctx context.Context, arg UnlinkDocThreadChatsParams) error {
 	_, err := q.db.Exec(ctx, unlinkDocThreadChats, arg.WorkspaceID, arg.DocID, arg.RootID)
+	return err
+}
+
+const unlinkNonOwnerDocThreadChats = `-- name: UnlinkNonOwnerDocThreadChats :exec
+UPDATE chats
+SET doc_thread_id = NULL
+WHERE workspace_id = $1
+  AND doc_id = $2
+  AND doc_thread_id IS NOT NULL
+  AND owner_user_id <> $3
+`
+
+type UnlinkNonOwnerDocThreadChatsParams struct {
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	DocID       pgtype.UUID `json:"doc_id"`
+	OwnerUserID uuid.UUID   `json:"owner_user_id"`
+}
+
+func (q *Queries) UnlinkNonOwnerDocThreadChats(ctx context.Context, arg UnlinkNonOwnerDocThreadChatsParams) error {
+	_, err := q.db.Exec(ctx, unlinkNonOwnerDocThreadChats, arg.WorkspaceID, arg.DocID, arg.OwnerUserID)
 	return err
 }
 
@@ -1588,6 +1922,10 @@ UPDATE docs
 SET title = $1,
     content = $2,
     icon = $3,
+    scope_changed_revision = CASE
+        WHEN project_id IS DISTINCT FROM $4::uuid THEN revision + 1
+        ELSE scope_changed_revision
+    END,
     project_id = $4,
     archived_at = $5,
     revision = revision + 1,
@@ -1595,7 +1933,7 @@ SET title = $1,
     updated_by_id = $7,
     updated_at = $8
 WHERE workspace_id = $9 AND id = $10 AND revision = $11
-RETURNING id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at, folder_id
+RETURNING id, workspace_id, project_id, parent_id, title, content, icon, position, revision, created_by_type, created_by_id, updated_by_type, updated_by_id, archived_at, created_at, updated_at, folder_id, visibility, purge_pending_at, scope_changed_revision
 `
 
 type UpdateDocOptimisticParams struct {
@@ -1645,6 +1983,9 @@ func (q *Queries) UpdateDocOptimistic(ctx context.Context, arg UpdateDocOptimist
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FolderID,
+		&i.Visibility,
+		&i.PurgePendingAt,
+		&i.ScopeChangedRevision,
 	)
 	return i, err
 }

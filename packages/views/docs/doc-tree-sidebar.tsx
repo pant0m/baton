@@ -19,7 +19,9 @@ import {
   Callout,
   DisclosureChevron,
   Icon,
+  IconButton,
   Input,
+  LockIcon,
   Menu,
   MoreHorizontalIcon,
   PlusIcon,
@@ -127,20 +129,21 @@ interface SidebarActionCallbacks {
 }
 
 function buildDocRowMenuItems(doc: DocSummary, actions: SidebarActionCallbacks): MenuItem[] {
+  const isPrivate = doc.visibility === "private";
   return [
-    {
+    ...(!isPrivate ? [{
       id: "subdoc",
       label: t("docsNewSubdoc"),
       disabled: Boolean(doc.archivedAt) || Boolean(actions.creatingDoc),
       onSelect: () => actions.onCreateSubdoc(doc.id),
-    },
+    }] : []),
     {
       id: "rename",
       label: t("docsRenameAction"),
       disabled: Boolean(doc.archivedAt),
       onSelect: () => actions.onRenameDoc(doc),
     },
-    ...(actions.canOrganize ? [{
+    ...(!isPrivate && actions.canOrganize ? [{
       id: "move",
       label: t("docsMoveEllipsis"),
       disabled: Boolean(doc.archivedAt),
@@ -548,6 +551,8 @@ export function DocTreeSidebar({
   canDeleteDoc = () => true,
   canDeleteFolder = () => true,
   canOrganize = true,
+  canCreatePrivate = false,
+  onCreatePrivateDoc,
 }: {
   workspaceId: string;
   slug: string;
@@ -573,6 +578,8 @@ export function DocTreeSidebar({
   canDeleteFolder?: (folder: DocFolder) => boolean;
   /** Folders and moves; without it the tree only opens and creates documents. */
   canOrganize?: boolean;
+  canCreatePrivate?: boolean;
+  onCreatePrivateDoc?: () => void;
 }) {
   const api = useApi();
   const queryClient = useQueryClient();
@@ -658,6 +665,7 @@ export function DocTreeSidebar({
       snippet: string;
       matchRanges: readonly MatchRange[];
       archivedAt?: string | null;
+      isPrivate?: boolean;
     }> = [];
 
     for (const item of serverSearchQuery.data?.results ?? []) {
@@ -672,6 +680,7 @@ export function DocTreeSidebar({
         snippet: item.snippet,
         matchRanges: item.matchRanges,
         archivedAt: localDoc?.archivedAt,
+        isPrivate: localDoc?.visibility === "private",
       });
     }
 
@@ -685,14 +694,23 @@ export function DocTreeSidebar({
         snippet: "",
         matchRanges: [],
         archivedAt: doc.archivedAt,
+        isPrivate: doc.visibility === "private",
       });
     }
     return results;
   }, [docs, instantTitleMatches, serverSearchQuery.data?.results, trimmedQuery]);
 
+  const privateDocs = useMemo(
+    () => docs.filter((doc) => doc.visibility === "private"),
+    [docs],
+  );
+  const workspaceDocs = useMemo(
+    () => docs.filter((doc) => doc.visibility !== "private"),
+    [docs],
+  );
   const knowledgeTree = useMemo(
-    () => buildDocKnowledgeTree(folders, docs),
-    [folders, docs],
+    () => buildDocKnowledgeTree(folders, workspaceDocs),
+    [folders, workspaceDocs],
   );
 
   function handleDragStart(item: DocTreeDragItem, event: DragEvent<HTMLElement>) {
@@ -853,6 +871,12 @@ export function DocTreeSidebar({
               disabled: creatingDoc,
               onSelect: () => onCreateRootDoc(),
             },
+            ...(canCreatePrivate && onCreatePrivateDoc ? [{
+              id: "new-private-doc",
+              label: t("docsNewPrivateDoc"),
+              disabled: creatingDoc,
+              onSelect: () => onCreatePrivateDoc(),
+            }] : []),
             ...(canOrganize ? [{
               id: "new-folder",
               label: t("docsNewFolder"),
@@ -902,6 +926,11 @@ export function DocTreeSidebar({
                             {displayDocIcon(hit.icon) ?? <DocGlyph />}
                           </span>
                           <span className="min-w-0 flex-1 truncate">{hit.title}</span>
+                          {hit.isPrivate && (
+                            <span title={t("docPrivateBadge")} className="shrink-0 text-muted">
+                              <LockIcon className="size-3 shrink-0" />
+                            </span>
+                          )}
                           {hit.archivedAt && (
                             <Badge tone="neutral">{t("archived")}</Badge>
                           )}
@@ -924,48 +953,133 @@ export function DocTreeSidebar({
               )
             )}
           </div>
-        ) : hasTreeItems ? (
-          <div
-            {...dropProps(null)}
-            className={`grid min-h-full content-start gap-1 rounded-control transition-colors ${
-              dragged && dropTarget === null ? "bg-info-surface/30" : ""
-            }`}
-          >
-            {knowledgeTree.folders.length > 0 && (
-              <FolderBranch
-                nodes={knowledgeTree.folders}
-                slug={slug}
-                activeDocId={activeDocId}
-                collapsedIds={collapsedIds}
-                onToggleCollapse={toggleCollapse}
-                onSelectDoc={onSelectDoc}
-                actions={rowActions}
-                dragged={dragged}
-                dropTarget={dropTarget}
-                dropProps={dropProps}
-                onDragStart={handleDragStart}
-                onDragEnd={handleDragEnd}
-              />
-            )}
-            {knowledgeTree.rootDocs.length > 0 && (
-              <DocBranch
-                nodes={knowledgeTree.rootDocs}
-                slug={slug}
-                activeDocId={activeDocId}
-                collapsedIds={collapsedIds}
-                onToggleCollapse={toggleCollapse}
-                onSelectDoc={onSelectDoc}
-                actions={rowActions}
-                dragged={dragged}
-                dropTarget={dropTarget}
-                dropProps={dropProps}
-                onDragStart={handleDragStart}
-                onDragEnd={handleDragEnd}
-              />
-            )}
-          </div>
         ) : (
-          <p className="px-2 py-4 text-center text-caption text-muted">{t("docsSelectPrompt")}</p>
+          <div className="grid min-h-full content-start gap-3">
+            {(canCreatePrivate || privateDocs.length > 0) && (
+              <section aria-label={t("docsPrivateSection")} className="grid gap-1">
+                <div className="flex items-center justify-between gap-1 px-2">
+                  <span className="inline-flex items-center gap-1 text-dense font-semibold tracking-wide text-muted">
+                    <LockIcon className="size-3 shrink-0" />
+                    <span>{t("docsPrivateSection")}</span>
+                  </span>
+                  {canCreatePrivate && onCreatePrivateDoc && (
+                    <IconButton
+                      size="sm"
+                      aria-label={t("docsNewPrivateDoc")}
+                      disabled={creatingDoc}
+                      onClick={() => onCreatePrivateDoc()}
+                      className="size-5! text-muted hover:text-ink"
+                    >
+                      <PlusIcon />
+                    </IconButton>
+                  )}
+                </div>
+                {privateDocs.length > 0 && (
+                  <ul className="grid gap-0.5">
+                    {privateDocs.map((doc) => {
+                      const isSelected = activeDocId === doc.id;
+                      return (
+                        <li key={doc.id}>
+                          <div
+                            data-doc-node={`private-doc:${doc.id}`}
+                            onMouseEnter={() => rowActions.onPrefetchDocHover(doc.id)}
+                            onMouseLeave={rowActions.onCancelPrefetchDoc}
+                            onContextMenu={(event) => rowActions.onOpenContextMenu({ kind: "doc", doc }, event)}
+                            className={`group flex min-w-0 items-center gap-0.5 rounded-control pr-0.5 transition-[background-color,color] duration-(--duration-micro) ${
+                              isSelected
+                                ? "bg-info-surface/70 text-ink font-medium"
+                                : "text-ink/90 hover:bg-surface-subtle"
+                            }`}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="inline-flex size-6 shrink-0 items-center justify-center text-muted/70"
+                            >
+                              <LockIcon className="size-3 shrink-0" />
+                            </span>
+                            <NavigationLink
+                              href={paths.doc(slug, doc.id)}
+                              onClick={() => onSelectDoc(doc.id)}
+                              className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-control no-underline!"
+                            >
+                              {displayDocIcon(doc.icon) && (
+                                <span aria-hidden="true" className="shrink-0">
+                                  {displayDocIcon(doc.icon)}
+                                </span>
+                              )}
+                              <span className="min-w-0 flex-1 truncate">{doc.title}</span>
+                              {doc.archivedAt && (
+                                <Badge tone="neutral">{t("archived")}</Badge>
+                              )}
+                            </NavigationLink>
+                            <Menu
+                              label={t("docsDocActions", { title: doc.title })}
+                              icon={<MoreHorizontalIcon />}
+                              align="end"
+                              triggerClassName="size-6 shrink-0 px-0! text-muted opacity-0 transition-opacity hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 aria-[expanded=true]:opacity-100"
+                              panelClassName="w-40"
+                              items={buildDocRowMenuItems(doc, rowActions)}
+                            />
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            )}
+
+            <section aria-label={t("docsWorkspaceSection")} className="grid gap-1">
+              {(canCreatePrivate || privateDocs.length > 0) && (
+                <div className="px-2 text-dense font-semibold tracking-wide text-muted">
+                  {t("docsWorkspaceSection")}
+                </div>
+              )}
+              {hasTreeItems ? (
+                <div
+                  {...dropProps(null)}
+                  className={`grid content-start gap-1 rounded-control transition-colors ${
+                    dragged && dropTarget === null ? "bg-info-surface/30" : ""
+                  }`}
+                >
+                  {knowledgeTree.folders.length > 0 && (
+                    <FolderBranch
+                      nodes={knowledgeTree.folders}
+                      slug={slug}
+                      activeDocId={activeDocId}
+                      collapsedIds={collapsedIds}
+                      onToggleCollapse={toggleCollapse}
+                      onSelectDoc={onSelectDoc}
+                      actions={rowActions}
+                      dragged={dragged}
+                      dropTarget={dropTarget}
+                      dropProps={dropProps}
+                      onDragStart={handleDragStart}
+                      onDragEnd={handleDragEnd}
+                    />
+                  )}
+                  {knowledgeTree.rootDocs.length > 0 && (
+                    <DocBranch
+                      nodes={knowledgeTree.rootDocs}
+                      slug={slug}
+                      activeDocId={activeDocId}
+                      collapsedIds={collapsedIds}
+                      onToggleCollapse={toggleCollapse}
+                      onSelectDoc={onSelectDoc}
+                      actions={rowActions}
+                      dragged={dragged}
+                      dropTarget={dropTarget}
+                      dropProps={dropProps}
+                      onDragStart={handleDragStart}
+                      onDragEnd={handleDragEnd}
+                    />
+                  )}
+                </div>
+              ) : (
+                <p className="px-2 py-4 text-center text-caption text-muted">{t("docsSelectPrompt")}</p>
+              )}
+            </section>
+          </div>
         )}
       </div>
 

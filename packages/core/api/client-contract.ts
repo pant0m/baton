@@ -64,7 +64,7 @@ import type {
   MessagingChannel, MessagingChannelList, MessagingChannelProvider, UpsertMessagingChannelInput, WeixinQRPoll, WeixinQRSession,
 } from "../messaging-channels/schema";
 import type { SearchWorkspaceInput, SearchWorkspaceResponse } from "../search/schema";
-import type { ArchiveAllInboxInput, InboxArchiveAllResult, InboxCount, InboxList, InboxTab } from "../inbox/schema";
+import type { ArchiveAllInboxInput, InboxArchiveAllResult, InboxCount, InboxList, InboxTab, IssueSnoozeResult } from "../inbox/schema";
 import type {
   AgentPlugin, AgentPluginList, CreatePluginInput, GitPluginPreview, InstallGitPluginInput, InstallPluginTemplateInput,
   Plugin, PluginCatalog, PluginList, PreviewGitPluginInput, PreviewPluginUIInput, ReplacePluginUIInput, SyncGitPluginOptions, UpdatePluginInput,
@@ -104,12 +104,12 @@ import type {
   IssueDeliverable, IssueDeliverableList,
 } from "../issues/deliverables-schema";
 import type {
-  CreateDocCommentInput, CreateDocFolderInput, CreateDocInput, DeleteDocResult, DocComment, DocCommentList, DocDetail,
+  CreateDocCommentInput, CreateDocFolderInput, CreateDocInput, CreatePrivateDocInput, DeleteDocResult, DocComment, DocCommentList, DocDetail,
   DocDiscussionRuns, DocFolder, DocFolderList, DocList, DocRecoveredDraftSummary, DocRevisionList, ListDocsInput, MoveDocFolderInput,
-  MoveDocInput, RollbackDocInput, UpdateDocCommentInput, UpdateDocFolderInput, UpdateDocInput,
+  MoveDocInput, RollbackDocInput, SetDocVisibilityInput, UpdateDocCommentInput, UpdateDocFolderInput, UpdateDocInput,
 } from "../docs/schema";
 import type {
-  AccessToken, AccountDeletionPreflight, AgentIssueCompletion, AuthProviders, AuthSession, CreatedAccessToken, InterfaceLanguage, Me,
+  AccessToken, AccountDeletionPreflight, AgentIssueCompletion, AuthProviders, AuthSession, CliRemoteLogin, CreatedAccessToken, InterfaceLanguage, Me,
   LogoutResult, RevokeOtherSessionsResult, SendCodeResult, User,
   VerifyCodeResult, Workspace, WorkspaceRole,
 } from "./schema";
@@ -156,6 +156,9 @@ export interface ApiClient {
   sendCode(email: string): Promise<SendCodeResult>;
   verifyCode(email: string, code: string): Promise<VerifyCodeResult>;
   logout(): Promise<LogoutResult>;
+  getCliRemoteLogin(code: string, scope?: RequestScope): Promise<CliRemoteLogin>;
+  approveCliRemoteLogin(code: string, scope?: WriteScope): Promise<CliRemoteLogin>;
+  cancelCliRemoteLogin(code: string, scope?: WriteScope): Promise<CliRemoteLogin>;
   getMe(scope?: RequestScope): Promise<Me>;
   updateName(name: string): Promise<{ user: User }>;
   updateMe(input: UpdateMeInput): Promise<{ user: User }>;
@@ -444,6 +447,8 @@ export interface ApiClient {
   deleteWakeup(id: string, scope?: WriteScope): Promise<DeleteWakeupResult>;
   listDocs(input?: ListDocsInput, scope?: RequestScope): Promise<DocList>;
   createDoc(input: CreateDocInput, scope?: WriteScope): Promise<DocDetail>;
+  createPrivateDoc(input: CreatePrivateDocInput, scope?: WriteScope): Promise<DocDetail>;
+  setDocVisibility(id: string, input: SetDocVisibilityInput, scope?: WriteScope): Promise<DocDetail>;
   getDocReference(id: string, scope?: RequestScope): Promise<{status: "visible" | "forbidden" | "deleted"; title?: string}>;
   docCollabTicket(id: string, scope?: RequestScope): Promise<CollabTicket>;
   listDocRecoveredDrafts(id: string, scope?: RequestScope): Promise<DocRecoveredDraftSummary[]>;
@@ -500,6 +505,8 @@ export interface ApiClient {
   unarchiveInboxItem(id: string, scope?: WriteScope): Promise<void>;
   snoozeInboxItem(id: string, snoozedUntil: string, scope?: WriteScope): Promise<void>;
   unsnoozeInboxItem(id: string, scope?: WriteScope): Promise<void>;
+  snoozeIssue(idOrIdentifier: string, snoozedUntil: string, scope?: WriteScope): Promise<IssueSnoozeResult>;
+  unsnoozeIssue(idOrIdentifier: string, scope?: WriteScope): Promise<IssueSnoozeResult>;
   listPluginPages(scope?: RequestScope): Promise<PublishedPluginPages>;
   getPluginData(pluginId: string, key: string, projectId?: string, scope?: RequestScope): Promise<PluginData>;
   aggregateIssues(input: IssueAggregateInput, scope?: RequestScope): Promise<IssueAggregate>;

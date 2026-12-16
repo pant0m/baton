@@ -3,6 +3,7 @@ import {
   createDocBody,
   createDocCommentBody,
   createDocFolderBody,
+  createPrivateDocBody,
   DeleteDocResultSchema,
   DocCommentListSchema,
   DocDiscussionRunsSchema,
@@ -16,6 +17,7 @@ import {
   parseDocCommentResponse,
   parseDocDetailResponse,
   rollbackDocBody,
+  setDocVisibilityBody,
   updateDocBody,
   updateDocCommentBody,
   updateDocFolderBody,
@@ -34,6 +36,8 @@ import {
   docRevisionsPath,
   docRollbackPath,
   docsPath,
+  docsPrivatePath,
+  docVisibilityPath,
 } from "./paths";
 
 /** Workspace knowledge base documents, revision history, rollback, and inline anchored comments. */
@@ -50,6 +54,20 @@ export function docEndpoints({ request, requestText }: RequestContext) {
       return request(
         docsPath,
         { ...scope, method: "POST", body: createDocBody(input) },
+        (data) => parseDocDetailResponse(data),
+      );
+    },
+    createPrivateDoc(input, scope = {}) {
+      return request(
+        docsPrivatePath,
+        { ...scope, method: "POST", body: createPrivateDocBody(input) },
+        (data) => parseDocDetailResponse(data),
+      );
+    },
+    setDocVisibility(id, input, scope = {}) {
+      return request(
+        () => docVisibilityPath(id),
+        { ...scope, method: "POST", body: setDocVisibilityBody(input) },
         (data) => parseDocDetailResponse(data),
       );
     },

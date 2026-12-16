@@ -40,7 +40,11 @@ func (h *Handler) getInboxCount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) writeInboxError(w http.ResponseWriter, action string, err error) {
-	h.writeServiceError(w, action, err, notFoundError(service.ErrInboxItemNotFound))
+	h.writeServiceError(w, action, err,
+		notFoundError(service.ErrInboxItemNotFound),
+		notFoundError(service.ErrIssueNotFound),
+		forbiddenError(service.ErrRunForbidden),
+	)
 }
 
 func (h *Handler) listInbox(w http.ResponseWriter, r *http.Request) {
@@ -236,4 +240,48 @@ func (h *Handler) archiveAllInbox(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
 		Archived int64 `json:"archived"`
 	}{Archived: archived})
+}
+
+type snoozeIssueRequest struct {
+	Until string `json:"until"`
+}
+
+func (h *Handler) snoozeIssue(w http.ResponseWriter, r *http.Request) {
+	in, ok := readStrictJSONObject[snoozeIssueRequest](h, w, r, 8<<10)
+	if !ok {
+		return
+	}
+	until, err := time.Parse(time.RFC3339, in.Until)
+	if err != nil {
+		writeValidationError(w, "until", "until must be a valid RFC3339 timestamp")
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	userID, ok := requireOriginatorUserID(w, r, member, "snooze an issue")
+	if !ok {
+		return
+	}
+	res, err := h.inbox.SnoozeIssue(r.Context(), ws.ID, userID, chi.URLParam(r, "issue"), until)
+	if err != nil {
+		h.writeInboxError(w, "snooze issue", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *Handler) unsnoozeIssue(w http.ResponseWriter, r *http.Request) {
+	if !h.readEmptyJSONObject(w, r) {
+		return
+	}
+	ws, member, _ := middleware.WorkspaceFrom(r.Context())
+	userID, ok := requireOriginatorUserID(w, r, member, "unsnooze an issue")
+	if !ok {
+		return
+	}
+	res, err := h.inbox.UnsnoozeIssue(r.Context(), ws.ID, userID, chi.URLParam(r, "issue"))
+	if err != nil {
+		h.writeInboxError(w, "unsnooze issue", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }

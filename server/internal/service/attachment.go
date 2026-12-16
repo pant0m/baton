@@ -180,6 +180,11 @@ func readableAttachment(ctx context.Context, q *db.Queries, userID, id uuid.UUID
 		params.RunWorkspaceID = pgconv.UUID(run.WorkspaceID)
 		params.RunIssueID = pgconv.UUID(run.IssueID)
 		params.RunAgentID = pgconv.UUID(run.AgentID)
+		params.RunAllowPrivateDocs = run.CanListPrivateDocs()
+		if run.IsDocDiscussion && run.DocID != uuid.Nil && run.TriggerUserRole != RoleGuest && run.TriggerUserID != uuid.Nil {
+			params.UserID = run.TriggerUserID
+			params.RunPrivateDocID = pgconv.UUID(run.DocID)
+		}
 	}
 	return q.GetDownloadableAttachment(ctx, params)
 }

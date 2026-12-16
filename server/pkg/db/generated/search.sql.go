@@ -367,62 +367,74 @@ func (q *Queries) SearchWorkspaceComments(ctx context.Context, arg SearchWorkspa
 }
 
 const searchWorkspaceDocs = `-- name: SearchWorkspaceDocs :many
-SELECT d.id, d.title, d.content, d.project_id, d.updated_at
+SELECT d.id, d.title, d.content, d.project_id, d.visibility, d.updated_at
 FROM docs d
 WHERE d.workspace_id = $1
+    AND d.purge_pending_at IS NULL
     AND d.archived_at IS NULL
     AND (
-        NOT $2::boolean
-        OR (d.project_id IS NULL AND NOT $3::boolean)
-        OR EXISTS (
-            SELECT 1 FROM projects p
-            WHERE p.workspace_id = d.workspace_id AND p.id = d.project_id
-                AND (
-                    (NOT $3::boolean AND (p.visibility = 'workspace'
-                    OR (p.creator_type = 'member' AND p.creator_id = $4::uuid)
-                    OR COALESCE(p.lead_type = 'member' AND p.lead_id = $4::uuid, FALSE)))
-                    OR EXISTS (
-                        SELECT 1 FROM project_members pm
-                        WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $4::uuid
+        (d.visibility = 'private'
+            AND $2::boolean
+            AND NOT $3::boolean
+            AND $4::uuid <> '00000000-0000-0000-0000-000000000000'::uuid
+            AND d.created_by_type = 'member'
+            AND d.created_by_id = $4::uuid)
+        OR (d.visibility = 'workspace' AND (
+            NOT $5::boolean
+            OR (d.project_id IS NULL AND NOT $3::boolean)
+            OR EXISTS (
+                SELECT 1 FROM projects p
+                WHERE p.workspace_id = d.workspace_id AND p.id = d.project_id
+                    AND (
+                        (NOT $3::boolean AND (p.visibility = 'workspace'
+                        OR (p.creator_type = 'member' AND p.creator_id = $4::uuid)
+                        OR COALESCE(p.lead_type = 'member' AND p.lead_id = $4::uuid, FALSE)))
+                        OR EXISTS (
+                            SELECT 1 FROM project_members pm
+                            WHERE pm.workspace_id = p.workspace_id AND pm.project_id = p.id AND pm.user_id = $4::uuid
+                        )
                     )
-                )
-        )
+            )
+        ))
     )
     AND (
-        (plainto_tsquery('simple', $5::text) <> ''::tsquery AND to_tsvector('simple', coalesce(d.title, '') || ' ' || coalesce(d.content, '')) @@ plainto_tsquery('simple', $5::text))
-        OR d.title ILIKE $6::text
-        OR d.content ILIKE $6::text
+        (plainto_tsquery('simple', $6::text) <> ''::tsquery AND to_tsvector('simple', coalesce(d.title, '') || ' ' || coalesce(d.content, '')) @@ plainto_tsquery('simple', $6::text))
+        OR d.title ILIKE $7::text
+        OR d.content ILIKE $7::text
     )
 ORDER BY
-    CASE WHEN d.title ILIKE $6::text THEN 0 ELSE 1 END,
+    CASE WHEN d.title ILIKE $7::text THEN 0 ELSE 1 END,
     d.updated_at DESC, d.id DESC
-LIMIT $7
+LIMIT $8
 `
 
 type SearchWorkspaceDocsParams struct {
 	WorkspaceID   uuid.UUID `json:"workspace_id"`
-	FilterViewer  bool      `json:"filter_viewer"`
+	AllowPrivate  bool      `json:"allow_private"`
 	ViewerIsGuest bool      `json:"viewer_is_guest"`
 	ViewerUserID  uuid.UUID `json:"viewer_user_id"`
+	FilterViewer  bool      `json:"filter_viewer"`
 	Q             string    `json:"q"`
 	Pattern       string    `json:"pattern"`
 	PageSize      int32     `json:"page_size"`
 }
 
 type SearchWorkspaceDocsRow struct {
-	ID        uuid.UUID   `json:"id"`
-	Title     string      `json:"title"`
-	Content   string      `json:"content"`
-	ProjectID pgtype.UUID `json:"project_id"`
-	UpdatedAt time.Time   `json:"updated_at"`
+	ID         uuid.UUID   `json:"id"`
+	Title      string      `json:"title"`
+	Content    string      `json:"content"`
+	ProjectID  pgtype.UUID `json:"project_id"`
+	Visibility string      `json:"visibility"`
+	UpdatedAt  time.Time   `json:"updated_at"`
 }
 
 func (q *Queries) SearchWorkspaceDocs(ctx context.Context, arg SearchWorkspaceDocsParams) ([]SearchWorkspaceDocsRow, error) {
 	rows, err := q.db.Query(ctx, searchWorkspaceDocs,
 		arg.WorkspaceID,
-		arg.FilterViewer,
+		arg.AllowPrivate,
 		arg.ViewerIsGuest,
 		arg.ViewerUserID,
+		arg.FilterViewer,
 		arg.Q,
 		arg.Pattern,
 		arg.PageSize,
@@ -439,6 +451,7 @@ func (q *Queries) SearchWorkspaceDocs(ctx context.Context, arg SearchWorkspaceDo
 			&i.Title,
 			&i.Content,
 			&i.ProjectID,
+			&i.Visibility,
 			&i.UpdatedAt,
 		); err != nil {
 			return nil, err

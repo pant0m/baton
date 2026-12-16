@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
   adoptDocDetail,
+  canChangeDocVisibility,
   canDeleteDocResource,
   readDocDrafts,
   removeDocDraft,
@@ -13,6 +14,7 @@ import {
   useDocComments,
   useDocRecoveredDraft,
   useDocRecoveredDrafts,
+  useSetDocVisibilityMutation,
   useUpdateDocMutation,
   type DocDetail,
   type DocFolder,
@@ -21,7 +23,7 @@ import {
   type Agent,
 } from "@baton/core";
 import { authorColor } from "@baton/editor";
-import { Avatar, Badge, Button, Callout, Checkbox, ConfirmDialog, CopyButton, popoverEnterClassName, useCopy } from "@baton/ui";
+import { Avatar, Badge, Button, Callout, Checkbox, ConfirmDialog, CopyButton, LockIcon, popoverEnterClassName, useCopy } from "@baton/ui";
 import { useEffect, useId, useReducer, useRef, useState } from "react";
 import { formatDateTimeShort, formatRelativeTime, t } from "../i18n";
 import { actorLabel } from "../issues/issue-display";
@@ -30,7 +32,9 @@ import { useAuth } from "../platform/auth-context";
 import { NavigationLink, useNavigation } from "../platform/navigation";
 import { useDesktopBridge, useDesktopState } from "../platform/desktop-bridge";
 import { useIsGuest, useWorkspace } from "../platform/workspace-guard";
+import { useOptionalCreateIssue } from "../shared/create-issue-context";
 import { errorMessage } from "../shared/error-message";
+import { buildIssueDraftFromDocSnippet } from "./doc-issue-draft";
 import { DocMoveDialog } from "./doc-move-dialog";
 import { registerDocSessionPurge } from "./doc-session-registry";
 import { DocTitleInput } from "./doc-title-input";
@@ -200,6 +204,8 @@ export default function DocumentWorkspace({
   const user = useAuth().me.user;
   const update = useUpdateDocMutation(api, ws.id);
   const remove = useDeleteDocMutation(api, ws.id);
+  const setVisibility = useSetDocVisibilityMutation(api, ws.id);
+  const openCreateIssue = useOptionalCreateIssue();
   const comments = useDocComments(api, ws.id, doc.id).data?.comments;
   const [, render] = useReducer((n) => n + 1, 0);
   const key = [ws.id, user.id, doc.id].join("/");
@@ -290,9 +296,14 @@ export default function DocumentWorkspace({
   }, [session, key]);
   useEffect(() => session.remote(doc), [doc, session]);
   const isArchived = Boolean(doc.archivedAt);
+  const isPrivate = doc.visibility === "private";
+  const guest = useIsGuest();
   const canDelete = canDeleteDocResource(doc, user.id, ws.role, agents);
-  // Moving documents between folders is for members.
-  const canMove = !useIsGuest();
+  const canChangeVisibility = canChangeDocVisibility(doc, user.id, ws.role);
+  const hasSubdocs = allDocs.some((item) => item.parentId === doc.id);
+  const canCreateIssueFromDoc = Boolean(openCreateIssue) && (!guest || Boolean(doc.projectId));
+  // Moving documents between folders is for workspace documents edited by members.
+  const canMove = !guest && !isPrivate;
   useEffect(() => {
     if (isArchived) session.suspend();
     else session.resume();
@@ -352,6 +363,29 @@ export default function DocumentWorkspace({
   }, [menu]);
   const [move, setMove] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const docRef = useRef(doc);
+  docRef.current = doc;
+  const [visibilityConfirm, setVisibilityConfirm] = useState<{
+    action: "publish" | "private";
+    baselineVisibility: "workspace" | "private";
+    baselineProjectId: string | null;
+    baselineFolderId: string | null;
+  } | null>(null);
+  const [visibilitySyncError, setVisibilitySyncError] = useState<string>();
+  const [visibilityScopeConflict, setVisibilityScopeConflict] = useState(false);
+  const [syncingBeforeVisibility, setSyncingBeforeVisibility] = useState(false);
+  function openVisibilityConfirm(nextAction: "publish" | "private") {
+    const current = docRef.current;
+    setVisibility.reset();
+    setVisibilitySyncError(undefined);
+    setVisibilityScopeConflict(false);
+    setVisibilityConfirm({
+      action: nextAction,
+      baselineVisibility: current.visibility,
+      baselineProjectId: current.projectId ?? null,
+      baselineFolderId: current.folderId ?? null,
+    });
+  }
   const authorsKey = "baton.doc.authors." + user.id;
   const [authors, setAuthors] = useState(
     () => globalThis.localStorage?.getItem(authorsKey) !== "off",
@@ -373,8 +407,8 @@ export default function DocumentWorkspace({
       agents,
     );
   const panel = tab !== "outline" || info.outline.length >= 3;
-  const docAncestors = getDocAncestors(allDocs, doc.id);
-  const folderAncestors = getFolderChain(folders, docAncestors[0]?.folderId ?? doc.folderId);
+  const docAncestors = isPrivate ? [] : getDocAncestors(allDocs, doc.id);
+  const folderAncestors = isPrivate ? [] : getFolderChain(folders, docAncestors[0]?.folderId ?? doc.folderId);
   function action(fn: () => void) {
     setMenu(false);
     fn();
@@ -412,8 +446,23 @@ export default function DocumentWorkspace({
             </span>
           ))}
           <span className="truncate">› {updated.title}</span>
+          {isPrivate && (
+            <Badge tone="neutral">
+              <LockIcon className="size-3 shrink-0" />
+              {t("docPrivateBadge")}
+            </Badge>
+          )}
         </nav>
         <div className="relative flex items-center gap-2">
+          {isPrivate && !isArchived && canChangeVisibility && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => openVisibilityConfirm("publish")}
+            >
+              {t("docPublishAction")}
+            </Button>
+          )}
           {presence.mode !== "solo" &&
             visibleVisitors.map((visitor) => (
               <span
@@ -535,6 +584,29 @@ export default function DocumentWorkspace({
                   {t("docMoveAction")}
                 </Button>
               )}
+              {!isArchived && canChangeVisibility && (
+                isPrivate ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="justify-start!"
+                    onClick={() => action(() => openVisibilityConfirm("publish"))}
+                  >
+                    {t("docPublishAction")}
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="justify-start!"
+                    disabled={hasSubdocs}
+                    title={hasSubdocs ? t("docMakePrivateHasSubdocsHint") : undefined}
+                    onClick={() => action(() => openVisibilityConfirm("private"))}
+                  >
+                    {t("docMakePrivateAction")}
+                  </Button>
+                )
+              )}
               <Button
                 size="sm"
                 variant="ghost"
@@ -589,6 +661,11 @@ export default function DocumentWorkspace({
         className={panel ? `grid gap-4 ${tab === "comments" ? "xl:grid-cols-[minmax(0,1fr)_20rem]" : "xl:grid-cols-[minmax(0,1fr)_17rem]"}` : ""}
       >
         <article className="min-w-0 py-5 pl-3 sm:pl-12 md:pl-14">
+          {visibilityScopeConflict && (
+            <Callout tone="warning" role="alert">
+              <p>{t("docConflictBody")}</p>
+            </Callout>
+          )}
           {session.status === "conflict" && session.latest && (
             <Callout tone="warning" role="alert">
               <strong>
@@ -719,6 +796,14 @@ export default function DocumentWorkspace({
             draftAnchor={quote}
             onInfo={setInfo}
             onComment={startDiscussion}
+            onCreateIssue={
+              canCreateIssueFromDoc
+                ? (snippet) => {
+                    const draft = buildIssueDraftFromDocSnippet(snippet, doc);
+                    if (draft) openCreateIssue?.(draft);
+                  }
+                : undefined
+            }
             onThread={(id) => {
               setThread({ id });
               setTab("comments");
@@ -802,6 +887,104 @@ export default function DocumentWorkspace({
           }}
         >
           {t("docDeleteConfirmBody", { title: updated.title })}
+        </ConfirmDialog>
+      )}
+      {visibilityConfirm && (
+        <ConfirmDialog
+          title={t(visibilityConfirm.action === "publish" ? "docPublishConfirmTitle" : "docMakePrivateConfirmTitle")}
+          confirmLabel={t(visibilityConfirm.action === "publish" ? "docPublishConfirmSubmit" : "docMakePrivateConfirmTitle")}
+          cancelLabel={t("cancel")}
+          pending={syncingBeforeVisibility || setVisibility.isPending}
+          error={visibilitySyncError ?? (setVisibility.isError ? errorMessage(setVisibility.error) : undefined)}
+          onClose={() => {
+            setVisibilitySyncError(undefined);
+            setVisibilityConfirm(null);
+          }}
+          onConfirm={() => {
+            const frozen = visibilityConfirm;
+            const targetVisibility = frozen.action === "publish" ? "workspace" : "private";
+            const matchesFrozenBaseline = (
+              candidate: Pick<DocDetail, "visibility" | "projectId" | "folderId">,
+            ) =>
+              candidate.visibility === frozen.baselineVisibility &&
+              (candidate.projectId ?? null) === frozen.baselineProjectId &&
+              (candidate.folderId ?? null) === frozen.baselineFolderId;
+            const invalidateStaleConfirm = () => {
+              setVisibilitySyncError(undefined);
+              setVisibilityConfirm(null);
+              setVisibilityScopeConflict(true);
+            };
+            if (!matchesFrozenBaseline(docRef.current) || !matchesFrozenBaseline(session.base)) {
+              invalidateStaleConfirm();
+              return;
+            }
+            setVisibilitySyncError(undefined);
+            setSyncingBeforeVisibility(true);
+            void (async () => {
+              try {
+                const wasLive = session.liveBody || session.livePending;
+                if (wasLive) {
+                  const outboundAcked =
+                    (await bodyHandle.current?.drainLive()) ?? !session.livePending;
+                  if (!outboundAcked) {
+                    setVisibilitySyncError(t("docUnsaved"));
+                    return;
+                  }
+                }
+                const synced = await session.ensureSynced();
+                if (!synced.ok) {
+                  if (synced.reason === "conflict") {
+                    setVisibilityConfirm(null);
+                    return;
+                  }
+                  setVisibilitySyncError(
+                    synced.reason === "error" && synced.error !== undefined
+                      ? errorMessage(synced.error)
+                      : t("docUnsaved"),
+                  );
+                  return;
+                }
+                if (!matchesFrozenBaseline(docRef.current) || !matchesFrozenBaseline(session.base)) {
+                  invalidateStaleConfirm();
+                  return;
+                }
+                let expectedRevision = Math.max(synced.revision, docRef.current.revision);
+                if (wasLive) {
+                  const latest = await api.getDoc(doc.id, { workspaceId: ws.id });
+                  adoptDocDetail(cache, ws.id, latest);
+                  session.remote(latest);
+                  if (!matchesFrozenBaseline(latest)) {
+                    invalidateStaleConfirm();
+                    return;
+                  }
+                  expectedRevision = Math.max(expectedRevision, latest.revision);
+                }
+                await setVisibility.mutateAsync({
+                  id: doc.id,
+                  input: {
+                    visibility: targetVisibility,
+                    expectedRevision,
+                  },
+                });
+                setVisibilityConfirm(null);
+              } catch (err) {
+                const conflict = parseDocRevisionConflict(err);
+                if (conflict?.currentDoc) {
+                  adoptDocDetail(cache, ws.id, conflict.currentDoc);
+                  session.remote(conflict.currentDoc);
+                  if (!matchesFrozenBaseline(conflict.currentDoc)) {
+                    invalidateStaleConfirm();
+                    return;
+                  }
+                }
+                setVisibilitySyncError(errorMessage(err));
+              } finally {
+                setSyncingBeforeVisibility(false);
+              }
+            })();
+          }}
+        >
+          {t(visibilityConfirm.action === "publish" ? "docPublishConfirmBody" : "docMakePrivateConfirmBody")}
         </ConfirmDialog>
       )}
     </section>

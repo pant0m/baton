@@ -18,6 +18,7 @@ import {
 import { errorMessage } from "../shared/error-message";
 import { personalInviteRole, usePersonalInvites } from "../shared/personal-invites";
 import { purgeLive } from "../shared/live-tickets";
+import { CreateIssueProvider, type InitialIssueDraft } from "../shared/create-issue-context";
 import { MemberDepartureDialog } from "../shared/member-departure-dialog";
 import { OverlayLoading } from "../shared/load-feedback";
 import { t, useLanguage } from "../i18n";
@@ -582,11 +583,19 @@ function AppShellFrame({ children }: { children: ReactNode }) {
   const [lastPathname, setLastPathname] = useState(pathname);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [createDraft, setCreateDraft] = useState<InitialIssueDraft | undefined>();
+  const [lastWorkspaceId, setLastWorkspaceId] = useState(workspace.id);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [workspaceContextMenu, setWorkspaceContextMenu] = useState<WorkspaceContextMenuState | null>(null);
   const serverUrl = usePublicServerUrl();
   const { status: copyLinkStatus, copy: copyLink } = useCopy(2000);
   const settingsRoot = paths.settings(workspace.slug);
+
+  if (workspace.id !== lastWorkspaceId) {
+    setLastWorkspaceId(workspace.id);
+    setCreateOpen(false);
+    setCreateDraft(undefined);
+  }
 
   if (pathname !== lastPathname) {
     setLastPathname(pathname);
@@ -760,10 +769,11 @@ function AppShellFrame({ children }: { children: ReactNode }) {
     setPaletteOpen(true);
   }
 
-  function openCreate() {
+  function openCreate(draft?: InitialIssueDraft) {
     restoreMenuFocus.current = false;
     setDrawerOpen(false);
     setPaletteOpen(false);
+    setCreateDraft(draft);
     setCreateOpen(true);
   }
 
@@ -965,7 +975,7 @@ function AppShellFrame({ children }: { children: ReactNode }) {
             </p>
           )}
         </div>
-        {children}
+        <CreateIssueProvider value={openCreate}>{children}</CreateIssueProvider>
       </main>
       {leaveOpen && <MemberDepartureDialog member={{ userId: me.user.id, name: me.user.name }} onClose={() => setLeaveOpen(false)} />}
       {workspaceContextMenu && (
@@ -993,7 +1003,15 @@ function AppShellFrame({ children }: { children: ReactNode }) {
         </Suspense>
       )}
       {createOpen && (
-        <Suspense fallback={<OverlayLoading />}><GlobalCreateIssue onClose={() => setCreateOpen(false)} /></Suspense>
+        <Suspense fallback={<OverlayLoading />}>
+          <GlobalCreateIssue
+            initialDraft={createDraft}
+            onClose={() => {
+              setCreateOpen(false);
+              setCreateDraft(undefined);
+            }}
+          />
+        </Suspense>
       )}
       {shortcutsOpen && (
         <Suspense fallback={<OverlayLoading />}><KeyboardShortcutsDialog onClose={() => setShortcutsOpen(false)} /></Suspense>

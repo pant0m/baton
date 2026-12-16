@@ -17,6 +17,11 @@ export type LiveVisitor = {
   avatar?: string;
 };
 export type EnabledGrant = Extract<LiveGrant, { enabled: true }>;
+export type GrantScope = {
+  visibility: "workspace" | "private";
+  owner_user_id?: string;
+  project_id?: string;
+};
 export type LiveHandlers = {
   onAuthenticated?: () => void;
   onSynced?: (state: boolean) => void;
@@ -24,6 +29,8 @@ export type LiveHandlers = {
   onClose?: (event: { code: number; reason: string }) => void;
   onAuthenticationFailed?: (reason: string) => void;
   onAwarenessChange?: (visitors: LiveVisitor[]) => void;
+  /** An in-place online token refresh adopted a new formation scope on the same epoch. */
+  onScopeRenewed?: (scope: GrantScope) => void;
   /** The ticket could not be renewed for this epoch. */
   onRefused?: (reason: "archived" | "stale_epoch") => void;
 };
@@ -72,7 +79,7 @@ function liveVisitors(states: Iterable<Record<string, unknown>>): LiveVisitor[] 
   return [...visitors.values()];
 }
 
-function ticketIdentity(ticket: string): LiveVisitor | undefined {
+function decodeTicketClaims(ticket: string): Record<string, unknown> | undefined {
   try {
     const payload = ticket
       .split(".")[0]!
@@ -83,16 +90,54 @@ function ticketIdentity(ticket: string): LiveVisitor | undefined {
         Uint8Array.from(atob(payload), (c) => c.charCodeAt(0)),
       ),
     );
-    if (!isVisitor(claims)) return;
-    return {
-      type: claims.type,
-      id: claims.id,
-      name: claims.name,
-      avatar: claims.avatar,
-    };
+    return typeof claims === "object" && claims !== null
+      ? (claims as Record<string, unknown>)
+      : undefined;
   } catch {
     return;
   }
+}
+
+function ticketIdentity(ticket: string): LiveVisitor | undefined {
+  const claims = decodeTicketClaims(ticket);
+  if (!isVisitor(claims)) return;
+  return {
+    type: claims.type,
+    id: claims.id,
+    name: claims.name,
+    avatar: claims.avatar,
+  };
+}
+
+export function extractGrantScope(grant: EnabledGrant): GrantScope | undefined {
+  return grantScope(grant);
+}
+
+function grantScope(grant: EnabledGrant): GrantScope | undefined {
+  if (grant.scope) return grant.scope;
+  const raw = decodeTicketClaims(grant.ticket)?.scope;
+  if (!raw || typeof raw !== "object") return undefined;
+  const candidate = raw as Record<string, unknown>;
+  if (candidate.visibility !== "workspace" && candidate.visibility !== "private") {
+    return undefined;
+  }
+  return {
+    visibility: candidate.visibility,
+    ...(typeof candidate.owner_user_id === "string"
+      ? { owner_user_id: candidate.owner_user_id }
+      : {}),
+    ...(typeof candidate.project_id === "string"
+      ? { project_id: candidate.project_id }
+      : {}),
+  };
+}
+
+function sameGrantScope(a: GrantScope, b: GrantScope): boolean {
+  return (
+    a.visibility === b.visibility &&
+    (a.owner_user_id ?? "") === (b.owner_user_id ?? "") &&
+    (a.project_id ?? "") === (b.project_id ?? "")
+  );
 }
 
 // Replaying incoming frames after ProseMirror consumes the final composition
@@ -164,6 +209,9 @@ export class LiveSession {
     public renew: () => Promise<LiveGrant>,
     readonly shared: boolean,
   ) {
+    let currentScope = grantScope(grant);
+    let renewSeq = 0;
+    let appliedSeq = 0;
     const options = {
       name:
         (scope.kind === "doc" ? "" : scope.kind + "/") +
@@ -172,17 +220,41 @@ export class LiveSession {
         grant.epoch,
       document: this.document,
       token: async () => {
-        const ticket = this.first ? this.grant : await this.renew();
+        const wasFirst = this.first;
         this.first = false;
-        if (!ticket.enabled || ticket.epoch !== this.grant.epoch) {
+        const seq = wasFirst ? 0 : ++renewSeq;
+        const ticket = wasFirst ? this.grant : await this.renew();
+        if (!wasFirst && seq < appliedSeq) {
+          // Ignore an out-of-order stale renewal response after a newer one has already settled.
+          return this.grant.ticket;
+        }
+        const renewedScope = ticket.enabled ? grantScope(ticket) : undefined;
+        const scopeChanged =
+          Boolean(currentScope && renewedScope) &&
+          !sameGrantScope(currentScope!, renewedScope!);
+        const canAdoptScopeInPlace =
+          !wasFirst &&
+          this.provider.isAuthenticated &&
+          this.provider.synced &&
+          this.provider.unsyncedChanges === 0;
+        if (
+          !ticket.enabled ||
+          ticket.epoch !== this.grant.epoch ||
+          (scopeChanged && !canAdoptScopeInPlace)
+        ) {
           const reason = ticket.enabled ? "stale_epoch" : "archived";
           queueMicrotask(() => this.refuse(reason));
           throw new Error(reason);
         }
+        appliedSeq = seq;
+        if (renewedScope) currentScope = renewedScope;
         this.grant = ticket;
         // Awareness does not replace our own state with a same-clock echo.
         // Publish the local identity from the server-issued grant as well.
         this.identity = ticketIdentity(ticket.ticket) ?? this.identity;
+        if (scopeChanged && renewedScope) {
+          this.handlers.onScopeRenewed?.(renewedScope);
+        }
         return ticket.ticket;
       },
       onAuthenticated: () => {
@@ -302,7 +374,11 @@ export function openLiveSession(options: {
   const key = options.url + "\n" + liveKey(options.scope);
   const warm = registry.get(key);
   if (warm && !warm.ended && !warm.bound) {
-    if (warm.grant.epoch === options.grant.epoch) {
+    const warmScope = grantScope(warm.grant);
+    const nextScope = grantScope(options.grant);
+    const sameWarmScope =
+      !warmScope || !nextScope || sameGrantScope(warmScope, nextScope);
+    if (warm.grant.epoch === options.grant.epoch && sameWarmScope) {
       clearTimeout(warm.idle);
       warm.idle = undefined;
       clearInterval(warm.ping);

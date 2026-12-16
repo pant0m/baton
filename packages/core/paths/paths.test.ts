@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { describe, expect, test } from "vitest";
-import { cliAuthCallbackUrl, matchesSection, parseCliAuthParams, paths } from "./index";
+import { CliRemoteLoginSchema } from "../api/schema";
+import { canChangeDocVisibility, canDeleteDocResource } from "../docs/permissions";
+import { DocSummarySchema } from "../docs/schema";
+import { IssueSnoozeResultSchema } from "../inbox/schema";
+import { cliAuthCallbackUrl, matchesSection, normalizeCliRemoteCode, parseCliAuthParams, parseCliRemoteCode, paths } from "./index";
 
 const validState = "abcdeFGH_12345-XY";
 
@@ -150,4 +154,49 @@ test("runCompare builds the compare path with optional left and right query para
   expect(paths.runCompare("acme", undefined, "run-2")).toBe("/acme/runs/compare?right=run-2");
   expect(paths.runCompare("acme", "run-1", "run-2")).toBe("/acme/runs/compare?left=run-1&right=run-2");
   expect(paths.runCompare("acme", "r/1", "r#2")).toBe("/acme/runs/compare?left=r%2F1&right=r%232");
+});
+
+test("parseCliRemoteCode normalizes unambiguous base32 codes and is mutually exclusive with local callback params", () => {
+  expect(normalizeCliRemoteCode("abcd efgh-jklm-npqr")).toBe("ABCD-EFGH-JKLM-NPQR");
+  expect(normalizeCliRemoteCode("ABCD-EFGH-JKLM-01IO")).toBeNull();
+  expect(parseCliRemoteCode("?remote=abcd-efgh-jklm-npqr")).toBe("ABCD-EFGH-JKLM-NPQR");
+  expect(parseCliRemoteCode(`?remote=ABCD-EFGH-JKLM-NPQR&port=8080&state=${validState}`)).toBeNull();
+  expect(parseCliAuthParams(`?port=8080&state=${validState}&remote=ABCD-EFGH-JKLM-NPQR`)).toBeNull();
+});
+
+test("Tier-1 Zod schemas handle missing and unknown server fields gracefully", () => {
+  const remote = CliRemoteLoginSchema.parse({
+    device_name: "  ",
+    status: "future_status",
+    expires_at: "2026-12-31T00:00:00Z",
+  });
+  expect(remote).toEqual({
+    deviceName: "CLI",
+    status: "unknown",
+    expiresAt: "2026-12-31T00:00:00Z",
+  });
+
+  const baseDocWire = {
+    id: "d1",
+    workspace_id: "ws1",
+    title: "Note",
+    revision: 1,
+    created_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+  };
+  expect(DocSummarySchema.parse(baseDocWire).visibility).toBe("workspace");
+  expect(DocSummarySchema.parse({ ...baseDocWire, visibility: "unexpected" }).visibility).toBe("workspace");
+  expect(DocSummarySchema.parse({ ...baseDocWire, visibility: "private" }).visibility).toBe("private");
+
+  expect(canDeleteDocResource({ createdByType: "member", createdById: "alice", visibility: "private" }, "owner-id", "owner", [])).toBe(false);
+  expect(canDeleteDocResource({ createdByType: "member", createdById: "alice", visibility: "private" }, "alice", "member", [])).toBe(true);
+  expect(canChangeDocVisibility({ createdByType: "member", createdById: "alice" }, "alice", "member")).toBe(true);
+  expect(canChangeDocVisibility({ createdByType: "member", createdById: "alice" }, "alice", "guest")).toBe(false);
+  expect(canChangeDocVisibility({ createdByType: "member", createdById: "alice" }, "owner-id", "owner")).toBe(false);
+
+  expect(IssueSnoozeResultSchema.parse({ issue_id: "iss-1", snoozed_until: null })).toEqual({
+    issueId: "iss-1",
+    snoozedUntil: null,
+    changed: 0,
+  });
 });

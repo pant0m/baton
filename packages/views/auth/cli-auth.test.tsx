@@ -72,3 +72,70 @@ test("a failed token creation shows an error and does not redirect", async () =>
   expect(await screen.findByRole("alert")).toHaveProperty("textContent", t("errorForbidden"));
   expectNoNavigation(result.navigation);
 });
+
+test("remote pairing code mode shows the pairing code, approves via server session, and never redirects externally", async () => {
+  const code = "ABCD-EFGH-JKLM-NPQR";
+  const getCliRemoteLogin = vi.fn().mockResolvedValue({
+    deviceName: "SSH Devbox",
+    status: "pending",
+    expiresAt: "2026-12-31T00:00:00Z",
+  });
+  const approveCliRemoteLogin = vi.fn().mockResolvedValue({
+    deviceName: "SSH Devbox",
+    status: "approved",
+    expiresAt: "2026-12-31T00:00:00Z",
+  });
+  const result = setup(<CliAuthPage />, {
+    navigation: { search: `?remote=${code.toLowerCase()}` },
+    api: { getCliRemoteLogin, approveCliRemoteLogin },
+  });
+
+  expect(await screen.findByTestId("cli-remote-code")).toHaveProperty("textContent", code);
+  expect(screen.getByText(t("cliRemoteRequest", { name: "SSH Devbox" }))).toBeTruthy();
+
+  click(t("authorize"));
+  await waitFor(() => expect(approveCliRemoteLogin).toHaveBeenCalledWith(code));
+  expect(await screen.findByText(t("cliRemoteApproved"))).toBeTruthy();
+  expect(result.api.createToken).not.toHaveBeenCalled();
+  expectNoNavigation(result.navigation);
+});
+
+test("remote pairing handles cancellation, 404, and rejects mixed local+remote query params", async () => {
+  const code = "ABCD-EFGH-JKLM-NPQR";
+  const cancelCliRemoteLogin = vi.fn().mockResolvedValue({
+    deviceName: "SSH Devbox",
+    status: "cancelled",
+    expiresAt: "2026-12-31T00:00:00Z",
+  });
+  const cancelledSetup = setup(<CliAuthPage />, {
+    navigation: { search: `?remote=${code}` },
+    api: {
+      getCliRemoteLogin: vi.fn().mockResolvedValue({
+        deviceName: "SSH Devbox",
+        status: "pending",
+        expiresAt: "2026-12-31T00:00:00Z",
+      }),
+      cancelCliRemoteLogin,
+    },
+  });
+  await screen.findByTestId("cli-remote-code");
+  click(t("cancel"));
+  await waitFor(() => expect(cancelCliRemoteLogin).toHaveBeenCalledWith(code));
+  expect(await screen.findByText(t("cliRemoteCancelled"))).toBeTruthy();
+  cancelledSetup.unmount();
+
+  const notFoundSetup = setup(<CliAuthPage />, {
+    navigation: { search: `?remote=${code}` },
+    api: {
+      getCliRemoteLogin: vi.fn().mockRejectedValue(new ApiError("missing", { status: 404, code: "not_found" })),
+    },
+  });
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent", t("cliRemoteNotFound"));
+  notFoundSetup.unmount();
+
+  const mixed = setup(<CliAuthPage />, {
+    navigation: { search: `?remote=${code}&port=5000&state=${state}` },
+  });
+  expect(screen.getByText(t("cliInvalid"))).toBeTruthy();
+  expectNoNavigation(mixed.navigation);
+});

@@ -16,18 +16,19 @@ import (
 )
 
 type Deps struct {
-	Out           io.Writer
-	Err           io.Writer
-	OpenBrowser   func(url string) error
-	Now           func() time.Time
-	Executable    func() (string, error)
-	Reexec        func(exe string, args []string, env []string, out io.Writer) error
-	HTTPClient    *http.Client
-	GitHubAPIBase string
-	Version       string
-	LoginTimeout  time.Duration
-	goos          string
-	goarch        string
+	Out                io.Writer
+	Err                io.Writer
+	OpenBrowser        func(url string) error
+	Now                func() time.Time
+	Executable         func() (string, error)
+	Reexec             func(exe string, args []string, env []string, out io.Writer) error
+	HTTPClient         *http.Client
+	GitHubAPIBase      string
+	Version            string
+	LoginTimeout       time.Duration
+	RemotePollInterval time.Duration
+	goos               string
+	goarch             string
 }
 
 func (d Deps) targetOS() string {
@@ -72,6 +73,9 @@ func NewRootCmd(deps Deps) *cobra.Command {
 	}
 	if deps.LoginTimeout <= 0 {
 		deps.LoginTimeout = 5 * time.Minute
+	}
+	if deps.RemotePollInterval <= 0 {
+		deps.RemotePollInterval = defaultRemotePollInterval
 	}
 	if exe, err := deps.Executable(); err == nil && exe != "" {
 		_ = os.Remove(exe + ".old")

@@ -300,8 +300,14 @@ func (s *SearchService) Search(ctx context.Context, wsID, viewerUserID uuid.UUID
 					docIsGuest = role == RoleGuest
 				}
 			}
+			_, hasRun := RunPrincipalFrom(ctx)
+			allowPrivate := docAllowPrivate(ctx) && !docIsGuest
+			if !hasRun && !allowPrivate && viewerUserID != uuid.Nil && !docIsGuest {
+				allowPrivate = true
+			}
 			rows, err := s.queries.SearchWorkspaceDocs(gctx, db.SearchWorkspaceDocsParams{
 				WorkspaceID:   wsID,
+				AllowPrivate:  allowPrivate,
 				FilterViewer:  docFilterViewer,
 				ViewerIsGuest: docIsGuest,
 				ViewerUserID:  docEffectiveViewerID,

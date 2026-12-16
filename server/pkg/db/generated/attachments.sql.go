@@ -204,10 +204,12 @@ func (q *Queries) GetAttachment(ctx context.Context, arg GetAttachmentParams) (A
 
 const getDownloadableAttachment = `-- name: GetDownloadableAttachment :one
 WITH document_refs AS (
-    SELECT g.workspace_id,g.doc_id FROM doc_attachment_grants g WHERE g.attachment_id = $2
-      AND (EXISTS (SELECT FROM docs d WHERE d.workspace_id=g.workspace_id AND d.id=g.doc_id
-                   AND doc_attachment_ids(d.content) @> ARRAY[g.attachment_id::text])
-        OR EXISTS (SELECT FROM doc_revisions r WHERE r.workspace_id=g.workspace_id AND r.doc_id=g.doc_id
+    SELECT g.workspace_id, g.doc_id, d.visibility
+    FROM doc_attachment_grants g
+    JOIN docs d ON d.workspace_id = g.workspace_id AND d.id = g.doc_id AND d.purge_pending_at IS NULL
+    WHERE g.attachment_id = $2
+      AND (doc_attachment_ids(d.content) @> ARRAY[g.attachment_id::text]
+        OR EXISTS (SELECT FROM doc_revisions r WHERE r.workspace_id = g.workspace_id AND r.doc_id = g.doc_id
                    AND doc_attachment_ids(r.content) @> ARRAY[g.attachment_id::text]))
 
 )
@@ -224,7 +226,13 @@ WHERE a.id = $2 AND a.size > 0 AND a.chat_id IS NULL
       AND NOT EXISTS (SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id)
       AND NOT EXISTS (SELECT 1 FROM issue_deliverable_versions v WHERE v.workspace_id = a.workspace_id AND v.attachment_id = a.id)
     OR EXISTS (
-        SELECT 1 FROM document_refs r WHERE r.workspace_id = a.workspace_id AND doc_readable_by(r.workspace_id,r.doc_id,$1::uuid)
+        SELECT 1 FROM document_refs r
+        WHERE r.workspace_id = a.workspace_id
+          AND (r.visibility = 'workspace'
+               OR $3::uuid IS NULL
+               OR r.doc_id = $5::uuid
+               OR $6::boolean)
+          AND doc_readable_by(r.workspace_id, r.doc_id, $1::uuid)
     )
     OR EXISTS (
         SELECT 1 FROM issues i LEFT JOIN projects p ON p.workspace_id = i.workspace_id AND p.id = i.project_id
@@ -233,7 +241,7 @@ WHERE a.id = $2 AND a.size > 0 AND a.chat_id IS NULL
               SELECT v.issue_id FROM issue_deliverable_versions v
               WHERE v.workspace_id = a.workspace_id AND v.attachment_id = a.id
           ))
-          AND (i.id = $5::uuid
+          AND (i.id = $7::uuid
               OR (m.role <> 'guest' AND (i.project_id IS NULL OR m.role = 'owner'
                   OR p.visibility = 'workspace' OR (p.creator_type = 'member' AND p.creator_id = m.user_id)
                   OR (p.lead_type = 'member' AND p.lead_id = m.user_id)))
@@ -244,11 +252,13 @@ WHERE a.id = $2 AND a.size > 0 AND a.chat_id IS NULL
 `
 
 type GetDownloadableAttachmentParams struct {
-	UserID         uuid.UUID   `json:"user_id"`
-	ID             uuid.UUID   `json:"id"`
-	RunWorkspaceID pgtype.UUID `json:"run_workspace_id"`
-	RunAgentID     pgtype.UUID `json:"run_agent_id"`
-	RunIssueID     pgtype.UUID `json:"run_issue_id"`
+	UserID              uuid.UUID   `json:"user_id"`
+	ID                  uuid.UUID   `json:"id"`
+	RunWorkspaceID      pgtype.UUID `json:"run_workspace_id"`
+	RunAgentID          pgtype.UUID `json:"run_agent_id"`
+	RunPrivateDocID     pgtype.UUID `json:"run_private_doc_id"`
+	RunAllowPrivateDocs bool        `json:"run_allow_private_docs"`
+	RunIssueID          pgtype.UUID `json:"run_issue_id"`
 }
 
 func (q *Queries) GetDownloadableAttachment(ctx context.Context, arg GetDownloadableAttachmentParams) (Attachment, error) {
@@ -257,6 +267,8 @@ func (q *Queries) GetDownloadableAttachment(ctx context.Context, arg GetDownload
 		arg.ID,
 		arg.RunWorkspaceID,
 		arg.RunAgentID,
+		arg.RunPrivateDocID,
+		arg.RunAllowPrivateDocs,
 		arg.RunIssueID,
 	)
 	var i Attachment

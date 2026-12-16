@@ -288,9 +288,10 @@ func collabTestPool(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE projects (id uuid PRIMARY KEY, workspace_id uuid NOT NULL, visibility text NOT NULL DEFAULT 'workspace');
 		CREATE TABLE docs (
 			id uuid PRIMARY KEY, workspace_id uuid NOT NULL, project_id uuid, parent_id uuid,
-			title text NOT NULL, content text NOT NULL, icon text NOT NULL, position double precision NOT NULL,
-			revision integer NOT NULL, created_by_type text NOT NULL, created_by_id uuid NOT NULL,
-			updated_by_type text NOT NULL, updated_by_id uuid NOT NULL, archived_at timestamptz,
+			title text NOT NULL, content text NOT NULL, icon text NOT NULL, visibility text NOT NULL DEFAULT 'workspace',
+			position double precision NOT NULL, revision integer NOT NULL, scope_changed_revision integer NOT NULL DEFAULT 0,
+			created_by_type text NOT NULL, created_by_id uuid NOT NULL,
+			updated_by_type text NOT NULL, updated_by_id uuid NOT NULL, archived_at timestamptz, purge_pending_at timestamptz,
 			created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 		);
 		CREATE TABLE doc_collab_states (

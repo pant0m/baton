@@ -113,5 +113,9 @@ func (s *CommentService) Pin(ctx context.Context, wsID uuid.UUID, ref string, id
 	if changed {
 		s.publish(wsID, actor, EventCommentUpdated, out)
 	}
-	return out, nil
+	projected := []Comment{out}
+	if err := projectCommentsForViewer(ctx, s.queries, wsID, projected); err != nil {
+		return Comment{}, err
+	}
+	return projected[0], nil
 }

@@ -152,8 +152,8 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 			isSquadLeader = squad.LeaderAgentID == row.AgentID
 		}
 	}
-	var delegatedChat, issueCreation, isDocDiscussion bool
-	var issueCreationProjectID, docID, docThreadID uuid.UUID
+	var delegatedChat, issueCreation, isDocDiscussion, isPrivateChat bool
+	var issueCreationProjectID, docID, docThreadID, chatOwnerUserID uuid.UUID
 	if row.Scope == "chat" {
 		chat, err := s.queries.GetChatInternal(ctx, db.GetChatInternalParams{WorkspaceID: row.WorkspaceID, ID: row.ChatID.Bytes})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -162,6 +162,8 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 		if err != nil {
 			return RunPrincipal{}, fmt.Errorf("verify run token chat: %w", err)
 		}
+		chatOwnerUserID = chat.OwnerUserID
+		isPrivateChat = !chat.DocID.Valid && chat.Visibility == "private" && chat.OwnerUserID != uuid.Nil
 		delegatedChat = chat.IssueCreation && !chat.DocID.Valid
 		issueCreation = delegatedChat && triggerUserID != uuid.Nil && chat.OwnerUserID == triggerUserID && chat.AgentID == row.AgentID
 		if issueCreation {
@@ -186,7 +188,8 @@ func (s *RunService) AuthenticateRunToken(ctx context.Context, raw string) (RunP
 	return RunPrincipal{
 		WorkflowStep: run.WorkflowStep, RunID: row.RunID, AgentID: row.AgentID, IssueID: row.IssueID.Bytes, ChatID: row.ChatID.Bytes,
 		WorkspaceID: row.WorkspaceID, SquadID: squadID, WakeupID: run.WakeupID.Bytes, DocID: docID, DocThreadID: docThreadID, Scope: row.Scope, IsGuest: run.IsGuest,
-		IsChiefOfStaff: agent.IsChiefOfStaff && !delegatedChat && !isDocDiscussion, IsDocDiscussion: isDocDiscussion, IsSquadLeader: isSquadLeader,
+		IsChiefOfStaff: agent.IsChiefOfStaff && !delegatedChat && !isDocDiscussion, IsDocDiscussion: isDocDiscussion,
+		IsPrivateChat: isPrivateChat, ChatOwnerUserID: chatOwnerUserID, IsSquadLeader: isSquadLeader,
 		TriggerUserID: triggerUserID, TriggerUserRole: triggerUserRole,
 		OriginUserID: originUserID, OriginUserRole: originUserRole, OriginDeparted: originDeparted,
 		BoundProjectID: boundProjectID, IssueCreation: issueCreation, IssueCreationProjectID: issueCreationProjectID,

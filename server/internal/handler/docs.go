@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -77,12 +78,14 @@ func (h *Handler) docRoutes(actor chi.Router) {
 
 	actor.Get("/api/docs", h.listDocs)
 	actor.With(denyOrdinaryChatRunDocWrites, allowUnknownJSONFields).Post("/api/docs", h.createDoc)
+	actor.Post("/api/docs/private", h.createPrivateDoc)
 	actor.Get("/api/docs/{id}/reference", h.docReference)
 	actor.Post("/api/docs/{id}/collab-ticket", h.docTicket)
 	actor.Get("/api/docs/{id}/recovered-drafts", h.recoveredDraft)
 	actor.Get("/api/docs/{id}/recovered-drafts/{epoch}", h.recoveredDraft)
 	actor.Get("/api/docs/{id}", h.getDoc)
 	actor.With(denyOrdinaryChatRunDocWrites, allowUnknownJSONFields).Patch("/api/docs/{id}", h.updateDoc)
+	actor.Post("/api/docs/{id}/visibility", h.setDocVisibility)
 	actor.With(denyOrdinaryChatRunDocWrites).Post("/api/docs/{id}/move", h.moveDoc)
 	actor.With(denyOrdinaryChatRunDocWrites).Delete("/api/docs/{id}", h.deleteDoc)
 	actor.With(denyOrdinaryChatRunDocWrites, allowUnknownJSONFields).Post("/api/docs/{id}/edit", h.editDoc)
@@ -167,9 +170,11 @@ func (h *Handler) writeDocError(w http.ResponseWriter, action string, err error)
 		notFoundError(service.ErrDocCommentNotFound),
 		forbiddenError(service.ErrDocCommentForbidden),
 		forbiddenError(service.ErrDocDeleteForbidden),
+		forbiddenError(service.ErrDocVisibilityForbidden),
 		forbiddenError(service.ErrRunForbidden),
 		conflictError(service.ErrDocArchived, "doc_archived"),
 		conflictError(service.ErrDocInUse, "doc_in_use"),
+		conflictError(service.ErrDocPrivateHasChildren, "doc_has_children"),
 	)
 }
 
@@ -242,6 +247,79 @@ func (h *Handler) createDoc(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, created)
 }
 
+type createPrivateDocRequest struct {
+	Title   string `json:"title"`
+	Content string `json:"content"`
+	Icon    string `json:"icon"`
+}
+
+func (h *Handler) createPrivateDoc(w http.ResponseWriter, r *http.Request) {
+	body, ok := readStrictJSONObject[createPrivateDocRequest](h, w, r, maxDocRequestBodyBytes)
+	if !ok {
+		return
+	}
+	actor, err := service.ActorFromContext(r.Context())
+	if err != nil {
+		h.internalError(w, "create private doc", err)
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	created, err := h.docs.CreatePrivate(r.Context(), ws.ID, actor, service.CreatePrivateDocInput{
+		Title:   body.Title,
+		Content: body.Content,
+		Icon:    body.Icon,
+	})
+	if err != nil {
+		h.writeDocError(w, "create private doc", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+type setDocVisibilityRequest struct {
+	Visibility       string          `json:"visibility"`
+	ExpectedRevision *int32          `json:"expected_revision"`
+	ProjectID        optionalDocUUID `json:"project_id"`
+	FolderID         optionalDocUUID `json:"folder_id"`
+}
+
+func (h *Handler) setDocVisibility(w http.ResponseWriter, r *http.Request) {
+	id, ok := readResourceID(w, r, "id")
+	if !ok {
+		return
+	}
+	body, ok := readStrictJSONObject[setDocVisibilityRequest](h, w, r, 64<<10)
+	if !ok {
+		return
+	}
+	if body.ExpectedRevision == nil || *body.ExpectedRevision < 1 {
+		writeValidationError(w, "expected_revision", "expected_revision must be a positive integer")
+		return
+	}
+	actor, err := service.ActorFromContext(r.Context())
+	if err != nil {
+		h.internalError(w, "set doc visibility", err)
+		return
+	}
+	ws, _, _ := middleware.WorkspaceFrom(r.Context())
+	updated, ok := h.liveVisibilityWrite(w, r, ws.ID, id, func(writeCtx context.Context, checkEpoch bool, expectedEpoch uuid.UUID) (service.DocDetail, bool, error) {
+		return h.docs.SetVisibilityWithMeta(writeCtx, ws.ID, id, actor, service.SetDocVisibilityInput{
+			Visibility:          body.Visibility,
+			ExpectedRevision:    *body.ExpectedRevision,
+			SetProject:          body.ProjectID.Set,
+			ProjectID:           body.ProjectID.Value,
+			SetFolder:           body.FolderID.Set,
+			FolderID:            body.FolderID.Value,
+			CheckCollabEpoch:    checkEpoch,
+			ExpectedCollabEpoch: expectedEpoch,
+		})
+	})
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
 func (h *Handler) getDoc(w http.ResponseWriter, r *http.Request) {
 	id, ok := readResourceID(w, r, "id")
 	if !ok {
@@ -299,9 +377,12 @@ func (h *Handler) updateDoc(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	var updated service.DocDetail
-	if body.ProjectID.Set || body.Archived != nil {
+	switch {
+	case body.Archived != nil:
 		updated, err = write()
-	} else {
+	case body.ProjectID.Set:
+		updated, err = h.liveProjectWrite(r.Context(), ws.ID, id, actor, body.ProjectID.Value, write)
+	default:
 		updated, err = h.liveWrite(r.Context(), ws.ID, id, actor, write)
 	}
 	if err != nil {

@@ -622,4 +622,11 @@ export const commonMessagesEn = {
   revisionDiffStats: "{added} [added|line|lines] added, {removed} [removed|line|lines] removed",
   revisionDiffUnchanged: "Unchanged",
   revisionDiffExpand: "Show {count} unchanged [count|line|lines]",
+  cliRemoteRequest: "{name} is requesting access to your account. Verify that this code matches your terminal before authorizing:",
+  cliRemoteApproved: "Authorized. You can close this tab and return to your terminal.",
+  cliRemoteConsumed: "This pairing request has already been used.",
+  cliRemoteCancelled: "This pairing request was cancelled.",
+  cliRemoteExpired: "This pairing code has expired. Start a new sign-in from your terminal.",
+  cliRemoteNotFound: "Pairing request not found. Check the link or start a new sign-in from your terminal.",
+  inboxKindIssueReminder: "Reminder",
 } satisfies Record<keyof typeof commonMessages, string>;

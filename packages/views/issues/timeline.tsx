@@ -202,7 +202,7 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
   const parentTray = useOptionalAnnotationTray();
   const localTray = useAnnotationTrayState();
   const annotationTray = parentTray ?? localTray;
-  const [inspectedRun, setInspectedRun] = useState<Run | null>(null);
+  const [inspectedRun, setInspectedRun] = useState<{ runId: string; initialRun?: Run } | null>(null);
   // Run logs show the machine an agent works on, so guests see the run's status only.
   const guest = useIsGuest();
   const [subtaskComment, setSubtaskComment] = useState<Comment | null>(null);
@@ -302,6 +302,12 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
     // Pinning comments is for members.
     pinnedCount: comments.data && !guest ? pinned.length : undefined,
     onCreateSubtaskFromComment: issueIdentifier ? (item: Comment) => setSubtaskComment(item) : undefined,
+    onOpenRunId: !guest
+      ? (runId: string) => {
+          const found = runs.find(item => item.id === runId);
+          setInspectedRun({ runId, initialRun: found });
+        }
+      : undefined,
   };
   const queries = [comments, activities, history, ...active];
   const hasExecutor = assignee?.type === "agent" || assignee?.type === "squad";
@@ -349,7 +355,7 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
         </p>}
         {isActiveRun(run.status) && (
           <Suspense fallback={null}>
-            <RunLiveActivity run={run} onOpenFullLog={() => setInspectedRun(run)} />
+            <RunLiveActivity run={run} onOpenFullLog={() => setInspectedRun({ runId: run.id, initialRun: run })} />
           </Suspense>
         )}
         {failure && <p className="text-caption text-warning-ink whitespace-pre-wrap wrap-anywhere">{failure}</p>}
@@ -365,7 +371,7 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
               variant="ghost"
               size="sm"
               className="min-h-7 gap-1 px-2 py-0.5 text-caption"
-              onClick={() => setInspectedRun(run)}
+              onClick={() => setInspectedRun({ runId: run.id, initialRun: run })}
             >
               <span aria-hidden="true" className="font-mono text-dense">&gt;_</span>
               <span>{t("runFullLog")}</span>
@@ -412,7 +418,7 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
           </li>
         ) : null;
         if (row.kind === "thread") return <Fragment key={`thread-${row.id}`}>{marker}<li className="py-3">
-          <IssueCommentRunThread {...context} row={row} openLog={setInspectedRun}
+          <IssueCommentRunThread {...context} row={row} openLog={run => setInspectedRun({ runId: run.id, initialRun: run })}
             retryableId={retryableRunId}
             renderActivity={activity => <ActivityLine activity={activity} count={1} names={activityNames} />} />
         </li></Fragment>;
@@ -480,8 +486,8 @@ export function Timeline({ issueId, issueIdentifier, projectId, apiBase, assigne
     </div>
     {inspectedRun && (
       <RunLogModal
-        runId={inspectedRun.id}
-        initialRun={inspectedRun}
+        runId={inspectedRun.runId}
+        initialRun={inspectedRun.initialRun}
         onClose={() => setInspectedRun(null)}
       />
     )}

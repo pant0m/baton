@@ -63,6 +63,26 @@ UPDATE workflows w SET updated_at = @updated_at
 WHERE (w.workspace_id, w.id) IN (SELECT workspace_id, workflow_id FROM transferred)
 RETURNING w.workspace_id, w.id;
 
+-- name: MarkDepartingPrivateDocsPurgePending :many
+WITH locked AS MATERIALIZED (
+    SELECT d.workspace_id, d.id
+    FROM docs d
+    WHERE d.workspace_id = ANY(@workspace_ids::uuid[])
+      AND d.visibility = 'private'
+      AND d.created_by_type = 'member'
+      AND d.created_by_id = @user_id
+      AND d.purge_pending_at IS NULL
+    ORDER BY d.id
+    FOR UPDATE
+)
+UPDATE docs d
+SET purge_pending_at = @now,
+    updated_at = @now
+FROM locked l
+WHERE d.workspace_id = l.workspace_id
+  AND d.id = l.id
+RETURNING d.workspace_id, d.id;
+
 -- name: SettleDepartingIssueOwnersAndReviewers :many
 WITH locked AS MATERIALIZED (
     SELECT i.workspace_id, i.id FROM issues i WHERE i.workspace_id = ANY(@workspace_ids::uuid[]) AND
@@ -132,6 +152,13 @@ SELECT r.* FROM runs r WHERE r.workspace_id = ANY(@workspace_ids::uuid[]) AND r.
         SELECT 1 FROM agents a WHERE a.workspace_id = r.workspace_id AND a.id = r.agent_id AND a.visibility = 'members'
     ))
     OR r.agent_id = ANY(@archived_agents::uuid[])
+    OR (r.chat_id IS NOT NULL AND EXISTS (
+        SELECT 1 FROM chats c
+        JOIN docs d ON d.workspace_id = c.workspace_id AND d.id = c.doc_id
+        WHERE c.workspace_id = r.workspace_id
+          AND c.id = r.chat_id
+          AND d.purge_pending_at IS NOT NULL
+    ))
     OR (r.status = 'queued' AND (r.runtime_id = ANY(@runtime_ids::uuid[]) OR
         (r.agent_id = ANY(@unbound_agents::uuid[]) AND (r.route_index = 0 OR NOT EXISTS (
             SELECT 1 FROM runtimes rt WHERE rt.workspace_id = r.workspace_id AND rt.id = r.runtime_id AND rt.last_heartbeat_at >= @online_since

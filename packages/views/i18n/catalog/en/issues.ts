@@ -947,4 +947,7 @@ export const issueMessagesEn = {
   issueFilterFacetSelfCompleted: "Completion",
   issueSelfCompletedOnly: "Completed by agent",
   issueNotSelfCompletedOnly: "Member completed or reviewed",
+  commentViewRun: "View run",
+  issueSnoozedNotice: "Will remind you about {identifier} at {time}",
+  issueUnsnoozedNotice: "Cleared snooze for {identifier}",
 } satisfies Record<keyof typeof issueMessages, string>;

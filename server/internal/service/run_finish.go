@@ -576,7 +576,44 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			return err
 		}
 		if chat.ID != uuid.Nil {
-			willRetry := req.Outcome == "failed" && req.FailureKind == "transient" && row.Attempt < 2 && agent.ID != uuid.Nil && !chat.ArchivedAt.Valid
+			docDiscussionReadable := true
+			docCanAcceptDiscussionReply := true
+			if chat.DocID.Valid {
+				if !chat.DocThreadID.Valid {
+					docDiscussionReadable = false
+					docCanAcceptDiscussionReply = false
+				} else {
+					docRow, docErr := q.GetDoc(ctx, db.GetDocParams{WorkspaceID: wsID, ID: chat.DocID.Bytes})
+					if errors.Is(docErr, pgx.ErrNoRows) {
+						docDiscussionReadable = false
+						docCanAcceptDiscussionReply = false
+					} else if docErr != nil {
+						return fmt.Errorf("load discussion document: %w", docErr)
+					} else if docRow.Visibility == DocVisibilityPrivate &&
+						(docRow.CreatedByType != ActorMember || docRow.CreatedByID == uuid.Nil ||
+							chat.OwnerUserID != docRow.CreatedByID ||
+							(row.TriggeredByType == ActorMember && row.TriggeredByID != docRow.CreatedByID)) {
+						docDiscussionReadable = false
+						docCanAcceptDiscussionReply = false
+					} else {
+						needed := []uuid.UUID{chat.OwnerUserID}
+						if row.TriggeredByType == ActorMember && row.TriggeredByID != uuid.Nil && row.TriggeredByID != chat.OwnerUserID {
+							needed = append(needed, row.TriggeredByID)
+						}
+						readers, readErr := q.ConnectedDocReaders(ctx, db.ConnectedDocReadersParams{
+							WorkspaceID: wsID,
+							DocID:       chat.DocID.Bytes,
+							UserIds:     needed,
+						})
+						if readErr != nil {
+							return fmt.Errorf("check discussion document readability: %w", readErr)
+						}
+						docDiscussionReadable = len(readers) == len(needed)
+						docCanAcceptDiscussionReply = docDiscussionReadable || req.Outcome != "completed"
+					}
+				}
+			}
+			willRetry := req.Outcome == "failed" && req.FailureKind == "transient" && row.Attempt < 2 && agent.ID != uuid.Nil && !chat.ArchivedAt.Valid && docDiscussionReadable
 			assistant, silentCheckinSuppressed, err = finishChatTurn(ctx, q, chat, row, req, sessionID, willRetry, now)
 			if err != nil {
 				return err
@@ -584,7 +621,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 			if silentCheckinSuppressed {
 				finishedChat = chat
 			}
-			if !willRetry && chat.DocThreadID.Valid {
+			if !willRetry && chat.DocThreadID.Valid && docCanAcceptDiscussionReply {
 				discussionReply, discussionInbox, err = finishDocDiscussion(ctx, q, chat, row, assistant.Body, req.Outcome, now)
 				if err != nil {
 					return err
@@ -605,7 +642,7 @@ func (s *RunService) finishRun(ctx context.Context, wsID, owner, runID uuid.UUID
 					return err
 				}
 			}
-			if agent.ID != uuid.Nil && !chat.ArchivedAt.Valid {
+			if agent.ID != uuid.Nil && !chat.ArchivedAt.Valid && docDiscussionReadable {
 				for i, input := range inputChanges {
 					if input.Kind != "steer_chat" || input.Status != "failed" {
 						continue

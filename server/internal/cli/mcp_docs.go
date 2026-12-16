@@ -40,6 +40,7 @@ func docExtraMCPTools() []mcpToolDefinition {
 					"folder_id":  map[string]any{"type": "string", "description": "Optional folder UUID."},
 					"parent_id":  map[string]any{"type": "string", "description": "Optional parent document UUID."},
 					"project_id": map[string]any{"type": "string", "description": "Optional project UUID."},
+					"private":    map[string]any{"type": "boolean", "description": "Set true to create a private document visible only to the signed-in member."},
 					"workspace":  map[string]any{"type": "string", "description": "Workspace slug or UUID override."},
 				},
 				"additionalProperties": false,
@@ -215,6 +216,7 @@ func (s *mcpStdioServer) callDocCreate(ctx context.Context, raw json.RawMessage)
 		FolderID  *string `json:"folder_id"`
 		ParentID  *string `json:"parent_id"`
 		ProjectID *string `json:"project_id"`
+		Private   bool    `json:"private"`
 		Workspace string  `json:"workspace"`
 	}
 	if err := decodeToolArgs(raw, &args); err != nil {
@@ -222,6 +224,11 @@ func (s *mcpStdioServer) callDocCreate(ctx context.Context, raw json.RawMessage)
 	}
 	if strings.TrimSpace(args.Title) == "" {
 		return toolErrorResult(usageError("title is required"))
+	}
+	if args.Private && ((args.FolderID != nil && strings.TrimSpace(*args.FolderID) != "") ||
+		(args.ParentID != nil && strings.TrimSpace(*args.ParentID) != "") ||
+		(args.ProjectID != nil && strings.TrimSpace(*args.ProjectID) != "")) {
+		return toolErrorResult(usageError("private cannot be combined with folder_id, parent_id, or project_id"))
 	}
 	payload := map[string]any{"title": args.Title}
 	if args.Content != nil {
@@ -243,7 +250,11 @@ func (s *mcpStdioServer) callDocCreate(ctx context.Context, raw json.RawMessage)
 			payload[field] = parsed.String()
 		}
 	}
-	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodPost, docsPath, payload)
+	endpoint := docsPath
+	if args.Private {
+		endpoint = docsPath + "/private"
+	}
+	return s.callWorkspaceJSON(ctx, args.Workspace, http.MethodPost, endpoint, payload)
 }
 
 func (s *mcpStdioServer) callDocMove(ctx context.Context, raw json.RawMessage) mcpCallToolResult {

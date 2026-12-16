@@ -171,6 +171,18 @@ export const AccountDeletionPreflightSchema = z.object({
 
 export const DeleteAccountResponseSchema = z.object({ deleted: z.literal(true) });
 
+export const CliRemoteLoginStatusSchema = withUnknown(["pending", "approved", "consumed", "cancelled", "expired"]);
+
+export const CliRemoteLoginSchema = z.object({
+  device_name: z.string().nullish().transform((value) => (value && value.trim() ? value.trim() : "CLI")),
+  status: CliRemoteLoginStatusSchema,
+  expires_at: z.iso.datetime({ offset: true }),
+}).transform(({ device_name, expires_at, ...rest }) => ({
+  ...rest,
+  deviceName: device_name,
+  expiresAt: expires_at,
+}));
+
 export const ErrorResponseSchema = z.object({
   error: z.object({
     code: z.string(),
@@ -196,3 +208,5 @@ export type RevokeOtherSessionsResult = z.infer<typeof RevokeOtherSessionsSchema
 export type AccountDeletionWorkspace = z.infer<typeof AccountDeletionWorkspaceSchema>;
 export type AccountDeletionBlocker = z.infer<typeof AccountDeletionBlockerSchema>;
 export type AccountDeletionPreflight = z.infer<typeof AccountDeletionPreflightSchema>;
+export type CliRemoteLoginStatus = z.infer<typeof CliRemoteLoginStatusSchema>;
+export type CliRemoteLogin = z.infer<typeof CliRemoteLoginSchema>;

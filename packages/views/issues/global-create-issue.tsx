@@ -9,6 +9,7 @@ import { CreateIssueDialog, type ChatIssueDraft, type MessageDraftDialogInput } 
 import { useApi } from "../platform/api-context";
 import { useNavigation } from "../platform/navigation";
 import { LoadFeedback } from "../shared/load-feedback";
+import type { InitialIssueDraft } from "../shared/create-issue-context";
 import { statusLabel } from "../shared/status-label";
 import { useWorkspace } from "../platform/workspace-guard";
 
@@ -25,17 +26,18 @@ function projectRouteId(slug: string, pathname: string): string | undefined {
 }
 
 /** Workspace-wide issue creation; mounted only while open so lookups load on demand. */
-export function GlobalCreateIssue({ onClose, chatDraft, messageDraft, initialAssignee }: {
+export function GlobalCreateIssue({ onClose, chatDraft, messageDraft, initialAssignee, initialDraft }: {
   onClose: () => void;
   chatDraft?: ChatIssueDraft;
   messageDraft?: MessageDraftDialogInput;
   initialAssignee?: NonNullable<CreateIssueInput["assignee"]>;
+  initialDraft?: InitialIssueDraft;
 }) {
   const api = useApi();
   const { id, slug } = useWorkspace();
   const { pathname } = useNavigation();
   const client = useQueryClient();
-  const defaultProjectId = projectRouteId(slug, pathname);
+  const defaultProjectId = initialDraft?.defaultProjectId ?? projectRouteId(slug, pathname);
   const cachedProject = defaultProjectId
     ? client.getQueryData<Project>(projectQueryOptions(api, id, defaultProjectId).queryKey)
     : undefined;
@@ -49,6 +51,9 @@ export function GlobalCreateIssue({ onClose, chatDraft, messageDraft, initialAss
     defaultProjectId={defaultProjectId}
     defaultProject={cachedProject}
     initialAssignee={initialAssignee}
+    initialTitle={initialDraft?.title}
+    initialDescription={initialDraft?.description}
+    fromPrivateDoc={initialDraft?.fromPrivateDoc}
     projects={projects.data?.projects ?? []} workflows={workflows.data?.workflows}
     members={members.data?.members} membersTruncated={members.data?.truncated}
     statusName={key => statusLabel(statuses.data?.statuses.find(status => status.key === key) ?? key)}

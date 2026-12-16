@@ -621,4 +621,11 @@ export const commonMessages = {
   revisionDiffStats: "新增 {added} 行，删除 {removed} 行",
   revisionDiffUnchanged: "未改动",
   revisionDiffExpand: "显示 {count} 行未改动内容",
+  cliRemoteRequest: "终端设备「{name}」请求登录当前账号。请核对终端显示的配对码一致后再授权：",
+  cliRemoteApproved: "已授权登录，可关闭此页面并回到终端。",
+  cliRemoteConsumed: "该配对请求已完成登录。",
+  cliRemoteCancelled: "该配对请求已取消。",
+  cliRemoteExpired: "该配对码已过期，请回到终端重新发起登录。",
+  cliRemoteNotFound: "未找到该配对请求，请确认链接完整或回到终端重新发起。",
+  inboxKindIssueReminder: "稍后提醒",
 } as const;

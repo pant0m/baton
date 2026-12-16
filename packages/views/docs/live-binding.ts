@@ -13,14 +13,19 @@ import {
   yUndoPlugin,
 } from "@tiptap/y-tiptap";
 import {
+  extractGrantScope,
   isVisitor,
   openLiveSession,
   releaseLiveSession,
   TERMINAL_REASONS,
   yieldWarmSessions,
+  type GrantScope,
   type LiveVisitor,
 } from "../shared/live-sessions";
-import type { DocumentSession } from "./document-session";
+import {
+  sameDocumentScope,
+  type DocumentSession,
+} from "./document-session";
 
 export type Visitor = LiveVisitor;
 export type Presence = {
@@ -59,11 +64,44 @@ export function connectEditor(options: {
   let active = false,
     stopped = false;
   let locallyEdited = false;
+  const resolveScopedBase = (
+    current: DocDetail,
+    targetScope: GrantScope | undefined,
+    fallbackContent?: string,
+  ): DocDetail => {
+    if (!targetScope) return current;
+    const matchesScope = (doc: DocDetail) =>
+      doc.visibility === targetScope.visibility &&
+      (doc.projectId ?? undefined) === targetScope.project_id;
+    if (matchesScope(session.base)) return session.base;
+    if (session.latest && matchesScope(session.latest)) return session.latest;
+    if (matchesScope(current)) return current;
+    return {
+      ...current,
+      visibility: targetScope.visibility,
+      projectId: targetScope.project_id ?? null,
+      ...(fallbackContent !== undefined ? { content: fallbackContent } : {}),
+    };
+  };
+  let liveBase: DocDetail = resolveScopedBase(
+    session.base,
+    extractGrantScope(grant),
+  );
   let disconnectBase: DocDetail | undefined;
+  const currentLiveBase = () =>
+    disconnectBase ??
+    (sameDocumentScope(liveBase, session.base) ? session.base : liveBase);
   let mode: Presence["mode"] = "solo";
   let visitors: Visitor[] = [];
   let deadline: ReturnType<typeof setTimeout> | undefined;
   let transition: ReturnType<typeof setTimeout> | undefined;
+  const syncWaiters = new Set<(synced: boolean) => void>();
+  function settleSyncWaiters(synced: boolean) {
+    for (const resolve of [...syncWaiters]) {
+      syncWaiters.delete(resolve);
+      resolve(synced);
+    }
+  }
   const update = () => publish({ mode, visitors });
   function stop(reason: string, notify = true) {
     if (stopped) return;
@@ -74,12 +112,14 @@ export function connectEditor(options: {
       return;
     }
     stopped = true;
+    settleSyncWaiters(false);
     session.livePending = false;
     const content =
       active && !editor.isDestroyed
         ? encode(editor.state.doc)
         : session.draft.content;
-    const baseContent = (disconnectBase ?? session.base).content;
+    const originBase = currentLiveBase();
+    const baseContent = originBase.content;
     const hasUnsavedLocal =
       (active ? locallyEdited : content !== baseContent) &&
       (content !== baseContent || (active && provider.unsyncedChanges > 0));
@@ -87,7 +127,7 @@ export function connectEditor(options: {
       (reason === "rejected" || reason === "stale_epoch") &&
       hasUnsavedLocal
     ) {
-      session.recordLiveClose(reason, grant.epoch, content);
+      session.recordLiveClose(reason, grant.epoch, content, originBase);
     } else if (reason === "rejected") {
       session.rejectedLive = true;
     }
@@ -97,13 +137,13 @@ export function connectEditor(options: {
         editor.state.reconfigure({ plugins: soloPlugins }),
       );
       if (reason === "document_limit") {
-        session.holdLimitedBody(disconnectBase ?? session.base, content);
+        session.holdLimitedBody(originBase, content);
       } else if (
         reason !== "rejected" &&
         locallyEdited &&
         (notify || disconnectBase || provider.unsyncedChanges > 0)
       )
-        session.recoverBody(disconnectBase ?? session.base, content);
+        session.recoverBody(originBase, content);
     }
     document.off("update", track);
     // Leaving a doc keeps its session connected for a quick return; any other
@@ -180,23 +220,47 @@ export function connectEditor(options: {
         provider.awareness?.getLocalState()?.cursor ?? null,
       );
     }
+    if (sameDocumentScope(liveBase, session.base)) {
+      liveBase = session.base;
+    }
     disconnectBase = undefined;
     mode = "live";
     update();
   }
   live.setHandlers({
     onRefused: (reason) => stop(reason),
+    onScopeRenewed: (nextScope) => {
+      if (stopped) return;
+      liveBase = resolveScopedBase(
+        liveBase,
+        nextScope,
+        active && !editor.isDestroyed ? encode(editor.state.doc) : undefined,
+      );
+      disconnectBase = undefined;
+    },
     onUnsyncedChanges: (number) => {
-      if (!stopped) session.livePending = active && number > 0;
+      if (!stopped) {
+        session.livePending = active && number > 0;
+        if (!session.livePending && mode === "live") {
+          if (sameDocumentScope(liveBase, session.base)) {
+            liveBase = session.base;
+          }
+          settleSyncWaiters(true);
+        }
+      }
     },
     onSynced: (state) => {
       if (!state || stopped) return;
       clearTimeout(deadline);
       deadline = undefined;
       bind();
+      if (!session.livePending && provider.unsyncedChanges <= 0) {
+        settleSyncWaiters(true);
+      }
     },
     onClose: (event) => {
       if (stopped) return;
+      settleSyncWaiters(false);
       if (event.code === 1009) {
         stop("document_limit");
         return;
@@ -204,7 +268,7 @@ export function connectEditor(options: {
       if (TERMINAL_REASONS.includes(event.reason)) {
         stop(event.reason);
       } else if (active) {
-        disconnectBase ??= session.base;
+        disconnectBase ??= currentLiveBase();
         mode = "reconnecting";
         update();
         deadline ??= setTimeout(() => stop("disconnected"), 8000);
@@ -226,5 +290,30 @@ export function connectEditor(options: {
   return {
     destroy: () => stop("unmount", false),
     drain: () => provider.drain(),
+    waitForOutboundSync: (timeoutMs = 4500) => {
+      provider.drain();
+      if (stopped) {
+        return Promise.resolve(
+          !session.livePending &&
+            !session.rejectedLive &&
+            session.limitedBodyBytes === undefined,
+        );
+      }
+      if (!active) return Promise.resolve(!session.livePending);
+      if (mode === "live" && provider.unsyncedChanges <= 0 && !session.livePending) {
+        return Promise.resolve(true);
+      }
+      return new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => {
+          syncWaiters.delete(onDone);
+          resolve(false);
+        }, timeoutMs);
+        const onDone = (ok: boolean) => {
+          clearTimeout(timer);
+          resolve(ok);
+        };
+        syncWaiters.add(onDone);
+      });
+    },
   };
 }

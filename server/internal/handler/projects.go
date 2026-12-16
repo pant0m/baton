@@ -494,6 +494,18 @@ func (h *Handler) deleteProject(w http.ResponseWriter, r *http.Request) {
 	if taskErr == nil && docErr == nil {
 		acknowledgement = &service.ProjectContents{Tasks: tasks, Docs: docs}
 	}
+	if h.deps.Config.CollabEnabled() {
+		if _, visErr := h.projects.Get(r.Context(), workspace.ID, id); visErr == nil {
+			if heads, hErr := h.docs.ProjectCollabHeads(r.Context(), workspace.ID, id); hErr == nil {
+				actor := service.Actor{Type: service.ActorMember, ID: member.UserID}
+				for _, head := range heads {
+					if head.Epoch != uuid.Nil {
+						_ = h.collabControl(r.Context(), "flush", workspace.ID, head.DocID, head.Epoch, actor)
+					}
+				}
+			}
+		}
+	}
 	if err := h.projects.Delete(r.Context(), workspace.ID, id, member.UserID, member.Role, acknowledgement); err != nil {
 		var contents service.ProjectContents
 		if errors.As(err, &contents) {

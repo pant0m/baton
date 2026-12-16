@@ -71,6 +71,7 @@ const kindMeta: Record<string, { label: MessageKey; tone: BadgeTone }> = {
   doc_comment: { label: "docTabComments", tone: "neutral" },
   app_connection_required: { label: "appConnectionNotice", tone: "warning" },
   issue_assigned: { label: "inboxKindIssueAssigned", tone: "info" },
+  issue_reminder: { label: "inboxKindIssueReminder", tone: "info" },
   issue_created_on_behalf: { label: "inboxKindIssueCreatedOnBehalf", tone: "info" },
   comment_mention: { label: "inboxKindCommentMention", tone: "accent" },
   review_requested: { label: "inboxKindReviewRequested", tone: "warning" },

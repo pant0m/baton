@@ -19,13 +19,13 @@ import {
   CreatedWebhookSchema, createWebhookBody, updateWebhookBody, WebhookListSchema, WebhookSchema,
 } from "../../webhooks/schema";
 import {
-  AccessTokenListSchema, AccountDeletionPreflightSchema, AuthProvidersSchema, AuthSessionListSchema, CreatedAccessTokenSchema,
+  AccessTokenListSchema, AccountDeletionPreflightSchema, AuthProvidersSchema, AuthSessionListSchema, CliRemoteLoginSchema, CreatedAccessTokenSchema,
   DeleteAccountResponseSchema, LogoutSchema, MeSchema, RevokeOtherSessionsSchema, SendCodeSchema, VerifyCodeSchema, WorkspaceSchema,
 } from "../schema";
 import type { ApiClient } from "../client-contract";
 import { type RequestContext, truncated, withQuery } from "../request";
 import {
-  agentMessagingChannelPath, agentWeixinQRPath, agentWeixinQRSessionPath, messagingChannelPath, messagingChannelsPath,
+  agentMessagingChannelPath, agentWeixinQRPath, agentWeixinQRSessionPath, cliRemoteLoginPath, messagingChannelPath, messagingChannelsPath,
   notificationPreferencesPath, searchPath, securityEncryption, securityRotateDek, webhookPath, webhooksPath,
   workspaceCodeSettingsPath, workspaceRepositoriesPath,
 } from "./paths";
@@ -59,6 +59,27 @@ export function authAndWorkspaceEndpoints({ request }: RequestContext) {
     },
     logout() {
       return request("/api/auth/logout", { method: "POST" }, (data) => LogoutSchema.parse(data));
+    },
+    getCliRemoteLogin(code, scope = {}) {
+      return request(
+        () => cliRemoteLoginPath(code),
+        { workspaceId: null, ...scope },
+        (data) => CliRemoteLoginSchema.parse(data),
+      );
+    },
+    approveCliRemoteLogin(code, scope = {}) {
+      return request(
+        () => `${cliRemoteLoginPath(code)}/approve`,
+        { workspaceId: null, ...scope, method: "POST", body: {} },
+        (data) => CliRemoteLoginSchema.parse(data),
+      );
+    },
+    cancelCliRemoteLogin(code, scope = {}) {
+      return request(
+        () => `${cliRemoteLoginPath(code)}/cancel`,
+        { workspaceId: null, ...scope, method: "POST", body: {} },
+        (data) => CliRemoteLoginSchema.parse(data),
+      );
     },
     getMe(scope = {}) {
       return request("/api/me", scope, (data) => MeSchema.parse(data));
