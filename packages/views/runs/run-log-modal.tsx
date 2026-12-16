@@ -39,6 +39,7 @@ import { useWorkspace } from "../platform/workspace-guard";
 import { findById } from "../shared/actor-directory";
 import { agentName, useWorkspaceAgents } from "../shared/actor-options";
 import { LoadFeedback } from "../shared/load-feedback";
+import { stripMarkdownPreview } from "../shared/markdown-preview";
 import {
   formatCompactDuration,
   formatRunCost,
@@ -61,10 +62,14 @@ type StepCategory = "tool" | "thinking" | "text" | "status" | "error" | "other";
 
 const TOOL_PREVIEW_KEYS = [
   "command",
+  "commandline",
   "cmd",
   "path",
-  "file_path",
-  "filePath",
+  "filepath",
+  "absolutepath",
+  "targetfile",
+  "directorypath",
+  "searchpath",
   "query",
   "term",
   "pattern",
@@ -74,6 +79,9 @@ const TOOL_PREVIEW_KEYS = [
   "title",
   "name",
 ] as const;
+
+const WAIT_GAP_MIN_MS = 500;
+const WAIT_LEGEND_MIN_MS = 1_000;
 
 const FILTER_OPTIONS: readonly { key: ModalFilter; labelKey: "runLogFilterAll" | "runTool" | "runThinking" | "runLogReply" | "runLogFilterStatusError" }[] = [
   { key: "all", labelKey: "runLogFilterAll" },
@@ -99,6 +107,39 @@ function firstNonEmptyLine(value: string): string {
   for (const line of value.split(/\r?\n/u)) {
     const trimmed = line.trim();
     if (trimmed.length > 0) return truncateLine(trimmed);
+  }
+  return "";
+}
+
+const FENCE_LINE_RE = /^\s*(`{3,}|~{3,})([^\n]*)$/u;
+
+function formatLogPreviewText(value: string): string {
+  let activeFenceChar: string | null = null;
+  let activeFenceLen = 0;
+  for (const rawLine of value.split(/\r?\n/u)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    const fenceMatch = FENCE_LINE_RE.exec(trimmed);
+    if (fenceMatch) {
+      const fence = fenceMatch[1]!;
+      const rest = fenceMatch[2]!.trim();
+      if (activeFenceChar === null) {
+        activeFenceChar = fence[0]!;
+        activeFenceLen = fence.length;
+        continue;
+      }
+      if (fence[0] === activeFenceChar && fence.length >= activeFenceLen && rest.length === 0) {
+        activeFenceChar = null;
+        activeFenceLen = 0;
+        continue;
+      }
+    }
+    if (activeFenceChar !== null) {
+      // Preserve code lines inside fenced blocks verbatim without Markdown stripping.
+      return truncateLine(trimmed);
+    }
+    const stripped = stripMarkdownPreview(trimmed).replace(/^·\s+/u, "");
+    if (stripped.length > 0) return truncateLine(stripped);
   }
   return "";
 }
@@ -176,14 +217,26 @@ const LiveStepDuration = memo(function LiveStepDuration({
   );
 });
 
+function normalizeToolArgKey(key: string): string {
+  return key.replace(/_/gu, "").toLowerCase();
+}
+
 function extractToolArgPreview(args: RunEventPayload | undefined): string {
   if (args === undefined || args === null) return "";
   if (typeof args === "string") return firstNonEmptyLine(args);
   const obj = payloadObject(args);
   if (obj) {
+    const byNormalizedKey = new Map<string, string>();
+    for (const [key, value] of Object.entries(obj)) {
+      if (typeof value !== "string" || value.trim().length === 0) continue;
+      const normalized = normalizeToolArgKey(key);
+      if (!byNormalizedKey.has(normalized)) {
+        byNormalizedKey.set(normalized, value);
+      }
+    }
     for (const key of TOOL_PREVIEW_KEYS) {
-      const value = obj[key];
-      if (typeof value === "string" && value.trim().length > 0) {
+      const value = byNormalizedKey.get(key);
+      if (value !== undefined) {
         return firstNonEmptyLine(value);
       }
     }
@@ -238,12 +291,12 @@ function stepSummary(step: LogStep): { title: string; subtitle?: string } {
     };
   }
   if (step.kind === "thinking") {
-    return { title: firstNonEmptyLine(step.text) || t("runThinking") };
+    return { title: formatLogPreviewText(step.text) || t("runThinking") };
   }
-  return { title: firstNonEmptyLine(step.text) || t("runStepReply") };
+  return { title: formatLogPreviewText(step.text) || t("runStepReply") };
 }
 
-function stepSearchText(step: LogStep): string {
+function stepSearchText(step: LogStep, summaryTitle?: string): string {
   if (step.kind === "other") {
     const { title, detail } = describeOtherStep(step);
     return [title, step.event.kind, detail].join("\n").toLowerCase();
@@ -255,7 +308,9 @@ function stepSearchText(step: LogStep): string {
       step.result !== undefined ? describeRunEventPayload(step.result) : "",
     ].join("\n").toLowerCase();
   }
-  return step.text.toLowerCase();
+  const cleaned = stripMarkdownPreview(step.text);
+  const title = summaryTitle ?? stepSummary(step).title;
+  return [step.text, cleaned, title].join("\n").toLowerCase();
 }
 
 interface SwimlaneSpan {
@@ -263,6 +318,13 @@ interface SwimlaneSpan {
   track: "model" | "tool";
   tone: "thinking" | "text" | "tool" | "error" | "running";
   label: string;
+  durationMs: number;
+  leftPct: number;
+  widthPct: number;
+}
+
+interface SwimlaneWaitSpan {
+  key: string;
   durationMs: number;
   leftPct: number;
   widthPct: number;
@@ -347,13 +409,15 @@ export function RunExecutionSwimlane({
 
     let maxEndMs = runStartMs;
     for (const item of staticEntries) {
-      const effectiveEnd = item.endMs ?? (item.isRunningTool && isLive ? now : item.startMs);
+      // Keep the run end anchored to observed timestamps rather than inflating a finished
+      // run's boundary with synthetic startMs + durationMs values.
+      const observedEnd = item.endMs ?? (item.isRunningTool && isLive ? now : item.startMs);
       if (item.startMs !== undefined && item.startMs > maxEndMs) maxEndMs = item.startMs;
-      if (effectiveEnd !== undefined && effectiveEnd > maxEndMs) maxEndMs = effectiveEnd;
+      if (observedEnd !== undefined && observedEnd > maxEndMs) maxEndMs = observedEnd;
     }
     const explicitFinishMs = parseTimeMs(finishedAt);
     const runEndMs = explicitFinishMs !== undefined
-      ? Math.max(explicitFinishMs, maxEndMs, runStartMs)
+      ? Math.max(explicitFinishMs, runStartMs)
       : isLive
         ? Math.max(now, maxEndMs, runStartMs)
         : Math.max(maxEndMs, runStartMs);
@@ -363,20 +427,28 @@ export function RunExecutionSwimlane({
 
     const modelSpans: SwimlaneSpan[] = [];
     const toolSpans: SwimlaneSpan[] = [];
+    const activeIntervals: { startMs: number; endMs: number }[] = [];
     let modelDurationMs = 0;
     let toolDurationMs = 0;
     let hasErrorSpan = false;
 
     for (const item of staticEntries) {
       const { key, track, tone, isError, label, startMs, endMs, durationMs, isRunningTool } = item;
+      const rawStart = startMs ?? runStartMs;
       const resolvedEnd = endMs ?? (isRunningTool && isLive ? now : startMs);
-      const resolvedDuration = durationMs ?? (startMs !== undefined && resolvedEnd !== undefined ? Math.max(0, resolvedEnd - startMs) : 0);
-      const clampedStart = Math.min(Math.max(startMs ?? runStartMs, runStartMs), runEndMs);
-      const effectiveDuration = Math.max(0, resolvedDuration);
-      const rawEnd = resolvedEnd !== undefined ? Math.max(resolvedEnd, clampedStart) : clampedStart + effectiveDuration;
+      const rawDuration = durationMs ?? (startMs !== undefined && resolvedEnd !== undefined ? Math.max(0, resolvedEnd - startMs) : 0);
+      // Compute the raw [rawStart, rawEnd] interval first, then intersect with [runStartMs, runEndMs]
+      // so clamping never shifts a pre-start span forward or stretches a finished run's boundary.
+      const rawEnd = Math.max(
+        resolvedEnd ?? rawStart,
+        rawStart + Math.max(0, rawDuration),
+      );
+      const clampedStart = Math.min(Math.max(rawStart, runStartMs), runEndMs);
       const clampedEnd = Math.min(Math.max(rawEnd, clampedStart), runEndMs);
+      const effectiveDuration = clampedEnd - clampedStart;
+      activeIntervals.push({ startMs: clampedStart, endMs: clampedEnd });
       const rawLeftPct = ((clampedStart - runStartMs) / divisor) * 100;
-      const rawWidthPct = (Math.max(clampedEnd - clampedStart, effectiveDuration) / divisor) * 100;
+      const rawWidthPct = (effectiveDuration / divisor) * 100;
       const widthPct = Math.min(100, Math.max(rawWidthPct, 1));
       const leftPct = Math.min(Math.max(0, rawLeftPct), Math.max(0, 100 - widthPct));
 
@@ -407,10 +479,48 @@ export function RunExecutionSwimlane({
     }
 
     if (modelSpans.length === 0 && toolSpans.length === 0) return null;
+
+    // Identify uncovered intervals (CLI startup, unstreamed thinking, or model wait) so gaps
+    // on the timeline explain elapsed duration instead of appearing empty.
+    activeIntervals.sort((a, b) => a.startMs - b.startMs);
+    const merged: { startMs: number; endMs: number }[] = [];
+    for (const interval of activeIntervals) {
+      const last = merged.at(-1);
+      if (last && interval.startMs <= last.endMs) {
+        if (interval.endMs > last.endMs) last.endMs = interval.endMs;
+      } else {
+        merged.push({ ...interval });
+      }
+    }
+
+    const waitSpans: SwimlaneWaitSpan[] = [];
+    let waitDurationMs = 0;
+    let cursor = runStartMs;
+    const pushWaitGap = (gapStart: number, gapEnd: number) => {
+      const gapMs = gapEnd - gapStart;
+      if (gapMs < WAIT_GAP_MIN_MS) return;
+      waitDurationMs += gapMs;
+      const leftPct = Math.min(100, Math.max(0, ((gapStart - runStartMs) / divisor) * 100));
+      const widthPct = Math.min(100 - leftPct, Math.max((gapMs / divisor) * 100, 0.75));
+      waitSpans.push({
+        key: `wait-${gapStart}-${gapEnd}`,
+        durationMs: gapMs,
+        leftPct,
+        widthPct,
+      });
+    };
+    for (const interval of merged) {
+      pushWaitGap(cursor, interval.startMs);
+      if (interval.endMs > cursor) cursor = interval.endMs;
+    }
+    pushWaitGap(cursor, runEndMs);
+
     return {
       totalMs,
       modelSpans,
       toolSpans,
+      waitSpans: waitDurationMs >= WAIT_LEGEND_MIN_MS ? waitSpans : [],
+      waitDurationMs: waitDurationMs >= WAIT_LEGEND_MIN_MS ? waitDurationMs : 0,
       modelDurationMs,
       toolDurationMs,
       hasErrorSpan,
@@ -430,7 +540,7 @@ export function RunExecutionSwimlane({
   const renderSpan = (span: SwimlaneSpan) => {
     const selected = selectedStepKey === span.stepKey;
     const tooltip = `${span.label} (${formatStepDuration(span.durationMs)})`;
-    const baseClass = `absolute top-1 bottom-1 rounded-[3px] transition-opacity ${spanToneClass[span.tone]} ${
+    const baseClass = `absolute top-1 bottom-1 z-10 rounded-[3px] transition-opacity ${spanToneClass[span.tone]} ${
       selected ? "ring-2 ring-action ring-offset-1 ring-offset-surface" : ""
     }`;
     const style = { left: `${span.leftPct}%`, width: `${span.widthPct}%` };
@@ -481,6 +591,13 @@ export function RunExecutionSwimlane({
             <span aria-hidden="true" className="size-2 rounded-full bg-chart" />
             {t("runLogTrackTool")}
           </span>
+          {timeline.waitDurationMs > 0 && (
+            <span className="inline-flex items-center gap-1">
+              <span aria-hidden="true" className="size-2 rounded-full bg-border-strong/50" />
+              <span>{t("runLogLegendWaiting")}</span>
+              <span className="font-mono tabular-nums">{formatCompactDuration(timeline.waitDurationMs)}</span>
+            </span>
+          )}
           {timeline.hasErrorSpan && (
             <span className="inline-flex items-center gap-1">
               <span aria-hidden="true" className="size-2 rounded-full bg-error" />
@@ -503,6 +620,14 @@ export function RunExecutionSwimlane({
             <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-1/4 border-l border-dashed border-divider/70" />
             <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-1/2 border-l border-dashed border-divider/70" />
             <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-3/4 border-l border-dashed border-divider/70" />
+            {timeline.waitSpans.map(span => (
+              <span
+                key={span.key}
+                style={{ left: `${span.leftPct}%`, width: `${span.widthPct}%` }}
+                title={`${t("runLogLegendWaiting")} (${formatStepDuration(span.durationMs)})`}
+                className="absolute top-1.5 bottom-1.5 rounded-[3px] bg-border-strong/30"
+              />
+            ))}
             {timeline.modelSpans.map(renderSpan)}
           </div>
         </div>
@@ -736,24 +861,57 @@ export function RunLogModal({
   const usageSummary = useMemo(() => {
     const rows = usageQuery.data?.usage ?? [];
     if (rows.length > 0) {
+      let inputTokens = 0;
+      let outputTokens = 0;
+      let cacheReadTokens = 0;
+      let cacheWriteTokens = 0;
       let totalTokens = 0;
       let costUsd = 0;
       let hasCost = false;
       for (const row of rows) {
+        inputTokens += row.inputTokens;
+        outputTokens += row.outputTokens;
+        cacheReadTokens += row.cacheReadTokens;
+        cacheWriteTokens += row.cacheWriteTokens;
         totalTokens += row.totalTokens;
         if (row.costUsd !== null) {
           costUsd += row.costUsd;
           hasCost = true;
         }
       }
-      return { totalTokens, costUsd: hasCost ? costUsd : null };
+      return {
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        totalTokens,
+        costUsd: hasCost ? costUsd : null,
+        hasBreakdown: true,
+      };
     }
     if (runSummary && (runSummary.totalTokens > 0 || runSummary.costUsd !== null)) {
-      return { totalTokens: runSummary.totalTokens, costUsd: runSummary.costUsd };
+      return {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        totalTokens: runSummary.totalTokens,
+        costUsd: runSummary.costUsd,
+        hasBreakdown: false,
+      };
     }
     return null;
   }, [usageQuery.data?.usage, runSummary]);
   const costUsd = usageSummary?.costUsd ?? 0;
+  const cachedTokens = usageSummary ? usageSummary.cacheReadTokens + usageSummary.cacheWriteTokens : 0;
+  const usageBreakdownTitle = usageSummary?.hasBreakdown
+    ? t("runLogTokensBreakdown", {
+        input: formatCount(usageSummary.inputTokens),
+        output: formatCount(usageSummary.outputTokens),
+        cacheRead: formatCount(usageSummary.cacheReadTokens),
+        cacheWrite: formatCount(usageSummary.cacheWriteTokens),
+      })
+    : undefined;
 
   const toolCallCount = useMemo(() => {
     const counted = steps.filter(step => step.kind === "tool").length;
@@ -789,14 +947,15 @@ export function RunLogModal({
     const key = stepKey(step);
     const timing = computeStaticStepTiming(step);
     const offsetMs = timing.startMs !== undefined ? Math.max(0, timing.startMs - runStartMs) : 0;
+    const summary = stepSummary(step);
     return [{
       step,
       key,
       category,
       timing,
       offsetMs,
-      summary: stepSummary(step),
-      searchable: stepSearchText(step),
+      summary,
+      searchable: stepSearchText(step, summary.title),
     }];
   }), [steps, runStartMs]);
 
@@ -974,8 +1133,16 @@ export function RunLogModal({
               <span>{t("runLogThinkingCount", { count: thinkingCount })}</span>
             </span>
             {usageSummary && usageSummary.totalTokens > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-surface-subtle px-2.5 py-0.5 text-ink">
-                {t("runLogTokensCount", { tokens: formatCount(usageSummary.totalTokens) })}
+              <span
+                title={usageBreakdownTitle}
+                className="inline-flex items-center gap-1.5 rounded-full bg-surface-subtle px-2.5 py-0.5 text-ink"
+              >
+                <span>{t("runLogTokensCount", { tokens: formatCount(usageSummary.totalTokens) })}</span>
+                {cachedTokens > 0 && (
+                  <span className="text-muted">
+                    {t("runLogTokensCached", { tokens: formatCount(cachedTokens) })}
+                  </span>
+                )}
               </span>
             )}
             {costUsd > 0 && (

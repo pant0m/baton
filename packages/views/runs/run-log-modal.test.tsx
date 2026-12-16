@@ -543,3 +543,326 @@ test("ChatDetailPage auto-opens RunLogModal when ?run= is present in navigation 
   fireEvent.click(dialog.getByRole("button", { name: t("close") }));
   expect(screen.queryByRole("dialog", { name: t("runLogModalTitle") })).toBeNull();
 });
+
+test("RunLogModal formats PascalCase tool previews, cleans mention:// reply summaries, shows cache hit tokens, and displays waiting spans on the timeline", async () => {
+  const start = "2026-12-16T02:41:50.000Z";
+  const end = "2026-12-16T02:42:24.600Z"; // 34.6s
+  const agyRun = {
+    ...completedRun,
+    id: "run-agy-preview",
+    started_at: start,
+    finished_at: end,
+    created_at: start,
+    updated_at: end,
+  };
+  const agyEvents = [
+    {
+      seq: 1,
+      kind: "tool_start",
+      payload: {
+        callId: "step-55",
+        name: "run_command",
+        args: { CommandLine: "echo \"=== ISSUE GET ===\"\n\"$BATON_CLI\" issue get AAA-1 --output json" },
+      },
+      created_at: "2026-12-16T02:42:00.600Z",
+    },
+    {
+      seq: 2,
+      kind: "tool_end",
+      payload: { callId: "step-55", name: "run_command", isError: false, result: "ok" },
+      created_at: "2026-12-16T02:42:01.700Z",
+    },
+    {
+      seq: 3,
+      kind: "message",
+      payload: {
+        type: "delta",
+        delta: "[AAA-1 Security Audit](mention://issue/95dfc0d9-f088-4e66-aa01-431167d9ff3a) is **`in_progress`** for [@Auditor](mention://agent/2196b154-b3e8-442e-b14c-3d636d8e1e19).",
+      },
+      created_at: "2026-12-16T02:42:19.700Z",
+    },
+    {
+      seq: 4,
+      kind: "message",
+      payload: { type: "delta", delta: "\nSecond line details." },
+      created_at: "2026-12-16T02:42:22.900Z",
+    },
+    {
+      seq: 5,
+      kind: "status",
+      payload: { phase: "turn_end" },
+      created_at: "2026-12-16T02:42:23.000Z",
+    },
+  ];
+
+  mountView(<RunLogModal runId={agyRun.id} onClose={vi.fn()} />, url => {
+    if (url.pathname === `/api/runs/${agyRun.id}`) return Response.json(agyRun);
+    if (url.pathname === `/api/runs/${agyRun.id}/events`) {
+      return Response.json({ events: agyEvents, has_more: false, next_after_seq: agyEvents.length });
+    }
+    if (url.pathname === `/api/runs/${agyRun.id}/usage`) {
+      return Response.json({
+        usage: [
+          {
+            provider: "antigravity",
+            model: "gemini-4-neon-high",
+            input_tokens: 9932,
+            output_tokens: 1741,
+            cache_read_tokens: 167996,
+            cache_write_tokens: 0,
+            total_tokens: 179669,
+            cost_usd: null,
+            observation_seq: 1,
+          },
+        ],
+      });
+    }
+  });
+
+  const dialog = within(await screen.findByRole("dialog", { name: t("runLogModalTitle") }));
+
+  // Tokens pill shows total tokens, cached read count, and detailed breakdown tooltip.
+  const totalText = await dialog.findByText(t("runLogTokensCount", { tokens: "179,669" }));
+  expect(dialog.getByText(t("runLogTokensCached", { tokens: "167,996" }))).toBeTruthy();
+  expect(totalText.parentElement?.getAttribute("title")).toBe(
+    t("runLogTokensBreakdown", { input: "9,932", output: "1,741", cacheRead: "167,996", cacheWrite: "0" }),
+  );
+
+  // Timeline shows the unaccounted inference/waiting legend and duration (~30.3s).
+  const swimlane = within(dialog.getByRole("region", { name: t("runLogTimelineLabel") }));
+  expect(swimlane.getByText(t("runLogLegendWaiting"))).toBeTruthy();
+  expect(swimlane.getByRole("button", { name: /run_command echo "=== ISSUE GET ==="/u })).toBeTruthy();
+
+  // Step row previews extract CommandLine (not raw JSON) and strip mention:// + markdown syntax.
+  const list = within(dialog.getByRole("list", { name: t("runSteps") }));
+  expect(list.getByText('echo "=== ISSUE GET ==="')).toBeTruthy();
+  expect(list.queryByText(/\{"CommandLine"/u)).toBeNull();
+  const replyRow = list.getByRole("button", { name: /AAA-1 Security Audit is in_progress for @Auditor\./u });
+  expect(replyRow).toBeTruthy();
+  expect(within(replyRow).queryByText(/mention:\/\//u)).toBeNull();
+
+  // Expanding the reply row still shows the exact verbatim Markdown text.
+  fireEvent.click(replyRow);
+  expect(list.getByText(/mention:\/\/issue\/95dfc0d9-f088-4e66-aa01-431167d9ff3a/u)).toBeTruthy();
+
+  // m2: searching by the cleaned visible summary text (without mention:// or markdown markers) finds the reply step.
+  const searchInput = dialog.getByRole("searchbox", { name: t("runLogSearchPlaceholder") });
+  fireEvent.change(searchInput, { target: { value: "AAA-1 Security Audit is in_progress" } });
+  expect(dialog.getByText(t("runLogStepCount", { count: 1 }))).toBeTruthy();
+  expect(within(dialog.getByRole("list", { name: t("runSteps") })).getByRole("button", { name: /AAA-1 Security Audit is in_progress/u })).toBeTruthy();
+});
+
+test("RunLogModal shows cache write breakdown (m1), cleans fenced/nested markdown summaries (m2), and aligns tool duration with wait intervals (m3)", async () => {
+  const start = "2026-12-16T03:00:00.000Z";
+  const end = "2026-12-16T03:00:05.000Z"; // 5.0s run
+  const run = {
+    ...completedRun,
+    id: "run-m1-m2-m3",
+    started_at: start,
+    finished_at: end,
+    created_at: start,
+    updated_at: end,
+  };
+  const events = [
+    {
+      seq: 1,
+      kind: "tool_start",
+      payload: { callId: "t1", name: "run_command", args: { CommandLine: "echo ok" } },
+      created_at: "2026-12-16T03:00:01.000Z",
+    },
+    {
+      seq: 2,
+      kind: "tool_end",
+      // Identical start & end timestamp, but explicit durationMs = 2000ms on a 5.0s run -> wait must be 3.0s, not 5.0s.
+      payload: { callId: "t1", name: "run_command", isError: false, result: "ok", durationMs: 2000 },
+      created_at: "2026-12-16T03:00:01.000Z",
+    },
+    {
+      seq: 3,
+      kind: "message",
+      payload: {
+        type: "block",
+        text: "```ts\nconst ref = 1;\n```\nSee [Spec](https://example.test/doc_(v2)) for ***`in_progress`***.",
+      },
+      created_at: "2026-12-16T03:00:04.500Z",
+    },
+  ];
+
+  mountView(<RunLogModal runId={run.id} onClose={vi.fn()} />, url => {
+    if (url.pathname === `/api/runs/${run.id}`) return Response.json(run);
+    if (url.pathname === `/api/runs/${run.id}/events`) {
+      return Response.json({ events, has_more: false, next_after_seq: events.length });
+    }
+    if (url.pathname === `/api/runs/${run.id}/usage`) {
+      return Response.json({
+        usage: [
+          {
+            provider: "anthropic",
+            model: "claude-sonnet-4",
+            input_tokens: 500,
+            output_tokens: 200,
+            cache_read_tokens: 3000,
+            cache_write_tokens: 1500,
+            total_tokens: 5200,
+            cost_usd: 0.01,
+            observation_seq: 1,
+          },
+        ],
+      });
+    }
+  });
+
+  const dialog = within(await screen.findByRole("dialog", { name: t("runLogModalTitle") }));
+
+  // m1: pill reflects total cached (read + write = 4,500) and tooltip breaks out cache read & cache write separately.
+  const totalText = await dialog.findByText(t("runLogTokensCount", { tokens: "5,200" }));
+  expect(dialog.getByText(t("runLogTokensCached", { tokens: "4,500" }))).toBeTruthy();
+  const title = totalText.parentElement?.getAttribute("title") ?? "";
+  expect(title).toContain("500");
+  expect(title).toContain("200");
+  expect(title).toContain("3,000");
+  expect(title).toContain("1,500");
+
+  // m2: fenced code opening ```ts is skipped in step summary, showing actual first content line.
+  const list = within(dialog.getByRole("list", { name: t("runSteps") }));
+  const replyRow = list.getByRole("button", { name: /const ref = 1;/u });
+  expect(replyRow).toBeTruthy();
+  expect(within(replyRow).queryByText(/```ts/u)).toBeNull();
+
+  // m3: 5s run with 2s tool duration leaves 3s wait (not 5s), and wait spans are hoverable (no pointer-events-none).
+  const swimlane = within(dialog.getByRole("region", { name: t("runLogTimelineLabel") }));
+  const waitLegend = swimlane.getByText(t("runLogLegendWaiting"));
+  expect(waitLegend.parentElement?.textContent).toContain(formatCompactDuration(3_000));
+  expect(waitLegend.parentElement?.textContent).not.toContain(formatCompactDuration(5_000));
+  const waitSpans = swimlane.getAllByTitle(new RegExp(t("runLogLegendWaiting"), "u"));
+  expect(waitSpans.length).toBeGreaterThanOrEqual(2);
+  for (const span of waitSpans) {
+    expect(span.className).not.toContain("pointer-events-none");
+  }
+});
+
+test("RunLogModal intersects explicit tool durations strictly within a finished run's [start, end] window (m3)", async () => {
+  const start = "2026-12-16T03:00:00.000Z";
+  const end = "2026-12-16T03:00:05.000Z"; // fixed 5s finished run
+  const run = {
+    ...completedRun,
+    id: "run-m3-clamped",
+    started_at: start,
+    finished_at: end,
+    created_at: start,
+    updated_at: end,
+  };
+  const events = [
+    // Tool starting 1s before runStart and ending at +1s with durationMs=2000 -> intersection with [0s,5s] is 1s, not 2s.
+    {
+      seq: 1,
+      kind: "tool_start",
+      payload: { callId: "t-early", name: "early_tool", args: { command: "echo early" } },
+      created_at: "2026-12-16T02:59:59.000Z",
+    },
+    {
+      seq: 2,
+      kind: "tool_end",
+      payload: { callId: "t-early", name: "early_tool", isError: false, result: "ok", durationMs: 2000 },
+      created_at: "2026-12-16T03:00:01.000Z",
+    },
+    // Tool at +4.5s with same end timestamp and durationMs=2000 -> clamped to [4.5s, 5s] (0.5s), must NOT stretch total run to 6.5s.
+    {
+      seq: 3,
+      kind: "tool_start",
+      payload: { callId: "t-late", name: "late_tool", args: { command: "echo late" } },
+      created_at: "2026-12-16T03:00:04.500Z",
+    },
+    {
+      seq: 4,
+      kind: "tool_end",
+      payload: { callId: "t-late", name: "late_tool", isError: false, result: "ok", durationMs: 2000 },
+      created_at: "2026-12-16T03:00:04.500Z",
+    },
+  ];
+
+  mountView(<RunLogModal runId={run.id} onClose={vi.fn()} />, url => {
+    if (url.pathname === `/api/runs/${run.id}`) return Response.json(run);
+    if (url.pathname === `/api/runs/${run.id}/events`) {
+      return Response.json({ events, has_more: false, next_after_seq: events.length });
+    }
+    if (url.pathname === `/api/runs/${run.id}/usage`) return Response.json({ usage: [] });
+  });
+
+  const dialog = within(await screen.findByRole("dialog", { name: t("runLogModalTitle") }));
+  const swimlane = within(await dialog.findByRole("region", { name: t("runLogTimelineLabel") }));
+  // Total duration stays 5s (not 6.5s); tools occupy [0s,1s] (1s) + [4.5s,5s] (0.5s) = 1.5s; wait is [1s,4.5s] = 3.5s.
+  expect(swimlane.queryAllByText("6.5s")).toHaveLength(0);
+  expect(swimlane.getAllByText(formatCompactDuration(5_000)).length).toBeGreaterThanOrEqual(2);
+  expect(swimlane.getByText(formatCompactDuration(1_500))).toBeTruthy();
+  expect(swimlane.getByRole("button", { name: "early_tool echo early (1.0s)" })).toBeTruthy();
+  expect(swimlane.getByRole("button", { name: "late_tool echo late (0.5s)" })).toBeTruthy();
+  const waitLegend = swimlane.getByText(t("runLogLegendWaiting"));
+  expect(waitLegend.parentElement?.textContent).toContain(formatCompactDuration(3_500));
+});
+
+test("RunLogModal keeps fenced code verbatim in step summaries (m2) and caps finished runs at finishedAt for late or synthetic tool ends (m3)", async () => {
+  const start = "2026-12-16T03:00:00.000Z";
+  const end = "2026-12-16T03:00:05.000Z"; // fixed 5s finished run
+  const run = {
+    ...completedRun,
+    id: "run-r3-m2-m3",
+    started_at: start,
+    finished_at: end,
+    created_at: start,
+    updated_at: end,
+  };
+  const events = [
+    // Tool starting at +4.5s with actual end timestamp at +6.5s -> must NOT stretch finished 5s run to 6.5s.
+    {
+      seq: 1,
+      kind: "tool_start",
+      payload: { callId: "t-late-end", name: "late_end_tool", args: { command: "echo a" } },
+      created_at: "2026-12-16T03:00:04.500Z",
+    },
+    {
+      seq: 2,
+      kind: "tool_end",
+      payload: { callId: "t-late-end", name: "late_end_tool", isError: false, result: "ok" },
+      created_at: "2026-12-16T03:00:06.500Z",
+    },
+    // Tool starting at +4.5s with no end timestamp and explicit durationMs=2000 -> must NOT stretch finished 5s run to 6.5s.
+    {
+      seq: 3,
+      kind: "tool_end",
+      payload: { callId: "t-synth", name: "synth_tool", isError: false, result: "ok", durationMs: 2000 },
+      created_at: "2026-12-16T03:00:04.500Z",
+    },
+    // Fenced code replies with ** and [0](value) must stay verbatim in step summary.
+    {
+      seq: 4,
+      kind: "message",
+      payload: { type: "block", text: "```ts\nconst y=a**b**c;\n```" },
+      created_at: "2026-12-16T03:00:01.000Z",
+    },
+    {
+      seq: 5,
+      kind: "message",
+      payload: { type: "block", text: "```ts\nconst y = arr[0](value);\n```" },
+      created_at: "2026-12-16T03:00:02.000Z",
+    },
+  ];
+
+  mountView(<RunLogModal runId={run.id} onClose={vi.fn()} />, url => {
+    if (url.pathname === `/api/runs/${run.id}`) return Response.json(run);
+    if (url.pathname === `/api/runs/${run.id}/events`) {
+      return Response.json({ events, has_more: false, next_after_seq: events.length });
+    }
+    if (url.pathname === `/api/runs/${run.id}/usage`) return Response.json({ usage: [] });
+  });
+
+  const dialog = within(await screen.findByRole("dialog", { name: t("runLogModalTitle") }));
+  const swimlane = within(await dialog.findByRole("region", { name: t("runLogTimelineLabel") }));
+  expect(swimlane.queryAllByText("6.5s")).toHaveLength(0);
+  expect(swimlane.getAllByText(formatCompactDuration(5_000)).length).toBeGreaterThanOrEqual(2);
+  expect(swimlane.getByRole("button", { name: "late_end_tool echo a (0.5s)" })).toBeTruthy();
+
+  const list = within(dialog.getByRole("list", { name: t("runSteps") }));
+  expect(list.getByRole("button", { name: /const y=a\*\*b\*\*c;/u })).toBeTruthy();
+  expect(list.getByRole("button", { name: /const y = arr\[0\]\(value\);/u })).toBeTruthy();
+});
