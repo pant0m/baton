@@ -57,6 +57,7 @@ export interface DaemonSupervisorOptions {
   resolveEnv?: (extra: Record<string, string>) => Promise<NodeJS.ProcessEnv>;
   onStateChange?: (state: DesktopDaemonState) => void;
   onWorkspaceDiscovered?: (serverUrl: string, workspaceId: string) => void;
+  onWorkspaceCleared?: (serverUrl: string) => void;
 }
 
 export function redactDaemonLogLine(line: string): string {
@@ -158,9 +159,11 @@ export class DaemonSupervisor {
   private readonly resolveEnv: (extra: Record<string, string>) => Promise<NodeJS.ProcessEnv>;
   private readonly onStateChange?: (state: DesktopDaemonState) => void;
   private readonly onWorkspaceDiscovered?: (serverUrl: string, workspaceId: string) => void;
+  private readonly onWorkspaceCleared?: (serverUrl: string) => void;
 
   private config: DaemonSupervisorConfig;
   private authContext: BridgeAuthContext;
+  private verifiedTokenSessionKey: string | null = null;
   private status: DesktopDaemonStatus = "stopped";
   private pid: number | null = null;
   private binaryPath: string | null = null;
@@ -188,6 +191,7 @@ export class DaemonSupervisor {
     this.resolveEnv = options.resolveEnv ?? buildChildProcessEnv;
     this.onStateChange = options.onStateChange;
     this.onWorkspaceDiscovered = options.onWorkspaceDiscovered;
+    this.onWorkspaceCleared = options.onWorkspaceCleared;
 
     this.config = {
       ...options.initialConfig,
@@ -254,6 +258,7 @@ export class DaemonSupervisor {
     };
 
     if (serverChanged) {
+      this.verifiedTokenSessionKey = null;
       this.authContext = {
         sessionCookie: null,
         csrfCookie: null,
@@ -294,10 +299,33 @@ export class DaemonSupervisor {
       workspaceId: effectiveWorkspaceId,
     };
 
-    if (effectiveWorkspaceId) {
+    if (sessionCleared) {
+      this.verifiedTokenSessionKey = null;
+      await this.secretStore.deleteToken(this.config.serverUrl);
+      this.onWorkspaceCleared?.(this.config.serverUrl);
+    } else if (effectiveWorkspaceId) {
       this.onWorkspaceDiscovered?.(this.config.serverUrl, effectiveWorkspaceId);
     }
 
+    await this.enqueueReconcile(false);
+  }
+
+  async invalidateAuth(serverUrl?: string): Promise<void> {
+    const targetUrl = serverUrl ? normalizeServerUrl(serverUrl) : this.config.serverUrl;
+    await this.secretStore.deleteToken(targetUrl);
+    this.onWorkspaceCleared?.(targetUrl);
+
+    if (targetUrl !== this.config.serverUrl) {
+      return;
+    }
+
+    this.verifiedTokenSessionKey = null;
+    this.authContext = {
+      sessionCookie: null,
+      csrfCookie: null,
+      workspaceId: null,
+    };
+    this.retryAttempt = 0;
     await this.enqueueReconcile(false);
   }
 
@@ -381,6 +409,70 @@ export class DaemonSupervisor {
     });
   }
 
+  private tokenSessionKey(serverUrl: string, token: string, sessionCookie: string): string {
+    return JSON.stringify([serverUrl, token, sessionCookie]);
+  }
+
+  private async fetchMeUserId(
+    serverUrl: string,
+    headers: Record<string, string>,
+  ): Promise<
+    | { status: "ok"; userId: string }
+    | { status: "unauthorized" }
+    | { status: "indeterminate" }
+  > {
+    try {
+      const response = await fetch(`${serverUrl}/api/me`, {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (response.status === 401 || response.status === 403) {
+        return { status: "unauthorized" };
+      }
+      if (!response.ok) {
+        return { status: "indeterminate" };
+      }
+      const payload: unknown = await response.json();
+      if (typeof payload !== "object" || payload === null) {
+        return { status: "indeterminate" };
+      }
+      const user: unknown = Reflect.get(payload, "user");
+      if (typeof user !== "object" || user === null) {
+        return { status: "indeterminate" };
+      }
+      const userId: unknown = Reflect.get(user, "id");
+      if (typeof userId !== "string" || userId.trim().length === 0) {
+        return { status: "indeterminate" };
+      }
+      return { status: "ok", userId: userId.trim() };
+    } catch {
+      return { status: "indeterminate" };
+    }
+  }
+
+  private async verifyTokenMatchesSession(
+    serverUrl: string,
+    token: string,
+    sessionCookie: string,
+  ): Promise<"match" | "mismatch" | "token_unauthorized" | "session_unauthorized" | "indeterminate"> {
+    const [tokenResult, sessionResult] = await Promise.all([
+      this.fetchMeUserId(serverUrl, { Authorization: `Bearer ${token}` }),
+      this.fetchMeUserId(serverUrl, { Cookie: `baton_session=${sessionCookie}` }),
+    ]);
+
+    if (sessionResult.status === "unauthorized") {
+      return "session_unauthorized";
+    }
+    if (tokenResult.status === "unauthorized") {
+      return "token_unauthorized";
+    }
+    if (tokenResult.status === "ok" && sessionResult.status === "ok") {
+      return tokenResult.userId === sessionResult.userId ? "match" : "mismatch";
+    }
+    return "indeterminate";
+  }
+
   private async reconcile(forceRestart: boolean): Promise<void> {
     if (this.disposed) return;
     this.clearRetryTimer();
@@ -391,6 +483,9 @@ export class DaemonSupervisor {
       return;
     }
 
+    const serverUrl = this.config.serverUrl;
+    const sessionCookie = this.authContext.sessionCookie;
+    const csrfCookie = this.authContext.csrfCookie;
     const workspaceId = this.authContext.workspaceId;
     if (!workspaceId) {
       await this.stopChildProcess();
@@ -398,24 +493,63 @@ export class DaemonSupervisor {
       return;
     }
 
-    let token = await this.secretStore.getToken(this.config.serverUrl);
+    let token = await this.secretStore.getToken(serverUrl);
+    if (token && sessionCookie) {
+      const verificationKey = this.tokenSessionKey(serverUrl, token, sessionCookie);
+      if (this.verifiedTokenSessionKey !== verificationKey) {
+        const verdict = await this.verifyTokenMatchesSession(serverUrl, token, sessionCookie);
+        if (
+          this.disposed ||
+          this.config.serverUrl !== serverUrl ||
+          this.authContext.sessionCookie !== sessionCookie
+        ) {
+          return;
+        }
+        if (verdict === "match") {
+          this.verifiedTokenSessionKey = verificationKey;
+        } else if (verdict === "session_unauthorized") {
+          await this.secretStore.deleteToken(serverUrl);
+          this.verifiedTokenSessionKey = null;
+          this.onWorkspaceCleared?.(serverUrl);
+          this.authContext = {
+            sessionCookie: null,
+            csrfCookie: null,
+            workspaceId: null,
+          };
+          await this.stopChildProcess();
+          this.setInternalState({ status: "waiting_auth", pid: null, error: null });
+          return;
+        } else if (verdict === "mismatch" || verdict === "token_unauthorized") {
+          // Cached PAT belongs to a previous account or was revoked; drop it so we re-mint for the active session.
+          await this.secretStore.deleteToken(serverUrl);
+          this.verifiedTokenSessionKey = null;
+          token = null;
+        }
+      }
+    }
+
     if (!token) {
-      if (!this.authContext.sessionCookie || !this.authContext.csrfCookie) {
+      if (!sessionCookie || !csrfCookie) {
         await this.stopChildProcess();
         this.setInternalState({ status: "waiting_auth", pid: null, error: null });
         return;
       }
 
       await this.stopChildProcess();
+      if (this.disposed || this.config.serverUrl !== serverUrl) return;
       this.setInternalState({ status: "starting", pid: null, error: null });
 
       try {
-        token = await this.mintDesktopToken(
-          this.config.serverUrl,
-          this.authContext.sessionCookie,
-          this.authContext.csrfCookie,
-        );
-        await this.secretStore.setToken(this.config.serverUrl, token);
+        token = await this.mintDesktopToken(serverUrl, sessionCookie, csrfCookie);
+        if (
+          this.disposed ||
+          this.config.serverUrl !== serverUrl ||
+          this.authContext.sessionCookie !== sessionCookie
+        ) {
+          return;
+        }
+        await this.secretStore.setToken(serverUrl, token);
+        this.verifiedTokenSessionKey = this.tokenSessionKey(serverUrl, token, sessionCookie);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         if (err instanceof AuthRejectedError) {
@@ -600,6 +734,7 @@ export class DaemonSupervisor {
       }
 
       if (code === EXIT_AUTH_CODE) {
+        this.verifiedTokenSessionKey = null;
         void Promise.resolve(this.secretStore.deleteToken(this.config.serverUrl)).finally(() => {
           void this.enqueueReconcile(false);
         });

@@ -47,6 +47,7 @@ export interface BridgeServerOptions {
   requestTimeoutMs?: number;
   probeTimeoutMs?: number;
   onAuthContext?: (context: BridgeAuthContext) => void;
+  onAuthInvalidated?: (serverUrl: string) => void;
 }
 
 export function normalizeServerUrl(raw: string): string {
@@ -157,6 +158,7 @@ export class BridgeServer {
   private readonly requestTimeoutMs: number;
   private readonly probeTimeoutMs: number;
   private readonly onAuthContext?: (context: BridgeAuthContext) => void;
+  private readonly onAuthInvalidated?: (serverUrl: string) => void;
   private server: Server | null = null;
   private readonly sockets = new Set<Socket>();
   private port = 0;
@@ -174,6 +176,7 @@ export class BridgeServer {
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.probeTimeoutMs = options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
     this.onAuthContext = options.onAuthContext;
+    this.onAuthInvalidated = options.onAuthInvalidated;
   }
 
   get origin(): string {
@@ -283,27 +286,50 @@ export class BridgeServer {
     });
   }
 
-  private captureResponseAuth(pathname: string, statusCode: number, setCookies: readonly string[]): void {
+  private invalidateAuth(serverUrl: string): void {
+    this.updateAuthContext({
+      sessionCookie: null,
+      csrfCookie: null,
+      workspaceId: null,
+    });
+    this.onAuthInvalidated?.(serverUrl);
+  }
+
+  private captureResponseAuth(
+    serverUrl: string,
+    pathname: string,
+    statusCode: number,
+    setCookies: readonly string[],
+  ): void {
+    if (serverUrl !== this.targetServerUrl) return;
+
     if (pathname === "/api/auth/logout" || statusCode === 401) {
-      this.updateAuthContext({
-        sessionCookie: null,
-        csrfCookie: null,
-        workspaceId: null,
-      });
+      this.invalidateAuth(serverUrl);
       return;
     }
 
     let nextSession = this.authContext.sessionCookie;
     let nextCsrf = this.authContext.csrfCookie;
+    let sessionCleared = false;
 
     for (const raw of setCookies) {
       const parsed = parseSetCookiePair(raw);
       if (!parsed) continue;
       if (parsed.name === "baton_session") {
-        nextSession = parsed.cleared ? null : parsed.value;
+        if (parsed.cleared) {
+          nextSession = null;
+          sessionCleared = true;
+        } else {
+          nextSession = parsed.value;
+        }
       } else if (parsed.name === "baton_csrf") {
         nextCsrf = parsed.cleared ? null : parsed.value;
       }
+    }
+
+    if (sessionCleared) {
+      this.invalidateAuth(serverUrl);
+      return;
     }
 
     this.updateAuthContext({
@@ -383,7 +409,7 @@ export class BridgeServer {
             : [];
 
         if (isApiProxy) {
-          this.captureResponseAuth(pathname, statusCode, setCookieList);
+          this.captureResponseAuth(baseUrl, pathname, statusCode, setCookieList);
         }
 
         if (setCookieList.length > 0) {
@@ -596,12 +622,8 @@ export class BridgeServer {
     upstreamReq.on("response", (upstreamRes) => {
       const statusCode = upstreamRes.statusCode ?? 502;
       const statusMessage = upstreamRes.statusMessage ?? "Bad Gateway";
-      if (isRealtime && statusCode === 401) {
-        this.updateAuthContext({
-          sessionCookie: null,
-          csrfCookie: null,
-          workspaceId: null,
-        });
+      if (isRealtime && baseUrl === this.targetServerUrl && statusCode === 401) {
+        this.invalidateAuth(baseUrl);
       }
       upstreamRes.resume();
       if (clientSocket.writable) {

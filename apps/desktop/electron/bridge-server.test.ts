@@ -344,4 +344,128 @@ describe("BridgeServer", () => {
       await closeServer(silentUpstream);
     }
   });
+
+  it("notifies onAuthInvalidated on logout, 401 (even with empty auth context), and server-cleared session cookies, while ignoring server switches and stale responses", async () => {
+    const staticDir = mkdtempSync(join(tmpdir(), "baton-bridge-invalidate-"));
+    tempDirs.push(staticDir);
+    writeFileSync(join(staticDir, "index.html"), "<!doctype html>");
+
+    let markDelayedStarted: (() => void) | undefined;
+    const delayed401Started = new Promise<void>((resolveStarted) => {
+      markDelayedStarted = resolveStarted;
+    });
+    const delayed: { release?: () => void } = {};
+
+    const upstreamA = createServer((req, res) => {
+      if (req.url === "/api/me") {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { code: "unauthorized" } }));
+        return;
+      }
+      if (req.url === "/api/auth/logout" && req.method === "POST") {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      if (req.url === "/api/me/delete" && req.method === "POST") {
+        res.writeHead(200, {
+          "content-type": "application/json",
+          "set-cookie": [
+            "baton_session=; Path=/; Max-Age=0; HttpOnly",
+            "baton_csrf=; Path=/; Max-Age=0",
+          ],
+        });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (req.url === "/api/slow-401") {
+        delayed.release = () => {
+          res.writeHead(401, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: { code: "unauthorized" } }));
+        };
+        markDelayedStarted?.();
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+
+    const upstreamB = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ server: "B" }));
+    });
+
+    const [portA, portB] = await Promise.all([listenLoopback(upstreamA), listenLoopback(upstreamB)]);
+    const urlA = `http://127.0.0.1:${portA}`;
+    const urlB = `http://127.0.0.1:${portB}`;
+
+    const invalidated: string[] = [];
+    const bridge = new BridgeServer({
+      targetServerUrl: urlA,
+      staticDir,
+      onAuthInvalidated: (serverUrl) => {
+        invalidated.push(serverUrl);
+      },
+    });
+
+    try {
+      const origin = await bridge.start();
+
+      // 1. Freshly initialized (empty authContext): 401 on /api/me must still fire onAuthInvalidated
+      const meRes = await fetch(`${origin}/api/me`);
+      assert.equal(meRes.status, 401);
+      assert.deepEqual(invalidated, [urlA]);
+
+      // 2. Logout fires onAuthInvalidated even when authContext was already empty
+      const logoutRes = await fetch(`${origin}/api/auth/logout`, { method: "POST" });
+      assert.equal(logoutRes.status, 204);
+      assert.deepEqual(invalidated, [urlA, urlA]);
+
+      // 3. Server-cleared baton_session cookie (e.g. account deletion) clears authContext and notifies
+      await fetch(`${origin}/api/issues`, {
+        headers: {
+          Cookie: "baton_session=sess_live; baton_csrf=csrf_live",
+          "X-Workspace-ID": "ws-1",
+        },
+      });
+      assert.equal(bridge.currentAuthContext.workspaceId, "ws-1");
+      const delRes = await fetch(`${origin}/api/me/delete`, { method: "POST" });
+      assert.equal(delRes.status, 200);
+      assert.deepEqual(bridge.currentAuthContext, {
+        sessionCookie: null,
+        csrfCookie: null,
+        workspaceId: null,
+      });
+      assert.deepEqual(invalidated, [urlA, urlA, urlA]);
+
+      // 4. Switching servers must NOT invalidate tokens, and an in-flight 401 from server A must be ignored after switch to B
+      const slowFetch = fetch(`${origin}/api/slow-401`);
+      await delayed401Started;
+      bridge.setServerUrl(urlB);
+      assert.deepEqual(invalidated, [urlA, urlA, urlA]);
+
+      await fetch(`${origin}/api/issues`, {
+        headers: {
+          Cookie: "baton_session=sess_b; baton_csrf=csrf_b",
+          "X-Workspace-ID": "ws-b",
+        },
+      });
+      assert.equal(bridge.currentAuthContext.workspaceId, "ws-b");
+
+      assert.ok(delayed.release);
+      delayed.release();
+      const slowRes = await slowFetch;
+      assert.equal(slowRes.status, 401);
+      assert.deepEqual(invalidated, [urlA, urlA, urlA]);
+      assert.deepEqual(bridge.currentAuthContext, {
+        sessionCookie: "sess_b",
+        csrfCookie: "csrf_b",
+        workspaceId: "ws-b",
+      });
+    } finally {
+      await bridge.stop();
+      await closeServer(upstreamA);
+      await closeServer(upstreamB);
+    }
+  });
 });
