@@ -418,8 +418,36 @@ if (!singleInstance) {
 
       savePrivateJsonFile(configFilePath, config);
 
+      // Update Bridge and Supervisor serverUrl back-to-back with no await between them:
+      // bridgeServer.setServerUrl emits an empty context tagged with the new serverUrl
+      // (ignored while supervisor is still on the previous server), then supervisor.updateConfig
+      // synchronously switches to the new server with its remembered workspaceId before any I/O.
       if (serverChanged && bridgeServer) {
         bridgeServer.setServerUrl(config.serverUrl);
+      }
+
+      const supervisorUpdatePromise = supervisor
+        ? supervisor.updateConfig(
+            {
+              serverUrl: config.serverUrl,
+              daemonEnabled: config.daemonEnabled,
+              machineName: config.machineName,
+              browseRoot: config.browseRoot,
+              maxConcurrency: config.maxConcurrency,
+            },
+            serverChanged ? (config.workspaceIdsByServer?.[config.serverUrl] ?? null) : undefined,
+          )
+        : null;
+
+      if (serverChanged && bridgeOrigin && mainWindow && !mainWindow.isDestroyed()) {
+        // Clear loopback auth cookies so renderer JS (baton_csrf) and initial requests
+        // do not carry the previous server's credentials across the switch.
+        const { cookies } = mainWindow.webContents.session;
+        await Promise.allSettled([
+          cookies.remove(bridgeOrigin, "baton_session"),
+          cookies.remove(bridgeOrigin, "baton_csrf"),
+          cookies.remove(bridgeOrigin, "baton_oauth_state"),
+        ]);
       }
 
       if (patch.autoUpdateApp !== undefined && updater) {
@@ -430,20 +458,8 @@ if (!singleInstance) {
         applyLaunchAtLogin(config.launchAtLogin);
       }
 
-      if (supervisor) {
-        const rememberedWorkspaceId = serverChanged
-          ? (config.workspaceIdsByServer?.[config.serverUrl] ?? null)
-          : undefined;
-        await supervisor.updateConfig(
-          {
-            serverUrl: config.serverUrl,
-            daemonEnabled: config.daemonEnabled,
-            machineName: config.machineName,
-            browseRoot: config.browseRoot,
-            maxConcurrency: config.maxConcurrency,
-          },
-          rememberedWorkspaceId,
-        );
+      if (supervisorUpdatePromise) {
+        await supervisorUpdatePromise;
       }
 
       broadcastDesktopState();
@@ -643,8 +659,8 @@ if (!singleInstance) {
       targetServerUrl: config.serverUrl,
       staticDir: join(import.meta.dirname, "..", "dist"),
       devRendererUrl: process.env.BATON_DESKTOP_DEV_RENDERER_URL || null,
-      onAuthContext: (ctx) => {
-        void supervisor?.setAuthContext(ctx);
+      onAuthContext: (ctx, serverUrl) => {
+        void supervisor?.setAuthContext(ctx, serverUrl);
       },
       onAuthInvalidated: (serverUrl) => {
         void supervisor?.invalidateAuth(serverUrl);
