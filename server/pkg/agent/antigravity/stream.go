@@ -3,6 +3,7 @@ package antigravity
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"baton/server/pkg/agent"
@@ -11,12 +12,12 @@ import (
 )
 
 type envelope struct {
-	Event          string          `json:"event"`
-	ConversationID string          `json:"conversation_id"`
-	Init           *initPayload    `json:"init"`
-	StepUpdate     *stepPayload    `json:"step_update"`
-	Result         *resultPayload  `json:"result"`
-	Error          string          `json:"error"`
+	Event          string         `json:"event"`
+	ConversationID string         `json:"conversation_id"`
+	Init           *initPayload   `json:"init"`
+	StepUpdate     *stepPayload   `json:"step_update"`
+	Result         *resultPayload `json:"result"`
+	Error          string         `json:"error"`
 }
 
 type initPayload struct {
@@ -66,15 +67,19 @@ type usagePayload struct {
 }
 
 type parser struct {
-	model        string
-	textDelta    *agent.StreamRedactor
-	thinkDelta   *agent.StreamRedactor
-	turn         strings.Builder
-	last         string
-	final        string
-	failure      string
-	ended        bool
-	startedTools map[string]bool
+	model            string
+	sessionDir       string
+	resumedSessionID string
+	draft            bool
+	pendingBaseline  *pendingUsageBaseline
+	textDelta        *agent.StreamRedactor
+	thinkDelta       *agent.StreamRedactor
+	turn             strings.Builder
+	last             string
+	final            string
+	failure          string
+	ended            bool
+	startedTools     map[string]bool
 }
 
 func (p *parser) Line(e *cliproc.Emitter, line []byte) {
@@ -232,12 +237,13 @@ func (p *parser) handleResult(e *cliproc.Emitter, res *resultPayload) {
 	p.emitUsage(e, res.Usage)
 
 	status := strings.ToUpper(strings.TrimSpace(res.Status))
-	if status == "ERROR" || status == "FAILED" || strings.TrimSpace(res.Error) != "" || strings.EqualFold(res.FinishedReason, "error") {
-		msg := strings.TrimSpace(res.Error)
-		if msg == "" {
-			msg = "Antigravity reported an error"
+	failed := p.failure != "" || status == "ERROR" || status == "FAILED" || strings.TrimSpace(res.Error) != "" || strings.EqualFold(res.FinishedReason, "error")
+	if failed {
+		if msg := strings.TrimSpace(res.Error); msg != "" {
+			p.failure = msg
+		} else if p.failure == "" {
+			p.failure = "Antigravity reported an error"
 		}
-		p.failure = msg
 		return
 	}
 
@@ -266,6 +272,28 @@ func (p *parser) emitUsage(e *cliproc.Emitter, u *usagePayload) {
 	if total == 0 {
 		return
 	}
+	cumulative := usageTotals{
+		InputTokens:     input,
+		OutputTokens:    output,
+		CacheReadTokens: cacheRead,
+		TotalTokens:     total,
+	}
+	turnUsage := cumulative
+	if !p.draft {
+		resumedID := e.Redact(strings.TrimSpace(p.resumedSessionID))
+		effectiveConvID := firstNonEmpty(e.CurrentSessionID(), resumedID)
+		var persistable bool
+		var err error
+		turnUsage, persistable, err = computeTurnUsageDelta(p.sessionDir, resumedID, effectiveConvID, cumulative)
+		if err != nil {
+			slog.Warn("antigravity usage baseline load failed", "error", e.Redact(err.Error()))
+		} else if persistable {
+			p.pendingBaseline.record(p.sessionDir, effectiveConvID, cumulative, e.Redactor())
+		}
+	}
+	if turnUsage.TotalTokens == 0 {
+		return
+	}
 	model := p.model
 	if model == "" {
 		model = "default"
@@ -273,10 +301,10 @@ func (p *parser) emitUsage(e *cliproc.Emitter, u *usagePayload) {
 	e.Usage(protocol.UsageSnapshot{
 		Provider:        provider,
 		Model:           model,
-		InputTokens:     input,
-		OutputTokens:    output,
-		CacheReadTokens: cacheRead,
-		TotalTokens:     total,
+		InputTokens:     turnUsage.InputTokens,
+		OutputTokens:    turnUsage.OutputTokens,
+		CacheReadTokens: turnUsage.CacheReadTokens,
+		TotalTokens:     turnUsage.TotalTokens,
 	})
 }
 
