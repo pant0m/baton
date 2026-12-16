@@ -625,6 +625,18 @@ if (!singleInstance) {
           savePrivateJsonFile(configFilePath, config);
         }
       },
+      onWorkspaceCleared: (serverUrl) => {
+        const currentMap = config.workspaceIdsByServer ?? {};
+        if (serverUrl in currentMap) {
+          const nextMap = { ...currentMap };
+          delete nextMap[serverUrl];
+          config = {
+            ...config,
+            workspaceIdsByServer: nextMap,
+          };
+          savePrivateJsonFile(configFilePath, config);
+        }
+      },
     });
 
     bridgeServer = new BridgeServer({
@@ -633,6 +645,9 @@ if (!singleInstance) {
       devRendererUrl: process.env.BATON_DESKTOP_DEV_RENDERER_URL || null,
       onAuthContext: (ctx) => {
         void supervisor?.setAuthContext(ctx);
+      },
+      onAuthInvalidated: (serverUrl) => {
+        void supervisor?.invalidateAuth(serverUrl);
       },
     });
 

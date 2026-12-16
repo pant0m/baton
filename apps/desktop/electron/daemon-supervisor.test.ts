@@ -205,6 +205,282 @@ describe("DaemonSupervisor", () => {
       await closeServer(apiServer);
     }
   });
+
+  it("clears cached PAT on invalidateAuth and re-mints for the next signed-in account", async () => {
+    const workDir = mkdtempSync(join(tmpdir(), "baton-supervisor-logout-test-"));
+    tempDirs.push(workDir);
+
+    const fakeBin = join(workDir, "fake-baton");
+    const markerPath = join(workDir, "spawn-records.jsonl");
+    const tokenAlice = "bat_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const tokenBob = "bat_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    writeFileSync(
+      fakeBin,
+      [
+        `#!${process.execPath}`,
+        'import { appendFileSync, readFileSync } from "node:fs";',
+        'import { join } from "node:path";',
+        'const home = process.env.BATON_HOME || "";',
+        'const cfg = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));',
+        `appendFileSync(${JSON.stringify(markerPath)}, JSON.stringify({ workspace: cfg.workspace_id, token: cfg.token }) + "\\n");`,
+        'console.log(`fake-daemon online workspace=${cfg.workspace_id} tag=${cfg.token.slice(0, 8)}`);',
+        'process.on("SIGTERM", () => process.exit(0));',
+        "setInterval(() => {}, 1000);",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    chmodSync(fakeBin, 0o755);
+
+    const apiServer = createServer((req, res) => {
+      if (req.url === "/api/tokens" && req.method === "POST") {
+        const cookie = req.headers.cookie ?? "";
+        const token = cookie.includes("sess_bob") ? tokenBob : tokenAlice;
+        res.writeHead(201, { "content-type": "application/json" });
+        res.end(JSON.stringify({ token }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const port = await listenLoopback(apiServer);
+    const serverUrl = `http://127.0.0.1:${port}`;
+    const secretStore = createMemorySecretStore();
+    const clearedServers: string[] = [];
+
+    const supervisor = new DaemonSupervisor({
+      stateRootDir: join(workDir, "state"),
+      initialConfig: {
+        serverUrl,
+        daemonEnabled: true,
+        machineName: "test-mac",
+        browseRoot: workDir,
+        maxConcurrency: 2,
+      },
+      secretStore,
+      binaryPath: fakeBin,
+      hostname: "unit-host",
+      retryBaseMs: 50,
+      stopTimeoutMs: 2000,
+      resolveEnv: async (extra) => ({ ...process.env, ...extra }),
+      onWorkspaceCleared: (url) => {
+        clearedServers.push(url);
+      },
+    });
+
+    try {
+      await supervisor.start();
+      await supervisor.setAuthContext({
+        sessionCookie: "sess_alice",
+        csrfCookie: "csrf_alice",
+        workspaceId: "ws-alice",
+      });
+      await waitFor(() => {
+        const st = supervisor.getState();
+        return st.status === "running" && st.logs.some((line) => line.includes("workspace=ws-alice"));
+      });
+      assert.equal(await secretStore.getToken(serverUrl), tokenAlice);
+
+      // Logout or 401 invalidates the cached PAT and stops the daemon
+      await supervisor.invalidateAuth(serverUrl);
+      assert.equal(supervisor.getState().status, "waiting_auth");
+      assert.equal(supervisor.getState().pid, null);
+      assert.equal(supervisor.getState().workspaceId, null);
+      assert.equal(await secretStore.getToken(serverUrl), null);
+      assert.deepEqual(clearedServers, [serverUrl]);
+
+      // Next account signs in and receives a freshly minted PAT
+      await supervisor.setAuthContext({
+        sessionCookie: "sess_bob",
+        csrfCookie: "csrf_bob",
+        workspaceId: "ws-bob",
+      });
+      await waitFor(() => {
+        const st = supervisor.getState();
+        return st.status === "running" && st.logs.some((line) => line.includes("workspace=ws-bob"));
+      });
+      assert.equal(await secretStore.getToken(serverUrl), tokenBob);
+
+      const records = readFileSync(markerPath, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { workspace: string; token: string });
+      assert.deepEqual(records, [
+        { workspace: "ws-alice", token: tokenAlice },
+        { workspace: "ws-bob", token: tokenBob },
+      ]);
+    } finally {
+      await supervisor.stop();
+      await closeServer(apiServer);
+    }
+  });
+
+  it("re-mints PAT when cached token belongs to a different account than the active session, while keeping same-account renewals alive without restart", async () => {
+    const workDir = mkdtempSync(join(tmpdir(), "baton-supervisor-mismatch-test-"));
+    tempDirs.push(workDir);
+
+    const fakeBin = join(workDir, "fake-baton");
+    const markerPath = join(workDir, "spawn-records.jsonl");
+    const tokenAlice = "bat_1111111111111111111111111111111111111111";
+    const tokenBob = "bat_2222222222222222222222222222222222222222";
+    const tokenBobRenewed = "bat_3333333333333333333333333333333333333333";
+
+    writeFileSync(
+      fakeBin,
+      [
+        `#!${process.execPath}`,
+        'import { appendFileSync, readFileSync } from "node:fs";',
+        'import { join } from "node:path";',
+        'const home = process.env.BATON_HOME || "";',
+        'const cfg = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));',
+        `appendFileSync(${JSON.stringify(markerPath)}, JSON.stringify({ workspace: cfg.workspace_id, token: cfg.token }) + "\\n");`,
+        'console.log(`fake-daemon online workspace=${cfg.workspace_id} tag=${cfg.token.slice(0, 8)}`);',
+        'process.on("SIGTERM", () => process.exit(0));',
+        "setInterval(() => {}, 1000);",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    chmodSync(fakeBin, 0o755);
+
+    let bobRevoked = false;
+    let tokenMintCount = 0;
+
+    const apiServer = createServer((req, res) => {
+      if (req.url === "/api/me" && req.method === "GET") {
+        const auth = req.headers.authorization ?? "";
+        const cookie = req.headers.cookie ?? "";
+        if (auth === `Bearer ${tokenAlice}`) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ user: { id: "user-alice" }, workspaces: [{ id: "ws-alice" }] }));
+          return;
+        }
+        if (auth === `Bearer ${tokenBob}`) {
+          if (bobRevoked) {
+            res.writeHead(401, { "content-type": "application/json" });
+            res.end(JSON.stringify({ error: { code: "unauthorized" } }));
+            return;
+          }
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ user: { id: "user-bob" }, workspaces: [{ id: "ws-bob" }] }));
+          return;
+        }
+        if (auth === `Bearer ${tokenBobRenewed}`) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ user: { id: "user-bob" }, workspaces: [{ id: "ws-bob" }] }));
+          return;
+        }
+        if (cookie.includes("sess_bob")) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ user: { id: "user-bob" }, workspaces: [{ id: "ws-bob" }] }));
+          return;
+        }
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { code: "unauthorized" } }));
+        return;
+      }
+
+      if (req.url === "/api/tokens" && req.method === "POST") {
+        tokenMintCount += 1;
+        const minted = bobRevoked ? tokenBobRenewed : tokenBob;
+        res.writeHead(201, { "content-type": "application/json" });
+        res.end(JSON.stringify({ token: minted }));
+        return;
+      }
+
+      res.writeHead(404);
+      res.end();
+    });
+
+    const port = await listenLoopback(apiServer);
+    const serverUrl = `http://127.0.0.1:${port}`;
+    const secretStore = createMemorySecretStore();
+    // Simulate a stale PAT from Alice still cached on disk while Bob is logged in
+    await secretStore.setToken(serverUrl, tokenAlice);
+
+    const supervisor = new DaemonSupervisor({
+      stateRootDir: join(workDir, "state"),
+      initialConfig: {
+        serverUrl,
+        daemonEnabled: true,
+        machineName: "test-mac",
+        browseRoot: workDir,
+        maxConcurrency: 2,
+      },
+      initialWorkspaceId: "ws-alice",
+      secretStore,
+      binaryPath: fakeBin,
+      hostname: "unit-host",
+      retryBaseMs: 50,
+      stopTimeoutMs: 2000,
+      resolveEnv: async (extra) => ({ ...process.env, ...extra }),
+    });
+
+    try {
+      // Cold start boots on cached Alice token before browser delivers Bob's session
+      await supervisor.start();
+      await waitFor(() => {
+        const st = supervisor.getState();
+        return st.status === "running" && st.logs.some((line) => line.includes("workspace=ws-alice"));
+      });
+      const alicePid = supervisor.getState().pid;
+
+      // Browser delivers Bob's live session cookie without a prior logout/401
+      await supervisor.setAuthContext({
+        sessionCookie: "sess_bob_1",
+        csrfCookie: "csrf_bob_1",
+        workspaceId: "ws-bob",
+      });
+
+      await waitFor(() => {
+        const st = supervisor.getState();
+        return st.status === "running" && st.pid !== alicePid && st.logs.some((line) => line.includes("tag=bat_2222"));
+      });
+
+      assert.equal(await secretStore.getToken(serverUrl), tokenBob);
+      assert.equal(tokenMintCount, 1);
+      const bobPid = supervisor.getState().pid;
+
+      // Sliding session renewal for the SAME account (Bob) must NOT re-mint or restart the daemon
+      await supervisor.setAuthContext({
+        sessionCookie: "sess_bob_2",
+        csrfCookie: "csrf_bob_2",
+        workspaceId: "ws-bob",
+      });
+
+      assert.equal(supervisor.getState().status, "running");
+      assert.equal(supervisor.getState().pid, bobPid);
+      assert.equal(tokenMintCount, 1);
+
+      // If Bob's cached PAT gets revoked on the server, the next session check re-mints automatically
+      bobRevoked = true;
+      await supervisor.setAuthContext({
+        sessionCookie: "sess_bob_3",
+        csrfCookie: "csrf_bob_3",
+        workspaceId: "ws-bob",
+      });
+
+      await waitFor(() => {
+        const st = supervisor.getState();
+        return st.status === "running" && st.pid !== bobPid && st.logs.some((line) => line.includes("tag=bat_3333"));
+      });
+      assert.equal(await secretStore.getToken(serverUrl), tokenBobRenewed);
+      assert.equal(tokenMintCount, 2);
+
+      const records = readFileSync(markerPath, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { workspace: string; token: string });
+      assert.deepEqual(records, [
+        { workspace: "ws-alice", token: tokenAlice },
+        { workspace: "ws-bob", token: tokenBob },
+        { workspace: "ws-bob", token: tokenBobRenewed },
+      ]);
+    } finally {
+      await supervisor.stop();
+      await closeServer(apiServer);
+    }
+  });
 });
 
 describe("readActiveRunCount", () => {
