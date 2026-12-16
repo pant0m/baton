@@ -383,3 +383,396 @@ func TestModelCheckFormMatchesTheAntigravityArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestResumedSessionEmitsPerTurnUsageDeltaAndHandlesResets(t *testing.T) {
+	t.Parallel()
+	sessionDir := t.TempDir()
+	workDir := t.TempDir()
+
+	// Fake agy echoes a cumulative result payload controlled via FAKE_AGY_RESULT.
+	binary := writeFakeCLI(t, `printf '%s\n' "$FAKE_AGY_RESULT"`)
+	adapter := Adapter{BinaryPath: binary}
+
+	runTurn := func(t *testing.T, sessionID, resultJSON string) []protocol.UsageSnapshot {
+		t.Helper()
+		sess, err := adapter.Start(t.Context(), agent.RunOptions{
+			WorkDir:    workDir,
+			SessionDir: sessionDir,
+			SessionID:  sessionID,
+			Prompt:     "turn",
+			Model:      "gemini-4-neon-high",
+			EnvVars:    map[string]string{"FAKE_AGY_RESULT": resultJSON},
+			Timeout:    5 * time.Second,
+		})
+		if err != nil {
+			t.Fatalf("Start(%q): %v", sessionID, err)
+		}
+		var usages []protocol.UsageSnapshot
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			evCh, usCh, sidCh := sess.Events(), sess.Usage(), sess.SessionID()
+			for evCh != nil || usCh != nil || sidCh != nil {
+				select {
+				case _, ok := <-evCh:
+					if !ok {
+						evCh = nil
+					}
+				case u, ok := <-usCh:
+					if !ok {
+						usCh = nil
+						continue
+					}
+					usages = append(usages, u)
+				case _, ok := <-sidCh:
+					if !ok {
+						sidCh = nil
+					}
+				}
+			}
+		}()
+		<-done
+		res, err := sess.Wait()
+		if err != nil || res.Outcome != "completed" {
+			t.Fatalf("Wait = %+v, %v", res, err)
+		}
+		return usages
+	}
+
+	assertSingleUsage := func(t *testing.T, label string, got []protocol.UsageSnapshot, in, out, cache, total int64) {
+		t.Helper()
+		if len(got) != 1 {
+			t.Fatalf("%s: got %d usage snapshots (%+v), want 1", label, len(got), got)
+		}
+		u := got[0]
+		if u.InputTokens != in || u.OutputTokens != out || u.CacheReadTokens != cache || u.TotalTokens != total {
+			t.Fatalf("%s: got usage {in:%d out:%d cache:%d total:%d}, want {in:%d out:%d cache:%d total:%d}",
+				label, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.TotalTokens, in, out, cache, total)
+		}
+	}
+
+	// Turn 1: fresh conversation reports full turn 1 usage and saves baseline.
+	u1 := runTurn(t, "", `{"event":"result","result":{"conversation_id":"conv-delta-1","status":"SUCCESS","response":"t1","usage":{"input_tokens":11236,"output_tokens":253,"cache_read_tokens":0,"total_tokens":11489}}}`)
+	assertSingleUsage(t, "turn 1", u1, 11236, 253, 0, 11489)
+
+	// Turn 2: resumed conversation receives cumulative usage; emits only turn 2 delta.
+	u2 := runTurn(t, "conv-delta-1", `{"event":"result","result":{"conversation_id":"conv-delta-1","status":"SUCCESS","response":"t2","usage":{"input_tokens":38206,"output_tokens":5528,"cache_read_tokens":72391,"total_tokens":116125}}}`)
+	assertSingleUsage(t, "turn 2 delta", u2, 26970, 5275, 72391, 104636)
+
+	// Turn 3: resumed again; emits only turn 3 delta.
+	u3 := runTurn(t, "conv-delta-1", `{"event":"result","result":{"conversation_id":"conv-delta-1","status":"SUCCESS","response":"t3","usage":{"input_tokens":48138,"output_tokens":7269,"cache_read_tokens":240387,"total_tokens":295794}}}`)
+	assertSingleUsage(t, "turn 3 delta", u3, 9932, 1741, 167996, 179669)
+
+	// Turn 4: non-monotonic smaller counter (reset or per-turn engine switch) falls back cleanly without negative values.
+	u4 := runTurn(t, "conv-delta-1", `{"event":"result","result":{"conversation_id":"conv-delta-1","status":"SUCCESS","response":"t4","usage":{"input_tokens":500,"output_tokens":100,"cache_read_tokens":0,"total_tokens":600}}}`)
+	assertSingleUsage(t, "turn 4 reset fallback", u4, 500, 100, 0, 600)
+
+	// Turn 5: resumes from the updated watermark saved on turn 4.
+	u5 := runTurn(t, "conv-delta-1", `{"event":"result","result":{"conversation_id":"conv-delta-1","status":"SUCCESS","response":"t5","usage":{"input_tokens":900,"output_tokens":150,"cache_read_tokens":200,"total_tokens":1250}}}`)
+	assertSingleUsage(t, "turn 5 after reset", u5, 400, 50, 200, 650)
+
+	// Turn 6: resume fell back to a brand-new conversation_id; does not subtract conv-delta-1's baseline.
+	u6 := runTurn(t, "conv-delta-1", `{"event":"result","result":{"conversation_id":"conv-fresh-2","status":"SUCCESS","response":"t6","usage":{"input_tokens":800,"output_tokens":200,"cache_read_tokens":0,"total_tokens":1000}}}`)
+	assertSingleUsage(t, "turn 6 new conversation", u6, 800, 200, 0, 1000)
+}
+
+func TestResumeFallbackDoesNotAdvanceBaselineOrSwallowFailedAttemptUsage(t *testing.T) {
+	t.Parallel()
+	sessionDir := t.TempDir()
+	workDir := t.TempDir()
+	attemptCountFile := filepath.Join(t.TempDir(), "attempts.txt")
+
+	// Fake agy supports scenario-driven responses:
+	//   turn1: fresh conv-1 -> 100
+	//   turn2_uncommitted_fail: --resume conv-1 emits no reply/tool and ERROR with cumulative 130 (exit 1);
+	//                           fallback fresh call emits conv-2 SUCCESS with 20.
+	//   turn2_standalone_error: --resume conv-1 emits standalone error event then status="" result with usage 130;
+	//                           fallback fresh call emits conv-2b SUCCESS with 20.
+	//   turn2_timeout_after_usage: --resume conv-1 emits empty-response SUCCESS result with usage 130 then hangs until timeout;
+	//                              fallback fresh call emits conv-2c SUCCESS with 20.
+	//   turn3_resume_conv1: --resume conv-1 emits SUCCESS with cumulative 150 (delta must be 50, not 20).
+	//   turn4_committed_fail: --resume conv-1 emits a tool event then ERROR with cumulative 180 (exit 1);
+	//                         no fallback retry happens, delta 30 is reported and baseline advances to 180.
+	binary := writeFakeCLI(t, `
+scenario="$FAKE_SCENARIO"
+resumed=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--resume" ]; then
+    resumed="$arg"
+    break
+  fi
+  prev="$arg"
+done
+printf '%s:%s\n' "$scenario" "$resumed" >> "`+attemptCountFile+`"
+
+case "$scenario" in
+  turn1)
+    printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-1","status":"SUCCESS","response":"t1","usage":{"input_tokens":100,"output_tokens":0,"cache_read_tokens":0,"total_tokens":100}}}'
+    ;;
+  turn2_uncommitted_fail)
+    if [ -n "$resumed" ]; then
+      printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-1","status":"ERROR","error":"resume session expired","finished_reason":"error","usage":{"input_tokens":130,"output_tokens":0,"cache_read_tokens":0,"total_tokens":130}}}'
+      exit 1
+    fi
+    printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-2","status":"SUCCESS","response":"fresh ok","usage":{"input_tokens":20,"output_tokens":0,"cache_read_tokens":0,"total_tokens":20}}}'
+    ;;
+  turn2_standalone_error)
+    if [ -n "$resumed" ]; then
+      printf '%s\n' '{"event":"error","conversation_id":"conv-1","error":"session broken"}'
+      printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-1","status":"","response":"","usage":{"input_tokens":130,"output_tokens":0,"cache_read_tokens":0,"total_tokens":130}}}'
+      exit 0
+    fi
+    printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-2b","status":"SUCCESS","response":"fresh after standalone error","usage":{"input_tokens":20,"output_tokens":0,"cache_read_tokens":0,"total_tokens":20}}}'
+    ;;
+  turn2_timeout_after_usage)
+    if [ -n "$resumed" ]; then
+      printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-1","status":"SUCCESS","response":"","usage":{"input_tokens":130,"output_tokens":0,"cache_read_tokens":0,"total_tokens":130}}}'
+      sleep 10
+      exit 0
+    fi
+    printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-2c","status":"SUCCESS","response":"fresh after timeout","usage":{"input_tokens":20,"output_tokens":0,"cache_read_tokens":0,"total_tokens":20}}}'
+    ;;
+  turn3_resume_conv1)
+    printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-1","status":"SUCCESS","response":"t3","usage":{"input_tokens":150,"output_tokens":0,"cache_read_tokens":0,"total_tokens":150}}}'
+    ;;
+  turn4_committed_fail)
+    printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"conv-1","step_index":1,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","output":"ok"}}}'
+    printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-1","status":"ERROR","error":"tool step failed later","finished_reason":"error","usage":{"input_tokens":180,"output_tokens":0,"cache_read_tokens":0,"total_tokens":180}}}'
+    exit 1
+    ;;
+  *)
+    exit 9
+    ;;
+esac
+`)
+
+	adapter := Adapter{BinaryPath: binary}
+	runScenarioWithTimeout := func(t *testing.T, sessionID, scenario string, timeout time.Duration) (agent.Result, []protocol.UsageSnapshot) {
+		t.Helper()
+		sess, err := adapter.Start(t.Context(), agent.RunOptions{
+			WorkDir:    workDir,
+			SessionDir: sessionDir,
+			SessionID:  sessionID,
+			Prompt:     "go",
+			EnvVars:    map[string]string{"FAKE_SCENARIO": scenario},
+			Timeout:    timeout,
+		})
+		if err != nil {
+			t.Fatalf("Start(%s): %v", scenario, err)
+		}
+		var usages []protocol.UsageSnapshot
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			evCh, usCh, sidCh := sess.Events(), sess.Usage(), sess.SessionID()
+			for evCh != nil || usCh != nil || sidCh != nil {
+				select {
+				case _, ok := <-evCh:
+					if !ok {
+						evCh = nil
+					}
+				case u, ok := <-usCh:
+					if !ok {
+						usCh = nil
+						continue
+					}
+					usages = append(usages, u)
+				case _, ok := <-sidCh:
+					if !ok {
+						sidCh = nil
+					}
+				}
+			}
+		}()
+		<-done
+		res, err := sess.Wait()
+		if err != nil {
+			t.Fatalf("Wait(%s): %v", scenario, err)
+		}
+		return res, usages
+	}
+	runScenario := func(t *testing.T, sessionID, scenario string) (agent.Result, []protocol.UsageSnapshot) {
+		t.Helper()
+		return runScenarioWithTimeout(t, sessionID, scenario, 5*time.Second)
+	}
+
+	res1, u1 := runScenario(t, "", "turn1")
+	if res1.Outcome != "completed" || len(u1) != 1 || u1[0].TotalTokens != 100 {
+		t.Fatalf("turn1: res=%+v usages=%+v", res1, u1)
+	}
+
+	// Turn 2a: standard result ERROR on resume triggers fallback retry; conv-1 baseline must stay 100.
+	res2, u2 := runScenario(t, "conv-1", "turn2_uncommitted_fail")
+	if res2.Outcome != "completed" || res2.SessionID != "conv-2" || res2.FinalText != "fresh ok" {
+		t.Fatalf("turn2: unexpected res=%+v", res2)
+	}
+	if len(u2) != 1 || u2[0].TotalTokens != 20 {
+		t.Fatalf("turn2: usages=%+v, want single 20-token fresh usage", u2)
+	}
+
+	// Turn 2b: standalone error event followed by status="" result with usage 130 triggers fallback; conv-1 baseline stays 100.
+	res2b, u2b := runScenario(t, "conv-1", "turn2_standalone_error")
+	if res2b.Outcome != "completed" || res2b.SessionID != "conv-2b" || len(u2b) != 1 || u2b[0].TotalTokens != 20 {
+		t.Fatalf("turn2b: res=%+v usages=%+v", res2b, u2b)
+	}
+
+	// Turn 2c: uncommitted SUCCESS result with empty response followed by per-attempt timeout triggers fallback; conv-1 baseline stays 100.
+	res2c, u2c := runScenarioWithTimeout(t, "conv-1", "turn2_timeout_after_usage", 350*time.Millisecond)
+	if res2c.Outcome != "completed" || res2c.SessionID != "conv-2c" || len(u2c) != 1 || u2c[0].TotalTokens != 20 {
+		t.Fatalf("turn2c: res=%+v usages=%+v", res2c, u2c)
+	}
+
+	// Because none of attempts 2a/2b/2c reported conv-1's 30 tokens externally, conv-1's baseline must still be 100,
+	// so resuming conv-1 with cumulative 150 reports delta 50 (not 20).
+	res3, u3 := runScenario(t, "conv-1", "turn3_resume_conv1")
+	if res3.Outcome != "completed" || len(u3) != 1 || u3[0].TotalTokens != 50 {
+		t.Fatalf("turn3: res=%+v usages=%+v, want delta 50", res3, u3)
+	}
+
+	// Committed resume failure (tool already emitted): StartWithResumeFallback does NOT retry fresh,
+	// reports delta 30 (180-150), and advances conv-1's baseline to 180.
+	res4, u4 := runScenario(t, "conv-1", "turn4_committed_fail")
+	if res4.Outcome != "failed" || len(u4) != 1 || u4[0].TotalTokens != 30 {
+		t.Fatalf("turn4: res=%+v usages=%+v, want failed with delta 30", res4, u4)
+	}
+
+	attemptsRaw, err := os.ReadFile(attemptCountFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAttempts := strings.Join([]string{
+		"turn1:",
+		"turn2_uncommitted_fail:conv-1",
+		"turn2_uncommitted_fail:",
+		"turn2_standalone_error:conv-1",
+		"turn2_standalone_error:",
+		"turn2_timeout_after_usage:conv-1",
+		"turn2_timeout_after_usage:",
+		"turn3_resume_conv1:conv-1",
+		"turn4_committed_fail:conv-1",
+		"",
+	}, "\n")
+	if string(attemptsRaw) != wantAttempts {
+		t.Fatalf("attempts =\n%s\nwant:\n%s", string(attemptsRaw), wantAttempts)
+	}
+}
+
+func TestUsageBaselineErrorHandlingAndInterleavedSessions(t *testing.T) {
+	t.Parallel()
+
+	// 1. Corrupt JSON file is preserved untouched and returns an error on both compute and commit paths.
+	corruptDir := t.TempDir()
+	corruptPath := filepath.Join(corruptDir, usageBaselinesFilename)
+	corruptPayload := []byte("{corrupt-json")
+	if err := os.WriteFile(corruptPath, corruptPayload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, persistable, err := computeTurnUsageDelta(corruptDir, "conv-a", "conv-a", usageTotals{InputTokens: 50, TotalTokens: 50})
+	if err == nil || persistable {
+		t.Fatalf("expected error and persistable=false for corrupt baselines JSON, got persistable=%v err=%v", persistable, err)
+	}
+	if got.TotalTokens != 50 {
+		t.Fatalf("corrupt fallback usage = %+v, want 50", got)
+	}
+	if commitErr := commitUsageBaseline(corruptDir, "conv-a", usageTotals{InputTokens: 50, TotalTokens: 50}); commitErr == nil {
+		t.Fatal("expected commit error for corrupt baselines JSON")
+	}
+	afterCorrupt, readErr := os.ReadFile(corruptPath)
+	if readErr != nil || string(afterCorrupt) != string(corruptPayload) {
+		t.Fatalf("corrupt baselines file was modified: got %q, err %v", string(afterCorrupt), readErr)
+	}
+
+	// 2. Unreadable path (baselines file replaced with a directory) returns an error and is not overwritten.
+	dirCollision := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dirCollision, usageBaselinesFilename), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := computeTurnUsageDelta(dirCollision, "conv-a", "conv-a", usageTotals{InputTokens: 40, TotalTokens: 40}); err == nil {
+		t.Fatal("expected error when baseline path is a directory")
+	}
+
+	// 3. Read-only directory allows os.ErrNotExist on read and fails specifically in saveUsageBaselines.
+	if os.Geteuid() != 0 {
+		roDir := t.TempDir()
+		if err := os.Chmod(roDir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = os.Chmod(roDir, 0o700) }()
+		if err := commitUsageBaseline(roDir, "conv-a", usageTotals{InputTokens: 25, TotalTokens: 25}); err == nil || !strings.Contains(err.Error(), "save usage baselines:") {
+			t.Fatalf("expected save usage baselines error for read-only dir, got: %v", err)
+		}
+	}
+
+	// 4. Interleaved compute + commit across two conversations preserves both baselines independently.
+	sharedDir := t.TempDir()
+	applyTurn := func(resumedID, convID string, current usageTotals) usageTotals {
+		t.Helper()
+		delta, ok, err := computeTurnUsageDelta(sharedDir, resumedID, convID, current)
+		if err != nil || !ok {
+			t.Fatalf("computeTurnUsageDelta(%q, %q): ok=%v err=%v", resumedID, convID, ok, err)
+		}
+		if err := commitUsageBaseline(sharedDir, convID, current); err != nil {
+			t.Fatalf("commitUsageBaseline(%q): %v", convID, err)
+		}
+		return delta
+	}
+
+	dA1 := applyTurn("", "conv-A", usageTotals{InputTokens: 100, OutputTokens: 10, TotalTokens: 110})
+	if dA1.TotalTokens != 110 {
+		t.Fatalf("A1 = %+v", dA1)
+	}
+	dB1 := applyTurn("", "conv-B", usageTotals{InputTokens: 500, OutputTokens: 50, TotalTokens: 550})
+	if dB1.TotalTokens != 550 {
+		t.Fatalf("B1 = %+v", dB1)
+	}
+	dA2 := applyTurn("conv-A", "conv-A", usageTotals{InputTokens: 140, OutputTokens: 25, TotalTokens: 165})
+	if dA2.InputTokens != 40 || dA2.OutputTokens != 15 || dA2.TotalTokens != 55 {
+		t.Fatalf("A2 = %+v", dA2)
+	}
+	dB2 := applyTurn("conv-B", "conv-B", usageTotals{InputTokens: 600, OutputTokens: 70, TotalTokens: 670})
+	if dB2.InputTokens != 100 || dB2.OutputTokens != 20 || dB2.TotalTokens != 120 {
+		t.Fatalf("B2 = %+v", dB2)
+	}
+}
+
+func TestUsageBaselineSanitizesAndValidatesConversationID(t *testing.T) {
+	t.Parallel()
+	sessionDir := t.TempDir()
+	workDir := t.TempDir()
+
+	// Secret embedded in conversation_id must never be persisted to disk in raw or redacted form.
+	binary := writeFakeCLI(t, `printf '%s\n' "$FAKE_AGY_RESULT"`)
+	adapter := Adapter{BinaryPath: binary}
+
+	for _, tc := range []struct {
+		name   string
+		convID string
+	}{
+		{name: "contains secret", convID: "conv-secret-token-xyz"},
+		{name: "contains ASCII control char", convID: "conv-\n-bad"},
+		{name: "contains Unicode C1 control char", convID: "conv-\u0081-bad"},
+	} {
+		sess, err := adapter.Start(t.Context(), agent.RunOptions{
+			WorkDir:    workDir,
+			SessionDir: sessionDir,
+			Prompt:     "hi",
+			EnvVars: map[string]string{
+				"API_KEY":         "secret-token-xyz",
+				"FAKE_AGY_RESULT": `{"event":"result","result":{"conversation_id":` + `"` + strings.ReplaceAll(tc.convID, "\n", `\n`) + `"` + `,"status":"SUCCESS","response":"ok","usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}}`,
+			},
+			Timeout: 5 * time.Second,
+		})
+		if err != nil {
+			t.Fatalf("%s: Start: %v", tc.name, err)
+		}
+		res, err := cliproc.Drain(sess)
+		if err != nil || res.Outcome != "completed" {
+			t.Fatalf("%s: Drain = %+v, %v", tc.name, res, err)
+		}
+	}
+
+	if data, err := os.ReadFile(filepath.Join(sessionDir, usageBaselinesFilename)); err == nil {
+		t.Fatalf("expected unsafe/redacted conversation IDs to skip baseline persistence, but found file: %s", string(data))
+	}
+}

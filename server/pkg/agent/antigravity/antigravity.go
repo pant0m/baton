@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 
 	"baton/server/pkg/agent"
 	"baton/server/pkg/agent/internal/cliproc"
@@ -57,9 +58,26 @@ func (a Adapter) Start(ctx context.Context, opts agent.RunOptions) (agent.Sessio
 	default:
 		return nil, errors.New("unsupported Antigravity run mode")
 	}
-	return cliproc.StartWithResumeFallback(ctx, opts, func(ctx context.Context, opts agent.RunOptions) (agent.Session, error) {
-		return a.start(ctx, opts, false)
+	var (
+		attemptMu     sync.Mutex
+		activePending *pendingUsageBaseline
+	)
+	sess, err := cliproc.StartWithResumeFallback(ctx, opts, func(ctx context.Context, runOpts agent.RunOptions) (agent.Session, error) {
+		pending := &pendingUsageBaseline{}
+		attemptMu.Lock()
+		activePending = pending
+		attemptMu.Unlock()
+		return a.startWithBaseline(ctx, runOpts, false, pending)
 	})
+	if err != nil {
+		return nil, err
+	}
+	return wrapUsageBaselineSession(sess, func() {
+		attemptMu.Lock()
+		pending := activePending
+		attemptMu.Unlock()
+		pending.commit()
+	}), nil
 }
 
 func buildAntigravityHooksJSON(cliPath string) ([]byte, error) {
@@ -83,6 +101,10 @@ func buildAntigravityHooksJSON(cliPath string) ([]byte, error) {
 }
 
 func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (agent.Session, error) {
+	return a.startWithBaseline(ctx, opts, draft, nil)
+}
+
+func (a Adapter) startWithBaseline(ctx context.Context, opts agent.RunOptions, draft bool, pendingBaseline *pendingUsageBaseline) (agent.Session, error) {
 	var baton *agent.BatonRunEnv
 	if !draft {
 		baton = &opts.BatonEnv
@@ -175,15 +197,23 @@ func (a Adapter) start(ctx context.Context, opts agent.RunOptions, draft bool) (
 
 	container, _ := opts.Container.ForRun(opts.WorkDir, opts.SessionDir, cliproc.AllSkillPaths(opts.Skills, opts.SkillPaths))
 	baseSession, err := cliproc.Start(ctx, cliproc.Spec{
-		Name:      engine.DisplayName,
-		Binary:    a.binary(),
-		Args:      args,
-		Env:       env,
-		Dir:       opts.WorkDir,
-		Timeout:   opts.Timeout,
-		Redactor:  redactor,
-		Cleanup:   cleanupAll,
-		Parser:    &parser{model: model, textDelta: redactor.Stream(), thinkDelta: redactor.Stream()},
+		Name:     engine.DisplayName,
+		Binary:   a.binary(),
+		Args:     args,
+		Env:      env,
+		Dir:      opts.WorkDir,
+		Timeout:  opts.Timeout,
+		Redactor: redactor,
+		Cleanup:  cleanupAll,
+		Parser: &parser{
+			model:            model,
+			sessionDir:       opts.SessionDir,
+			resumedSessionID: opts.SessionID,
+			draft:            draft,
+			pendingBaseline:  pendingBaseline,
+			textDelta:        redactor.Stream(),
+			thinkDelta:       redactor.Stream(),
+		},
 		Container: container,
 	})
 	if err != nil {
